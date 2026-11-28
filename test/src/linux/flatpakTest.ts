@@ -5,10 +5,12 @@ import { Arch, Platform } from "electron-builder"
 import { existsSync } from "fs"
 import { readFile } from "fs/promises"
 import * as path from "path"
+import { downloadElectronArtifactZip } from "app-builder-lib/src/util/electronGet"
 import { TmpDir } from "temp-file"
 import { vi } from "vitest"
 import type { ExpectStatic } from "vitest"
 import { assertLinuxTargetConfig, packageJson } from "../helpers/packTester"
+import { ELECTRON_VERSION } from "../helpers/testConfig"
 
 // No flatpak or flatpak-builder is needed: effectiveOptionComputed returns true, which skips the build, so these tests
 // only validate the options, with the manifest in them, that the target hands to buildFlatpakBundle (and that the config
@@ -266,13 +268,15 @@ describe.ifNotWindows("flatpak", { concurrent: false }, () => {
     }
   })
 
-  // once per build, not once per arch; only the Electron version decides the flags
+  // once per build, not once per arch. The app is assembled from the Electron of the other tests with the version set to 37: only the
+  // version decides the flags
   test("useWaylandFlags on Electron 16 to 37 reports once per build that it no longer adds UseOzonePlatform", async ({ expect, tmpDir }) => {
     const { wrappers, warnings } = await buildFlatpak(
       expect,
       tmpDir,
       {
         electronVersion: "37.0.0",
+        electronDist: ({ platformName, arch }) => downloadElectronArtifactZip({ artifactName: "electron", platformName, arch, version: ELECTRON_VERSION }),
         flatpak: { useWaylandFlags: true },
       },
       Platform.LINUX.createTarget("flatpak", Arch.x64, Arch.arm64)
