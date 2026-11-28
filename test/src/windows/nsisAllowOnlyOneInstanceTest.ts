@@ -41,8 +41,17 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(availabilityMacro).toMatch(/\$\{if\} \$0 == 37\s+nsExec::Exec [^\n]*Get-ExecutionPolicy -Scope Process/)
     })
 
-    test("treats Wine's zero exit as unavailable without masking failures", () => {
-      expect(availabilityMacro).toMatch(/\$\{if\} \$0 == 37[\s\S]*?\$\{elseIf\} \$0 == 0\s+StrCpy \$0 1\s+\$\{endIf\}/)
+    // Maintainer decision (#10410): only a probe timeout aborts; any other non-sentinel result keeps the tasklist fallback (#10442)
+    test("treats every non-sentinel first result except a timeout as unavailable", () => {
+      expect(availabilityMacro).toMatch(/\$\{if\} \$0 == 37[\s\S]*?\$\{elseIf\} \$0 != "timeout"\s+StrCpy \$0 1\s+\$\{endIf\}/)
+    })
+
+    test("aborts only on a timeout", () => {
+      expect(instructions(availabilityMacro)).toContain('${if} $0 == "timeout" !insertmacro ABORT_PROCESS_CHECK ${endIf}')
+      expect(availabilityMacro.match(/!insertmacro ABORT_PROCESS_CHECK/g)).toHaveLength(1)
+      // neither a crash exit code (e.g. 0xC0000142), nsExec "error" nor exit 0/1 may reach the abort
+      expect(availabilityMacro).not.toMatch(/\$\{andIf\} \$0 != "error"/)
+      expect(availabilityMacro).not.toMatch(/\$0 != 1\b/)
     })
   })
 
@@ -274,11 +283,11 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     expect(killMacro).toContain('/FI "USERNAME eq %USERNAME%"')
   })
 
-  test("either availability probe timeout aborts before normal unavailable fallback", () => {
+  test("either availability probe timeout aborts before the normalizing fallback, nothing else does", () => {
     const availability = instructions(templateContent.match(/!macro IS_POWERSHELL_AVAILABLE[\s\S]*?!macroend/)![0])
     expect(availability).toMatch(/Pop \$0 \$\{if\} \$0 == 37 nsExec::Exec/)
     expect(availability).toContain(
-      'Pop $0 ${elseIf} $0 == 0 StrCpy $0 1 ${endIf} ${if} $0 != 0 ${andIf} $0 != 1 ${andIf} $0 != "error" !insertmacro ABORT_PROCESS_CHECK ${endIf} ${if} $0 != 0 StrCpy $0 1 ${endIf} StrCpy $IsPowerShellAvailable $0'
+      'Pop $0 ${elseIf} $0 != "timeout" StrCpy $0 1 ${endIf} ${if} $0 == "timeout" !insertmacro ABORT_PROCESS_CHECK ${endIf} ${if} $0 != 0 StrCpy $0 1 ${endIf} StrCpy $IsPowerShellAvailable $0'
     )
   })
 
@@ -298,16 +307,23 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     expect(findProcessMacro).toContain("{ exit 0 } else { exit 1 } } catch { exit 3 }")
   })
 
+  // [first probe, policy probe, exit code of the compiled installer: 10 + $IsPowerShellAvailable, or 2 when it aborts].
+  // Only a timeout aborts; crash codes such as 0xC0000142 (-1073741502) and every other non-sentinel result use the tasklist fallback.
   for (const [probe, policy, expected] of [
     ["37", "0", 10],
     ["37", "1", 11],
     ["0", "0", 11],
     ["1", "0", 11],
     ["error", "0", 11],
+    ["7", "0", 11],
+    ["-1073741502", "0", 11],
+    ["3221225794", "0", 11],
     ["timeout", "0", 2],
-    ["7", "0", 2],
     ["37", "timeout", 2],
-    ["37", "7", 2],
+    ["37", "error", 11],
+    ["37", "7", 11],
+    ["37", "-1073741502", 11],
+    ["37", "3221225794", 11],
   ] as const) {
     test.runIf(process.platform === "win32")(`native availability results ${probe}/${policy}`, async ({ tmpDir }) => {
       const dir = await tmpDir.createTempDir()

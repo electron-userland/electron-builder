@@ -128,17 +128,16 @@
     # PowerShell is available, check if it's not blocked by policies
     nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
     Pop $0
-  ${elseIf} $0 == 0
-    # Wine's stub did not execute the probe; use the unavailable fallback.
+  ${elseIf} $0 != "timeout"
+    # A non-sentinel exit (even exit 0 from Wine's stub) did not confirm availability.
+    # Leave timeout untouched so either probe can trigger the abort below.
     StrCpy $0 1
   ${endIf}
 
-  # Missing PowerShell (nsExec "error"), unavailable commands and policy
-  # restrictions (exit 1) retain the existing fallback. Other failures do not
-  # establish unavailability, including a timeout from either probe.
-  ${if} $0 != 0
-  ${andIf} $0 != 1
-  ${andIf} $0 != "error"
+  # Only a timeout (from either probe) aborts: #10359 reports a PowerShell that hangs.
+  # Every other result that is not 0 (available) selects the tasklist fallback, which
+  # includes an unexpected result of the execution-policy probe.
+  ${if} $0 == "timeout"
     !insertmacro ABORT_PROCESS_CHECK
   ${endIf}
   ${if} $0 != 0
