@@ -95,7 +95,7 @@ export async function warnAboutUpdaterSettings(
           "set autoUpdater.crossOriginHeaders to a function before the app checks for updates, e.g. autoUpdater.crossOriginHeaders = () => [] " +
           "to send none of the app's request headers to another origin than the update feed",
       },
-      "found no mention of crossOriginHeaders in the app's files (outside node_modules and source maps); in a file that bundles electron-updater, only an assignment " +
+      "found no assignment of crossOriginHeaders in the app's files (outside node_modules and source maps); in a file that bundles electron-updater, only an assignment " +
         "such as autoUpdater.crossOriginHeaders = () => [] counts, because electron-updater's own code mentions it. " +
         "Unless the app sets autoUpdater.crossOriginHeaders to a function, " +
         "electron-updater rejects every update check and download of the installed app with ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED. " +
