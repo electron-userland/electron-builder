@@ -245,16 +245,18 @@ function getDefaultConfig(): Configuration {
 
 /**
  * Configuration fields that hold a credential but match none of the sensitive-name patterns of safeStringifyJson (password, token,
- * secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a base64 value or a link to one, and a
- * PKCS#11 key URI, which can carry the token PIN (`pin-value=`).
+ * secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a base64 value or a link to one, a
+ * PKCS#11 key URI, which can carry the token PIN (`pin-value=`), and the publish `requestHeaders`, whose names (such as `Cookie`) need not
+ * look sensitive (an object, so written as a whole as `<stripped sensitive data>`).
  */
-const CONFIG_SECRET_FIELD_NAMES = ["cscLink", "cscInstallerLink", "pkcs11KeyUri"]
+const CONFIG_SECRET_FIELD_NAMES = ["cscLink", "cscInstallerLink", "pkcs11KeyUri", "requestHeaders"]
 
 /**
- * The user info of a URL (`//user:password@`, after a scheme or on its own), up to the last `@` before its path, query or fragment.
- * Linear: a match starts only at `//` and cannot run past the next `/`.
+ * The user info of a URL (`//user:password@`, after a scheme or on its own) in text that starts at its first `//`: up to the last `@` that
+ * does not follow a `/`, so that an unencoded `/`, `?`, `#` or `@` in the password is covered, while an `@` that starts a path segment (a
+ * scoped npm package, `/npm/@scope/pkg`) is not read as the end of user info. Linear: anchored, so it is tried at one position only.
  */
-const URL_USER_INFO = /\/\/[^/?#\s]*@/g
+const URL_USER_INFO = /^\/\/.*[^/]@/
 
 /** A URL query, from a `?` up to the next `#`. Linear: a match cannot run past the next `#`. */
 const URL_QUERY = /\?[^#]*/g
@@ -262,8 +264,8 @@ const URL_QUERY = /\?[^#]*/g
 /**
  * `data` (the configuration, a part of it, or an object that holds one, such as a publish configuration or a build event) as JSON for
  * builder-effective-config.yaml, the debug log and builder-debug.yml, with the secrets it can recognize masked: the values of sensitive
- * fields at any depth (see safeStringifyJson, plus every cscLink, cscInstallerLink and pkcs11KeyUri) as fingerprints, and in every other
- * string the user info and the query parameter values of URLs as `<redacted>`.
+ * fields at any depth (see safeStringifyJson, plus every CONFIG_SECRET_FIELD_NAMES field), a string as a fingerprint and any other value
+ * as `<stripped sensitive data>`, and in every other string the user info and the query parameter values of URLs as `<redacted>`.
  */
 export function safeStringifyConfig(data: unknown, skippedNames: Set<string> = new Set()): string {
   // a configuration is not server data: every masked value is fingerprinted, so that equal values stay recognizable
@@ -287,8 +289,10 @@ function redactUrlCredentials(value: any): any {
 /**
  * `word` (text without whitespace, such as `https://user:password@host/path?token=value` or `--registry=//user:password@host`) with the
  * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept. Only text with `//` is
- * a URL here, so `user@host`, `git@host:owner/repo.git` and `npm:package@1.0.0` stay as they are. Every `?` after the first `//` starts a
- * query, so a second URL in the same word is covered too.
+ * a URL here, so `user@host`, `git@host:owner/repo.git` and `npm:package@1.0.0` stay as they are. The user info is masked first, from the
+ * first `//` up to the last `@` that does not follow a `/` (see URL_USER_INFO), so a `?`, `#` or `/` in a password does not leak; an `@`
+ * elsewhere, such as in a query (`?email=a@b.com`), masks the text before it too. Every `?` left after that starts a query, so a second URL
+ * in the same word is covered too.
  */
 function redactUrlCredentialsInWord(word: string): string {
   const urlStart = word.indexOf("//")
@@ -297,6 +301,7 @@ function redactUrlCredentialsInWord(word: string): string {
   }
   const urls = word
     .slice(urlStart)
+    .replace(URL_USER_INFO, "//<redacted>@")
     // `name=value` as `name=<redacted>`, a parameter without `=` as `<redacted>`
     .replace(
       URL_QUERY,
@@ -307,7 +312,6 @@ function redactUrlCredentialsInWord(word: string): string {
           .map(parameter => (parameter === "" ? parameter : `${parameter.slice(0, parameter.indexOf("=") + 1)}<redacted>`))
           .join("&")}`
     )
-    .replace(URL_USER_INFO, "//<redacted>@")
   return `${word.slice(0, urlStart)}${urls}`
 }
 

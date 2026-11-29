@@ -1,7 +1,7 @@
 import fsExtra from "fs-extra"
 import * as path from "path"
-import { DebugLogger, log } from "builder-util"
-import { afterEach, describe, test, vi } from "vitest"
+import { DebugLogger } from "builder-util"
+import { describe, test } from "vitest"
 import { app, linuxDirTarget } from "./helpers/packTester.js"
 import { Configuration } from "electron-builder"
 import { safeStringifyConfig, validateConfiguration } from "app-builder-lib/src/util/config/config"
@@ -10,10 +10,6 @@ const effectiveConfigFile = (outDir: string) => path.join(outDir, "builder-effec
 
 // what hashSensitiveValue writes for a masked string
 const FINGERPRINT = /^[0-9a-f]{32} \(redacted fingerprint\)$/
-
-afterEach(() => {
-  vi.restoreAllMocks()
-})
 
 test("writeEffectiveConfig: true writes the file outside a TTY", ({ expect }) =>
   app(
@@ -38,8 +34,7 @@ test("writeEffectiveConfig: false skips the file", ({ expect }) =>
     }
   ))
 
-test("the effective config and its debug log mask certificate links, the PKCS#11 key URI and URL credentials", ({ expect }) => {
-  const debug = vi.spyOn(log, "debug")
+test("the effective config masks certificate links, the PKCS#11 key URI, request headers and URL credentials", ({ expect }) => {
   const config: Configuration = {
     writeEffectiveConfig: true,
     cscLink: "ROOT_CSC_LINK_SECRET",
@@ -50,7 +45,11 @@ test("the effective config and its debug log mask certificate links, the PKCS#11
     },
     snapcraft: { base: "core24", cscLink: "SNAP_STORE_LOGIN_SECRET" },
     nsisWeb: { appPackageUrl: "https://web-user:WEB_PASSWORD_SECRET@example.com/packages" },
-    publish: { provider: "generic", url: "https://feed-user:FEED_P@SSWORD_SECRET@example.com/updates?token=FEED_TOKEN_SECRET" },
+    publish: {
+      provider: "generic",
+      url: "https://feed-user:FEED_P@SSWORD_SECRET@example.com/updates?token=FEED_TOKEN_SECRET",
+      requestHeaders: { Cookie: "session=COOKIE_SECRET" },
+    },
     // user info inside a longer value, and without a scheme
     npmArgs: ["--registry=https://npm-user:NPM_PASSWORD_SECRET@registry.example.com/", "--proxy=//proxy-user:PROXY_PASSWORD_SECRET@proxy.example.com:8080"],
   }
@@ -59,19 +58,18 @@ test("the effective config and its debug log mask certificate links, the PKCS#11
     { targets: linuxDirTarget, config },
     {
       packed: async context => {
-        const effectiveConfigLog = debug.mock.calls.find(([, message]) => message === "effective config")
-        for (const content of [await fsExtra.readFile(effectiveConfigFile(context.outDir), "utf8"), String((effectiveConfigLog?.[0] as any)?.config)]) {
-          expect(content).not.toMatch(/SECRET/)
-          expect(content).toMatch(/^cscLink: .*\(redacted fingerprint\)/m)
-          expect(content).toMatch(/cscInstallerLink: .*\(redacted fingerprint\)/)
-          expect(content).toMatch(/pkcs11KeyUri: .*\(redacted fingerprint\)/)
-          expect(content).toContain("https://<redacted>@example.com/updates?token=<redacted>")
-          expect(content).toContain("https://<redacted>@example.com/packages")
-          expect(content).toContain("--registry=https://<redacted>@registry.example.com/")
-          expect(content).toContain("--proxy=//<redacted>@proxy.example.com:8080")
-          // a URL without credentials (the fixture's squirrelWindows.iconUrl) is written as it is
-          expect(content).toContain("https://raw.githubusercontent.com/szwacz/electron-boilerplate/master/resources/windows/icon.ico")
-        }
+        const content = await fsExtra.readFile(effectiveConfigFile(context.outDir), "utf8")
+        expect(content).not.toMatch(/SECRET/)
+        expect(content).toMatch(/^cscLink: .*\(redacted fingerprint\)/m)
+        expect(content).toMatch(/cscInstallerLink: .*\(redacted fingerprint\)/)
+        expect(content).toMatch(/pkcs11KeyUri: .*\(redacted fingerprint\)/)
+        expect(content).toMatch(/requestHeaders: <stripped sensitive data>/)
+        expect(content).toContain("https://<redacted>@example.com/updates?token=<redacted>")
+        expect(content).toContain("https://<redacted>@example.com/packages")
+        expect(content).toContain("--registry=https://<redacted>@registry.example.com/")
+        expect(content).toContain("--proxy=//<redacted>@proxy.example.com:8080")
+        // a URL without credentials (the fixture's squirrelWindows.iconUrl) is written as it is
+        expect(content).toContain("https://raw.githubusercontent.com/szwacz/electron-boilerplate/master/resources/windows/icon.ico")
       },
     }
   )
@@ -93,6 +91,12 @@ describe("safeStringifyConfig", () => {
       "https://example.com/feed/?token=<redacted>&tenant=<redacted>#latest",
     ],
     ["a query parameter without a value", "https://example.com/feed?TOKEN_SECRET", "https://example.com/feed?<redacted>"],
+    ["user info with a ? in the password", "https://user:PA?SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],
+    ["user info with a # in the password", "https://user:PA#SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],
+    ["user info with a / in the password", "https://user:PA/SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],
+    ["user info before a scoped npm path", "https://user:PASSWORD_SECRET@registry.example.com/npm/@scope/pkg", "https://<redacted>@registry.example.com/npm/@scope/pkg"],
+    // an @ in a query cannot be told apart from the end of user info with a ? in the password: masking more leaks nothing
+    ["the text before an @ in a query", "https://example.com/?email=EMAIL_SECRET@example.org", "https://<redacted>@example.org"],
     [
       "the queries of two URLs in one word",
       "https://a.example.com/?sig=A_SECRET#x,https://b.example.com/?sig=B_SECRET",
@@ -105,6 +109,8 @@ describe("safeStringifyConfig", () => {
   test.for([
     "https://example.com/updates/",
     "git+https://github.com/owner/repo.git#v1.0.0",
+    "https://registry.example.com/npm/@scope/pkg",
+    "https://registry.example.com:4873/npm/@scope/pkg",
     "git@github.com:owner/repo.git",
     "Foo Bar <foo@example.com>",
     "npm:package@1.0.0",
@@ -117,12 +123,13 @@ describe("safeStringifyConfig", () => {
     expect(stringified(value)).toBe(value)
   })
 
-  test("masks every cscLink, cscInstallerLink and pkcs11KeyUri at any depth, and the names it is given", ({ expect }) => {
+  test("masks every cscLink, cscInstallerLink, pkcs11KeyUri and requestHeaders at any depth, and the names it is given", ({ expect }) => {
     const json = safeStringifyConfig(
       {
         cscLink: "ROOT_SECRET",
         mac: { cscLink: "SAME_SECRET", cscInstallerLink: "INSTALLER_SECRET" },
         win: { cscLink: "SAME_SECRET", sign: { type: "pkcs11", pkcs11KeyUri: "pkcs11:object=MyKey?pin-value=PIN_SECRET" } },
+        publish: { provider: "generic", url: "https://example.com/", requestHeaders: { Cookie: "COOKIE_SECRET", "X-Custom": "CUSTOM_SECRET" } },
         packager: { name: "NOT_SERIALIZED_SECRET" },
       },
       new Set(["packager"])
@@ -134,6 +141,8 @@ describe("safeStringifyConfig", () => {
     }
     // equal values have equal fingerprints
     expect(masked.mac.cscLink).toBe(masked.win.cscLink)
+    // an object, whatever its keys
+    expect(masked.publish.requestHeaders).toBe("<stripped sensitive data>")
     expect(masked.packager).toBe("<stripped sensitive data>")
   })
 

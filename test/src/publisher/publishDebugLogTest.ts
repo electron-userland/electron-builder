@@ -1,4 +1,3 @@
-import { log } from "builder-util"
 import { CancellationToken } from "builder-util-runtime"
 import type { ArtifactCreated, Packager } from "app-builder-lib"
 import { PublishManager } from "app-builder-lib/src/publish/PublishManager"
@@ -34,13 +33,11 @@ async function publishDebugOutput(run: () => Promise<void>): Promise<string> {
 describe("the electron-builder:publish debug log", () => {
   afterEach(() => {
     vi.unstubAllEnvs()
-    vi.restoreAllMocks()
   })
 
   test("masks the URL credentials of the publish configurations and of the artifact events", async ({ expect }) => {
     // publish even when the test runs for a pull request (which logs a warning)
     vi.stubEnv("PUBLISH_FOR_PULL_REQUEST", "true")
-    vi.spyOn(log, "warn").mockImplementation(() => undefined)
 
     const publishConfig = { provider: "generic", url: "https://feed-user:FEED_PASSWORD_SECRET@example.com/updates?token=FEED_TOKEN_SECRET" }
     const artifactCreatedHandlers: Array<(event: ArtifactCreated) => Promise<void>> = []
