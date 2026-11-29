@@ -10,9 +10,9 @@ Signed update manifests close that gap: electron-builder can sign each `latest*.
 
 Signing is **required**: publishing a build that emits auto-update metadata fails unless a signing key resolves, and `updateManifest: false` is the only way to opt out. See [Opting out](#opting-out).
 
-Verification remains backward compatible in both directions:
+Verification depends on whether the app embeds a public key:
 
-- Apps built **before** a public key existed ignore the `signature`/`signatures` fields in the manifest (a one-time warning notes that verification is disabled).
+- Apps built **without** a public key ignore the `signature`/`signatures` fields in the manifest (a one-time warning notes that verification is disabled).
 - Apps built **with** a public key **fail closed**: an unsigned or tampered manifest aborts the update check before any download starts.
 
 :::warning[Full protection arrives one release after adoption]
@@ -82,7 +82,7 @@ On GitLab, add it under **Settings → CI/CD → Variables** as a variable of ty
 
 The value is checked before anything is signed, and a value that does not pass fails the build with an error that never prints it:
 
-- a raw PEM — the format of the 27.0.0 alphas up to alpha.11;
+- a raw PEM;
 - a value that is not standard base64 — surrounding quotes, URL-safe `-`/`_` characters, missing `=` padding, a truncated copy, or separately encoded keys joined together;
 - a value that does not decode to complete PEM private keys — only the key body between the `-----BEGIN`/`-----END` lines, a value encoded twice, or a file path.
 
@@ -315,7 +315,7 @@ When at least one public key is configured (embedded or set at runtime), verific
 
 Both errors are emitted through the updater's regular `error` event and abort the update **before any download begins**.
 
-Some settings take effect only in a manifest that was verified this way. `allowCatalogSignature: true` (written for [`win.allowCatalogSignature`](../win.md)) lets the NSIS updater accept an installer whose signature Windows reports from a security catalog, when the catalog signer matches `publisherName`; without a trusted key, or for a manifest that was not verified, it is ignored with a warning. Since it is signed, changing it later means re-signing or republishing `latest.yml`. electron-updater 7.0.0-alpha.8 to alpha.11 installs with an update key configured reject a signed manifest that sets `allowCatalogSignature: true` (`ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`), the same way alpha.8 treats a signed `files[].blockMapUrl`. `files[].blockMapSha512` causes no such rejection: the signature (the `EBUM1` signing format) does not cover it, so a signed manifest verifies the same with or without it in every electron-updater version that checks signatures, and it can be added or changed without re-signing. electron-updater still checks the new block map against it when it is present and downloads the update in full on a mismatch. Because it is not signed, that check only catches a block map that changed while `latest*.yml` did not (for example on a separate block map host); whichever block map is used, an update is installed only when it matches the signed `sha512`.
+Some settings take effect only in a manifest that was verified this way. `allowCatalogSignature: true` (written for [`win.allowCatalogSignature`](../win.md)) lets the NSIS updater accept an installer whose signature Windows reports from a security catalog, when the catalog signer matches `publisherName`; without a trusted key, or for a manifest that was not verified, it is ignored with a warning. Since it is signed, changing it later means re-signing or republishing `latest.yml`. `files[].blockMapSha512` is not signed: the signature (the `EBUM1` signing format) does not cover it, so a signed manifest verifies the same with or without it, and it can be added or changed without re-signing. electron-updater checks the new block map against it when it is present and downloads the update in full on a mismatch. Because it is not signed, that check only catches a block map that changed while `latest*.yml` did not (for example on a separate block map host); whichever block map is used, an update is installed only when it matches the signed `sha512`.
 
 :::warning[The hazard is turning it off, not turning it on]
 Verification is enforced by the *installed* app, and since signing is on by default there is nothing to roll out — your first build already embeds the public key and signs its manifests. Older installs without the key simply skip verification. What matters from then on is that every future manifest is signed: publishing an unsigned one makes every install that carries the key refuse the update.
@@ -325,7 +325,7 @@ Verification is enforced by the *installed* app, and since signing is on by defa
 
 An install trusts the **list** of public keys embedded in its `app-update.yml`, and a manifest can carry a signature from **each** of several keys. Rotation therefore needs no flag day:
 
-1. **Bridge release(s):** configure both the **old** and the **new** private key (old first, so it also fills the legacy `signature` field), e.g. `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE=old.pem:new.pem`, or `ELECTRON_BUILDER_UPDATE_SIGN_KEY` holding the output of `cat old.pem new.pem | base64 | tr -d '\n'`. Manifests are now dual-signed and `app-update.yml` trusts `[old, new]`. Installs in the field verify via the old signature; once updated they trust both keys.
+1. **Bridge release(s):** configure both the **old** and the **new** private key (old first, so it also fills the legacy `signature` field), e.g. `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE=old.pem:new.pem`, or `ELECTRON_BUILDER_UPDATE_SIGN_KEY` holding the output of `cat old.pem new.pem | base64 | tr -d '\n'`. Manifests are then dual-signed and `app-update.yml` trusts `[old, new]`. Installs in the field verify via the old signature; once updated they trust both keys.
 2. **Keep dual-signing** for as long as you want installs that predate the first bridge release to be able to update.
 3. **Drop the old key** from the environment. Manifests are signed by the new key only; every install that took a bridge release keeps verifying. Installs that never did stop updating (`ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`) and must be reinstalled or served from a separate feed still signed with the old key.
 
