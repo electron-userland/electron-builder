@@ -462,7 +462,7 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 
 **How you'll find out:** **Fails the build**, with a link here.
 
-electron-builder downloads an `https://` certificate link (`cscLink`, `cscInstallerLink`, `CSC_LINK`, `WIN_CSC_LINK` or `CSC_INSTALLER_LINK`) with Node's `fetch`, which refuses a URL with user info (`https://user:password@host/certificate.p12`). v26 sent the user info as HTTP Basic authentication. v27 fails the build with an `InvalidConfigurationError` before the download, and neither the error nor the log shows the link. A failed certificate download names the link without its user info or query.
+electron-builder downloads an `https://` certificate link (`cscLink`, `cscInstallerLink`, `CSC_LINK`, `WIN_CSC_LINK` or `CSC_INSTALLER_LINK`) with Node's `fetch`, which refuses a URL with user info (`https://user:password@host/certificate.p12`). v26 sent the user info as HTTP Basic authentication. v27 fails the build with an `InvalidConfigurationError` before the download, and neither the error nor the log shows the link. A failed certificate download names the link without its user info or query. Any other certificate link (also `http://` or `HTTPS://`) is read as a path, and when it is not a readable file, the error names only the reason, such as `ENOENT`, not the path.
 
 **Action:** serve the certificate from a pre-signed URL, or set the link to a file path or a base64 value (see [Base64 certificate values](../features/code-signing/code-signing.md#base64-certificate-values)).
 
