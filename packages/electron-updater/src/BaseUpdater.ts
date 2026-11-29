@@ -18,10 +18,11 @@ const require = createRequire(import.meta.url ?? process.execPath)
 /** How much of a failed command's stderr goes into the error message, at most: its end, where the error is. */
 const STDERR_MESSAGE_BYTES = 8 * 1024
 
+/** Where the web-installer rules (`disableWebInstaller`, package checksums) are described. */
+export const WEB_INSTALLER_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#disablewebinstaller-defaults-to-true"
+
 /** Ends every ERR_UPDATER_WEB_INSTALLER_DISABLED message: how to opt in. */
-export const WEB_INSTALLER_DISABLED_HINT =
-  "Set autoUpdater.disableWebInstaller to false to allow web-installer updates. " +
-  "See https://www.electron.build/docs/migration/v27-runtime-changes#disablewebinstaller-defaults-to-true"
+export const WEB_INSTALLER_DISABLED_HINT = `Set autoUpdater.disableWebInstaller to false to allow web-installer updates. See ${WEB_INSTALLER_DOCS}`
 
 /** Where the rule that a pending update must be the file `findUpdateFile` picks is described. */
 const PENDING_FILE_RULE_DOCS = "See https://www.electron.build/docs/migration/v27-runtime-changes#downloaded-updates-are-checked-again-before-they-are-installed"

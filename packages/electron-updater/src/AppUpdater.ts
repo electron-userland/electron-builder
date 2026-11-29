@@ -993,14 +993,14 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     if (trustedKeys.length === 0) {
       this.limitedLogger("manifest-verification-disabled").warn(
-        `update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it. ${SIGNED_MANIFESTS_DOCS}`
+        `update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it. See ${SIGNED_MANIFESTS_DOCS}`
       )
       return false
     }
 
     if (collectManifestSignatures(info).length === 0) {
       throw newError(
-        `Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update. Sign latest*.yml at build time (required when publishing as of v27) with the private key of updateManifestPublicKey: ${SIGNED_MANIFESTS_DOCS}`,
+        `Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update. Sign latest*.yml at build time with the private key that matches updateManifestPublicKey. See ${SIGNED_MANIFESTS_DOCS}`,
         "ERR_UPDATER_MANIFEST_NOT_SIGNED"
       )
     }
@@ -1023,7 +1023,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
           : " stagingPercentage is covered by the signature. If it was set or changed after latest*.yml was signed, sign latest*.yml again: " +
             "https://www.electron.build/docs/features/auto-update#staged-rollouts"
       throw newError(
-        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint} ${SIGNED_MANIFESTS_DOCS}`,
+        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint} See ${SIGNED_MANIFESTS_DOCS}`,
         "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID"
       )
     }

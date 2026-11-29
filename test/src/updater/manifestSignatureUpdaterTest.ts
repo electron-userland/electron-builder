@@ -76,25 +76,21 @@ describe("AppUpdater.verifyManifestSignature (A1)", () => {
 
   it("skips verification and warns once when no key is configured", async () => {
     const updater = makeUpdater(null)
-    const warnSpy = vi.spyOn((updater as any).logger, "warn")
-    try {
-      await expect(verify(updater, makeInfo())).resolves.toBe(false)
-      await expect(verify(updater, makeInfo())).resolves.toBe(false)
-      const verificationWarnings = warnSpy.mock.calls.filter(c => String(c[0]).includes("signature verification is disabled"))
-      expect(verificationWarnings.length).toBe(1)
-    } finally {
-      warnSpy.mockRestore()
-    }
+    const warnings: Array<string> = []
+    updater.logger = { info() {}, warn: (m: string) => warnings.push(m), error() {}, debug() {} }
+    await expect(verify(updater, makeInfo())).resolves.toBe(false)
+    await expect(verify(updater, makeInfo())).resolves.toBe(false)
+    expect(warnings.filter(m => m.includes("signature verification is disabled"))).toHaveLength(1)
   })
 
-  describe("messages end with the v27 migration link", () => {
+  describe("messages end with the migration-doc link", () => {
     const link = "https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
 
     it("ERR_UPDATER_MANIFEST_NOT_SIGNED", async ({ expect }) => {
       const error = await verify(makeUpdater(publicKeyPem), makeInfo()).catch((e: Error) => e)
       expect(error).toMatchObject({ code: "ERR_UPDATER_MANIFEST_NOT_SIGNED" })
-      expect(error.message).toContain("required when publishing as of v27")
-      expect(error.message.endsWith(` ${link}`)).toBe(true)
+      expect(error.message).toContain("Sign latest*.yml at build time with the private key that matches updateManifestPublicKey.")
+      expect(error.message.endsWith(` See ${link}`)).toBe(true)
     })
 
     it("ERR_UPDATER_MANIFEST_SIGNATURE_INVALID, also after the blockMapUrl and stagingPercentage hints", async ({ expect }) => {
@@ -104,20 +100,19 @@ describe("AppUpdater.verifyManifestSignature (A1)", () => {
       for (const manifest of [tampered, withHints]) {
         const error = await verify(makeUpdater(publicKeyPem), manifest).catch((e: Error) => e)
         expect(error).toMatchObject({ code: "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID" })
-        expect(error.message.endsWith(` ${link}`)).toBe(true)
+        expect(error.message.endsWith(` See ${link}`)).toBe(true)
+        // a hint that ends with its own link does not run into the migration link
+        expect(error.message).not.toMatch(/https:\/\/\S+ https:\/\//)
       }
     })
 
     it("the warning when no key is configured", async ({ expect }) => {
       const updater = makeUpdater(null)
-      const warnSpy = vi.spyOn((updater as any).logger, "warn")
-      try {
-        await expect(verify(updater, makeInfo())).resolves.toBe(false)
-        const warning = warnSpy.mock.calls.map(c => String(c[0])).find(m => m.includes("signature verification is disabled"))
-        expect(warning?.endsWith(` ${link}`)).toBe(true)
-      } finally {
-        warnSpy.mockRestore()
-      }
+      const warnings: Array<string> = []
+      updater.logger = { info() {}, warn: (m: string) => warnings.push(m), error() {}, debug() {} }
+      await expect(verify(updater, makeInfo())).resolves.toBe(false)
+      const warning = warnings.find(m => m.includes("signature verification is disabled"))
+      expect(warning?.endsWith(` See ${link}`)).toBe(true)
     })
   })
 

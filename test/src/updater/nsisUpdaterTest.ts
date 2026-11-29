@@ -1009,7 +1009,7 @@ describe("NsisUpdater — disableWebInstaller", () => {
       await expect(updateCheckResult!.downloadPromise).rejects.toMatchObject({
         code: "ERR_UPDATER_NO_CHECKSUM",
         message: expect.stringMatching(
-          /As of v27, a web-installer package is downloaded only when latest\.yml lists its sha512; .* https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#disablewebinstaller-defaults-to-true$/
+          /\. A web-installer package is downloaded only when latest\.yml lists its sha512; .* See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#disablewebinstaller-defaults-to-true$/
         ),
       })
       expect(downloads).toEqual([])
@@ -1242,7 +1242,9 @@ describe("NsisUpdater — disableWebInstaller", () => {
           () => null
         )
       const warning = warnings.find(w => w.includes("a full installer (not a web installer) was downloaded"))
-      expect(warning).toMatch(/As of v27 web installers are opt-in .* https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#disablewebinstaller-defaults-to-true$/)
+      expect(warning).toMatch(
+        /\. Web installers are opt-in \(disabled by default\); .* See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#disablewebinstaller-defaults-to-true$/
+      )
     } finally {
       server.close()
       await tmpDir.cleanup()
