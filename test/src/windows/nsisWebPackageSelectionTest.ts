@@ -35,8 +35,10 @@ async function compile(dir: string, packages: string[], defines: string[], args 
     `OutFile "${installer}"`,
     await fs.readFile(fixture, "utf8"),
   ].join("\n")
+  // Read the script as UTF-8 like NsisTarget does; on Windows, makensis otherwise writes -PPO output in the ANSI code page.
+  const charsets = ["-INPUTCHARSET", "UTF8", ...(process.platform === "win32" ? ["-OUTPUTCHARSET", "UTF8"] : [])]
   // With -WX (the default), undefined package constants must fail compilation, even if the bad branch isn't taken.
-  const { stdout } = await spawnAndWriteWithOutput(makensis.path, [...args, "-"], script, { env: { ...process.env, ...makensis.env } })
+  const { stdout } = await spawnAndWriteWithOutput(makensis.path, [...charsets, ...args, "-"], script, { env: { ...process.env, ...makensis.env } })
   return { installer, stdout }
 }
 
