@@ -1314,4 +1314,36 @@ describe("importCertificate", () => {
       expect(inspect(Reflect.get(error, key)), String(key)).not.toMatch(/SECRET/)
     }
   })
+
+  // only a lowercase https:// link is downloaded: any other link is read as a path, and a missing path is named in the error
+  test.for([
+    ["an http link with user info", "http://user:PASSWORD_SECRET@127.0.0.1/certificate.p12"],
+    ["an uppercase HTTPS link with user info", "HTTPS://user:PASSWORD_SECRET@127.0.0.1/certificate.p12"],
+    ["an http link with a pre-signed query", "http://127.0.0.1/certificate.p12?X-Amz-Signature=SIGNATURE_SECRET"],
+    ["a path with an @", "relative/user:PASSWORD_SECRET@certificate.p12"],
+  ])("does not show %s that is not a file", async ([, cscLink], { expect, tmpDir }) => {
+    const error = (await importCertificate(cscLink, tmpDir, await tmpDir.getTempDir({ prefix: "csc" })).then(
+      () => null,
+      (e: unknown) => e
+    )) as InvalidConfigurationError
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect(error.message).toBe(
+      "A certificate link (cscLink, cscInstallerLink, CSC_LINK, WIN_CSC_LINK or CSC_INSTALLER_LINK) is not an https:// link, a base64 value or a path to a file (the link is not shown)"
+    )
+    expect(error.stack).not.toMatch(/SECRET/)
+  })
+
+  test("names a certificate path or file:// link that does not exist or is not a file", async ({ expect, tmpDir }) => {
+    const dir = await tmpDir.getTempDir({ prefix: "csc" })
+    await fs.mkdir(dir, { recursive: true })
+    const missing = path.join(dir, "missing.p12")
+    const failure = (cscLink: string) =>
+      importCertificate(cscLink, tmpDir, dir).then(
+        () => null,
+        (e: unknown) => (e as Error).message
+      )
+    expect(await failure(missing)).toBe(`${missing} doesn't exist`)
+    expect(await failure(`file://${missing}`)).toBe(`${missing} doesn't exist`)
+    expect(await failure(dir)).toBe(`${dir} not a file`)
+  })
 })

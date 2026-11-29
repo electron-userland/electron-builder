@@ -43,11 +43,14 @@ export async function importCertificate(cscLink: string, tmpDir: TmpDir, current
 
   const file = resolveCscLinkPath(cscLink, currentDir)
   const stat = await statOrNull(file)
-  if (stat == null) {
-    throw new InvalidConfigurationError(`${file} doesn't exist`)
-  } else if (!stat.isFile()) {
-    throw new InvalidConfigurationError(`${file} not a file`)
-  } else {
+  if (stat?.isFile()) {
     return file
   }
+  // a link with another scheme (`http://`, `HTTPS://`) or with an `@` is read as a path here, and its user info or query can be a credential
+  if (cscLink.includes("@") || /^(?!file:)[a-z][a-z\d+.-]*:\/\//i.test(cscLink)) {
+    throw new InvalidConfigurationError(
+      "A certificate link (cscLink, cscInstallerLink, CSC_LINK, WIN_CSC_LINK or CSC_INSTALLER_LINK) is not an https:// link, a base64 value or a path to a file (the link is not shown)"
+    )
+  }
+  throw new InvalidConfigurationError(stat == null ? `${file} doesn't exist` : `${file} not a file`)
 }

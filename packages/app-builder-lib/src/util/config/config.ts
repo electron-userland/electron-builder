@@ -286,33 +286,37 @@ function redactUrlCredentials(value: any): any {
   return value
 }
 
+/** `parameters` (the text of a query after its `?`, up to a `#`) with every parameter value replaced by `<redacted>`: `name=value` as `name=<redacted>`, a parameter without `=` as `<redacted>`. */
+function redactQueryParameters(parameters: string): string {
+  return parameters
+    .split("&")
+    .map(parameter => (parameter === "" ? parameter : `${parameter.slice(0, parameter.indexOf("=") + 1)}<redacted>`))
+    .join("&")
+}
+
 /**
  * `word` (text without whitespace, such as `https://user:password@host/path?token=value` or `--registry=//user:password@host`) with the
  * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept. Only text with `//` is
  * a URL here, so `user@host`, `git@host:owner/repo.git` and `npm:package@1.0.0` stay as they are. The user info is masked first, from the
  * first `//` up to the last `@` that does not follow a `/` (see URL_USER_INFO), so a `?`, `#` or `/` in a password does not leak; an `@`
- * elsewhere, such as in a query (`?email=a@b.com`), masks the text before it too. Every `?` left after that starts a query, so a second URL
- * in the same word is covered too.
+ * elsewhere, such as in a query (`?email=a@b.com&token=value`), masks the text before it too, and when that text has a `?` that no `#`
+ * follows, the text after the `@` up to the next `#` is masked as the rest of that query. Every `?` left after that starts a query, so a
+ * second URL in the same word is covered too.
  */
 function redactUrlCredentialsInWord(word: string): string {
   const urlStart = word.indexOf("//")
   if (urlStart < 0) {
     return word
   }
-  const urls = word
-    .slice(urlStart)
-    .replace(URL_USER_INFO, "//<redacted>@")
-    // `name=value` as `name=<redacted>`, a parameter without `=` as `<redacted>`
-    .replace(
-      URL_QUERY,
-      query =>
-        `?${query
-          .slice(1)
-          .split("&")
-          .map(parameter => (parameter === "" ? parameter : `${parameter.slice(0, parameter.indexOf("=") + 1)}<redacted>`))
-          .join("&")}`
-    )
-  return `${word.slice(0, urlStart)}${urls}`
+  const userInfo = URL_USER_INFO.exec(word.slice(urlStart))?.[0] ?? ""
+  let rest = word.slice(urlStart + userInfo.length)
+  // a `?` in the masked user info that no `#` follows starts a query (a URL parser ends the user info there), with an `@` in it, so the text
+  // after the `@` up to the next `#` is the rest of that query: `b.com&token=value` in `?email=a@b.com&token=value`
+  if (userInfo.lastIndexOf("?") > userInfo.lastIndexOf("#")) {
+    rest = rest.replace(/^[^#]*/, redactQueryParameters)
+  }
+  rest = rest.replace(URL_QUERY, query => `?${redactQueryParameters(query.slice(1))}`)
+  return `${word.slice(0, urlStart)}${userInfo === "" ? "" : "//<redacted>@"}${rest}`
 }
 
 const schemeDataPromise = new Lazy(() => readJson(path.join(import.meta.dirname, "..", "..", "..", "scheme.json")))

@@ -91,12 +91,19 @@ describe("safeStringifyConfig", () => {
       "https://example.com/feed/?token=<redacted>&tenant=<redacted>#latest",
     ],
     ["a query parameter without a value", "https://example.com/feed?TOKEN_SECRET", "https://example.com/feed?<redacted>"],
-    ["user info with a ? in the password", "https://user:PA?SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],
+    // a URL parser ends the user info at a ?, so the text after the @ is read as the rest of a query
+    ["user info with a ? in the password", "https://user:PA?SSWORD_SECRET@example.com/", "https://<redacted>@<redacted>"],
     ["user info with a # in the password", "https://user:PA#SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],
+    ["user info with a ? and then a # in the password", "https://user:PA?SS#WORD_SECRET@example.com/", "https://<redacted>@example.com/"],
     ["user info with a / in the password", "https://user:PA/SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],
     ["user info before a scoped npm path", "https://user:PASSWORD_SECRET@registry.example.com/npm/@scope/pkg", "https://<redacted>@registry.example.com/npm/@scope/pkg"],
     // an @ in a query cannot be told apart from the end of user info with a ? in the password: masking more leaks nothing
-    ["the text before an @ in a query", "https://example.com/?email=EMAIL_SECRET@example.org", "https://<redacted>@example.org"],
+    ["the text before and after an @ in a query", "https://example.com/?email=EMAIL_SECRET@EMAIL_DOMAIN_SECRET.org", "https://<redacted>@<redacted>"],
+    [
+      "the parameters after an @ in a query",
+      "https://example.com/updates?email=EMAIL_SECRET@example.org&token=TOKEN_SECRET#latest?sig=SIG_SECRET",
+      "https://<redacted>@<redacted>&token=<redacted>#latest?sig=<redacted>",
+    ],
     [
       "the queries of two URLs in one word",
       "https://a.example.com/?sig=A_SECRET#x,https://b.example.com/?sig=B_SECRET",
