@@ -155,6 +155,12 @@ describe("the scan of the packed app", () => {
     ["an ES module", "main.mjs", 'import { autoUpdater } from "electron-updater"\nautoUpdater.crossOriginHeaders = function () { return [] }'],
     // a file without electron-updater's code: any mention counts
     ["a mention", "main.js", 'autoUpdater["crossOriginHeaders"] = () => []\n'],
+    // also in app code that handles electron-updater's error code
+    [
+      "a mention in a file that handles ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED",
+      "main.js",
+      'autoUpdater["crossOriginHeaders"] = () => []\nautoUpdater.on("error", err => { if (err.code === "ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED") log(err) })\n',
+    ],
   ])("finds %s in the app directory", async ([, file, code], { expect, tmpDir }) => {
     expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "package.json": "{}", [file]: code }))).toBe(true)
   })
@@ -205,6 +211,30 @@ describe("the scan of the packed app", () => {
     ]) {
       expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": bundledUpdater + comment })), comment).toBe(false)
     }
+  })
+
+  test("in a file that bundles electron-updater, does not count an assignment in a block comment line or an arrow after the property", async ({ expect, tmpDir }) => {
+    for (const code of ["/* autoUpdater.crossOriginHeaders = () => [] */\n", 'console.log("autoUpdater.crossOriginHeaders => [] is not set")\n']) {
+      expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": bundledUpdater + code })), code).toBe(false)
+    }
+  })
+
+  // the packed tree is not trusted: a file on one line with many matches that are skipped (here after a backtick) must not hang the build
+  test("in a file that bundles electron-updater, scans one long line of skipped matches in linear time", async ({ expect, tmpDir }) => {
+    const resourcesDir = await createAppDir(tmpDir, { "dist/main.js": `${minifiedBundledUpdater}${"`.crossOriginHeaders=1".repeat(40_000)}` })
+    const start = performance.now()
+    expect(await findCrossOriginHeadersMention(resourcesDir)).toBe(false)
+    // about a minute with a rescan of the line for each match, a few milliseconds without
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+
+  // a bundler that puts each package of node_modules in its own chunk (webpack splitChunks, Vite or rollup manualChunks) writes
+  // builder-util-runtime, which defines HttpExecutor.crossOriginHeaders, to another file than electron-updater
+  test("in a chunk that holds only builder-util-runtime, finds only an assignment of the app", async ({ expect, tmpDir }) => {
+    const chunk =
+      "var We=class{static crossOriginHeaders(e,t,n,r){return n.from.origin===n.to.origin?e:r(e,t,n)}redirect(e){e.headers=We.crossOriginHeaders(e.headers,e.own,e.hop,e.policy)}};"
+    expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/vendor.js": chunk, "dist/main.js": minifiedBundledUpdater }))).toBe(false)
+    expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/vendor.js": chunk, "dist/main.js": 'autoUpdater["crossOriginHeaders"] = () => []' }))).toBe(true)
   })
 
   // logical assignments of the app: `??=` and `||=` set the property while it is unset (electron-updater initializes it to null), `&&=` only
@@ -274,19 +304,22 @@ describe("the scan of the packed app", () => {
     expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": `${minifiedBundledUpdater}t.crossOriginHeaders=r;` }))).toBe(true)
   })
 
-  // the fixtures above copy electron-updater's text: its real sources must keep the scan quiet until the app assigns the property
+  // the fixtures above copy electron-updater's text: its real sources must keep the scan quiet until the app assigns the property, in one
+  // bundle and with each package in its own chunk
   test("in the sources of electron-updater and builder-util-runtime, finds only an assignment of the app", async ({ expect, tmpDir }) => {
-    const sources: Array<string> = []
+    const sources: Record<string, string> = {}
     for (const pkg of ["electron-updater", "builder-util-runtime"]) {
       const srcDir = path.join(PACKAGES_DIR, pkg, "src")
-      for (const file of (await readdir(srcDir, { recursive: true })).filter(it => it.endsWith(".ts")).sort()) {
-        sources.push(await readFile(path.join(srcDir, file), "utf8"))
-      }
+      const files = (await readdir(srcDir, { recursive: true })).filter(it => it.endsWith(".ts")).sort()
+      sources[pkg] = (await Promise.all(files.map(file => readFile(path.join(srcDir, file), "utf8")))).join("\n")
     }
-    const updater = sources.join("\n")
+    const updater = Object.values(sources).join("\n")
     expect(updater).toContain("ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED")
     expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": updater }))).toBe(false)
     expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": `${updater}\nautoUpdater.crossOriginHeaders = () => []\n` }))).toBe(true)
+    for (const [pkg, chunk] of Object.entries(sources)) {
+      expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/chunk.js": chunk })), pkg).toBe(false)
+    }
   })
 
   test("finds no mention in an app directory without one, inside node_modules or in a file over the size limit", async ({ expect, tmpDir }) => {

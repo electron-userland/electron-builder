@@ -9,8 +9,13 @@ import { findAppElectronUpdater } from "../util/packageMetadata.js"
 
 const CROSS_ORIGIN_HEADERS = "crossOriginHeaders"
 
-/** An error code that only electron-updater's own code contains: a file with it bundles electron-updater, whose code mentions `crossOriginHeaders` itself. */
-const BUNDLED_ELECTRON_UPDATER = "ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED"
+/**
+ * A definition or call of builder-util-runtime's `HttpExecutor.crossOriginHeaders`, also minified (`static crossOriginHeaders(`,
+ * `e.crossOriginHeaders(`): AppUpdater and the providers of electron-updater call it and builder-util-runtime defines it, so a file with it
+ * bundles their code, which mentions the property itself, also when a bundler puts each package in its own chunk. App code that handles
+ * `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED` or sets the property does not call it.
+ */
+const BUNDLED_UPDATER_CODE = "crossOriginHeaders("
 
 /**
  * An assignment of `crossOriginHeaders` on an object, formatted or minified (`e.crossOriginHeaders=()=>[]`), also with `??=` or `||=`, which set
@@ -33,7 +38,7 @@ const MAX_SCANNED_FILE_SIZE = 20 * 1024 * 1024
 
 /** Which electron-updater settings the files of the packed app mention. */
 export interface UpdaterSettingsMentions {
-  /** a file other than a source map contains `crossOriginHeaders`; a file that bundles electron-updater, an assignment of it (see {@link setsCrossOriginHeaders}) */
+  /** a file other than a source map contains `crossOriginHeaders`; a file that bundles electron-updater or builder-util-runtime, an assignment of it (see {@link setsCrossOriginHeaders}) */
   crossOriginHeaders: boolean
   /** a file contains `allowUnverifiedLinuxPackages = false` (see {@link DISALLOWS_UNVERIFIED_LINUX_PACKAGES}) */
   disallowsUnverifiedLinuxPackages: boolean
@@ -47,8 +52,8 @@ export interface UpdaterSettingsMentions {
  *   (`ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`), and cannot recover an app shipped that way: warns when no file of the app other
  *   than a source map contains the string `crossOriginHeaders`, for an app that ships an electron-updater that may require it (see
  *   {@link mayRequireCrossOriginHeaders}).
- *   A file that bundles electron-updater mentions the property in electron-updater's own code, so in such a file only an assignment of it
- *   counts: an app that sets it in another way (e.g. `Object.assign`) in the same bundle gets the warning, which says to confirm it.
+ *   A file that bundles electron-updater or builder-util-runtime (see {@link BUNDLED_UPDATER_CODE}) mentions the property in their own code,
+ *   so in such a file only an assignment of it counts: an app that sets it in another way (e.g. `Object.assign`) in the same bundle gets the warning, which says to confirm it.
  * - With `autoUpdater.allowUnverifiedLinuxPackages = false`, an rpm update installs only when the package manager verifies its signature,
  *   and electron-builder does not sign Linux packages: warns, for a pack with an rpm target that writes update info (`packsRpmUpdate`) and an
  *   electron-updater that may honor the property, when a file of the app contains the assignment. It has no effect on deb, pacman or
@@ -145,7 +150,7 @@ export async function findUpdaterSettingsMentions(resourcesDir: string): Promise
           }
           const content = await read(file)
           mentions.crossOriginHeaders ||=
-            !file.endsWith(".map") && content.includes(CROSS_ORIGIN_HEADERS) && (!content.includes(BUNDLED_ELECTRON_UPDATER) || setsCrossOriginHeaders(content.toString()))
+            !file.endsWith(".map") && content.includes(CROSS_ORIGIN_HEADERS) && (!content.includes(BUNDLED_UPDATER_CODE) || setsCrossOriginHeaders(content.toString()))
           mentions.disallowsUnverifiedLinuxPackages ||= DISALLOWS_UNVERIFIED_LINUX_PACKAGES.some(it => content.includes(it))
         },
       },
@@ -195,15 +200,42 @@ export async function findUpdaterSettingsMentions(resourcesDir: string): Promise
  * which an unminified bundle keeps). A webpack eval bundle holds the bundled code as a string on one line, so a line also starts after the
  * last escaped newline (`\n`) of the physical line: a match is skipped when the physical line or the text after that escaped newline is a
  * {@link COMMENT_LINE}. That never counts a match that the physical line alone skips; an escaped newline followed by `*`, `//` or `/*` in
- * an earlier string or regex literal of the line (`"\n* "`) makes the app's assignment look like a comment line, an extra warning. The
- * search stops at the first match that counts, and each skipped match costs time linear in the length of its physical line.
+ * an earlier string or regex literal of the line (`"\n* "`) makes the app's assignment look like a comment line, an extra warning.
+ * The search stops at the first match that counts. The packed tree is not trusted, so the scan is linear in the length of `code`, also for
+ * a file on one line with many skipped matches: `matchAll` returns the matches in order, so the start of the line and of the text after its
+ * last escaped newline carry over from one match to the next, each comment line test runs once per line, and the backtick test reads only
+ * the text after the previous match (which ends with `=`, so a backtick before it cannot start the identifier before this match).
  */
 function setsCrossOriginHeaders(code: string): boolean {
+  let lineStart = 0
+  let nextNewline = code.indexOf("\n")
+  let segmentStart = 0
+  let nextEscapedNewline = code.indexOf("\\n")
+  let isCommentLine: boolean | null = null
+  let isCommentSegment: boolean | null = null
+  let previousEnd = 0
   for (const match of code.matchAll(CROSS_ORIGIN_HEADERS_ASSIGNMENT)) {
-    const physicalLine = code.slice(code.lastIndexOf("\n", match.index) + 1, match.index)
-    const escapedNewline = physicalLine.lastIndexOf("\\n")
-    const line = escapedNewline === -1 ? physicalLine : physicalLine.slice(escapedNewline + 2)
-    if (!/`[\w$.]*$/.test(line) && !COMMENT_LINE.test(physicalLine) && !COMMENT_LINE.test(line)) {
+    const index = match.index
+    if (nextNewline !== -1 && nextNewline < index) {
+      lineStart = code.lastIndexOf("\n", index) + 1
+      nextNewline = code.indexOf("\n", index)
+      segmentStart = lineStart
+      isCommentLine = null
+      isCommentSegment = null
+    }
+    if (nextEscapedNewline !== -1 && nextEscapedNewline <= index - 2) {
+      const escapedNewline = code.lastIndexOf("\\n", index - 2)
+      nextEscapedNewline = code.indexOf("\\n", escapedNewline + 1)
+      if (escapedNewline >= lineStart) {
+        segmentStart = escapedNewline + 2
+        isCommentSegment = null
+      }
+    }
+    isCommentLine ??= COMMENT_LINE.test(code.slice(lineStart, index))
+    isCommentSegment ??= COMMENT_LINE.test(code.slice(segmentStart, index))
+    const afterBacktick = /`[\w$.]*$/.test(code.slice(Math.max(segmentStart, previousEnd), index))
+    previousEnd = index + match[0].length
+    if (!afterBacktick && !isCommentLine && !isCommentSegment) {
       return true
     }
   }
