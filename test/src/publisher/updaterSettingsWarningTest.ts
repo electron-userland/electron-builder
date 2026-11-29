@@ -10,6 +10,7 @@ import { outputFile, outputJson, pathExists, rename, rm, symlink, writeFile } fr
 import { readdir, readFile } from "fs/promises"
 import Module from "node:module"
 import * as path from "path"
+import ts from "typescript"
 import { afterEach, beforeEach, describe, test, vi } from "vitest"
 
 // electron-updater rejects every update check and download until the app sets autoUpdater.crossOriginHeaders, which a developer who
@@ -237,6 +238,38 @@ describe("the scan of the packed app", () => {
     expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/vendor.js": chunk, "dist/main.js": 'autoUpdater["crossOriginHeaders"] = () => []' }))).toBe(true)
   })
 
+  // compiled to ES5, builder-util-runtime defines its static HttpExecutor.crossOriginHeaders as an assignment of a function expression; as
+  // TypeScript (target ES5), Babel (preset-env loose) and terser (ecma 5) write it, and an app that sets the property to a function expression
+  const es5Definitions = [
+    [
+      "TypeScript",
+      "    HttpExecutor.crossOriginHeaders = function (headers, ownHeaders, hop, crossOriginHeaderPolicy) {\n" +
+        "        if (!HttpExecutor.isCrossOriginRedirect(hop.from, hop.to)) {\n            return headers;\n        }\n",
+      "\nelectron_updater_1.autoUpdater.crossOriginHeaders = function () { return []; };\n",
+    ],
+    [
+      "Babel loose",
+      "  HttpExecutor.crossOriginHeaders = function crossOriginHeaders(headers, ownHeaders, hop, crossOriginHeaderPolicy) {\n" +
+        "    if (!HttpExecutor.isCrossOriginRedirect(hop.from, hop.to)) {\n      return headers;\n    }\n",
+      "\n_electronUpdater.autoUpdater.crossOriginHeaders = function (headerNames, hop) {\n  return [];\n};\n",
+    ],
+    [
+      "terser",
+      'configureRequestOptionsFromUrl(t,s)},e.crossOriginHeaders=function(t,r,n,o){if(!e.isCrossOriginRedirect(n.from,n.to))return t;var a=function(e){return"host"!==e.toLowerCase()}',
+      ";n.autoUpdater.crossOriginHeaders=function(e,t){return[]},n.autoUpdater.checkForUpdates();",
+    ],
+  ] as const
+
+  test.for(es5Definitions)(
+    "in a file that bundles builder-util-runtime compiled to ES5 by %s, finds only an assignment of the app",
+    async ([, definition, appAssignment], { expect, tmpDir }) => {
+      const es5Updater = `n.crossOriginHeaders=null;${definition}return HttpExecutor.crossOriginHeaders(headers, ownHeaders, hop, policy);\n`
+      expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": es5Updater }))).toBe(false)
+      expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": es5Updater + appAssignment }))).toBe(true)
+      expect(await findCrossOriginHeadersMention(await createAppDir(tmpDir, { "dist/main.js": appAssignment + es5Updater }))).toBe(true)
+    }
+  )
+
   // logical assignments of the app: `??=` and `||=` set the property while it is unset (electron-updater initializes it to null), `&&=` only
   // replaces a value it already has, so an app that only uses `&&=` still gets the warning
   const logicalAssignments = [
@@ -305,13 +338,16 @@ describe("the scan of the packed app", () => {
   })
 
   // the fixtures above copy electron-updater's text: its real sources must keep the scan quiet until the app assigns the property, in one
-  // bundle and with each package in its own chunk
-  test("in the sources of electron-updater and builder-util-runtime, finds only an assignment of the app", async ({ expect, tmpDir }) => {
+  // bundle and with each package in its own chunk, also compiled to ES5
+  test.for([
+    ["", (code: string) => code],
+    [" compiled to ES5", (code: string) => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES5, module: ts.ModuleKind.CommonJS } }).outputText],
+  ] as const)("in the sources of electron-updater and builder-util-runtime%s, finds only an assignment of the app", async ([, compile], { expect, tmpDir }) => {
     const sources: Record<string, string> = {}
     for (const pkg of ["electron-updater", "builder-util-runtime"]) {
       const srcDir = path.join(PACKAGES_DIR, pkg, "src")
       const files = (await readdir(srcDir, { recursive: true })).filter(it => it.endsWith(".ts")).sort()
-      sources[pkg] = (await Promise.all(files.map(file => readFile(path.join(srcDir, file), "utf8")))).join("\n")
+      sources[pkg] = (await Promise.all(files.map(async file => compile(await readFile(path.join(srcDir, file), "utf8"))))).join("\n")
     }
     const updater = Object.values(sources).join("\n")
     expect(updater).toContain("ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED")

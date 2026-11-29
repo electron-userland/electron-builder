@@ -21,8 +21,13 @@ const BUNDLED_UPDATER_CODE = "crossOriginHeaders("
  * An assignment of `crossOriginHeaders` on an object, formatted or minified (`e.crossOriginHeaders=()=>[]`), also with `??=` or `||=`, which set
  * the property while it is unset, but not with `&&=`, which never sets an unset property (so an app that only uses it still gets the warning);
  * not of `null` (electron-updater's own `this.crossOriginHeaders = null`) and not a comparison (`===`, `==`).
+ * Nor of a function expression with three or more parameters: compiled to ES5 (TypeScript, Babel loose), builder-util-runtime defines its
+ * static `HttpExecutor.crossOriginHeaders(headers, ownHeaders, hop, crossOriginHeaderPolicy)` that way (`HttpExecutor.crossOriginHeaders = function (headers, …`,
+ * minified `e.crossOriginHeaders=function(t,r,n,o){`), while the app's function gets the header names and the hop
+ * (`autoUpdater.crossOriginHeaders = function (headerNames, hop) {`). An ES5 parameter list holds only names, so the lookahead stops at
+ * the first character that is not a name, space or comma, before the next match.
  */
-const CROSS_ORIGIN_HEADERS_ASSIGNMENT = /\.crossOriginHeaders\s*(?:\?\?|\|\|)?=(?![=>]|\s*null\b)/g
+const CROSS_ORIGIN_HEADERS_ASSIGNMENT = /\.crossOriginHeaders\s*(?:\?\?|\|\|)?=(?![=>]|\s*null\b|\s*function\b[\w$\s]*\([\w$\s]*,[\w$\s]*,)/g
 
 /** A comment line: `*`, `//` or `/*` after the indentation, which in a string (see {@link setsCrossOriginHeaders}) can be the escape `\t`. */
 const COMMENT_LINE = /^(?:\s|\\t)*(?:\*|\/\/|\/\*)/
