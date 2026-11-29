@@ -202,7 +202,7 @@ export async function findUpdaterSettingsMentions(resourcesDir: string): Promise
  * {@link COMMENT_LINE}. That never counts a match that the physical line alone skips; an escaped newline followed by `*`, `//` or `/*` in
  * an earlier string or regex literal of the line (`"\n* "`) makes the app's assignment look like a comment line, an extra warning.
  * The search stops at the first match that counts. The packed tree is not trusted, so the scan is linear in the length of `code`, also for
- * a file on one line with many skipped matches: `matchAll` returns the matches in order, so the start of the line and of the text after its
+ * a file on one line with many skipped matches: the global regex returns the matches in order, so the start of the line and of the text after its
  * last escaped newline carry over from one match to the next, each comment line test runs once per line, and the backtick test reads only
  * the text after the previous match (which ends with `=`, so a backtick before it cannot start the identifier before this match).
  */
@@ -214,7 +214,8 @@ function setsCrossOriginHeaders(code: string): boolean {
   let isCommentLine: boolean | null = null
   let isCommentSegment: boolean | null = null
   let previousEnd = 0
-  for (const match of code.matchAll(CROSS_ORIGIN_HEADERS_ASSIGNMENT)) {
+  const assignments = new RegExp(CROSS_ORIGIN_HEADERS_ASSIGNMENT)
+  for (let match = assignments.exec(code); match != null; match = assignments.exec(code)) {
     const index = match.index
     if (nextNewline !== -1 && nextNewline < index) {
       lineStart = code.lastIndexOf("\n", index) + 1
