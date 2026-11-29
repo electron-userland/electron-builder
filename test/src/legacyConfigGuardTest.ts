@@ -327,9 +327,7 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
     const config = { extraMetadata: { build: { appId: "com.example.app" } } }
     await expect(validateConfiguration(config as any, logger)).rejects.toThrow(InvalidConfigurationError)
     const message = expectRejected(config)
-    expect(message).toContain(
-      "`extraMetadata.build` (the `--em.build` flag) is not supported: it is stripped from the packaged app's package.json and does not configure the build"
-    )
+    expect(message).toContain("`extraMetadata.build` is not supported: it is stripped from the packaged app's package.json and does not configure the build")
     expect(message).toContain("pass it with `-c`")
     expect(message).toContain(link)
   })
@@ -338,9 +336,7 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
     const config = { extraMetadata: { directories: { output: "dist" } } }
     await expect(validateConfiguration(config as any, logger)).rejects.toThrow(InvalidConfigurationError)
     const message = expectRejected(config)
-    expect(message).toContain(
-      "`extraMetadata.directories` (the `--em.directories` flag) is not supported: it is copied into the packaged app's package.json and does not configure the build"
-    )
+    expect(message).toContain("`extraMetadata.directories` is not supported: it is copied into the packaged app's package.json and does not configure the build")
     expect(message).toContain("`-c.directories`")
     expect(message).toContain(link)
   })
@@ -349,6 +345,18 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
     const message = expectRejected({ extraMetadata: { build: {}, directories: {} } })
     expect(message).toContain("`extraMetadata.build`")
     expect(message).toContain("`extraMetadata.directories`")
+    expect(message).not.toContain("removed in electron-builder v27")
+    expect(message).not.toContain("Full list of breaking changes")
+  })
+
+  test("with a removed v27 option too, the extraMetadata key is reported after, and outside, the removed-in-v27 list", () => {
+    const message = expectRejected({ nsis: { customNsisBinary: {} }, extraMetadata: { build: {} } })
+    expect(message).toMatch(/^Your configuration uses an option that was removed in electron-builder v27:\n/)
+    const [removedList, extraMetadataEntry] = message.split(/\n\n(?=`extraMetadata\.build`)/)
+    expect(removedList).toContain("customNsisBinary")
+    expect(removedList).toContain("Full list of breaking changes")
+    expect(removedList).not.toContain("extraMetadata")
+    expect(extraMetadataEntry).toMatch(/^`extraMetadata\.build` is not supported: /)
   })
 
   test("other extraMetadata keys, and directories at the root, are still accepted", async () => {
@@ -361,15 +369,13 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
 
   // covers an `em` option passed to the build API, as normalizeOptions produces it from a parsed --em.* flag: the build command's yargs
   // options are parsed here without the CLI's strict mode, which rejects the flag before this check (next test)
-  test("an em option passed to the build API (from --em.build / --em.directories via normalizeOptions) names electron-builder v27, -c and the build-changes section", () => {
+  test("an em option passed to the build API (from --em.build / --em.directories via normalizeOptions) names -c and the build-changes section", () => {
     const yargs = createYargs()
     configureBuildCommand(yargs)
     for (const flag of ["--em.build.appId=com.example.app", "--em.directories.output=dist"]) {
       const options = normalizeOptions(yargs.parse(flag) as any)
       expect(() => checkBuildRequestOptions(options)).toThrow(InvalidConfigurationError)
-      expect(() => checkBuildRequestOptions(options)).toThrow(
-        /`--em\.\*` flags .* are not supported in electron-builder v27\.\n[\s\S]*`-c`[\s\S]*removed-flags-embuild-emdirectories/
-      )
+      expect(() => checkBuildRequestOptions(options)).toThrow(/`--em\.\*` flags .* are not supported\.\n[\s\S]*`-c`[\s\S]*removed-flags-embuild-emdirectories/)
     }
   })
 
@@ -403,7 +409,7 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
       }
       const { Packager } = await import("app-builder-lib")
       const packager = new Packager({ projectDir, config: { extraMetadata: { [key]: { output: "out" } } } })
-      await expect(packager.validateConfig()).rejects.toThrow(`\`extraMetadata.${key}\` (the \`--em.${key}\` flag) is not supported`)
+      await expect(packager.validateConfig()).rejects.toThrow(`\`extraMetadata.${key}\` is not supported`)
     })
   })
 

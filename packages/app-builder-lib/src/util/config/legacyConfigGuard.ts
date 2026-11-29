@@ -224,7 +224,7 @@ function checkFileOptionsShape(config: Record<string, any>, errors: string[]): v
  * the removed `--em.build` / `--em.directories` flags used to set) never configures the build: `build` is stripped from the packaged package.json
  * and `directories` is shipped in it. Both are rejected so that neither is silently ignored.
  */
-function checkExtraMetadata(config: Record<string, any>, errors: string[]): void {
+function checkExtraMetadata(config: Record<string, any>, unsupported: string[]): void {
   const extraMetadata = config.extraMetadata
   if (!isPlainObject(extraMetadata)) {
     return
@@ -235,8 +235,8 @@ function checkExtraMetadata(config: Record<string, any>, errors: string[]): void
   ]
   for (const [key, effect, replacement] of replacements) {
     if (extraMetadata[key] != null) {
-      errors.push(
-        `\`extraMetadata.${key}\` (the \`--em.${key}\` flag) is not supported: ${effect} and does not configure the build.\n` +
+      unsupported.push(
+        `\`extraMetadata.${key}\` is not supported: ${effect} and does not configure the build.\n` +
           `  Put that configuration in ${replacement} instead.\n` +
           `  ${BUILD_CHANGES_URL}#removed-flags-embuild-emdirectories`
       )
@@ -245,13 +245,14 @@ function checkExtraMetadata(config: Record<string, any>, errors: string[]): void
 }
 
 /**
- * Throws a single aggregated {@link InvalidConfigurationError} naming every v26 option found, and
- * warns about the ones that are merely discouraged. Runs before schema validation.
+ * Throws a single aggregated {@link InvalidConfigurationError} naming every v26 option found and every
+ * unsupported `extraMetadata` key, and warns about the ones that are merely discouraged. Runs before schema validation.
  */
 export function checkLegacyConfiguration(config: Configuration): void {
   const raw = config as unknown as Record<string, any>
   const errors: string[] = []
   const warnings: string[] = []
+  const unsupported: string[] = []
 
   collectLegacyKeys(raw, errors, warnings)
   checkMacCustomSigner(raw, errors)
@@ -259,21 +260,26 @@ export function checkLegacyConfiguration(config: Configuration): void {
   checkSnapcraftShape(raw, errors)
   checkPublishEntries(raw, errors)
   checkFileOptionsShape(raw, errors)
-  checkExtraMetadata(raw, errors)
+  checkExtraMetadata(raw, unsupported)
 
   for (const warning of warnings) {
     log.warn(warning)
   }
 
-  if (errors.length === 0) {
+  if (errors.length === 0 && unsupported.length === 0) {
     return
   }
 
-  const header =
-    errors.length === 1
-      ? "Your configuration uses an option that was removed in electron-builder v27:"
-      : `Your configuration uses ${errors.length} options that were removed in electron-builder v27:`
-  const message = [header, "", ...errors.map(e => `• ${e}`), "", `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n")
+  const sections: string[] = []
+  if (errors.length > 0) {
+    const header =
+      errors.length === 1
+        ? "Your configuration uses an option that was removed in electron-builder v27:"
+        : `Your configuration uses ${errors.length} options that were removed in electron-builder v27:`
+    sections.push([header, "", ...errors.map(e => `• ${e}`), "", `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n"))
+  }
+  // v26 rejected these extraMetadata keys too, so they stay out of the "removed in v27" list
+  sections.push(...unsupported)
   log.error(null, "invalid configuration")
-  throw new InvalidConfigurationError(message)
+  throw new InvalidConfigurationError(sections.join("\n\n"))
 }

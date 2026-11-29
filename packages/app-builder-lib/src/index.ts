@@ -121,7 +121,7 @@ export function checkBuildRequestOptions(options: PackagerOptions & PublishOptio
         // an `em` option passed to the build API (what a literal `--em.*` flag parses to). The electron-builder CLI never gets here:
         // its yargs strict mode rejects that flag as an unknown argument first
         throw new InvalidConfigurationError(
-          "The `--em.*` flags (`--em.build`, `--em.directories`) are not supported in electron-builder v27.\n" +
+          "The `--em.*` flags (`--em.build`, `--em.directories`) are not supported.\n" +
             "  Pass build configuration with `-c` (e.g. `-c.directories.output=dist`), and package.json properties with `-c.extraMetadata.<name>`.\n" +
             `  ${BUILD_CHANGES_URL}#removed-flags-embuild-emdirectories`
         )
