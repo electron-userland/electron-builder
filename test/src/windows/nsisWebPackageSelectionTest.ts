@@ -78,18 +78,17 @@ for (const incomplete of [false, true]) {
       const noPackageFile = script.indexOf("pop $packageFile") + 1
       const notUpdated = /^StrCmp "\$R9" "true" `` `(\w+)`$/.exec(script[noPackageFile + 4])?.[1]
       expect(notUpdated).toBeDefined()
-      expect(script.slice(noPackageFile, noPackageFile + 9)).toEqual([
+      expect(script.slice(noPackageFile, noPackageFile + 8)).toEqual([
         expect.stringMatching(/^StrCmp `\$packageFile` `` `` `\w+`$/),
         "push `updated`",
         "StdUtils::TestParameter /NOUNLOAD",
         "pop $R9",
         `StrCmp "$R9" "true" \`\` \`${notUpdated}\``,
-        'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted.',
-        'https://www.electron.build/docs/migration/v27-runtime-changes#an-nsis-web-installer-started-as-an-update-needs-a-package-file" /SD IDOK',
+        'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted." /SD IDOK',
         "SetErrorLevel 2",
         "Quit",
       ])
-      expect(script[noPackageFile + 9]).toBe(`${notUpdated}:`)
+      expect(script[noPackageFile + 8]).toBe(`${notUpdated}:`)
       const lookup = script.findIndex(line => line.startsWith("IfFileExists `$packageFile`"))
       // Messages name the local package (adjacent, explicit), not the installer's copy of it.
       expect(script.slice(0, lookup).filter(line => line.startsWith("StrCpy $4 "))).toEqual(['StrCpy $4 "$packageFile"', 'StrCpy $4 "$packageFile"'])
