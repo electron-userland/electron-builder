@@ -34,8 +34,10 @@ async function compile(dir: string, packages: string[], defines: string[], args 
     `OutFile "${installer}"`,
     await fs.readFile(fixture, "utf8"),
   ].join("\n")
+  // Read the script as UTF-8 like NsisTarget does; on Windows, makensis otherwise writes -PPO output in the ANSI code page.
+  const charsets = ["-INPUTCHARSET", "UTF8", ...(process.platform === "win32" ? ["-OUTPUTCHARSET", "UTF8"] : [])]
   // With -WX (the default), undefined package constants must fail compilation, even if the bad branch isn't taken.
-  const { stdout } = await spawnAndWriteWithOutput(makensis.path, [...args, "-"], script, { env: { ...process.env, ...makensis.env } })
+  const { stdout } = await spawnAndWriteWithOutput(makensis.path, [...charsets, ...args, "-"], script, { env: { ...process.env, ...makensis.env } })
   return { installer, stdout }
 }
 
@@ -76,18 +78,17 @@ for (const incomplete of [false, true]) {
       const noPackageFile = script.indexOf("pop $packageFile") + 1
       const notUpdated = /^StrCmp "\$R9" "true" `` `(\w+)`$/.exec(script[noPackageFile + 4])?.[1]
       expect(notUpdated).toBeDefined()
-      expect(script.slice(noPackageFile, noPackageFile + 9)).toEqual([
+      expect(script.slice(noPackageFile, noPackageFile + 8)).toEqual([
         expect.stringMatching(/^StrCmp `\$packageFile` `` `` `\w+`$/),
         "push `updated`",
         "StdUtils::TestParameter /NOUNLOAD",
         "pop $R9",
         `StrCmp "$R9" "true" \`\` \`${notUpdated}\``,
-        'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted.',
-        'https://www.electron.build/docs/migration/v27-runtime-changes#an-nsis-web-installer-started-as-an-update-needs-a-package-file" /SD IDOK',
+        'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted." /SD IDOK',
         "SetErrorLevel 2",
         "Quit",
       ])
-      expect(script[noPackageFile + 9]).toBe(`${notUpdated}:`)
+      expect(script[noPackageFile + 8]).toBe(`${notUpdated}:`)
       const lookup = script.findIndex(line => line.startsWith("IfFileExists `$packageFile`"))
       // Messages name the local package (adjacent, explicit), not the installer's copy of it.
       expect(script.slice(0, lookup).filter(line => line.startsWith("StrCpy $4 "))).toEqual(['StrCpy $4 "$packageFile"', 'StrCpy $4 "$packageFile"'])
@@ -115,6 +116,17 @@ for (const incomplete of [false, true]) {
         `${copied}:`,
         staged,
       ])
+      // The package checks abort the installation.
+      const abort = (message: string) => {
+        const index = script.indexOf(message)
+        return index === -1 ? [] : script.slice(index, index + 3)
+      }
+      const notInPackages = 'MessageBox MB_OK|MB_ICONSTOP "Package file $4 doesn\'t match any package of this installer (checksum $3). Installation aborted." /SD IDOK'
+      expect(abort(notInPackages)).toEqual(allowUnverified ? [] : [notInPackages, "SetErrorLevel 2", "Quit"])
+      const downloadMismatch =
+        'MessageBox MB_OK|MB_ICONSTOP "Package downloaded from $packageUrl doesn\'t match this installer — expected checksum $1, actual $3. Installation aborted." /SD IDOK'
+      expect(abort(downloadMismatch)).toEqual(incomplete && !allowUnverified ? [downloadMismatch, "SetErrorLevel 2", "Quit"] : [])
+
       // the download that follows starts right after the label
       const downloadLabel = script.indexOf("web_package_download:")
       expect(downloadLabel).toBeGreaterThan(script.indexOf(staged))

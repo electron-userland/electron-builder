@@ -89,9 +89,8 @@ function channelYml(
  * Writes the given files into a temp dir and serves them over a localhost static server.
  * Pass file paths relative to the server root (subdirectories are supported).
  */
-async function serveUpdate(files: Record<string, string | Buffer>): Promise<{ url: string; close: () => Promise<void> }> {
-  const tmpDir = new TmpDir("nsis-updater-local-server")
-  const root = await tmpDir.getTempDir()
+async function serveUpdate(tmpDir: TmpDir, files: Record<string, string | Buffer>): Promise<{ url: string; close: () => Promise<void> }> {
+  const root = await tmpDir.getTempDir({ prefix: "nsis-updater-local-server" })
   for (const [name, content] of Object.entries(files)) {
     await fsExtra.outputFile(path.join(root, name), content)
   }
@@ -100,21 +99,20 @@ async function serveUpdate(files: Record<string, string | Buffer>): Promise<{ ur
     url: `http://127.0.0.1:${port}`,
     close: async () => {
       server.close()
-      await tmpDir.cleanup()
     },
   }
 }
 
-function serveDefaultUpdate(installer: Buffer = INSTALLER_CONTENT) {
-  return serveUpdate({
+function serveDefaultUpdate(tmpDir: TmpDir, installer: Buffer = INSTALLER_CONTENT) {
+  return serveUpdate(tmpDir, {
     "latest.yml": channelYml({ installer }),
     [installerName(UPDATE_VERSION)]: installer,
   })
 }
 
-test("downgrade (disallowed, beta)", config, async ({ expect }) => {
+test("downgrade (disallowed, beta)", config, async ({ expect, tmpDir }) => {
   // served version is older than the current beta app version — no update must be offered
-  const { url, close } = await serveUpdate({ "latest.yml": channelYml({ version: "1.0.0" }) })
+  const { url, close } = await serveUpdate(tmpDir, { "latest.yml": channelYml({ version: "1.0.0" }) })
   try {
     const updater = await createNsisUpdater("1.5.2-beta.4")
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -138,8 +136,8 @@ test("downgrade (disallowed, beta)", config, async ({ expect }) => {
   }
 })
 
-test("file url generic", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("file url generic", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -150,8 +148,8 @@ test("file url generic", config, async ({ expect }) => {
 })
 
 // verifyUpdateFile is an inherited property, see baseUpdaterUnitTest.ts for test coverage on the parent class.
-test("file url generic aborts when verifyUpdateFile rejects the downloaded temp file", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("file url generic aborts when verifyUpdateFile rejects the downloaded temp file", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -175,10 +173,10 @@ test("file url generic aborts when verifyUpdateFile rejects the downloaded temp 
   }
 })
 
-test("web installer passes packageFilePath to verifyUpdateFile", config, async ({ expect }) => {
+test("web installer passes packageFilePath to verifyUpdateFile", config, async ({ expect, tmpDir }) => {
   const packageFileName = `TestApp-${UPDATE_VERSION}.nsis.7z`
   const packageContent = Buffer.from("electron-builder localhost update-server test nsis-web package payload")
-  const { url, close } = await serveUpdate({
+  const { url, close } = await serveUpdate(tmpDir, {
     "latest.yml": channelYml({ webInstallerPackage: { fileName: packageFileName, content: packageContent } }),
     [installerName(UPDATE_VERSION)]: INSTALLER_CONTENT,
     [packageFileName]: packageContent,
@@ -213,8 +211,8 @@ test("web installer passes packageFilePath to verifyUpdateFile", config, async (
   }
 })
 
-test("verifyUpdateFile also gates a cached update reused after an app relaunch", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("verifyUpdateFile also gates a cached update reused after an app relaunch", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     // both updaters share one app adapter, so the second one reads the cache the first one wrote — the
     // cross-launch branch of validateDownloadedPath (update-info.json + re-hash), not the in-session one
@@ -249,8 +247,8 @@ test("verifyUpdateFile also gates a cached update reused after an app relaunch",
   }
 })
 
-test("the installer signature is verified again for a cached update reused after an app relaunch", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("the installer signature is verified again for a cached update reused after an app relaunch", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const appAdapter = await createTestAppAdapter()
     const updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -281,8 +279,8 @@ test("the installer signature is verified again for a cached update reused after
 
 // a periodic update check that finds the update downloaded in this session reuses its installer: the signature check, which can time out,
 // must not remove an update that is ready to install
-test("an installer verified in this session is reused by a later update check without verifying its signature again", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("an installer verified in this session is reused by a later update check without verifying its signature again", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -303,8 +301,8 @@ test("an installer verified in this session is reused by a later update check wi
 })
 
 // the install verifies the installer under the update info and provider it was verified with, which a later check does not replace
-test("a later update check that reuses the installer keeps the update info it was verified with", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("a later update check that reuses the installer keeps the update info it was verified with", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -328,8 +326,8 @@ test("a later update check that reuses the installer keeps the update info it wa
 })
 
 // an installer cached by an earlier launch has not been verified in this session: its signature is verified, under the check that reuses it
-test("a cached installer reused after an app relaunch is verified under the update check that reuses it", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("a cached installer reused after an app relaunch is verified under the update check that reuses it", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const appAdapter = await createTestAppAdapter()
     const updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -354,8 +352,8 @@ test("a cached installer reused after an app relaunch is verified under the upda
   }
 })
 
-test("verifyUpdateFile also gates an update reused from the cache in the same session", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("verifyUpdateFile also gates an update reused from the cache in the same session", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -392,8 +390,8 @@ test("verifyUpdateFile also gates an update reused from the cache in the same se
 // TestNodeHttpExecutor.download() buffers the response without streaming through DigestTransform,
 // so the sha512 of the payload is never validated — a mismatch cannot be observed with the test
 // executor. Requires a streaming executor to work correctly.
-test.skip("sha512 mismatch error event", config, async ({ expect }) => {
-  const { url, close } = await serveUpdate({
+test.skip("sha512 mismatch error event", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveUpdate(tmpDir, {
     "beta.yml": channelYml({ sha512: Buffer.alloc(64, 1).toString("base64") }),
     [installerName(UPDATE_VERSION)]: INSTALLER_CONTENT,
   })
@@ -413,8 +411,8 @@ test.skip("sha512 mismatch error event", config, async ({ expect }) => {
   }
 })
 
-test("file url generic - manual download", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("file url generic - manual download", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -435,8 +433,8 @@ test("file url generic - manual download", config, async ({ expect }) => {
 })
 
 // https://github.com/electron-userland/electron-builder/issues/1045
-test("checkForUpdates several times", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("checkForUpdates several times", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -478,8 +476,8 @@ test("test error", config, async ({ expect }) => {
 
 // TestNodeHttpExecutor.download() buffers the full response before writing — onProgress is never
 // called, so progressEvents is always empty. Requires a streaming executor to work correctly.
-test.skip("test download progress", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test.skip("test download progress", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("0.0.1")
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -507,8 +505,8 @@ test.skip("test download progress", config, async ({ expect }) => {
 // Without PowerShell (any non-Windows host), the built-in Authenticode verifier cannot verify the update, so it fails closed:
 // before v27 it skipped the verification with a warning and accepted the update. Verifying a genuinely signed installer is
 // covered by the real-certificate e2e tests in windowsExecutableCodeSignatureVerifierTest.
-test.ifNotWindows("fails closed when the signature cannot be verified (no PowerShell)", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test.ifNotWindows("fails closed when the signature cannot be verified (no PowerShell)", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("0.0.1")
     updater.updateConfigPath = await writeUpdateConfig({
@@ -529,8 +527,8 @@ test.ifNotWindows("fails closed when the signature cannot be verified (no PowerS
 })
 
 // the served installer payload is not Authenticode-signed, so the real Windows verifier must reject it
-test.ifWindows("invalid signature", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test.ifWindows("invalid signature", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("0.0.1")
     updater.updateConfigPath = await writeUpdateConfig({
@@ -550,8 +548,8 @@ test.ifWindows("invalid signature", config, async ({ expect }) => {
 })
 
 // the signature is verified against a publisherName, so the ProductVersion of the installer is checked too: serve a PE carrying the update version
-test.ifWindows("test custom signature verifier", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate(windowsExecutable([UPDATE_VERSION]))
+test.ifWindows("test custom signature verifier", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir, windowsExecutable([UPDATE_VERSION]))
   try {
     const updater = await createNsisUpdater("1.0.2")
     updater.updateConfigPath = await writeUpdateConfig({
@@ -568,8 +566,8 @@ test.ifWindows("test custom signature verifier", config, async ({ expect }) => {
   }
 })
 
-test.ifWindows("test custom signature verifier - signing error message", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test.ifWindows("test custom signature verifier - signing error message", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("1.0.2")
     updater.updateConfigPath = await writeUpdateConfig({
@@ -591,8 +589,8 @@ test.ifWindows("test custom signature verifier - signing error message", config,
   }
 })
 
-test("malformed custom signature verifier result fails closed", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("malformed custom signature verifier result fails closed", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("1.0.2")
     updater.updateConfigPath = await writeUpdateConfig({
@@ -617,8 +615,8 @@ test("malformed custom signature verifier result fails closed", config, async ({
 
 // electron-updater 7 fails closed: an app-update.yml without publisherName rejects the downloaded update (even with a custom verifier,
 // which is not called), unless it opts out with verifyUpdateCodeSignature: false
-test("missing publisherName rejects the downloaded update", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("missing publisherName rejects the downloaded update", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("1.0.2")
     updater.updateConfigPath = await writeRawUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -638,8 +636,8 @@ test("missing publisherName rejects the downloaded update", config, async ({ exp
   }
 })
 
-test("verifyUpdateCodeSignature: false in app-update.yml installs the update unverified", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("verifyUpdateCodeSignature: false in app-update.yml installs the update unverified", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("1.0.2")
     updater.updateConfigPath = await writeRawUpdateConfig<GenericServerOptions>({ provider: "generic", url, verifyUpdateCodeSignature: false })
@@ -680,8 +678,8 @@ async function createStagedNsisUpdater(updateConfigPath: string) {
   return updater
 }
 
-test("90 staging percentage", config, async ({ expect }) => {
-  const { url, close } = await serveUpdate({
+test("90 staging percentage", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveUpdate(tmpDir, {
     "test-bucket/test/staging-percentage.yml": channelYml({ stagingPercentage: 90 }),
     [`test-bucket/test/${installerName(UPDATE_VERSION)}`]: INSTALLER_CONTENT,
   })
@@ -693,8 +691,8 @@ test("90 staging percentage", config, async ({ expect }) => {
   }
 })
 
-test("1 staging percentage", config, async ({ expect }) => {
-  const { url, close } = await serveUpdate({
+test("1 staging percentage", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveUpdate(tmpDir, {
     "test-bucket/test/staging-percentage-small.yml": channelYml({ stagingPercentage: 1 }),
     [`test-bucket/test/${installerName(UPDATE_VERSION)}`]: INSTALLER_CONTENT,
   })
@@ -771,8 +769,8 @@ test("cancel download with progress", config, async ({ expect }) => {
   }
 })
 
-test("test download and install", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test("test download and install", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater()
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -786,8 +784,8 @@ test("test download and install", config, async ({ expect }) => {
 // before-quit-for-update is emitted via require("electron").autoUpdater.emit(...) inside setImmediate
 // in BaseUpdater.quitAndInstall — it fires on the native Electron autoUpdater object, not on the
 // updater instance, and only after install() returns true (which spawns a .exe on Linux/macOS and fails).
-test.skip("test downloaded installer", config, async ({ expect }) => {
-  const { url, close } = await serveDefaultUpdate()
+test.skip("test downloaded installer", config, async ({ expect, tmpDir }) => {
+  const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
     const updater = await createNsisUpdater("1.0.1")
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url })
@@ -830,12 +828,12 @@ describe("NsisUpdater — disableWebInstaller", () => {
   // installer/package files are served and the checksums are placeholders — enough for the branches that reject or
   // warn before the download. With `payload` its bytes are served and latest.yml carries their real sha512.
   async function serveUpdate(
+    tmpDir: TmpDir,
     web: boolean,
     payload?: { installer: Buffer; package: Buffer; omitPackageSha512?: boolean; isAdminRightsRequired?: boolean },
     packageArch: string = process.arch
   ) {
-    const tmpDir = new TmpDir("web-installer-unit")
-    const root = await tmpDir.getTempDir()
+    const root = await tmpDir.getTempDir({ prefix: "web-installer-unit" })
     const placeholderSha512 = Buffer.alloc(64).toString("base64")
     const sha512 = payload == null ? placeholderSha512 : sha512Base64(payload.installer)
     const updateInfo: any = {
@@ -858,7 +856,7 @@ describe("NsisUpdater — disableWebInstaller", () => {
       await fsExtra.outputFile(path.join(root, "TestApp-1.0.1.nsis.7z"), payload.package)
     }
     const { server, port } = await createLocalServer(root)
-    return { server, port, tmpDir }
+    return { server, port, root }
   }
 
   // Seeds the pending cache exactly as a previous launch that downloaded the WEB_PAYLOAD update leaves it, so
@@ -888,8 +886,8 @@ describe("NsisUpdater — disableWebInstaller", () => {
     return downloads
   }
 
-  test("explicit disableWebInstaller=true rejects a web-installer update", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true)
+  test("explicit disableWebInstaller=true rejects a web-installer update", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true)
     try {
       const updater = await createNsisUpdater("1.0.0")
       updater.disableWebInstaller = true
@@ -900,12 +898,11 @@ describe("NsisUpdater — disableWebInstaller", () => {
       await expect(updateCheckResult!.downloadPromise).rejects.toThrow(/Web Installers are disabled/)
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("unset disableWebInstaller rejects a web-installer update", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true)
+  test("unset disableWebInstaller rejects a web-installer update", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true)
     const downloads = trackDownloads(server)
     try {
       const updater = await createNsisUpdater("1.0.0")
@@ -921,12 +918,11 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(downloads).toEqual([])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("rejects a web-installer update already cached by a previous launch", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, WEB_PAYLOAD)
+  test("rejects a web-installer update already cached by a previous launch", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, WEB_PAYLOAD)
     const downloads = trackDownloads(server)
     try {
       const updater = await createNsisUpdater("1.0.0")
@@ -942,13 +938,12 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(downloads).toEqual([])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
   // without a package for its arch, a web installer started as an update would abort (it gets no --package-file)
-  test("rejects a web-installer update without a package for the app's arch before downloading it", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, WEB_PAYLOAD, "x64")
+  test("rejects a web-installer update without a package for the app's arch before downloading it", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, WEB_PAYLOAD, "x64")
     const downloads = trackDownloads(server)
     const arch = Object.getOwnPropertyDescriptor(process, "arch")
     Object.defineProperty(process, "arch", { ...arch, value: "arm64" })
@@ -970,13 +965,12 @@ describe("NsisUpdater — disableWebInstaller", () => {
         Object.defineProperty(process, "arch", arch)
       }
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
   // positive control for the test above: the same seed is a genuine cache hit
-  test("disableWebInstaller=false reuses a web-installer update cached by a previous launch without downloading it", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, WEB_PAYLOAD)
+  test("disableWebInstaller=false reuses a web-installer update cached by a previous launch without downloading it", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, WEB_PAYLOAD)
     const downloads = trackDownloads(server)
     try {
       const updater = await createNsisUpdater("1.0.0")
@@ -992,12 +986,11 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(downloads).toEqual([])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("rejects a web-installer update whose package has no sha512", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, { ...WEB_PAYLOAD, omitPackageSha512: true })
+  test("rejects a web-installer update whose package has no sha512", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, { ...WEB_PAYLOAD, omitPackageSha512: true })
     const downloads = trackDownloads(server)
     try {
       const updater = await createNsisUpdater("1.0.0")
@@ -1006,16 +999,20 @@ describe("NsisUpdater — disableWebInstaller", () => {
       trackEvents(updater)
 
       const updateCheckResult = await updater.checkForUpdates()
-      await expect(updateCheckResult!.downloadPromise).rejects.toMatchObject({ code: "ERR_UPDATER_NO_CHECKSUM" })
+      await expect(updateCheckResult!.downloadPromise).rejects.toMatchObject({
+        code: "ERR_UPDATER_NO_CHECKSUM",
+        message: expect.stringMatching(
+          /\. A web-installer package is downloaded only when latest\.yml lists its sha512; .* See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#disablewebinstaller-defaults-to-true$/
+        ),
+      })
       expect(downloads).toEqual([])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("disableWebInstaller=false downloads the web package and installs it via --package-file", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, WEB_PAYLOAD)
+  test("disableWebInstaller=false downloads the web package and installs it via --package-file", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, WEB_PAYLOAD)
     try {
       const updater = await createNsisUpdater("1.0.0")
       updater.disableWebInstaller = false
@@ -1044,14 +1041,13 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(spawnLog).toHaveBeenCalledWith(updateFile, expect.arrayContaining([`--package-file=${packageFile}`]))
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
   // the feed query (an auth token here; Keygen always has `?product=`) is copied onto the package URL, but must not reach the package
   // file name: `?` cannot be in a Windows file name
-  test("a feed URL with a query names the downloaded web package without the query", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, WEB_PAYLOAD)
+  test("a feed URL with a query names the downloaded web package without the query", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, WEB_PAYLOAD)
     try {
       const updater = await createNsisUpdater("1.0.0")
       updater.disableWebInstaller = false
@@ -1068,14 +1064,13 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(spawnLog).toHaveBeenCalledWith(updateFile, expect.arrayContaining([`--package-file=${packageFile}`]))
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
   // a package cached under another name (e.g. by an earlier electron-updater that took the extension from the URL query) is installed
   // from the file that was validated, not from the name derived for this download
-  test("a web-installer update cached under another package file name is installed from the cached package", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true, WEB_PAYLOAD)
+  test("a web-installer update cached under another package file name is installed from the cached package", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true, WEB_PAYLOAD)
     const downloads = trackDownloads(server)
     try {
       const updater = await createNsisUpdater("1.0.0")
@@ -1093,7 +1088,6 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(spawnLog).toHaveBeenCalledWith(result.updateFile, expect.arrayContaining([`--package-file=${packageFile}`]))
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
@@ -1104,8 +1098,8 @@ describe("NsisUpdater — disableWebInstaller", () => {
       test(
         `installer arguments of a ${web ? "web" : "full"} installer ${installDirectory == null ? "without installDirectory" : `with installDirectory (/D= last)${installDirectory.includes(" ") ? ", containing a space" : ""}`}`,
         config,
-        async ({ expect }) => {
-          const { server, port, tmpDir } = await serveUpdate(web, WEB_PAYLOAD)
+        async ({ expect, tmpDir }) => {
+          const { server, port } = await serveUpdate(tmpDir, web, WEB_PAYLOAD)
           try {
             const updater = await createNsisUpdater("1.0.0")
             if (web) {
@@ -1133,7 +1127,6 @@ describe("NsisUpdater — disableWebInstaller", () => {
             expect(errors).toEqual([])
           } finally {
             server.close()
-            await tmpDir.cleanup()
           }
         }
       )
@@ -1146,8 +1139,8 @@ describe("NsisUpdater — disableWebInstaller", () => {
     test(
       `an update with isAdminRightsRequired is installed through elevate.exe, --package-file included${installDirectory == null ? "" : ` and /D= last${installDirectory.includes(" ") ? ", containing a space" : ""}`}`,
       config,
-      async ({ expect }) => {
-        const { server, port, tmpDir } = await serveUpdate(true, { ...WEB_PAYLOAD, isAdminRightsRequired: true })
+      async ({ expect, tmpDir }) => {
+        const { server, port } = await serveUpdate(tmpDir, true, { ...WEB_PAYLOAD, isAdminRightsRequired: true })
         try {
           const updater = await createNsisUpdater("1.0.0")
           updater.disableWebInstaller = false
@@ -1189,14 +1182,13 @@ describe("NsisUpdater — disableWebInstaller", () => {
           expect(errors).toEqual([])
         } finally {
           server.close()
-          await tmpDir.cleanup()
         }
       }
     )
   }
 
-  test("unset disableWebInstaller stays silent for a regular (non-web) installer", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(false)
+  test("unset disableWebInstaller stays silent for a regular (non-web) installer", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, false)
     try {
       const updater = await createNsisUpdater("1.0.0")
       // unset disableWebInstaller + a non-web update → neither web-installer warning branch should fire
@@ -1215,12 +1207,11 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(warnings.some(w => w.toLowerCase().includes("web installer"))).toBe(false)
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("explicit disableWebInstaller=false warns when a regular (non-web) installer is downloaded", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(false)
+  test("explicit disableWebInstaller=false warns when a regular (non-web) installer is downloaded", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, false)
     try {
       const updater = await createNsisUpdater("1.0.0")
       updater.disableWebInstaller = false
@@ -1236,10 +1227,47 @@ describe("NsisUpdater — disableWebInstaller", () => {
           () => null,
           () => null
         )
-      expect(warnings.some(w => w.includes("a full installer (not a web installer) was downloaded"))).toBe(true)
+      const warning = warnings.find(w => w.includes("a full installer (not a web installer) was downloaded"))
+      expect(warning).toMatch(
+        /\. Web installers are opt-in \(disabled by default\); .* See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#disablewebinstaller-defaults-to-true$/
+      )
     } finally {
       server.close()
-      await tmpDir.cleanup()
+    }
+  })
+
+  test("explicit disableWebInstaller=false warns once per updater instance, however many full installers it downloads", config, async ({ expect, tmpDir }) => {
+    const { server, port, root } = await serveUpdate(tmpDir, false, WEB_PAYLOAD)
+    const downloads = trackDownloads(server)
+    try {
+      const updater = await createNsisUpdater("1.0.0")
+      updater.disableWebInstaller = false
+      const warnings: Array<string> = []
+      updater.logger = { info() {}, warn: (m: string) => warnings.push(m), error() {}, debug() {} }
+      updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url: `http://127.0.0.1:${port}` })
+      trackEvents(updater)
+
+      await expect((await updater.checkForUpdates())!.downloadPromise).resolves.toMatchObject({ updateFile: expect.stringContaining(WEB_INSTALLER_NAME) })
+      // a newer release is published while the app runs: the same updater downloads its full installer too
+      const installer = Buffer.from("electron-builder localhost update-server test installer of the next release")
+      const sha512 = sha512Base64(installer)
+      await fsExtra.outputFile(path.join(root, "TestApp Setup 1.0.2.exe"), installer)
+      await fsExtra.outputFile(
+        path.join(root, "latest.yml"),
+        serializeToYaml({
+          version: "1.0.2",
+          files: [{ url: "TestApp Setup 1.0.2.exe", sha512, size: installer.length }],
+          path: "TestApp Setup 1.0.2.exe",
+          sha512,
+          releaseDate: new Date(0).toISOString(),
+        })
+      )
+      await expect((await updater.checkForUpdates())!.downloadPromise).resolves.toMatchObject({ updateFile: expect.stringContaining("TestApp Setup 1.0.2.exe") })
+
+      expect(downloads).toEqual(expect.arrayContaining([`/${WEB_INSTALLER_NAME}`, "/TestApp Setup 1.0.2.exe"]))
+      expect(warnings.filter(w => w.includes("a full installer (not a web installer) was downloaded"))).toHaveLength(1)
+    } finally {
+      server.close()
     }
   })
 
@@ -1262,8 +1290,8 @@ describe("NsisUpdater — disableWebInstaller", () => {
 
   // an nsis-web install that receives a full installer (the app moved from nsis-web to nsis) needs no change by the app; the full
   // installer writes the `nsis` marker, so web-installer updates need an opt-in after it is installed
-  test("the nsis-web default of disableWebInstaller logs an info line, not a warning, for a regular (non-web) installer", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(false, WEB_PAYLOAD)
+  test("the nsis-web default of disableWebInstaller logs an info line, not a warning, for a regular (non-web) installer", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, false, WEB_PAYLOAD)
     try {
       const updater = await createNsisUpdaterWithPackageType(tmpDir, "nsis-web")
       expect(updater.disableWebInstaller).toBe(false)
@@ -1282,12 +1310,11 @@ describe("NsisUpdater — disableWebInstaller", () => {
       ])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("disableWebInstaller=true set by the app wins over the nsis-web default", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(true)
+  test("disableWebInstaller=true set by the app wins over the nsis-web default", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, true)
     const downloads = trackDownloads(server)
     try {
       const updater = await createNsisUpdaterWithPackageType(tmpDir, "nsis-web")
@@ -1302,12 +1329,11 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(downloads).toEqual([])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 
-  test("disableWebInstaller=false set by the app also warns on an nsis-web install for a regular (non-web) installer", config, async ({ expect }) => {
-    const { server, port, tmpDir } = await serveUpdate(false)
+  test("disableWebInstaller=false set by the app also warns on an nsis-web install for a regular (non-web) installer", config, async ({ expect, tmpDir }) => {
+    const { server, port } = await serveUpdate(tmpDir, false)
     try {
       const updater = await createNsisUpdaterWithPackageType(tmpDir, "nsis-web")
       updater.disableWebInstaller = false
@@ -1328,7 +1354,6 @@ describe("NsisUpdater — disableWebInstaller", () => {
       expect(infos.filter(m => m.includes("disableWebInstaller"))).toEqual([])
     } finally {
       server.close()
-      await tmpDir.cleanup()
     }
   })
 })
@@ -1336,9 +1361,8 @@ describe("NsisUpdater — disableWebInstaller", () => {
 describe("NsisUpdater — package-type pre-seeds disableWebInstaller", () => {
   // The installer writes resources/package-type at install time; TestAppAdapter (ElectronAppAdapter) resolves
   // appUpdateConfigPath through process.resourcesPath, so seeding the marker there matches production exactly.
-  async function withResourcesMarker(content: string | null, fn: (disableWebInstaller: boolean) => void) {
-    const tmpDir = new TmpDir("package-type-unit")
-    const root = await tmpDir.getTempDir()
+  async function withResourcesMarker(tmpDir: TmpDir, content: string | null, fn: (disableWebInstaller: boolean) => void) {
+    const root = await tmpDir.getTempDir({ prefix: "package-type-unit" })
     if (content != null) {
       await fsExtra.outputFile(path.join(root, "package-type"), content)
     }
@@ -1353,20 +1377,19 @@ describe("NsisUpdater — package-type pre-seeds disableWebInstaller", () => {
       } else {
         Object.defineProperty(process, "resourcesPath", original)
       }
-      await tmpDir.cleanup()
     }
   }
 
-  test("nsis-web marker seeds disableWebInstaller=false", config, async ({ expect }) => {
-    await withResourcesMarker("nsis-web", disableWebInstaller => expect(disableWebInstaller).toBe(false))
+  test("nsis-web marker seeds disableWebInstaller=false", config, async ({ expect, tmpDir }) => {
+    await withResourcesMarker(tmpDir, "nsis-web", disableWebInstaller => expect(disableWebInstaller).toBe(false))
   })
 
-  test("nsis marker leaves the secure default (disableWebInstaller=true)", config, async ({ expect }) => {
-    await withResourcesMarker("nsis", disableWebInstaller => expect(disableWebInstaller).toBe(true))
+  test("nsis marker leaves the secure default (disableWebInstaller=true)", config, async ({ expect, tmpDir }) => {
+    await withResourcesMarker(tmpDir, "nsis", disableWebInstaller => expect(disableWebInstaller).toBe(true))
   })
 
-  test("missing marker leaves the secure default (disableWebInstaller=true)", config, async ({ expect }) => {
-    await withResourcesMarker(null, disableWebInstaller => expect(disableWebInstaller).toBe(true))
+  test("missing marker leaves the secure default (disableWebInstaller=true)", config, async ({ expect, tmpDir }) => {
+    await withResourcesMarker(tmpDir, null, disableWebInstaller => expect(disableWebInstaller).toBe(true))
   })
 })
 
