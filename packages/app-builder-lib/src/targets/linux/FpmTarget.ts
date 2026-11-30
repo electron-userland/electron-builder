@@ -20,6 +20,7 @@ import { computeEnv } from "../../util/bundledTool.js"
 import { isFpmDebug } from "../../util/flags.js"
 import { hashFile } from "../../util/hash.js"
 import { getTemplatePath } from "../../util/pathManager.js"
+import { BLOCK_MAP_FILE_SUFFIX, createBlockmap } from "../differentialUpdateInfoBuilder.js"
 import { buildLauncherScript, shellQuote } from "./launcherScript.js"
 import { installPrefix, LinuxTargetHelper, quoteDesktopExecPath } from "./LinuxTargetHelper.js"
 const { copyFile, outputFile, stat } = _fsExtra
@@ -323,15 +324,15 @@ export default class FpmTarget extends Target {
       packager,
     }
     if (publishConfig != null) {
-      info = {
-        ...info,
-        safeArtifactName: packager.computeSafeArtifactName(artifactName, target, arch, !isUseArchIfX64),
-        isWriteUpdateInfo: true,
-        updateInfo: {
-          sha512: await hashFile(artifactPath),
-          size: (await stat(artifactPath)).size,
-        },
-      }
+      const safeArtifactName = packager.computeSafeArtifactName(artifactName, target, arch, !isUseArchIfX64)
+      const updateInfo =
+        target === "deb" && (options as DebOptions).differentialPackage === true
+          ? {
+              ...(await createBlockmap(artifactPath, this, packager, safeArtifactName, arch)),
+              blockMapSha512: await hashFile(artifactPath + BLOCK_MAP_FILE_SUFFIX),
+            }
+          : { sha512: await hashFile(artifactPath), size: (await stat(artifactPath)).size }
+      info = { ...info, safeArtifactName, isWriteUpdateInfo: true, updateInfo }
     }
     await packager.emitArtifactBuildCompleted(info)
   }

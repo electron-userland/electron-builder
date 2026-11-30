@@ -49,7 +49,7 @@ export interface UpdateFileInfo extends BlockMapDataHolder {
   /**
    * Base64 SHA-512 of the file's `.blockmap` as published. When present, electron-updater checks the new block map it downloads (or
    * assembles from Range requests) against it before using or caching it, and downloads the update in full on a mismatch; when absent,
-   * the block map is not checked. Not written by electron-builder. Not covered by the manifest signature: it never makes an updater
+   * the block map is not checked. Written for deb.differentialPackage builds. Not covered by the manifest signature: it never makes an updater
    * that verifies signed manifests reject one, and it can be added or changed without re-signing; the update itself must still match
    * the signed `sha512`.
    */

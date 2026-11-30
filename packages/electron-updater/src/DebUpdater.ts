@@ -1,4 +1,6 @@
 import { AllPublishOptions, newError } from "builder-util-runtime"
+import { link, rm } from "fs/promises"
+import * as path from "path"
 import { AppAdapter } from "./AppAdapter.js"
 import { DownloadUpdateOptions } from "./AppUpdater.js"
 import { findFile } from "./providers/Provider.js"
@@ -6,6 +8,8 @@ import { DOWNLOAD_PROGRESS, Logger, DownloadExecutorResult, ResolvedUpdateFileIn
 import { InstallPlan, isSupportedPackageManager, LinuxUpdater, runInstallPlan } from "./LinuxUpdater.js"
 
 const DEB_PACKAGE_MANAGERS = ["dpkg", "apt"] as const
+
+const CACHED_DEB = "update.deb"
 
 export class DebUpdater extends LinuxUpdater {
   constructor(options?: AllPublishOptions | null, app?: AppAdapter) {
@@ -23,15 +27,31 @@ export class DebUpdater extends LinuxUpdater {
     if (fileInfo == null) {
       return Promise.reject(newError(`No .deb file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"))
     }
+    const useBlockMap = !downloadUpdateOptions.disableDifferentialDownload && fileInfo.info.blockMapSha512 != null
     return this.executeDownload({
       fileExtension: "deb",
       fileInfo,
       downloadUpdateOptions,
       task: async (updateFile, downloadOptions) => {
+        if (useBlockMap && !(await this.differentialDownloadInstaller(fileInfo, downloadUpdateOptions, updateFile, provider, CACHED_DEB))) {
+          return
+        }
         if (this.listenerCount(DOWNLOAD_PROGRESS) > 0) {
           downloadOptions.onProgress = it => this.emitDownloadProgress(it)
         }
         await this.httpExecutor.download(fileInfo.url, updateFile, downloadOptions)
+      },
+      afterVerification: async verifiedFile => {
+        const cachedDeb = path.join(this.downloadedUpdateHelper!.cacheDir, CACHED_DEB)
+        try {
+          await rm(cachedDeb, { force: true })
+          if (useBlockMap) {
+            // dpkg unpacks the archive. Keep its bytes across pending-cache cleanup without making a second copy.
+            await link(verifiedFile, cachedDeb)
+          }
+        } catch (error) {
+          this.log.warn(`Cannot refresh the cached .deb for the next differential update: ${error}`)
+        }
       },
     })
   }

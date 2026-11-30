@@ -822,6 +822,11 @@
           ],
           "description": "The [Desktop file](https://developer.gnome.org/documentation/guidelines/maintainer/integrating.html#desktop-files)"
         },
+        "differentialPackage": {
+          "default": false,
+          "description": "Publish a block map so DebUpdater can reuse a previously downloaded package.\nSavings depend on how much of the compressed package survives between releases.",
+          "type": "boolean"
+        },
         "executableArgs": {
           "anyOf": [
             {

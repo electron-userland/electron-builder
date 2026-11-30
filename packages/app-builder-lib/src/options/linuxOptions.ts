@@ -165,6 +165,13 @@ export interface LinuxTargetSpecificOptions extends CommonLinuxOptions, TargetSp
 }
 export interface DebOptions extends LinuxTargetSpecificOptions {
   /**
+   * Publish a block map so DebUpdater can reuse a previously downloaded package.
+   * Savings depend on how much of the compressed package survives between releases.
+   * @default false
+   */
+  readonly differentialPackage?: boolean
+
+  /**
    * Package dependencies.
    * If need to support Debian, `libappindicator1` should be removed, it is [deprecated in Debian](https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=895037).
    * If need to support KDE, `gconf2` and `gconf-service` should be removed as it's no longer used [by GNOME](https://packages.debian.org/bullseye/gconf2).

@@ -357,7 +357,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * *NSIS only* Disable differential downloads and always perform full download of installer.
+   * Download the full update for NSIS installers, macOS update ZIPs, AppImages and differential Debian packages.
    *
    * @default false
    */
