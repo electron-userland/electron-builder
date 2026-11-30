@@ -32,13 +32,20 @@ describe("toolsets.nsis version resolution", { concurrent: false }, () => {
       filenameWithExt: BUNDLE_3_13,
       checksums: { [BUNDLE_3_13]: "c18e9ad9684cf4c5bbd7b768cbf1b056d40771d7bd9ae1b513346452decf89d2" },
     })
-    // the unified bundle's entrypoint script sets NSISDIR itself
-    expect(makensis).toEqual({ path: path.resolve("/fake/nsis-bundle", process.platform === "win32" ? "makensis.cmd" : "makensis") })
+    const nsisDir = path.resolve("/fake/nsis-bundle", "windows")
+    expect(makensis).toEqual(
+      process.platform === "win32" ? { path: path.join(nsisDir, "makensis.exe"), env: { NSISDIR: nsisDir } } : { path: path.resolve("/fake/nsis-bundle", "makensis") }
+    )
   })
 
   test('a "1.2.1" pin still downloads the nsis@1.2.1 bundle with its own checksum', async ({ expect, tmpDir }) => {
     vi.mocked(downloadBuilderToolset).mockResolvedValueOnce("/fake/nsis-bundle")
-    await getMakeNsisPath("1.2.1", await tmpDir.getTempDir())
+    const makensis = await getMakeNsisPath("1.2.1", await tmpDir.getTempDir())
+    const nsisDir = path.resolve("/fake/nsis-bundle", "windows")
+
+    expect(makensis).toEqual(
+      process.platform === "win32" ? { path: path.join(nsisDir, "Bin", "makensis.exe"), env: { NSISDIR: nsisDir } } : { path: path.resolve("/fake/nsis-bundle", "makensis") }
+    )
 
     expect(downloaded()).toEqual({
       releaseName: "nsis@1.2.1",
@@ -85,7 +92,10 @@ describe("toolsets.nsis bundle selection by installerDebugLogging", { concurrent
       filenameWithExt: BUNDLE_3_13_LOG,
       checksums: { [BUNDLE_3_13_LOG]: "1803e6d45c91f6ed7860935940073fdc7857d52f2dabe123352c4676aeb635c7" },
     })
-    expect(makensis).toEqual({ path: path.resolve("/fake/nsis-bundle-log", process.platform === "win32" ? "makensis.cmd" : "makensis") })
+    const nsisDir = path.resolve("/fake/nsis-bundle-log", "windows")
+    expect(makensis).toEqual(
+      process.platform === "win32" ? { path: path.join(nsisDir, "makensis.exe"), env: { NSISDIR: nsisDir } } : { path: path.resolve("/fake/nsis-bundle-log", "makensis") }
+    )
   })
 
   test("debugLogging: false downloads the default nsis@2.0.4 bundle", async ({ expect, tmpDir }) => {

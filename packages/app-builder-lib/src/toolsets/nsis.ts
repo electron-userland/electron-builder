@@ -146,6 +146,12 @@ export async function getMakeNsisPath(nsis: ToolsetConfig["nsis"] | Nullish, res
     }
     return legacyBundle(bundlePath)
   }
+  if (process.platform === "win32") {
+    // Bypass cmd.exe so it cannot reinterpret quoted NSIS -X command arguments.
+    const nsisDir = path.resolve(bundlePath, "windows")
+    const compilerDir = nsis === "1.2.1" ? path.join(nsisDir, "Bin") : nsisDir
+    return { path: path.join(compilerDir, "makensis.exe"), env: { NSISDIR: nsisDir } }
+  }
   return entrypointBundle(bundlePath)
 }
 
