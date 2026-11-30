@@ -569,7 +569,7 @@ Emitted when there is an error while updating.
 
 #### Event: `login`
 
-* `authInfo` [AuthInfo](https://www.electronjs.org/docs/latest/api/structures/auth-info)
+* `authInfo` [AuthInfo](https://www.electronjs.org/docs/latest/api/client-request#event-login)
 * `callback` Function — `callback(username, password)`; called without arguments, it cancels the authentication
 * `url` String — the URL of the update request that got the challenge (after a redirect, the redirect's target)
 
