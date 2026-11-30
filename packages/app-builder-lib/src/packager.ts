@@ -11,7 +11,6 @@ import {
   MAX_FILE_REQUESTS,
   orNullIfFileNotExist,
   sanitizeDirPath,
-  safeStringifyJson,
   serializeToYaml,
   TmpDir,
 } from "builder-util"
@@ -32,7 +31,7 @@ import { Metadata } from "./options/metadata.js"
 import { ArtifactBuildStarted, ArtifactCreated, PackagerOptions, PlannedTargets } from "./packagerApi.js"
 import { PlatformPackager } from "./platformPackager.js"
 import { addTargetsForPlatform, createTargets, NoOpTarget, PlatformBuildPlan, resolvePlatformBuildPlan, resolveTargetNames } from "./targets/targetFactory.js"
-import { computeDefaultAppDirectory, getConfig, validateConfiguration } from "./util/config/config.js"
+import { computeDefaultAppDirectory, getConfig, safeStringifyConfig, validateConfiguration } from "./util/config/config.js"
 import { assertNoRemovedEnvVars } from "./util/flags.js"
 import { expandMacro } from "./util/macroExpander.js"
 import { electronUpdaterRequirements } from "./util/electronUpdaterCompatibility.js"
@@ -848,10 +847,7 @@ export interface BuildResult {
   readonly configuration: Configuration
 }
 
+/** The configuration for `builder-effective-config.yaml` and the debug log, with the secrets safeStringifyConfig recognizes masked. */
 function getSafeEffectiveConfig(configuration: Configuration): string {
-  const o = JSON.parse(safeStringifyJson(configuration))
-  if (o.cscLink != null) {
-    o.cscLink = "<hidden by builder>"
-  }
-  return serializeToYaml(o, true)
+  return serializeToYaml(JSON.parse(safeStringifyConfig(configuration)), true)
 }
