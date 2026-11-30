@@ -11,7 +11,10 @@ export async function importCertificate(cscLink: string, tmpDir: TmpDir, current
 
   if (cscLink.startsWith("https://")) {
     // the TypeError of new URL would hold the whole link, user info and query included, in its input property
-    if (!URL.canParse(cscLink)) {
+    // (not URL.canParse: the TypeScript of the schema generation, typescript-json-schema, does not know it)
+    try {
+      new URL(cscLink)
+    } catch {
       throw new InvalidConfigurationError(
         "A certificate link (cscLink, cscInstallerLink, CSC_LINK, WIN_CSC_LINK or CSC_INSTALLER_LINK) is an https link that is not a valid URL (the link is not shown)"
       )
