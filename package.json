@@ -47,7 +47,7 @@
   "devDependencies": {
     "@babel/plugin-transform-modules-commonjs": "7.24.8",
     "@changesets/cli": "2.29.7",
-    "@tsconfig/node22": "^22.0.5",
+    "@tsconfig/node24": "^24.0.0",
     "@types/node": "^22.7.4",
     "@vitest/coverage-v8": "^5.0.5",
     "@vitest/ui": "^5.0.5",
