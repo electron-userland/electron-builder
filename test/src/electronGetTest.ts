@@ -1244,38 +1244,111 @@ describe("proxy integration", () => {
 
 // ─── download (certificate import) ───────────────────────────────────────────
 
-// download() fetches an https CSC_LINK, whose pre-signed query or user info is a credential
-describe("download without a checksum", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs()
+// download() fetches an https CSC_LINK, whose user info or pre-signed query is a credential
+describe("download of a certificate link", () => {
+  const USER_INFO = "user:pa%40ss%3ASECRET@"
+  const AUTHORIZATION = `Basic ${Buffer.from("user:pa@ss:SECRET").toString("base64")}`
+
+  /** Starts a local HTTP server that records the Authorization header of each request. */
+  async function startServer(handler: (request: http.IncomingMessage, response: http.ServerResponse) => void) {
+    const authorizations: Array<string | undefined> = []
+    const server = http.createServer((request, response) => {
+      authorizations.push(request.headers.authorization)
+      handler(request, response)
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    return {
+      origin: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`,
+      authorizations,
+      close: () => {
+        server.closeAllConnections()
+        return new Promise(resolve => server.close(resolve))
+      },
+    }
+  }
+
+  async function downloadToFile(url: string, tmpDir: TmpDir): Promise<string> {
+    const output = await tmpDir.getTempFile({ suffix: ".p12" })
+    await download(url, output)
+    return fs.readFile(output, "utf8")
+  }
+
+  test("sends the user info as Basic authentication, not into the download cache", async ({ expect, tmpDir }) => {
+    const cacheDir = await tmpDir.getTempDir({ prefix: "cache" })
+    vi.stubEnv("ELECTRON_BUILDER_CACHE", cacheDir)
+    const server = await startServer((request, response) => response.writeHead(request.headers.authorization === AUTHORIZATION ? 200 : 401).end("certificate"))
+    try {
+      expect(await downloadToFile(`http://${USER_INFO}${server.origin.slice("http://".length)}/certificate.p12`, tmpDir)).toBe("certificate")
+      expect(server.authorizations).toEqual([AUTHORIZATION])
+      await expect(fs.access(cacheDir)).rejects.toMatchObject({ code: "ENOENT" })
+    } finally {
+      vi.unstubAllEnvs()
+      await server.close()
+    }
+  })
+
+  test("follows a redirect on the same origin with the Basic authentication", async ({ expect, tmpDir }) => {
+    const server = await startServer((request, response) => {
+      if (request.url === "/redirect") {
+        response.writeHead(302, { location: "/certificate.p12" }).end()
+      } else {
+        response.writeHead(request.headers.authorization === AUTHORIZATION ? 200 : 401).end("certificate")
+      }
+    })
+    try {
+      expect(await downloadToFile(`http://${USER_INFO}${server.origin.slice("http://".length)}/redirect`, tmpDir)).toBe("certificate")
+      expect(server.authorizations).toEqual([AUTHORIZATION, AUTHORIZATION])
+    } finally {
+      await server.close()
+    }
+  })
+
+  test("does not send the Basic authentication to another origin it is redirected to", async ({ expect, tmpDir }) => {
+    const target = await startServer((_request, response) => response.end("certificate"))
+    const server = await startServer((_request, response) => response.writeHead(302, { location: `${target.origin}/certificate.p12` }).end())
+    try {
+      expect(await downloadToFile(`http://${USER_INFO}${server.origin.slice("http://".length)}/redirect`, tmpDir)).toBe("certificate")
+      expect(server.authorizations).toEqual([AUTHORIZATION])
+      expect(target.authorizations).toEqual([undefined])
+    } finally {
+      await server.close()
+      await target.close()
+    }
+  })
+
+  test("retries a server error", async ({ expect, tmpDir }) => {
+    let requests = 0
+    const server = await startServer((_request, response) => response.writeHead(++requests === 1 ? 503 : 200).end("certificate"))
+    try {
+      expect(await downloadToFile(`${server.origin}/certificate.p12`, tmpDir)).toBe("certificate")
+      expect(requests).toBe(2)
+    } finally {
+      await server.close()
+    }
   })
 
   test.for([
-    ["a pre-signed query", "", "/certificate.p12", "?X-Amz-Signature=SIGNATURE_SECRET", "HTTP status 404"],
-    ["a redirect to a pre-signed query", "", "/redirect", "", "HTTP status 404"],
-    ["user info", "user:PASSWORD_SECRET@", "/certificate.p12", "", "TypeError"],
-  ])("fails without naming the url with %s", async ([, userInfo, urlPath, query, reason], { expect, tmpDir }) => {
-    vi.stubEnv("ELECTRON_BUILDER_CACHE", await tmpDir.getTempDir({ prefix: "cache" }))
-    const server = http.createServer((request, response) => {
+    ["a pre-signed query", "/certificate.p12?X-Amz-Signature=SIGNATURE_SECRET", 404, "/certificate.p12"],
+    ["a redirect to a pre-signed query", "/redirect", 404, "/redirect"],
+    ["no response body", "/certificate.p12", 204, "/certificate.p12"],
+  ] as const)("fails without naming the user info or query of a link with %s", async ([, urlPath, status, shownPath], { expect, tmpDir }) => {
+    const server = await startServer((request, response) => {
       if (request.url === "/redirect") {
         response.writeHead(302, { location: "/certificate.p12?X-Amz-Signature=REDIRECT_SECRET" }).end()
       } else {
-        response.writeHead(404).end()
+        response.writeHead(status).end()
       }
     })
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
-    const { port } = server.address() as net.AddressInfo
     let error: any
     try {
-      error = await download(`http://${userInfo}127.0.0.1:${port}${urlPath}${query}`, await tmpDir.getTempFile({ suffix: ".p12" }), null).then(
+      error = await downloadToFile(`http://${USER_INFO}${server.origin.slice("http://".length)}${urlPath}`, tmpDir).then(
         () => null,
         (e: unknown) => e
       )
     } finally {
-      await new Promise<void>(resolve => server.close(() => resolve()))
+      await server.close()
     }
-    // @electron/get's error names the requested or redirected url with its query, and fetch's error the url with its user info
-    expect(error?.message).toBe(`cannot download http://127.0.0.1:${port}${urlPath}: ${reason}`)
+    expect(error?.message).toBe(`cannot download ${server.origin}${shownPath}: HTTP status ${status}`)
     expect(error.stack).not.toMatch(/SECRET/)
     expect(error.cause).toBeUndefined()
   })
@@ -1284,18 +1357,19 @@ describe("download without a checksum", () => {
 // ─── importCertificate ────────────────────────────────────────────────────────
 
 describe("importCertificate", () => {
-  test("rejects an https link with user info without showing it", async ({ expect, tmpDir }) => {
-    const error = await importCertificate("https://user:PASSWORD_SECRET@127.0.0.1/certificate.p12", tmpDir, process.cwd()).then(
+  // nothing listens on the port, so the download fails after its retries for a refused connection
+  test("downloads an https link with user info and fails without showing it", { timeout: 60_000 }, async ({ expect, tmpDir }) => {
+    const server = http.createServer()
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    const { port } = server.address() as net.AddressInfo
+    await new Promise(resolve => server.close(resolve))
+    const error = await importCertificate(`https://user:PASSWORD_SECRET@127.0.0.1:${port}/certificate.p12?X-Amz-Signature=SIGNATURE_SECRET`, tmpDir, process.cwd()).then(
       () => null,
-      (e: unknown) => e
+      (e: unknown) => e as Error
     )
-    expect(error).toBeInstanceOf(InvalidConfigurationError)
-    const { message, stack } = error as InvalidConfigurationError
-    expect(message).toMatch(/^A certificate link \(cscLink, cscInstallerLink, CSC_LINK, WIN_CSC_LINK or CSC_INSTALLER_LINK\) is an https URL with user info/)
-    expect(message.endsWith("https://www.electron.build/docs/migration/v27-build-changes#certificate-links-with-user-info-are-rejected")).toBe(true)
-    expect(stack).not.toMatch(/SECRET/)
-    const doc = await fs.readFile(path.join(import.meta.dirname, "../../website/docs/migration/v27-build-changes.md"), "utf8")
-    expect(doc).toContain("{#certificate-links-with-user-info-are-rejected}")
+    expect(error?.message).toBe(`cannot download https://127.0.0.1:${port}/certificate.p12: ECONNREFUSED`)
+    expect(error?.stack).not.toMatch(/SECRET/)
+    expect(error?.cause).toBeUndefined()
   })
 
   test("rejects an https link that is not a valid URL without showing it", async ({ expect, tmpDir }) => {
