@@ -261,15 +261,20 @@ describe("installed peer dependencies are collected (#10642)", () => {
     expect(collectedNames((await collect(["electron"])).nodeModules)).toEqual(["sdk"])
   })
 
-  test("devDependencies of the workspace root keep a peer out when collecting from the app dir", async ({ expect, tmpDir }) => {
-    const root = await writePackages(tmpDir, {
-      "package.json": { name: "workspace-root", version: "1.0.0", workspaces: ["packages/*"], devDependencies: { typescript: "^5.0.0" } },
-      "packages/app/package.json": { name: "my-app", version: "1.0.0", dependencies: { i18n: "^1.0.0" } },
-      "node_modules/i18n/package.json": { name: "i18n", version: "1.0.0", peerDependencies: { typescript: "^5.0.0" } },
-      "node_modules/typescript/package.json": { name: "typescript", version: "5.8.2" },
+  test("devDependencies of the workspace root keep a peer out, but not those of a package.json above it", async ({ expect, tmpDir }) => {
+    const outer = await writePackages(tmpDir, {
+      "package.json": { name: "unrelated", version: "1.0.0", devDependencies: { zod: "^3.0.0" } },
+      "workspace/package.json": { name: "workspace-root", version: "1.0.0", workspaces: ["packages/*"], devDependencies: { typescript: "^5.0.0" } },
+      "workspace/packages/app/package.json": { name: "my-app", version: "1.0.0", dependencies: { i18n: "^1.0.0" } },
+      "workspace/node_modules/i18n/package.json": { name: "i18n", version: "1.0.0", peerDependencies: { typescript: "^5.0.0", zod: "^3.0.0" } },
+      "workspace/node_modules/typescript/package.json": { name: "typescript", version: "5.8.2" },
+      "workspace/node_modules/zod/package.json": { name: "zod", version: "3.23.0" },
     })
-    const { nodeModules } = await new TraversalNodeModulesCollector(path.join(root, "packages", "app"), tmpDir).getNodeModules({ packageName: "my-app" })
-    expect(collectedNames(nodeModules)).toEqual(["i18n"])
+    const workspaceRoot = path.join(outer, "workspace")
+    const appDir = path.join(workspaceRoot, "packages", "app")
+    // as appFileCopier passes them: the app dir, the project dir and the workspace root
+    const { nodeModules } = await new TraversalNodeModulesCollector(appDir, tmpDir).getNodeModules({ packageName: "my-app", devDependencyDirs: [appDir, workspaceRoot] })
+    expect(collectedNames(nodeModules)).toEqual(["i18n", "zod"])
   })
 
   // A package used in several places is fully listed only once; with only peers, its other occurrences have no children.

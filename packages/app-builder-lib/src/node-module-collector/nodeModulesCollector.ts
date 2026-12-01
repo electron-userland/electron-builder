@@ -46,10 +46,13 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     packageName,
     archFilter,
     ignoredDependencies,
+    devDependencyDirs,
   }: {
     packageName: string
     archFilter?: ArchFilter
     ignoredDependencies?: ReadonlyArray<string>
+    /** Further directories whose package.json devDependencies are the app's too: the project dir and the workspace root. */
+    devDependencyDirs?: ReadonlyArray<string>
   }): Promise<{
     nodeModules: NodeModuleInfo[]
     logSummary: ModuleManager["logSummary"]
@@ -57,7 +60,9 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     for (const name of ignoredDependencies ?? []) {
       this.excludedPeerDependencies.add(name)
     }
-    await this.excludePeerDevDependencies(this.rootDir)
+    for (const dir of [this.rootDir, ...(devDependencyDirs ?? [])]) {
+      await this.excludePeerDevDependencies(dir)
+    }
     const tree: ProdDepType = await this.getDependenciesTree(this.installOptions.manager)
 
     await this.collectAllDependencies(tree, packageName)
@@ -235,17 +240,10 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     return pkg.peerDependencies?.[name] != null && pkg.peerDependenciesMeta?.[name]?.optional !== true && !this.excludedPeerDependencies.has(name)
   }
 
-  // The app's devDependencies may also be declared further up: in the workspace root or, in a two-package.json
-  // project, in the project dir. So every package.json from `dir` up to the filesystem root is read.
   private async excludePeerDevDependencies(dir: string) {
-    for (let current = path.resolve(dir); ; current = path.dirname(current)) {
-      const packageJson = await this.cache.json[path.join(current, "package.json")]
-      for (const name of Object.keys(packageJson?.devDependencies ?? {})) {
-        this.excludedPeerDependencies.add(name)
-      }
-      if (path.dirname(current) === current) {
-        return
-      }
+    const packageJson = await this.cache.json[path.join(dir, "package.json")]
+    for (const name of Object.keys(packageJson?.devDependencies ?? {})) {
+      this.excludedPeerDependencies.add(name)
     }
   }
 
