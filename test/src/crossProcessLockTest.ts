@@ -121,31 +121,62 @@ describe("a lock that is being removed (Windows EPERM)", () => {
 
   afterEach(() => {
     setPlatform(originalPlatform)
+    vi.useRealTimers()
     vi.doUnmock("fs")
     vi.doUnmock("fs/promises")
     vi.resetModules()
   })
 
-  // the modules are loaded anew with the first open/mkdir failing (a vitest setup file has already loaded CrossProcessFileLock)
-  async function importFileLock() {
+  // the modules are loaded anew with an open/mkdir that fails as told: `failure` gets the number of the attempt and returns the error, or
+  // null to let the attempt through (a vitest setup file has already loaded CrossProcessFileLock)
+  type Failure = (attempt: number) => Error | null
+  const firstAttempt: Failure = attempt => (attempt === 1 ? eperm() : null)
+  // it clears in the end, so that a lock that never gives up fails the test at once
+  const many: Failure = attempt => (attempt > 100 ? null : eperm())
+  // as many EPERMs, but never two in a row
+  const alternating: Failure = attempt => (attempt > 200 ? null : attempt % 2 === 0 ? Object.assign(new Error("EEXIST"), { code: "EEXIST" }) : eperm())
+
+  async function importFileLock(failure: Failure = firstAttempt) {
     vi.resetModules()
+    let attempt = 0
     vi.doMock("fs", async importOriginal => {
       const actual = await importOriginal<typeof import("fs")>()
-      const openSync = vi.fn(actual.openSync).mockImplementationOnce(() => {
-        throw eperm()
-      })
+      const openSync = (...args: Parameters<typeof actual.openSync>) => {
+        const error = failure(++attempt)
+        if (error != null) {
+          throw error
+        }
+        return actual.openSync(...args)
+      }
       return { ...actual, openSync }
     })
     return (await import("../vitest-scripts/vitest-config/cross-process-file-lock")).CrossProcessFileLock
   }
 
-  async function importDirLock() {
+  async function importDirLock(failure: Failure = firstAttempt) {
     vi.resetModules()
+    let attempt = 0
     vi.doMock("fs/promises", async importOriginal => {
       const actual = await importOriginal<typeof import("fs/promises")>()
-      return { ...actual, mkdir: vi.fn(actual.mkdir).mockRejectedValueOnce(eperm()) }
+      const mkdir = async (...args: Parameters<typeof actual.mkdir>) => {
+        const error = failure(++attempt)
+        if (error != null) {
+          throw error
+        }
+        return actual.mkdir(...args)
+      }
+      return { ...actual, mkdir }
     })
     return (await import("./helpers/crossProcessLock")).withCrossProcessLock
+  }
+
+  function poll(lock: CrossProcessFileLock, times: number): boolean {
+    for (let i = 0; i < times; i++) {
+      if (lock.tryAcquire()) {
+        return true
+      }
+    }
+    return false
   }
 
   test("the heavy-test mutex counts it as held and gets it on the next try", async ({ tmpDir }) => {
@@ -164,9 +195,38 @@ describe("a lock that is being removed (Windows EPERM)", () => {
     expect(() => lock.tryAcquire()).toThrow("EPERM")
   })
 
+  test("the heavy-test mutex throws an EPERM that does not clear", async ({ tmpDir }) => {
+    const file = path.join(await tmpDir.createTempDir({ prefix: "heavy-lock" }), "heavy.lock")
+    const lock = new (await importFileLock(many))(file)
+    setPlatform("win32")
+    expect(() => poll(lock, 101)).toThrow("EPERM")
+  })
+
+  test("the heavy-test mutex keeps waiting for a lock that changes hands", async ({ tmpDir }) => {
+    const file = path.join(await tmpDir.createTempDir({ prefix: "heavy-lock" }), "heavy.lock")
+    const lock = new (await importFileLock(alternating))(file)
+    setPlatform("win32")
+    expect(poll(lock, 201)).toBe(true)
+    lock.release()
+  })
+
   test("withCrossProcessLock waits for it", async () => {
     const withLock = await importDirLock()
     setPlatform("win32")
+    await expect(withLock(lockName(), () => Promise.resolve("done"))).resolves.toBe("done")
+  })
+
+  test("withCrossProcessLock throws an EPERM that does not clear", async () => {
+    const withLock = await importDirLock(many)
+    setPlatform("win32")
+    vi.useFakeTimers({ toFake: ["setTimeout"] }).setTimerTickMode("nextTimerAsync")
+    await expect(withLock(lockName(), () => Promise.resolve("done"))).rejects.toThrow("EPERM")
+  })
+
+  test("withCrossProcessLock keeps waiting for a lock that changes hands", async () => {
+    const withLock = await importDirLock(alternating)
+    setPlatform("win32")
+    vi.useFakeTimers({ toFake: ["setTimeout"] }).setTimerTickMode("nextTimerAsync")
     await expect(withLock(lockName(), () => Promise.resolve("done"))).resolves.toBe("done")
   })
 

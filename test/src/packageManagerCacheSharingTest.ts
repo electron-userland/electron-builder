@@ -67,8 +67,12 @@ test("corepack enables a package manager once per run", async ({ expect }) => {
     ).rejects.toThrow("stop before install")
   }
 
+  const { calls, results } = vi.mocked(execSync).mock
+  const enableResults = results.filter((_, index) => calls[index][0] === "corepack enable npm").map(it => it.type)
   // none when another test file of this run has already enabled it
-  const enableCalls = vi.mocked(execSync).mock.calls.filter(([command]) => command === "corepack enable npm")
-  expect(enableCalls.length).toBeLessThanOrEqual(1)
-  await access(path.join(inject("packageManagerCacheDir"), "corepack-enabled-npm"))
+  expect(enableResults.filter(it => it === "return").length).toBeLessThanOrEqual(1)
+  // where enabling fails (corepack missing, or node's directory not writable), packing carries on and the next pack tries again
+  if (!enableResults.includes("throw")) {
+    await access(path.join(inject("packageManagerCacheDir"), "corepack-enabled-npm"))
+  }
 })

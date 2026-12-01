@@ -22,6 +22,9 @@ setInterval(() => {
 // How long a takeover guard may be held: removing a stale lock takes milliseconds, so an older guard is left by a crashed process.
 const STALE_GUARD_MS = 10 * 1000
 
+// A removal completes within milliseconds, so an EPERM that outlasts this many polls is a real one (10 s for the heavy-test mutex).
+const MAX_EPERM_POLLS = 20
+
 function ageMs(file: string): number | null {
   try {
     return Date.now() - statSync(file).mtimeMs
@@ -57,6 +60,7 @@ function unlinkIfExists(file: string): void {
 export class CrossProcessFileLock {
   private readonly owner = `${process.pid}-${randomBytes(8).toString("hex")}`
   private heartbeat: Worker | null = null
+  private epermPolls = 0
 
   constructor(
     readonly file: string,
@@ -67,13 +71,19 @@ export class CrossProcessFileLock {
   tryAcquire(): boolean {
     this.removeIfStale()
 
+    const epermPolls = this.epermPolls
+    this.epermPolls = 0
     let fd: number
     try {
       // atomically: O_CREAT | O_EXCL fails if the file already exists
       fd = openSync(this.file, "wx")
     } catch (e: any) {
+      if (e.code === "EEXIST") {
+        return false
+      }
       // on Windows, a lock file that is just being deleted (its holder released it) fails with EPERM instead
-      if (e.code === "EEXIST" || (e.code === "EPERM" && process.platform === "win32")) {
+      if (e.code === "EPERM" && process.platform === "win32" && epermPolls < MAX_EPERM_POLLS) {
+        this.epermPolls = epermPolls + 1
         return false
       }
       throw e
