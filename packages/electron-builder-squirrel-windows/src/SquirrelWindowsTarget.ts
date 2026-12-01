@@ -349,10 +349,33 @@ export default class SquirrelWindowsTarget extends Target {
       setupMsi: this.options.msi ? setupFile.replace(/\.exe$/i, ".msi") : undefined,
       loadingGif,
       remoteReleases,
-      remoteToken: firstNonBlank(this.options.remoteToken, process.env.GH_TOKEN, process.env.GITHUB_TOKEN),
+      remoteToken: this.resolveRemoteToken(remoteReleases),
       createTempDir: opts => this.packager.tempDirManager.createTempDir(opts),
       externalLinks: await packager.getExternalLinkPolicy(),
     }
+  }
+
+  /** GH_TOKEN / GITHUB_TOKEN are for github.com: any other `remoteReleases` URL gets the `remoteToken` of the configuration, or no token. */
+  private resolveRemoteToken(remoteReleases: string | undefined): string | undefined {
+    const configuredToken = firstNonBlank(this.options.remoteToken)
+    if (configuredToken != null || remoteReleases == null) {
+      return configuredToken
+    }
+    const envToken = firstNonBlank(process.env.GH_TOKEN, process.env.GITHUB_TOKEN)
+    // tested on the string itself, not on a parsed host: SyncReleases parses the URL again with .NET
+    if (envToken == null || /^https:\/\/github\.com\//i.test(remoteReleases)) {
+      return envToken
+    }
+    // SyncReleases uses a token only for a URL of the form https://host/owner/repo: for any other URL nothing changes
+    if (/^https?:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(remoteReleases)) {
+      log
+        .once("squirrel-remote-releases-token")
+        .warn(
+          "GH_TOKEN / GITHUB_TOKEN is used for squirrelWindows.remoteReleases only if it starts with https://github.com/, so the previous releases are downloaded without a token. " +
+            "If they need one, set squirrelWindows.remoteToken. See https://www.electron.build/docs/migration/v27-build-changes#squirrel-remote-releases-token"
+        )
+    }
+    return undefined
   }
 }
 
@@ -362,8 +385,7 @@ export function addProjectUrl(template: string, projectUrl: string): string {
   return template.replace(searchString, `${searchString}\n    <projectUrl>${escapeForXml(projectUrl)}</projectUrl>`)
 }
 
-// `remoteToken: ""` (or whitespace) in the config counts as unset: fall through to the environment
-// instead of shadowing GH_TOKEN/GITHUB_TOKEN with a value SyncReleases would drop anyway.
+// a blank value (`remoteToken: ""`, an empty GH_TOKEN) counts as unset
 function firstNonBlank(...values: Array<string | null | undefined>): string | undefined {
   const value = values.find(it => !isEmptyOrSpaces(it))
   return value == null ? undefined : value.trim()

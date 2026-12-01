@@ -83,7 +83,7 @@ These publish credentials and the update-manifest signing key are not passed to 
 
 | Variable | Description |
 |---|---|
-| `GH_TOKEN` / `GITHUB_TOKEN` | GitHub token. If either is defined, publishing defaults to `[{ provider: "github" }]`. |
+| `GH_TOKEN` / `GITHUB_TOKEN` | GitHub token. If either is defined, publishing defaults to `[{ provider: "github" }]`. Also used for `squirrelWindows.remoteReleases` on github.com when [`squirrelWindows.remoteToken`](./squirrel-windows.md#remotetoken) is not set. |
 | `GITHUB_RELEASE_TOKEN` | If defined, used **instead of** `GH_TOKEN`/`GITHUB_TOKEN` to publish the release (so you can keep a read-only token for update checks and a read-write token for releasing). |
 
 ### GitLab

@@ -31,27 +31,18 @@ describe("SquirrelWindowsTarget.computeEffectiveDistOptions", () => {
   let projectDir: string
   let vendorDir: string
   let tempDirManager: TmpDir
-  const savedEnv: Record<string, string | undefined> = {}
 
   beforeEach(async () => {
     projectDir = await mkdtemp(path.join(tmpdir(), "eb-squirrel-options-test-"))
     vendorDir = path.join(projectDir, "vendor")
     await mkdir(vendorDir)
     tempDirManager = new TmpDir("squirrel-options-test")
-    for (const name of ["GH_TOKEN", "GITHUB_TOKEN"]) {
-      savedEnv[name] = process.env[name]
-      delete process.env[name]
-    }
+    vi.stubEnv("GH_TOKEN", undefined)
+    vi.stubEnv("GITHUB_TOKEN", undefined)
   })
 
   afterEach(async () => {
-    for (const [name, value] of Object.entries(savedEnv)) {
-      if (value == null) {
-        delete process.env[name]
-      } else {
-        process.env[name] = value
-      }
-    }
+    vi.unstubAllEnvs()
     await tempDirManager.cleanup().catch(() => {})
     await rm(projectDir, { recursive: true, force: true }).catch(() => {})
   })
@@ -237,55 +228,91 @@ describe("SquirrelWindowsTarget.computeEffectiveDistOptions", () => {
   })
 
   describe("remoteToken", () => {
+    // the environment token is used for github.com only
+    async function computeToken(squirrelWindows: Record<string, any> = {}) {
+      const { result } = await compute({ squirrelWindows: { remoteReleases: true, ...squirrelWindows }, repositoryInfo: GITHUB_REPO })
+      return result.remoteToken
+    }
+
     test("explicit token wins over the environment", async () => {
-      process.env.GH_TOKEN = "env-gh"
-      process.env.GITHUB_TOKEN = "env-github"
-      const { result } = await compute({ squirrelWindows: { remoteToken: "explicit-token" } })
-      expect(result.remoteToken).toBe("explicit-token")
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      vi.stubEnv("GITHUB_TOKEN", "env-github")
+      expect(await computeToken({ remoteToken: "explicit-token" })).toBe("explicit-token")
     })
 
     test("unset → GH_TOKEN", async () => {
-      process.env.GH_TOKEN = "env-gh"
-      process.env.GITHUB_TOKEN = "env-github"
-      const { result } = await compute()
-      expect(result.remoteToken).toBe("env-gh")
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      vi.stubEnv("GITHUB_TOKEN", "env-github")
+      expect(await computeToken()).toBe("env-gh")
     })
 
     test("unset and no GH_TOKEN → GITHUB_TOKEN", async () => {
-      process.env.GITHUB_TOKEN = "env-github"
-      const { result } = await compute()
-      expect(result.remoteToken).toBe("env-github")
+      vi.stubEnv("GITHUB_TOKEN", "env-github")
+      expect(await computeToken()).toBe("env-github")
     })
 
     test("unset and no token in the environment → unset", async () => {
-      const { result } = await compute()
-      expect(result.remoteToken).toBeUndefined()
+      expect(await computeToken()).toBeUndefined()
     })
 
     test("null falls back to the environment", async () => {
-      process.env.GITHUB_TOKEN = "env-github"
-      const { result } = await compute({ squirrelWindows: { remoteToken: null } })
-      expect(result.remoteToken).toBe("env-github")
+      vi.stubEnv("GITHUB_TOKEN", "env-github")
+      expect(await computeToken({ remoteToken: null })).toBe("env-github")
     })
 
     test.each([
       ["empty string", ""],
       ["whitespace", "  "],
     ])("%s is treated as unset and falls back to the environment", async (_label, remoteToken) => {
-      process.env.GH_TOKEN = "env-gh"
-      process.env.GITHUB_TOKEN = "env-github"
-      const { result } = await compute({ squirrelWindows: { remoteToken } })
-      expect(result.remoteToken).toBe("env-gh")
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      vi.stubEnv("GITHUB_TOKEN", "env-github")
+      expect(await computeToken({ remoteToken })).toBe("env-gh")
     })
 
     test("empty string and no token in the environment → unset", async () => {
-      const { result } = await compute({ squirrelWindows: { remoteToken: "" } })
-      expect(result.remoteToken).toBeUndefined()
+      expect(await computeToken({ remoteToken: "" })).toBeUndefined()
     })
 
     test("surrounding whitespace is trimmed", async () => {
-      const { result } = await compute({ squirrelWindows: { remoteToken: "  explicit-token \n" } })
-      expect(result.remoteToken).toBe("explicit-token")
+      expect(await computeToken({ remoteToken: "  explicit-token \n" })).toBe("explicit-token")
+    })
+
+    test.each(["https://github.com/some-user/some-project", "HTTPS://GitHub.com/some-user/some-project"])("the environment token is used for %s", async remoteReleases => {
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      expect(await computeToken({ remoteReleases })).toBe("env-gh")
+    })
+
+    test.each([
+      "https://github.example.com/some-user/some-project",
+      "https://mygithub.com/some-user/some-project",
+      "https://github.com.example.com/some-user/some-project",
+      "https://githubxcom/some-user/some-project",
+      "https://github.com@example.com/some-user/some-project",
+      "https://github.com:some-user@example.com/some-project",
+      "https://github.com\\@example.com/some-user/some-project",
+      "https://example.com/https://github.com/some-user/some-project",
+      "https://example.com?https://github.com/some-user/some-project",
+      "http://github.com/some-user/some-project",
+      "//github.com/some-user/some-project",
+      "https://example.com/releases",
+    ])("the environment token is not used for %s, the configured token is", async remoteReleases => {
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      vi.stubEnv("GITHUB_TOKEN", "env-github")
+      const { result } = await compute({ squirrelWindows: { remoteReleases } })
+      expect(result.remoteReleases).toBe(remoteReleases)
+      expect(result.remoteToken).toBeUndefined()
+      expect(await computeToken({ remoteReleases, remoteToken: "explicit-token" })).toBe("explicit-token")
+    })
+
+    test("a blank GH_TOKEN is treated as unset, and the environment token is trimmed", async () => {
+      vi.stubEnv("GH_TOKEN", " ")
+      vi.stubEnv("GITHUB_TOKEN", " env-github \n")
+      expect(await computeToken()).toBe("env-github")
+    })
+
+    test("the environment token is not used without remoteReleases", async () => {
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      expect(await computeToken({ remoteReleases: false })).toBeUndefined()
     })
   })
 
