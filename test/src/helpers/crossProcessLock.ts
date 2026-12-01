@@ -26,7 +26,8 @@ export async function withCrossProcessLock<T>(name: string, task: () => Promise<
       await mkdir(lockPath)
       break
     } catch (e: any) {
-      if (e.code !== "EEXIST") {
+      // on Windows, a lock directory that is just being removed (its holder released it) fails with EPERM instead
+      if (e.code !== "EEXIST" && !(e.code === "EPERM" && process.platform === "win32")) {
         throw e
       }
     }
@@ -40,7 +41,7 @@ export async function withCrossProcessLock<T>(name: string, task: () => Promise<
   try {
     return await task()
   } finally {
-    await rm(lockPath, { recursive: true, force: true })
+    await rm(lockPath, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 }
 

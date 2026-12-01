@@ -1,7 +1,7 @@
 import { randomBytes } from "crypto"
 import * as fs from "fs/promises"
 import * as path from "path"
-import { describe, expect, test } from "vitest"
+import { afterEach, describe, expect, test, vi } from "vitest"
 import { CrossProcessFileLock } from "../vitest-scripts/vitest-config/cross-process-file-lock"
 import { crossProcessLockPath, withCrossProcessLock } from "./helpers/crossProcessLock"
 
@@ -107,5 +107,72 @@ describe("CrossProcessFileLock (heavy-test mutex)", () => {
     expect(waiter.tryAcquire()).toBe(true)
     expect(waiter.isHeld()).toBe(true)
     waiter.release()
+  })
+})
+
+// On Windows a lock that its holder is just removing fails with EPERM, not EEXIST, until the removal completes.
+describe("a lock that is being removed (Windows EPERM)", () => {
+  const originalPlatform = process.platform
+  const eperm = () => Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" })
+
+  function setPlatform(value: NodeJS.Platform) {
+    Object.defineProperty(process, "platform", { value, configurable: true })
+  }
+
+  afterEach(() => {
+    setPlatform(originalPlatform)
+    vi.doUnmock("fs")
+    vi.doUnmock("fs/promises")
+    vi.resetModules()
+  })
+
+  // the modules are loaded anew with the first open/mkdir failing (a vitest setup file has already loaded CrossProcessFileLock)
+  async function importFileLock() {
+    vi.resetModules()
+    vi.doMock("fs", async importOriginal => {
+      const actual = await importOriginal<typeof import("fs")>()
+      const openSync = vi.fn(actual.openSync).mockImplementationOnce(() => {
+        throw eperm()
+      })
+      return { ...actual, openSync }
+    })
+    return (await import("../vitest-scripts/vitest-config/cross-process-file-lock")).CrossProcessFileLock
+  }
+
+  async function importDirLock() {
+    vi.resetModules()
+    vi.doMock("fs/promises", async importOriginal => {
+      const actual = await importOriginal<typeof import("fs/promises")>()
+      return { ...actual, mkdir: vi.fn(actual.mkdir).mockRejectedValueOnce(eperm()) }
+    })
+    return (await import("./helpers/crossProcessLock")).withCrossProcessLock
+  }
+
+  test("the heavy-test mutex counts it as held and gets it on the next try", async ({ tmpDir }) => {
+    const file = path.join(await tmpDir.createTempDir({ prefix: "heavy-lock" }), "heavy.lock")
+    const lock = new (await importFileLock())(file)
+    setPlatform("win32")
+    expect(lock.tryAcquire()).toBe(false)
+    expect(lock.tryAcquire()).toBe(true)
+    lock.release()
+  })
+
+  test("the heavy-test mutex throws EPERM on other platforms", async ({ tmpDir }) => {
+    const file = path.join(await tmpDir.createTempDir({ prefix: "heavy-lock" }), "heavy.lock")
+    const lock = new (await importFileLock())(file)
+    setPlatform("linux")
+    expect(() => lock.tryAcquire()).toThrow("EPERM")
+  })
+
+  test("withCrossProcessLock waits for it", async () => {
+    const withLock = await importDirLock()
+    setPlatform("win32")
+    await expect(withLock(lockName(), () => Promise.resolve("done"))).resolves.toBe("done")
+  })
+
+  test("withCrossProcessLock throws EPERM on other platforms", async () => {
+    const withLock = await importDirLock()
+    setPlatform("linux")
+    await expect(withLock(lockName(), () => Promise.resolve("done"))).rejects.toThrow("EPERM")
   })
 })

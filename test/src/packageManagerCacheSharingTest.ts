@@ -1,6 +1,13 @@
+import { execSync } from "child_process"
+import { access } from "fs/promises"
 import * as path from "path"
-import { inject, type ExpectStatic } from "vitest"
+import { inject, vi, type ExpectStatic } from "vitest"
 import { assertPack, linuxDirTarget } from "./helpers/packTester.js"
+
+vi.mock("child_process", async importOriginal => {
+  const actual = await importOriginal<typeof import("child_process")>()
+  return { ...actual, execSync: vi.fn(actual.execSync) }
+})
 
 // The env assertPack installs and builds a fixture with, captured by stopping each run before its install.
 async function captureTestEnv(expect: ExpectStatic): Promise<NodeJS.ProcessEnv> {
@@ -41,4 +48,27 @@ test("fixture installs share package-manager caches but not HOME", async ({ expe
   expect(second).toMatchObject(expected)
 
   expect(first.HOME).not.toBe(second.HOME)
+})
+
+test("corepack enables a package manager once per run", async ({ expect }) => {
+  for (let i = 0; i < 2; i++) {
+    await expect(
+      assertPack(
+        expect,
+        "test-app-one",
+        { targets: linuxDirTarget },
+        {
+          // read after corepack is set up, right before the install
+          get packageManagerSettings(): never {
+            throw new Error("stop before install")
+          },
+        }
+      )
+    ).rejects.toThrow("stop before install")
+  }
+
+  // none when another test file of this run has already enabled it
+  const enableCalls = vi.mocked(execSync).mock.calls.filter(([command]) => command === "corepack enable npm")
+  expect(enableCalls.length).toBeLessThanOrEqual(1)
+  await access(path.join(inject("packageManagerCacheDir"), "corepack-enabled-npm"))
 })

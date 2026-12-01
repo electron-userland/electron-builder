@@ -816,7 +816,7 @@ describe("NsisUpdater — per-arch installers", () => {
   ]
 
   for (const { name, arch, suffixes, expected } of cases) {
-    test(name, config, async ({ expect }) => {
+    test(name, config, async ({ expect, tmpDir }) => {
       const installers = suffixes.map(suffix => ({ fileName: installerName(`${UPDATE_VERSION}${suffix}`), content: Buffer.from(`test installer payload${suffix}`) }))
       const sha512 = (data: Buffer) => createHash("sha512").update(data).digest("base64")
       const updateInfo = {
@@ -826,7 +826,7 @@ describe("NsisUpdater — per-arch installers", () => {
         sha512: sha512(installers[0].content),
         releaseDate: RELEASE_DATE,
       }
-      const { url, close } = await serveUpdate({ "latest.yml": serializeToYaml(updateInfo), ...Object.fromEntries(installers.map(it => [it.fileName, it.content])) })
+      const { url, close } = await serveUpdate(tmpDir, { "latest.yml": serializeToYaml(updateInfo), ...Object.fromEntries(installers.map(it => [it.fileName, it.content])) })
       const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!
       Object.defineProperty(process, "arch", { ...originalArch, value: arch })
       try {

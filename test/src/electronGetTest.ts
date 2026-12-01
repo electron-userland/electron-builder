@@ -347,11 +347,17 @@ describe("retryDownload", () => {
   const download = (url: string) => (signal: AbortSignal) => fetch(url, { signal }).then(it => it.text())
 
   test("retries a stalled attempt with a fresh timeout signal", async ({ expect }) => {
-    const server = await startStallingServer(1)
+    const server = await startStallingServer(Infinity)
+    const signals: AbortSignal[] = []
     try {
-      // the second attempt has to complete within this timeout too, which 300 ms did not always allow on a busy CI runner
-      expect(await retryDownload(download(server.url), { attemptTimeoutMs: 1500 })).toBe("ok")
-      expect(server.requests()).toBe(2)
+      // only the first attempt uses the network, so a busy CI runner cannot time out the second one as well
+      const attempt = (signal: AbortSignal) => {
+        signals.push(signal)
+        return signals.length === 1 ? download(server.url)(signal) : Promise.resolve(signal.aborted ? "aborted" : "ok")
+      }
+      expect(await retryDownload(attempt, { attemptTimeoutMs: 300 })).toBe("ok")
+      expect(signals).toHaveLength(2)
+      expect(signals[1]).not.toBe(signals[0])
     } finally {
       await server.close()
     }

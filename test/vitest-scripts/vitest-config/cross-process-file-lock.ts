@@ -72,10 +72,11 @@ export class CrossProcessFileLock {
       // atomically: O_CREAT | O_EXCL fails if the file already exists
       fd = openSync(this.file, "wx")
     } catch (e: any) {
-      if (e.code !== "EEXIST") {
-        throw e
+      // on Windows, a lock file that is just being deleted (its holder released it) fails with EPERM instead
+      if (e.code === "EEXIST" || (e.code === "EPERM" && process.platform === "win32")) {
+        return false
       }
-      return false
+      throw e
     }
     try {
       writeSync(fd, this.owner)
