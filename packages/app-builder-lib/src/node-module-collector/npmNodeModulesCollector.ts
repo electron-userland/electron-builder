@@ -70,9 +70,10 @@ export class NpmNodeModulesCollector extends NodeModulesCollector<NpmDependency,
 
   // Check: is package already included as a prod dependency due to another package?
   // We need to check this to prevent infinite loops in case of duplicated dependencies
+  // A package with only peers is a duplicate too: its full entry lists them in `dependencies`.
   private isDuplicatedNpmDependency(tree: NpmDependency): boolean {
-    const { _dependencies = {}, dependencies = {} } = tree
-    const isDuplicateDep = Object.keys(_dependencies).length > 0 && Object.keys(dependencies).length === 0
+    const { _dependencies = {}, peerDependencies = {}, dependencies = {} } = tree
+    const isDuplicateDep = Object.keys({ ..._dependencies, ...peerDependencies }).length > 0 && Object.keys(dependencies).length === 0
     return isDuplicateDep
   }
 
@@ -82,6 +83,6 @@ export class NpmNodeModulesCollector extends NodeModulesCollector<NpmDependency,
     if (tree._dependencies?.[packageName] != null) {
       return true
     }
-    return tree.peerDependencies?.[packageName] != null && tree.dependencies?.[packageName]?.version != null && !this.excludedPeerDependencies.has(packageName)
+    return this.isCollectedPeer(packageName, tree) && tree.dependencies?.[packageName]?.version != null
   }
 }

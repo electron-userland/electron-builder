@@ -295,12 +295,23 @@ export class PnpmNodeModulesCollector extends NodeModulesCollector<PnpmDependenc
         }
       }
     }
+    // An omitted peer is recovered only through a collected copy found on disk, never by name alone, so a peer that
+    // is not installed is not invented.
+    for (const [depName, range] of Object.entries(packageJson?.peerDependencies ?? {})) {
+      if (!deps[depName] && packageJson != null && this.isCollectedPeer(depName, packageJson) && isValidKey(depName)) {
+        const located = await this.locateFromDepOrRoot(depName, tree.path, range)
+        const dep = located ? this.allDependencies.get(`${depName}@${located.packageJson.version}`) : undefined
+        if (dep) {
+          deps[depName] = dep
+        }
+      }
+    }
 
     this.productionGraph[dependencyId] = { dependencies: [] }
     const depPromises = Object.entries(deps).map(async ([packageName, dependency]) => {
       // First check if it's in production dependencies. `pnpm list` also reports the peers it resolved, i.e. the
       // installed ones, which are needed at runtime too.
-      const isInstalledPeer = packageJson?.peerDependencies?.[packageName] != null && !this.excludedPeerDependencies.has(packageName)
+      const isInstalledPeer = packageJson != null && this.isCollectedPeer(packageName, packageJson)
       if (!all[packageName] && !isInstalledPeer) {
         return undefined
       }
@@ -432,8 +443,13 @@ export class PnpmNodeModulesCollector extends NodeModulesCollector<PnpmDependenc
       // resolution skips wrong-version hoisted packages and finds the correct nested copy.
       const pkgOptionalDecl = pkg.packageJson.optionalDependencies || {}
       const pkgDepsDecl = { ...(pkg.packageJson.dependencies || {}), ...pkgOptionalDecl }
-      for (const [depName, depRange] of Object.entries(pkgDepsDecl)) {
+      // installed peers too, which `extractProductionDependencyGraph` recovers from here; a missing one is not reported
+      const peers = Object.entries(pkg.packageJson.peerDependencies ?? {}).filter(([depName]) => pkgDepsDecl[depName] == null && this.isCollectedPeer(depName, pkg.packageJson))
+      for (const [depName, depRange] of [...Object.entries(pkgDepsDecl), ...peers]) {
         const resolved = await this.locateFromDepOrRoot(depName, pkg.packageDir, typeof depRange === "string" ? depRange : undefined)
+        if (!resolved && pkgDepsDecl[depName] == null) {
+          continue
+        }
         if (!resolved) {
           // A miss here silently ships a broken app (the dependency is simply absent from the
           // asar and only fails at runtime with MODULE_NOT_FOUND), so surface it in the log

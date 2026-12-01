@@ -4,6 +4,7 @@ export type PackageJson = {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   optionalDependencies?: Record<string, string>
   workspaces?: string[] | { packages: string[] }
   // npm platform constraints (e.g. `@esbuild/darwin-arm64` declares `cpu: ["arm64"], os: ["darwin"]`)
@@ -45,6 +46,9 @@ export interface NpmDependency extends Dependency<NpmDependency, string> {
   }
   readonly peerDependencies?: {
     [packageName: string]: string
+  }
+  readonly peerDependenciesMeta?: {
+    [packageName: string]: { optional?: boolean }
   }
 }
 

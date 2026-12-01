@@ -14,7 +14,8 @@ import type { TmpDir } from "temp-file"
 // (optional) peer must not fail the build, and a peer the app declares as a devDependency (`electron`) stays out.
 //
 // Shared on-disk layout (flat, like a hoisted install):
-//   my-app -> sdk (peers: zod, electron, shared) and ws (peers: bufferutil, missing-peer, neither installed)
+//   my-app -> sdk (peers: zod, electron, shared) and ws (peers: bufferutil, missing-peer, neither installed,
+//   and the optional peer encoding, installed for some other package)
 //   sdk -> shared (declared as both a dependency and a peer) -> shared-dep
 //   ws -> opt-shared (declared as both an optional dependency and a peer) -> opt-shared-dep
 //   zod -> zod-core
@@ -40,9 +41,10 @@ const PACKAGES: Record<string, object> = {
     name: "ws",
     version: "8.18.0",
     optionalDependencies: { "opt-shared": "^1.0.0" },
-    peerDependencies: { bufferutil: "^4.0.1", "missing-peer": "^1.0.0", "opt-shared": "^1.0.0" },
-    peerDependenciesMeta: { bufferutil: { optional: true } },
+    peerDependencies: { bufferutil: "^4.0.1", "missing-peer": "^1.0.0", "opt-shared": "^1.0.0", encoding: "^0.1.0" },
+    peerDependenciesMeta: { bufferutil: { optional: true }, encoding: { optional: true } },
   },
+  "node_modules/encoding/package.json": { name: "encoding", version: "0.1.13" },
   "node_modules/opt-shared/package.json": { name: "opt-shared", version: "1.0.0", dependencies: { "opt-shared-dep": "^1.0.0" } },
   "node_modules/opt-shared-dep/package.json": { name: "opt-shared-dep", version: "1.0.0" },
   "node_modules/electron/package.json": { name: "electron", version: "30.0.0" },
@@ -151,9 +153,11 @@ describe("installed peer dependencies are collected (#10642)", () => {
           version: "8.18.0",
           path: nm("ws"),
           _dependencies: { "opt-shared": "^1.0.0" },
-          peerDependencies: { bufferutil: "^4.0.1", "missing-peer": "^1.0.0", "opt-shared": "^1.0.0" },
+          peerDependencies: { bufferutil: "^4.0.1", "missing-peer": "^1.0.0", "opt-shared": "^1.0.0", encoding: "^0.1.0" },
+          peerDependenciesMeta: { bufferutil: { optional: true }, encoding: { optional: true } },
           dependencies: {
             bufferutil: {},
+            encoding: { name: "encoding", version: "0.1.13", path: nm("encoding"), _dependencies: {}, peerDependencies: {} },
             "missing-peer": { required: "^1.0.0", missing: true },
             "opt-shared": {
               name: "opt-shared",
@@ -192,7 +196,7 @@ describe("installed peer dependencies are collected (#10642)", () => {
           shared: dep("shared", "1.0.0", { "shared-dep": dep("shared-dep", "1.0.0") }),
           zod: dep("zod", "3.23.0", { "zod-core": dep("zod-core", "1.0.0") }),
         }),
-        ws: dep("ws", "8.18.0", { "opt-shared": dep("opt-shared", "1.0.0", { "opt-shared-dep": dep("opt-shared-dep", "1.0.0") }) }),
+        ws: dep("ws", "8.18.0", { encoding: dep("encoding", "0.1.13"), "opt-shared": dep("opt-shared", "1.0.0", { "opt-shared-dep": dep("opt-shared-dep", "1.0.0") }) }),
       },
     } as unknown as PnpmDependency
 
@@ -255,5 +259,61 @@ describe("installed peer dependencies are collected (#10642)", () => {
     const collect = (ignoredDependencies: string[]) => new TraversalNodeModulesCollector(root, tmpDir).getNodeModules({ packageName: "my-app", ignoredDependencies })
     expect(collectedNames((await collect([])).nodeModules)).toEqual(["electron", "sdk"])
     expect(collectedNames((await collect(["electron"])).nodeModules)).toEqual(["sdk"])
+  })
+
+  test("devDependencies of the workspace root keep a peer out when collecting from the app dir", async ({ expect, tmpDir }) => {
+    const root = await writePackages(tmpDir, {
+      "package.json": { name: "workspace-root", version: "1.0.0", workspaces: ["packages/*"], devDependencies: { typescript: "^5.0.0" } },
+      "packages/app/package.json": { name: "my-app", version: "1.0.0", dependencies: { i18n: "^1.0.0" } },
+      "node_modules/i18n/package.json": { name: "i18n", version: "1.0.0", peerDependencies: { typescript: "^5.0.0" } },
+      "node_modules/typescript/package.json": { name: "typescript", version: "5.8.2" },
+    })
+    const { nodeModules } = await new TraversalNodeModulesCollector(path.join(root, "packages", "app"), tmpDir).getNodeModules({ packageName: "my-app" })
+    expect(collectedNames(nodeModules)).toEqual(["i18n"])
+  })
+
+  // A package used in several places is fully listed only once; with only peers, its other occurrences have no children.
+  const DEDUPED_PACKAGES: Record<string, object> = {
+    "package.json": { name: "my-app", version: "1.0.0", dependencies: { "a-pkg": "^1.0.0", sdk: "^2.0.0" } },
+    "node_modules/a-pkg/package.json": { name: "a-pkg", version: "1.0.0", dependencies: { sdk: "^2.0.0" } },
+    "node_modules/sdk/package.json": { name: "sdk", version: "2.6.0", peerDependencies: { zod: "^3.0.0", "missing-peer": "^1.0.0" } },
+    "node_modules/zod/package.json": { name: "zod", version: "3.23.0" },
+  }
+
+  test("npm: a peer of a package whose first occurrence is deduped", async ({ expect, tmpDir }) => {
+    const root = await writePackages(tmpDir, DEDUPED_PACKAGES)
+    const nm = (name: string) => path.join(root, "node_modules", name)
+    const sdk = { name: "sdk", version: "2.6.0", path: nm("sdk"), _dependencies: {}, peerDependencies: { zod: "^3.0.0", "missing-peer": "^1.0.0" } }
+    const tree = {
+      name: "my-app",
+      version: "1.0.0",
+      path: root,
+      _dependencies: { "a-pkg": "^1.0.0", sdk: "^2.0.0" },
+      dependencies: {
+        "a-pkg": { name: "a-pkg", version: "1.0.0", path: nm("a-pkg"), _dependencies: { sdk: "^2.0.0" }, dependencies: { sdk } },
+        sdk: { ...sdk, dependencies: { "missing-peer": { required: "^1.0.0", missing: true }, zod: { name: "zod", version: "3.23.0", path: nm("zod"), _dependencies: {} } } },
+      },
+    } as unknown as NpmDependency
+
+    const result = await new CannedNpmCollector(root, tmpDir, tree).getNodeModules({ packageName: "my-app" })
+    expect(collectedNames(result.nodeModules)).toEqual(["a-pkg", "sdk", "zod"])
+    expect(result.logSummary[LogMessageByKey.PKG_NOT_FOUND]).toEqual([])
+    expect(result.logSummary[LogMessageByKey.PKG_NOT_ON_DISK]).toEqual([])
+  })
+
+  test("pnpm: a peer of a package listed without its children (a link: package or a deduped stub)", async ({ expect, tmpDir }) => {
+    const root = await writePackages(tmpDir, DEDUPED_PACKAGES)
+    const dep = (name: string, version: string, extra: object = {}) => ({ from: name, version, path: path.join(root, "node_modules", name), ...extra })
+    const tree = {
+      name: "my-app",
+      version: "1.0.0",
+      path: root,
+      dependencies: { "a-pkg": dep("a-pkg", "1.0.0", { dependencies: { sdk: dep("sdk", "2.6.0") } }), sdk: dep("sdk", "2.6.0") },
+    } as unknown as PnpmDependency
+
+    const result = await new CannedPnpmCollector(root, tmpDir, tree).getNodeModules({ packageName: "my-app" })
+    expect(collectedNames(result.nodeModules)).toEqual(["a-pkg", "sdk", "zod"])
+    expect(result.logSummary[LogMessageByKey.PKG_NOT_FOUND]).toEqual([])
+    expect(result.logSummary[LogMessageByKey.PKG_NOT_ON_DISK]).toEqual([])
   })
 })

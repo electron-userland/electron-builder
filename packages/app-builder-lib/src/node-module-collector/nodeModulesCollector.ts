@@ -20,11 +20,8 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
   protected readonly allDependencies: Map<string, ProdDepType> = new Map()
   protected readonly productionGraph: DependencyGraph = {}
   protected readonly cache: ModuleManager = new ModuleManager()
-  /**
-   * An installed peer dependency is collected (#10642) unless it is one of the app's devDependencies or ignored
-   * production dependencies: a package that peer-depends on `electron` must not drag Electron into the app.
-   */
-  protected readonly excludedPeerDependencies = new Set<string>()
+  /** The app's devDependencies and ignored production dependencies, see `isCollectedPeer`. */
+  private readonly excludedPeerDependencies = new Set<string>()
 
   /** Whether `node_modules` uses a hoisted (flat) layout. Overridden by collectors that detect it from disk or config. */
   protected isHoisted = new Lazy<boolean>(() => Promise.resolve(false))
@@ -229,10 +226,26 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     return prodDeps[depName] != null
   }
 
+  /**
+   * Whether an installed peer dependency of `pkg` is collected (#10642). Optional peers are not: an app that uses one
+   * depends on it itself. Neither are the app's devDependencies and ignored production dependencies, so a package
+   * that peer-depends on `electron` or `typescript` does not drag it into the app.
+   */
+  protected isCollectedPeer(name: string, pkg: Pick<PackageJson, "peerDependencies" | "peerDependenciesMeta">): boolean {
+    return pkg.peerDependencies?.[name] != null && pkg.peerDependenciesMeta?.[name]?.optional !== true && !this.excludedPeerDependencies.has(name)
+  }
+
+  // The app's devDependencies may also be declared further up: in the workspace root or, in a two-package.json
+  // project, in the project dir. So every package.json from `dir` up to the filesystem root is read.
   private async excludePeerDevDependencies(dir: string) {
-    const packageJson = await this.cache.json[path.join(dir, "package.json")]
-    for (const name of Object.keys(packageJson?.devDependencies ?? {})) {
-      this.excludedPeerDependencies.add(name)
+    for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+      const packageJson = await this.cache.json[path.join(current, "package.json")]
+      for (const name of Object.keys(packageJson?.devDependencies ?? {})) {
+        this.excludedPeerDependencies.add(name)
+      }
+      if (path.dirname(current) === current) {
+        return
+      }
     }
   }
 

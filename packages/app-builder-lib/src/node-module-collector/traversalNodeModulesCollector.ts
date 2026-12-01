@@ -125,10 +125,10 @@ export class TraversalNodeModulesCollector extends NodeModulesCollector<Traverse
         this.cache.logSummary[LogMessageByKey.PKG_OPTIONAL_NOT_INSTALLED].push(`${depName}@${version}`)
       })
 
-      // An installed peer is needed at runtime; one that is not installed or is excluded (see `excludedPeerDependencies`)
-      // is skipped. Peers also declared as (optional) dependencies are built above.
+      // An installed peer is needed at runtime (see `isCollectedPeer`); one that is not installed is skipped. Peers also
+      // declared as (optional) dependencies are built above.
       const peers = Object.entries(pkg.peerDependencies ?? {}).filter(
-        ([depName]) => pkg.dependencies?.[depName] == null && pkg.optionalDependencies?.[depName] == null && !this.excludedPeerDependencies.has(depName)
+        ([depName]) => pkg.dependencies?.[depName] == null && pkg.optionalDependencies?.[depName] == null && this.isCollectedPeer(depName, pkg)
       )
       const peerDeps = await buildPackage(Object.fromEntries(peers), () => {})
 
