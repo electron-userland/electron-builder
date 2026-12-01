@@ -30,7 +30,7 @@ import { TmpDir } from "temp-file"
 import { getCollectorByPackageManager, PM } from "app-builder-lib/internal"
 import { promisify } from "util"
 import { macSigningCredentialsInfo, WIN_SIGNING_PUBLISHER_NAME, winSigningCredentialsInfo } from "./codeSignData"
-import { withMacKeychainLock } from "./crossProcessLock"
+import { withCrossProcessLock, withMacKeychainLock } from "./crossProcessLock"
 import { assertThat } from "./fileAssert"
 import AdmZip from "adm-zip"
 // @ts-ignore
@@ -441,7 +441,17 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
       } else {
         log.info({ pm, version: version, projectDir }, "activating corepack")
         try {
-          execSync(`corepack enable ${cli}`, { env: runtimeEnv, cwd: projectDir, stdio: ["ignore", "ignore", "ignore"] })
+          // Once per run: on Windows every `corepack enable` deletes and rewrites the shims next to node, and a test running in another
+          // worker then fails to start them ("npm.CMD is not recognized").
+          const marker = path.join(cacheDir, `corepack-enabled-${cli}`)
+          if (!(await exists(marker))) {
+            await withCrossProcessLock(`corepack-enable-${cli}-${path.basename(cacheDir)}`, async () => {
+              if (!(await exists(marker))) {
+                execSync(`corepack enable ${cli}`, { env: runtimeEnv, cwd: projectDir, stdio: ["ignore", "ignore", "ignore"] })
+                await fs.writeFile(marker, "")
+              }
+            })
+          }
         } catch (err: any) {
           log.warn({ message: err.message }, "⚠️ corepack enable failed (possibly already enabled)")
         }
