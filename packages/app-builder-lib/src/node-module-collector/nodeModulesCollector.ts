@@ -20,6 +20,11 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
   protected readonly allDependencies: Map<string, ProdDepType> = new Map()
   protected readonly productionGraph: DependencyGraph = {}
   protected readonly cache: ModuleManager = new ModuleManager()
+  /**
+   * An installed peer dependency is collected (#10642) unless it is one of the app's devDependencies or ignored
+   * production dependencies: a package that peer-depends on `electron` must not drag Electron into the app.
+   */
+  protected readonly excludedPeerDependencies = new Set<string>()
 
   /** Whether `node_modules` uses a hoisted (flat) layout. Overridden by collectors that detect it from disk or config. */
   protected isHoisted = new Lazy<boolean>(() => Promise.resolve(false))
@@ -52,10 +57,18 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     nodeModules: NodeModuleInfo[]
     logSummary: ModuleManager["logSummary"]
   }> {
+    for (const name of ignoredDependencies ?? []) {
+      this.excludedPeerDependencies.add(name)
+    }
+    await this.excludePeerDevDependencies(this.rootDir)
     const tree: ProdDepType = await this.getDependenciesTree(this.installOptions.manager)
 
     await this.collectAllDependencies(tree, packageName)
     const realTree: ProdDepType = this.getTreeFromWorkspaces(tree, packageName)
+    // in a workspace the collector may run from the workspace root rather than from the app itself
+    if (realTree.path != null) {
+      await this.excludePeerDevDependencies(realTree.path)
+    }
     await this.extractProductionDependencyGraph(realTree, packageName)
 
     this.markExcludedModules(this.productionGraph, packageName, ignoredDependencies ?? [])
@@ -214,6 +227,13 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
   protected isProdDependency(depName: string, pkg: ProdDepType): boolean {
     const prodDeps = { ...pkg.dependencies, ...pkg.optionalDependencies }
     return prodDeps[depName] != null
+  }
+
+  private async excludePeerDevDependencies(dir: string) {
+    const packageJson = await this.cache.json[path.join(dir, "package.json")]
+    for (const name of Object.keys(packageJson?.devDependencies ?? {})) {
+      this.excludedPeerDependencies.add(name)
+    }
   }
 
   protected async locatePackageWithVersion(depTree: Pick<ProdDepType, "name" | "version" | "path">): Promise<{ packageDir: string; packageJson: PackageJson } | null> {

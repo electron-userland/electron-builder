@@ -298,8 +298,10 @@ export class PnpmNodeModulesCollector extends NodeModulesCollector<PnpmDependenc
 
     this.productionGraph[dependencyId] = { dependencies: [] }
     const depPromises = Object.entries(deps).map(async ([packageName, dependency]) => {
-      // First check if it's in production dependencies
-      if (!all[packageName]) {
+      // First check if it's in production dependencies. `pnpm list` also reports the peers it resolved, i.e. the
+      // installed ones, which are needed at runtime too.
+      const isInstalledPeer = packageJson?.peerDependencies?.[packageName] != null && !this.excludedPeerDependencies.has(packageName)
+      if (!all[packageName] && !isInstalledPeer) {
         return undefined
       }
 

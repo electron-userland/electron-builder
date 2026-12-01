@@ -76,8 +76,12 @@ export class NpmNodeModulesCollector extends NodeModulesCollector<NpmDependency,
     return isDuplicateDep
   }
 
-  // `npm list` provides explicit list of deps in _dependencies
+  // `npm list` provides explicit list of deps in _dependencies. Its `dependencies` also hold the peer edges;
+  // an installed peer is needed at runtime, while a missing one is listed without a version and is skipped.
   protected isProdDependency(packageName: string, tree: NpmDependency) {
-    return tree._dependencies?.[packageName] != null
+    if (tree._dependencies?.[packageName] != null) {
+      return true
+    }
+    return tree.peerDependencies?.[packageName] != null && tree.dependencies?.[packageName]?.version != null && !this.excludedPeerDependencies.has(packageName)
   }
 }

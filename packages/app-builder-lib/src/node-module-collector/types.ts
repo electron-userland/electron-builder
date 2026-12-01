@@ -43,10 +43,17 @@ export interface NpmDependency extends Dependency<NpmDependency, string> {
   readonly _dependencies?: {
     [packageName: string]: string
   }
+  readonly peerDependencies?: {
+    [packageName: string]: string
+  }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface TraversedDependency extends Dependency<TraversedDependency, TraversedDependency> {}
+export interface TraversedDependency extends Dependency<TraversedDependency, TraversedDependency> {
+  // only the installed peers, see `TraversalNodeModulesCollector.buildNodeModulesTreeManually`
+  readonly peerDependencies?: {
+    [packageName: string]: TraversedDependency
+  }
+}
 
 export type Dependency<T, V> = Dependencies<T, V> & ParsedDependencyTree
 
