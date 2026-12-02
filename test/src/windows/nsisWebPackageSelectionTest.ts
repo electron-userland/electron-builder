@@ -112,7 +112,7 @@ for (const incomplete of [false, true]) {
         "System::Call 'kernel32::CopyFileW(w s, w s, i 1) i .r0'",
         `IntCmp \`$0\` \`0\` \`\` \`${copied}\` \`${copied}\``,
         `StrCmp \`$isPackageFileExplicitlySpecified\` \`true\` \`\` \`${notExplicit}\``,
-        'MessageBox MB_OK|MB_ICONSTOP "Package file $4 cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK',
+        'MessageBox MB_OK|MB_ICONSTOP "Package file $4 does not exist or cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK',
         "SetErrorLevel 2",
         "Quit",
         `${notExplicit}:`,
@@ -444,10 +444,10 @@ for (const { packages, expected, completeUrl, allowUnverified, nsis } of [
       await expectRefused(run("ARM64", explicit))
       expect(requests).toEqual([])
 
-      // A missing explicit file must still select the correct download independently.
+      // A missing explicit file aborts the installation without a download, even if unverified packages are allowed.
       await fs.rmdir(explicit)
-      await run("ARM64", explicit)
-      expect(requests).toEqual([`/app-${expected[2]}.7z`])
+      await expectRefused(run("ARM64", explicit))
+      expect(requests).toEqual([])
 
       // An update (--updated) without --package-file aborts the installation without downloading the package.
       requests.length = 0

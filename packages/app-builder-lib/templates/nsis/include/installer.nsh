@@ -35,11 +35,11 @@
         StrCpy $isPackageFileExplicitlySpecified "true"
       ${endIf}
 
+      # An explicit --package-file is always copied: one that does not exist fails the copy, which aborts the installation below.
       # An explicit --package-file (electron-updater passes the package it verified against the update manifest) must match one of the
       # packages built with this installer. Any arch is accepted: electron-updater selects the package by its process arch, this installer
       # by the native machine arch. nsisWeb.allowUnverifiedAppPackage (ALLOW_UNVERIFIED_APP_PACKAGE) skips this for a deliberately foreign
       # package (use case - one installer suitable for any app version).
-      # An explicit --package-file is always copied: one that does not exist fails the copy, which aborts the installation below.
       ${if} $isPackageFileExplicitlySpecified == "true"
       ${orIf} ${FileExists} "$packageFile"
         # A local package ($4) is copied into the installer's own temporary directory first. The copy is what is verified and
@@ -51,7 +51,7 @@
           # An explicit --package-file that cannot be copied aborts the installation. A package found next to the installer is ignored
           # and the package is downloaded instead, as when its checksum doesn't match.
           ${if} $isPackageFileExplicitlySpecified == "true"
-            MessageBox MB_OK|MB_ICONSTOP "Package file $4 cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK
+            MessageBox MB_OK|MB_ICONSTOP "Package file $4 does not exist or cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK
             SetErrorLevel 2
             Quit
           ${endIf}
