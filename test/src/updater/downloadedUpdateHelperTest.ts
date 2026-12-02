@@ -548,6 +548,23 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       expect(helper.verifyDownloadedFilesSync()).toBe("no verified update file")
     })
 
+    test.each(["sha512", "sha512-hex"] as const)("verifiedChecksum is the %s of the update info, as a hex sha512", async checksum => {
+      await seed({ checksum })
+      expect(helper.verifiedChecksum).toEqual({ algorithm: "sha512", digest: createHash("sha512").update("installer").digest("hex") })
+    })
+
+    test("verifiedChecksum is the legacy sha2 of update info without sha512, as a sha256", async () => {
+      await seed({ checksum: "sha2" })
+      expect(helper.verifiedChecksum).toEqual({ algorithm: "sha256", digest: createHash("sha256").update("installer").digest("hex") })
+    })
+
+    test("verifiedChecksum is null before a download, and once the update is cleared", async () => {
+      expect(helper.verifiedChecksum).toBeNull()
+      await seed()
+      helper.clearSync()
+      expect(helper.verifiedChecksum).toBeNull()
+    })
+
     test("checks a pending update validated on launch against the update info it was validated with", async () => {
       const { installerPath, fileInfo } = await seed()
       const nextLaunch = new DownloadedUpdateHelper(cacheDir, makeLogger())
