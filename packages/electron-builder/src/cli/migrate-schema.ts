@@ -623,7 +623,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
 
   // ── 15. toolsets ──────────────────────────────────────────────────────────
   if (isPlainObject(c.toolsets)) {
-    migrateToolsets(c.toolsets, changes)
+    migrateToolsets(c.toolsets, changes, advisories)
   }
 
   // Kept keys are reported only after `modified` is computed: a key that is merely kept must not re-serialize the file
@@ -1157,8 +1157,28 @@ export function retiredAppImagePinDescription(pin: string, retired: { readonly r
   return `replaced toolsets.appimage: "${pin}" with "${retired.replacement}" (${retired.reason})`
 }
 
-/** Removes `null` toolset values (rejected by the v27 schema) and remaps pins to bundles that are no longer published. */
-function migrateToolsets(toolsets: Record<string, any>, changes: MigrationChange[]) {
+/** The change note for removing `toolsets.linuxToolsMac`; shared with the JS/TS codemod. */
+export const LINUX_TOOLS_MAC_REMOVED = "removed toolsets.linuxToolsMac (replaced by toolsets.archive in v27)"
+
+// Advisory surfaced when toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14) is removed: toolsets.archive replaces its bundle, with other versions and
+// another bundle layout, so the value is not carried over. Shared with the JS/TS codemod.
+export const LINUX_TOOLS_MAC_ADVISORY =
+  "toolsets.linuxToolsMac detected. In v27, toolsets.archive replaces the linux-tools-mac bundle on macOS and Linux (unset, it resolves to the newest archive bundle), " +
+  "with other versions and another bundle layout, so toolsets.linuxToolsMac was removed rather than renamed. " +
+  'To pin a version, use a custom bundle with the archive bin/ layout, or use the host\'s tools ("system"), set toolsets.archive. ' +
+  "See https://www.electron.build/docs/migration/v27-config-changes#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive"
+
+/**
+ * Removes `toolsets.linuxToolsMac` (replaced by `toolsets.archive`) and `null` toolset values (rejected by the v27 schema), and remaps pins to
+ * bundles that are no longer published.
+ */
+function migrateToolsets(toolsets: Record<string, any>, changes: MigrationChange[], advisories: string[]) {
+  // Whatever its value, also null: there is no linuxToolsMac to pin, so it does not get the null note below.
+  if ("linuxToolsMac" in toolsets) {
+    delete toolsets.linuxToolsMac
+    changes.push({ key: "toolsets.linuxToolsMac", description: LINUX_TOOLS_MAC_REMOVED })
+    advisories.push(LINUX_TOOLS_MAC_ADVISORY)
+  }
   for (const [key, value] of Object.entries(toolsets)) {
     // toolsets.executables is not a bundle, and null is valid for it (the default locations)
     if (value === null && key !== "executables") {
@@ -1660,7 +1680,7 @@ function printManualSteps() {
     "• Move mac/mas/masDev signing fields (identity, entitlements, entitlementsInherit, entitlementsLoginHelper, hardenedRuntime, type, requirements, timestamp, binaries, strictVerify, preAutoEntitlements, provisioningProfile, additionalArguments) into the `sign` object; rename signIgnore → sign.ignore; remove gatekeeperAssess",
     "• Move mac/mas/masDev mergeASARs / singleArchFiles / x64ArchFiles into the `universal` object",
     "• Rename electronDownload → electronGet (mirror → mirrorOptions.mirror; isVerifyChecksum:false → unsafelyDisableChecksums:true; drop cache/customDir/customFilename/strictSSL/platform/arch/version/force)",
-    '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"',
+    '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"; remove toolsets.linuxToolsMac (replaced by toolsets.archive)',
     "• Move root-level package.json directories → build.directories",
     "• Move files / extraResources / extraFiles → fileOptions.files / fileOptions.extraResources / fileOptions.extraFiles, at the root and in mac/mas/masDev/win/linux",
     '• Replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] (and add "!pdb" to a mac/mas/masDev/win/linux fileOptions.excludedExts that lists "default"); replace includePdb: false with fileOptions.excludedExts: ["default"]',

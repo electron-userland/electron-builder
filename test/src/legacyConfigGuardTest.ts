@@ -447,6 +447,44 @@ describe("checkLegacyConfiguration — removed custom NSIS bundle keys", () => {
   })
 })
 
+// toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14) was removed in favour of toolsets.archive; ajv only reported an unknown property.
+describe("checkLegacyConfiguration — toolsets.linuxToolsMac replaced by toolsets.archive", () => {
+  const link = "https://www.electron.build/docs/migration/v27-config-changes#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive"
+  const url = "https://downloads.example.com/linux-tools-mac.tar.gz?token=s3cr3t-token"
+
+  test.each<[string, unknown]>([
+    ["a version pin", "1.1.1"],
+    ['"latest"', "latest"],
+    ["null", null],
+    ["a custom bundle", { url, checksum: "374cfc092fd1bd1898472df627549ecc165b0d6ba88e82deba085673aec95336" }],
+  ])("%s names the removal, toolsets.archive, migrate-schema and the config-changes section, never the value", (_name, value) => {
+    const message = expectRejected({ toolsets: { appimage: "1.2.1", linuxToolsMac: value } })
+    expect(message).toContain("`toolsets.linuxToolsMac` was replaced by `toolsets.archive` in electron-builder v27.")
+    expect(message).toContain("The linux-tools-mac bundle was removed")
+    expect(message).toContain("Run `electron-builder migrate-schema` to update your configuration automatically.")
+    expect(message).toContain(link)
+    expect(message).not.toContain(url)
+  })
+
+  test("fails the build with the targeted error instead of ajv's unknown property, which scheme.json on its own reports", async () => {
+    const config = { toolsets: { appimage: "1.2.1", linuxToolsMac: "1.1.1" } }
+    const result = validateConfiguration(config as any, new DebugLogger(false))
+    await expect(result).rejects.toThrow(InvalidConfigurationError)
+    await expect(result).rejects.toThrow(link)
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).toThrow("configuration.toolsets has an unknown property 'linuxToolsMac'")
+  })
+
+  test("toolsets.archive passes the guard", () => {
+    expect(() => checkLegacyConfiguration({ toolsets: { archive: "system", appimage: "1.2.1" } } as any)).not.toThrow()
+  })
+
+  test("the config-changes page has the linked section", () => {
+    const doc = readFileSync(path.join(import.meta.dirname, "../../website/docs/migration/v27-config-changes.md"), "utf8")
+    expect(doc).toContain("{#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive}")
+  })
+})
+
 describe("assertInstallerDebugLoggingSupported", () => {
   test.each([
     ["the legacy", "0.0.0", '"0.0.0"'],
