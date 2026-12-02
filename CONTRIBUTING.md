@@ -344,21 +344,19 @@ API reference pages under `website/docs/api/` are generated from `packages/*` wi
 
 ### Changelog page
 
-The [changelog page](https://www.electron.build/changelog) is built from the root `CHANGELOG.md`, which `scripts/aggregate-changesets.mjs` writes from the changesets of each release. A release from `master` gets its section during the release run (`pnpm ci:version`). A release from a maintenance branch such as `release/v26` does not reach `master`'s `CHANGELOG.md`, so after each one, add its section on a branch off `master` and open a PR:
+The [changelog page](https://www.electron.build/changelog) is built from the root `CHANGELOG.md`, which `scripts/aggregate-changesets.mjs` writes from the changesets of each release in the release run on `master` (`pnpm changelog`, part of `pnpm ci:version`). The same run adds the releases of maintenance branches such as `release/v26` that `CHANGELOG.md` doesn't have yet (`--mode backfill`): a new v26 release shows up in `master`'s release PR the next time that PR is updated, and on the page once it is merged.
+
+To add them sooner, run the same step on a branch off `master` and open a PR:
 
 ```sh
 git fetch origin --tags                 # the script needs the tags and the full history
 export GITHUB_TOKEN="$(gh auth token)"  # it looks up the PR of each changeset
-TAG=electron-builder@26.18.2            # the release to add
-FROM=$(git describe --tags --abbrev=0 --match 'electron-builder@*' "$TAG^")  # the release before it on the same branch
-node scripts/aggregate-changesets.mjs --mode range --from "$FROM" --to "$TAG" --insert CHANGELOG.md
+node scripts/aggregate-changesets.mjs --mode backfill --insert CHANGELOG.md
 TEST_FILES=docsChangelogTest pnpm ci:test  # parses CHANGELOG.md like the docs build does
 ```
 
-- Leave out `--insert CHANGELOG.md` to print the section without writing it.
-- `--from` must be the release just before `--to` on the same branch: if one is skipped, its changesets are folded into the next section without an error. Add every missing release; a section whose compare link starts at a release that has no section fails the docs build. The order of the runs doesn't matter: each section is placed by its version.
-- Running it again for a release that is already in the file replaces its section and keeps its date.
-- For a release of `electron-updater` alone, use `electron-updater@` tags for `TAG` and `--match`.
+- `--mode backfill` takes the `electron-builder@` and `electron-updater@` tags that `HEAD` doesn't contain and that are older than the version `HEAD` releases, skips the releases `CHANGELOG.md` already has, and writes each of the others from the release before it on its branch. electron-updater released with electron-builder is part of that release's section; only a release of electron-updater alone gets its own.
+- To print or rewrite a single release, use `--mode range --from <tag> --to <tag>` (without `--insert CHANGELOG.md` it only prints the section; with it, a release already in the file has its section replaced and keeps its date). `--from` must be the release just before on the same branch, of either package: `git describe --tags --abbrev=0 --match 'electron-builder@*' --match 'electron-updater@*' "<tag>^"`. A skipped release is folded into the next section without an error.
 - Don't edit the sections by hand: the page parses `CHANGELOG.md` strictly, and a line it doesn't recognize fails the docs build.
 
 ---

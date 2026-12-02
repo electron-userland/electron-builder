@@ -17,6 +17,9 @@
 //   --mode after-version   right after `changeset version` (HEAD = the pre-version commit): the release it just made
 //   --mode next | exit     preview of what `changeset version` would release now (exit: after `changeset pre exit`)
 //   --mode range --from <ref> --to <ref>   the release made between two git refs (rewrites a past section)
+//   --mode backfill        with --insert: the releases of other branches (release/v26) that <file> doesn't have yet,
+//                          each as --mode range writes it from the release before it (ci:version runs it after
+//                          --mode after-version)
 //   --insert <file>        put the section into <file> (a re-run replaces it), instead of printing it
 //   --notes <pkg>@<ver>    print the GitHub release body of that tag from CHANGELOG.md (no GitHub calls)
 //   --max-chars <n>        with --notes: shorten the body to at most <n> characters (default 125000, GitHub's limit)
@@ -51,11 +54,14 @@ function fail(message) {
   process.exit(1)
 }
 
-if (!["next", "exit", "range", "after-version"].includes(opt.mode)) {
-  fail("--mode must be next, exit, range or after-version")
+if (!["next", "exit", "range", "after-version", "backfill"].includes(opt.mode)) {
+  fail("--mode must be next, exit, range, after-version or backfill")
 }
 if (opt.mode === "range" && !(opt.from && opt.to)) {
   fail("--mode range needs --from <ref> and --to <ref>")
+}
+if (opt.mode === "backfill" && !opt.insert) {
+  fail("--mode backfill needs --insert <file>")
 }
 if (opt["max-chars"] !== undefined && !/^[1-9]\d*$/.test(opt["max-chars"])) {
   fail(`--max-chars must be a positive integer, got "${opt["max-chars"]}"`)
@@ -253,8 +259,7 @@ async function fromAfterVersion(workspace) {
   return { changesets, packages: changedPackages(workspace, "HEAD", undefined), preState: headPre, exiting: headPre !== undefined && treePre === undefined }
 }
 
-async function fromRange(workspace) {
-  const { from, to } = opt
+async function fromRange(workspace, from, to) {
   const fromPre = readJson(gitShow(from, ".changeset/pre.json"))
   const toPre = readJson(gitShow(to, ".changeset/pre.json"))
   let changesets
@@ -382,6 +387,13 @@ function releasedVersion(lines, headings, i, name) {
     }
   }
   return undefined
+}
+
+// the versions of <name> that a changelog has a release of: in a release heading or a sub-section
+function releasedVersions(text, name) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n")
+  const headings = releaseHeadings(lines)
+  return new Set(headings.map((_, i) => releasedVersion(lines, headings, i, name)).filter(Boolean))
 }
 
 // a new release goes to the top and a re-run replaces the section of its release; a past release (--mode range) that
@@ -544,19 +556,54 @@ async function main() {
     return
   }
 
+  const context = { workspace, config, repo, changelogModule, changelogOptions }
+  if (opt.mode !== "backfill") {
+    await writeRelease(context, opt.mode, opt.from, opt.to)
+    return
+  }
+  // The releases of other branches that the file doesn't have yet: the tags that HEAD doesn't contain, of a version older
+  // than the one HEAD releases (master's newer releases are not a release/v* branch's), oldest first, each from the
+  // release before it on its branch, of either package (from the previous electron-updater@ tag, a release of
+  // electron-updater alone would also list the changesets of the electron-builder releases in between).
+  // electron-updater released with electron-builder has a sub-section once the electron-builder releases are written, so
+  // only a release of electron-updater alone gets a section of its own.
+  const previous = tag => run("git", ["describe", "--tags", "--abbrev=0", "--match", "electron-builder@*", "--match", "electron-updater@*", `${tag}^`]).trim()
+  let written = 0
+  for (const name of ["electron-builder", "electron-updater"]) {
+    const current = workspace.packages.find(p => p.packageJson.name === name).packageJson.version
+    const released = releasedVersions(fs.readFileSync(opt.insert, "utf8"), name)
+    const versions = run("git", ["tag", "--list", `${name}@*`, "--no-merged", "HEAD"])
+      .split("\n")
+      .map(tag => tag.slice(name.length + 1))
+      .filter(version => semver.valid(version) && semver.lt(version, current) && !released.has(version))
+      .sort(semver.compare)
+    for (const version of versions) {
+      const to = `${name}@${version}`
+      await writeRelease(context, "range", previous(to), to)
+      written++
+    }
+  }
+  if (written === 0) {
+    console.error(`aggregate-changesets: backfill: ${opt.insert} has every release of other branches`)
+  }
+}
+
+// the section of one release (--mode range: the one made between the git refs <from> and <to>), printed or put into the
+// --insert file
+async function writeRelease({ workspace, config, repo, changelogModule, changelogOptions }, mode, from, to) {
   const byName = new Map(workspace.packages.map(p => [p.packageJson.name, p]))
   // a private package is never published: one versioned on its own (docker) has only its own CHANGELOG.md
   const skipped = name => !byName.has(name) || byName.get(name).packageJson.private === true || shouldSkipPackage(byName.get(name), { ignore: config.ignore, allowPrivatePackages: config.privatePackages.version })
   const data =
-    opt.mode === "range"
-      ? await fromRange(workspace)
-      : opt.mode === "after-version"
+    mode === "range"
+      ? await fromRange(workspace, from, to)
+      : mode === "after-version"
         ? await fromAfterVersion(workspace)
-        : await fromReleasePlan(workspace, config, opt.mode === "exit")
+        : await fromReleasePlan(workspace, config, mode === "exit")
 
   const packages = data.packages.filter(p => !skipped(p.name)).sort((a, b) => packageOrder(a.name, b.name))
   if (!packages.length) {
-    console.error(`aggregate-changesets: no released packages found (mode ${opt.mode}), nothing written`)
+    console.error(`aggregate-changesets: no released packages found (mode ${mode}), nothing written`)
     return
   }
 
@@ -681,10 +728,10 @@ async function main() {
   // conventional-changelog dates in UTC (the day the changelog was generated); a past release keeps the date it has in
   // the changelog, else gets the date of its commit
   const date =
-    opt.mode === "range"
+    mode === "range"
       ? (headingDate(opt.insert && fs.existsSync(opt.insert) ? fs.readFileSync(opt.insert, "utf8") : undefined, label) ??
-        headingDate(gitShow(opt.to, "CHANGELOG.md"), label) ??
-        new Date(run("git", ["log", "-1", "--format=%cI", opt.to]).trim()).toISOString().slice(0, 10))
+        headingDate(gitShow(to, "CHANGELOG.md"), label) ??
+        new Date(run("git", ["log", "-1", "--format=%cI", to]).trim()).toISOString().slice(0, 10))
       : new Date().toISOString().slice(0, 10)
   const section = renderSection(heading(repo, lead, date), sections)
 
@@ -695,7 +742,7 @@ async function main() {
   }
   const counts = s => `${s.lead.name}@${s.lead.newVersion} ${s.entries.length} (${TYPES.map(t => `${s.entries.filter(e => e.type === t).length} ${t}`).join(", ")})`
   console.error(
-    `aggregate-changesets: ${opt.mode}: ${changesets.length} changesets (${changesets.filter(cs => cs.updatedBy).length} updated): ${sections.map(counts).join(", ")}, ` +
+    `aggregate-changesets: ${mode}: ${changesets.length} changesets (${changesets.filter(cs => cs.updatedBy).length} updated): ${sections.map(counts).join(", ")}, ` +
       `${changesets.filter(cs => entries.filter(e => e.cs === cs && e.line).length > 1).length} in both; ${packages.length} packages, ${section.length} characters`
   )
 }
