@@ -437,46 +437,65 @@ describe("aggregate-changesets", () => {
     const { dir } = await createRepo(tmpDir)
     // HEAD contains it, and no release has an electron-updater@1.0.0 sub-section
     git(dir, "tag", "electron-updater@1.0.0", "electron-builder@1.0.0")
+    // without its own changesets, master releases electron-updater as a patch prerelease, which sorts below the
+    // electron-updater releases of release/v1
+    fs.rmSync(path.join(dir, ".changeset/b-updater-minor.md"))
+    fs.rmSync(path.join(dir, ".changeset/e-updater-runtime.md"))
+    commit(dir, "chore: no updater changes (#2)")
 
-    // release/v1, branched before pre mode: a release of electron-builder (dated by conventional-changelog), then one of
-    // electron-updater alone, whose previous electron-updater@ tag is older than the electron-builder release
+    // release/v1, branched before pre mode, released like release/v26: conventional-changelog dates a release of
+    // electron-builder in CHANGELOG.md, and the release is tagged electron-builder@ and electron-updater@
     git(dir, "checkout", "-q", "-b", "release/v1", "electron-builder@1.0.0")
-    writeChangeset(dir, "g-backport", { "app-builder-lib": "patch" }, "fix: a backport")
-    const backport = commit(dir, "fix: a backport (#3)")
-    changeset(dir, "version")
-    write(dir, "CHANGELOG.md", `## [1.0.1](${COMPARE}/electron-builder@1.0.0...electron-builder@1.0.1) (2020-03-03)\n\n\n### Bug Fixes\n\n* a backport\n\n\n\n${LEGACY}`)
-    commit(dir, "chore(deploy): Release v1.0.1 (#4)")
-    git(dir, "tag", "electron-builder@1.0.1")
-    writeChangeset(dir, "h-updater-backport", { "electron-updater": "patch" }, "fix: an updater backport")
-    const updaterBackport = commit(dir, "fix: an updater backport (#5)")
-    changeset(dir, "version")
-    commit(dir, "chore(deploy): Release electron-updater@1.0.1 (#6)")
-    git(dir, "tag", "electron-updater@1.0.1")
+    const backport = (pr: number, releases: Record<string, string>, summary: string, tags: Array<string>, date = "") => {
+      writeChangeset(dir, `backport-${pr}`, releases, summary)
+      const sha = commit(dir, `${summary} (#${pr})`)
+      changeset(dir, "version")
+      const builderVersion = tags.find(tag => tag.startsWith("electron-builder@"))?.slice("electron-builder@".length)
+      if (builderVersion !== undefined) {
+        write(dir, "CHANGELOG.md", `## ${builderVersion} (${date})\n\n\n### Bug Fixes\n\n* ${summary}\n\n\n\n${rootChangelog(dir)}`)
+      }
+      commit(dir, `chore(deploy): Release (#${pr + 1})`)
+      tags.forEach(tag => git(dir, "tag", tag))
+      return sha
+    }
+    const both = backport(
+      3,
+      { "app-builder-lib": "patch", "electron-updater": "patch" },
+      "fix: a backport of both",
+      ["electron-builder@1.0.1", "electron-updater@1.0.1"],
+      "2020-03-03"
+    )
+    const builder = backport(5, { "app-builder-lib": "patch" }, "fix: a builder backport", ["electron-builder@1.0.2"], "2020-04-04")
+    // follows an electron-builder release: placed above it
+    const updater = backport(7, { "electron-updater": "patch" }, "fix: an updater backport", ["electron-updater@1.0.2"])
+    // follows a release of electron-updater alone: its range starts there, not at electron-builder@1.0.2
+    const builderAfter = backport(9, { "app-builder-lib": "patch" }, "fix: a later builder backport", ["electron-builder@1.0.3"], "2020-05-05")
 
-    // the release run on master: its own release, then release/v1's releases below it
+    // the release run on master: its own release, then release/v1's releases below it, in the order of release/v1
     git(dir, "checkout", "-q", "master")
     version(dir)
-    const { stderr } = aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md")
-    expect(stderr).toContain("inserted the 1.0.1 section")
-    expect(stderr).toContain("inserted the electron-updater@1.0.1 section")
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "packages/electron-updater/package.json"), "utf8")).version).toBe("1.0.1-alpha.0")
+    aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md")
     const sections = rootChangelog(dir).split("\n\n\n\n")
+    expect(sections[0]).toMatch(/^# \[2\.0\.0-alpha\.0\]/)
     expect(sections.slice(1)).toEqual([
-      `# [electron-updater@1.0.1](${COMPARE}/electron-updater@1.0.0...electron-updater@1.0.1) (${dateOf(dir, "electron-updater@1.0.1")})\n\n## electron-updater@1.0.1\n\n### Patch Changes\n\n- fix: an updater backport (${updaterBackport})`,
-      `# [1.0.1](${COMPARE}/electron-builder@1.0.0...electron-builder@1.0.1) (2020-03-03)\n\n## electron-builder@1.0.1\n\n### Patch Changes\n\n- fix: a backport (${backport}) — \`app-builder-lib\``,
+      `# [1.0.3](${COMPARE}/electron-builder@1.0.2...electron-builder@1.0.3) (2020-05-05)\n\n## electron-builder@1.0.3\n\n### Patch Changes\n\n- fix: a later builder backport (${builderAfter}) — \`app-builder-lib\``,
+      `# [electron-updater@1.0.2](${COMPARE}/electron-updater@1.0.1...electron-updater@1.0.2) (${dateOf(dir, "electron-updater@1.0.2")})\n\n## electron-updater@1.0.2\n\n### Patch Changes\n\n- fix: an updater backport (${updater})`,
+      `# [1.0.2](${COMPARE}/electron-builder@1.0.1...electron-builder@1.0.2) (2020-04-04)\n\n## electron-builder@1.0.2\n\n### Patch Changes\n\n- fix: a builder backport (${builder}) — \`app-builder-lib\``,
+      `# [1.0.1](${COMPARE}/electron-builder@1.0.0...electron-builder@1.0.1) (2020-03-03)\n\n## electron-builder@1.0.1\n\n### Patch Changes\n\n- fix: a backport of both (${both}) — \`app-builder-lib\`\n\n## electron-updater@1.0.1\n\n### Patch Changes\n\n- fix: a backport of both (${both})`,
       LEGACY,
     ])
-    expect(sections[0]).toMatch(/^# \[2\.0\.0-alpha\.0\]/)
 
-    // a release the file has is left as it is
-    const edited = rootChangelog(dir).replace("- fix: a backport (", "- fix: a backport, reworded (")
+    // a release the file has is left as it is, also one that has electron-updater as a sub-section
+    const edited = rootChangelog(dir).replace("- fix: a backport of both (", "- fix: a backport of both, reworded (")
     fs.writeFileSync(path.join(dir, "CHANGELOG.md"), edited)
-    expect(aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md").stderr).toBe("aggregate-changesets: backfill: CHANGELOG.md has every release of other branches\n")
+    expect(aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md").stderr).toBe("aggregate-changesets: backfill: CHANGELOG.md has every release of older release lines\n")
     expect(rootChangelog(dir)).toBe(edited)
 
-    // on release/v1, master's newer releases are not backfilled
-    commit(dir, "chore(deploy): Release (#7)")
+    // on release/v1, master's newer releases are not backfilled, although its electron-updater sorts below release/v1's
+    commit(dir, "chore(deploy): Release (#11)")
     git(dir, "tag", "electron-builder@2.0.0-alpha.0")
-    git(dir, "tag", "electron-updater@1.1.0-alpha.0")
+    git(dir, "tag", "electron-updater@1.0.1-alpha.0")
     git(dir, "checkout", "-q", "release/v1")
     const branch = rootChangelog(dir)
     aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md")

@@ -17,8 +17,8 @@
 //   --mode after-version   right after `changeset version` (HEAD = the pre-version commit): the release it just made
 //   --mode next | exit     preview of what `changeset version` would release now (exit: after `changeset pre exit`)
 //   --mode range --from <ref> --to <ref>   the release made between two git refs (rewrites a past section)
-//   --mode backfill        with --insert: the releases of other branches (release/v26) that <file> doesn't have yet,
-//                          each as --mode range writes it from the release before it (ci:version runs it after
+//   --mode backfill        with --insert: the releases of older release lines (release/v26) that <file> doesn't have
+//                          yet, each as --mode range writes it from the release before it (ci:version runs it after
 //                          --mode after-version)
 //   --insert <file>        put the section into <file> (a re-run replaces it), instead of printing it
 //   --notes <pkg>@<ver>    print the GitHub release body of that tag from CHANGELOG.md (no GitHub calls)
@@ -397,10 +397,12 @@ function releasedVersions(text, name) {
 }
 
 // a new release goes to the top and a re-run replaces the section of its release; a past release (--mode range) that
-// is not in the file goes above the first release with an older version of its lead package (electron-builder, or
-// e.g. electron-updater released alone: then also a release that has an older electron-updater sub-section), or below
-// the last release of that package when all are newer
-function insertSection(file, section, label) {
+// is not in the file goes right above the release it follows (<after>, the --from tag) when the file has that one, so
+// the releases of a branch keep its order, also between releases of electron-builder and of electron-updater alone;
+// else above the first release with an older version of its lead package (electron-builder, or e.g. electron-updater
+// released alone: then also a release that has an older electron-updater sub-section), or below the last release of
+// that package when all are newer
+function insertSection(file, section, label, after) {
   const original = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : ""
   if (!original.trim()) {
     fs.writeFileSync(file, `${section.trimEnd()}\n`)
@@ -416,6 +418,11 @@ function insertSection(file, section, label) {
   if (same.some(h => semver.gt(h.version, version))) {
     const next = same.find(h => semver.lt(h.version, version))
     older = headings[next ? next.i : same[same.length - 1].i + 1]
+  }
+  const follows = after === undefined ? undefined : parseLabel(after)
+  const anchor = follows === undefined ? -1 : headings.findIndex((_, i) => releasedVersion(lines, headings, i, follows.name) === follows.version)
+  if (anchor !== -1) {
+    older = headings[anchor]
   }
   const at = existing === -1 ? (older?.index ?? lines.length) : headings[existing].index
   const end = existing === -1 ? at : (headings[existing + 1]?.index ?? lines.length)
@@ -561,21 +568,23 @@ async function main() {
     await writeRelease(context, opt.mode, opt.from, opt.to)
     return
   }
-  // The releases of other branches that the file doesn't have yet: the tags that HEAD doesn't contain, of a version older
-  // than the one HEAD releases (master's newer releases are not a release/v* branch's), oldest first, each from the
+  // The releases of older release lines that the file doesn't have yet: the tags that HEAD doesn't contain and that were
+  // released with an older electron-builder than the one HEAD releases (master's newer releases are not a release/v*
+  // branch's; electron-updater's own version doesn't tell the lines apart), oldest first. Each is written from the
   // release before it on its branch, of either package (from the previous electron-updater@ tag, a release of
-  // electron-updater alone would also list the changesets of the electron-builder releases in between).
-  // electron-updater released with electron-builder has a sub-section once the electron-builder releases are written, so
-  // only a release of electron-updater alone gets a section of its own.
+  // electron-updater alone would also list the changesets of the electron-builder releases in between), and put right
+  // above that release. electron-updater released with electron-builder has a sub-section once the electron-builder
+  // releases are written, so only a release of electron-updater alone gets a section of its own.
   const previous = tag => run("git", ["describe", "--tags", "--abbrev=0", "--match", "electron-builder@*", "--match", "electron-updater@*", `${tag}^`]).trim()
+  const builderVersion = tag => readJson(gitShow(tag, "packages/electron-builder/package.json")).version
+  const current = workspace.packages.find(p => p.packageJson.name === "electron-builder").packageJson.version
   let written = 0
   for (const name of ["electron-builder", "electron-updater"]) {
-    const current = workspace.packages.find(p => p.packageJson.name === name).packageJson.version
     const released = releasedVersions(fs.readFileSync(opt.insert, "utf8"), name)
     const versions = run("git", ["tag", "--list", `${name}@*`, "--no-merged", "HEAD"])
       .split("\n")
       .map(tag => tag.slice(name.length + 1))
-      .filter(version => semver.valid(version) && semver.lt(version, current) && !released.has(version))
+      .filter(version => semver.valid(version) && !released.has(version) && semver.lt(builderVersion(`${name}@${version}`), current))
       .sort(semver.compare)
     for (const version of versions) {
       const to = `${name}@${version}`
@@ -584,7 +593,7 @@ async function main() {
     }
   }
   if (written === 0) {
-    console.error(`aggregate-changesets: backfill: ${opt.insert} has every release of other branches`)
+    console.error(`aggregate-changesets: backfill: ${opt.insert} has every release of older release lines`)
   }
 }
 
@@ -736,7 +745,7 @@ async function writeRelease({ workspace, config, repo, changelogModule, changelo
   const section = renderSection(heading(repo, lead, date), sections)
 
   if (opt.insert) {
-    console.error(`aggregate-changesets: ${insertSection(path.resolve(opt.insert), section, label)} the ${label} section in ${opt.insert}`)
+    console.error(`aggregate-changesets: ${insertSection(path.resolve(opt.insert), section, label, mode === "range" ? from : undefined)} the ${label} section in ${opt.insert}`)
   } else {
     process.stdout.write(section)
   }
