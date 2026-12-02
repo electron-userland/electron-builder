@@ -1,5 +1,6 @@
 import { assertNoSymlinkLeaves, debug7z, exec, Executables, exists, ExternalLinkPolicy, log, statOrNull, unlinkIfExists } from "builder-util"
 import * as path from "path"
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises"
 import { create } from "tar"
 import type { CreateOptions, FileOption } from "tar"
 import { TmpDir } from "temp-file"
@@ -71,6 +72,9 @@ export async function tar({ compression, format, outFile, dirToArchive, isMacApp
 
 export interface ArchiveOptions {
   compression?: CompressionLevel | null
+
+  /** Absolute path to the signed bundle’s ASAR when creating a differential-friendly Mac update ZIP. */
+  differentialAsarPath?: string
 
   /**
    * @default false
@@ -257,6 +261,25 @@ export function compute7zCompressArgs(format: string, options: ArchiveOptions = 
 // 7z is very fast, so, use ultra compression
 /** @internal */
 export async function archive(format: string, outFile: string, dirToArchive: string, options: ArchiveOptions = {}): Promise<string> {
+  if (format === "zip" && options.differentialAsarPath) {
+    // A temporary archive inside the input directory would itself become an extra distribution file.
+    const relativeOutput = path.relative(dirToArchive, outFile)
+    if (!relativeOutput.startsWith(".." + path.sep) && !path.isAbsolute(relativeOutput)) {
+      return archive(format, outFile, dirToArchive, { ...options, differentialAsarPath: undefined })
+    }
+    // An interrupted append must never leave a valid-looking one-entry ZIP at the published path.
+    const outputDir = path.dirname(outFile)
+    await mkdir(outputDir, { recursive: true })
+    const tempDir = await mkdtemp(path.join(outputDir, ".mac-update-zip-"))
+    try {
+      const staged = path.join(tempDir, "update.zip")
+      await createArchive(format, staged, dirToArchive, options)
+      await rename(staged, outFile)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+    return outFile
+  }
   const outFileStat = await statOrNull(outFile)
   const dirStat = await statOrNull(dirToArchive)
   if (outFileStat && dirStat && outFileStat.mtime > dirStat.mtime) {
@@ -264,6 +287,11 @@ export async function archive(format: string, outFile: string, dirToArchive: str
     return outFile
   }
 
+  await createArchive(format, outFile, dirToArchive, options)
+  return outFile
+}
+
+async function createArchive(format: string, outFile: string, dirToArchive: string, options: ArchiveOptions): Promise<void> {
   // Use 7za for all formats (matches pre-26.15 behavior). Native macOS `zip` is only a
   // fallback for NFD-normalized filenames, which 7za mangles.
   let use7z = true
@@ -308,6 +336,13 @@ export async function archive(format: string, outFile: string, dirToArchive: str
     args.push(...storedMembers.map(member => `-x!${member}`))
 
     const cwd = options.withoutDir ? dirToArchive : path.dirname(dirToArchive)
+    if (format === "zip" && options.differentialAsarPath && !args.includes("-mx=0")) {
+      const { seedMacUpdateZip } = await import("./macosUpdateZip.js")
+      const member = await seedMacUpdateZip(outFile, cwd, options.differentialAsarPath)
+      if (member !== null) {
+        args.push(`-x!${member}`)
+      }
+    }
     try {
       await exec(await getPath7za(), args, { cwd }, debug7z.enabled)
     } catch (e: any) {
@@ -358,8 +393,6 @@ export async function archive(format: string, outFile: string, dirToArchive: str
     args.push(...buildExcludeArgs(options.excluded, "-x"))
     await exec(Executables.resolve("zip"), args, { cwd: options.withoutDir ? dirToArchive : path.dirname(dirToArchive) }, debug7z.enabled)
   }
-
-  return outFile
 }
 
 function debug7zArgs(command: "a" | "x"): Array<string> {

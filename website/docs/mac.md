@@ -247,3 +247,9 @@ mac:
 ## Configuration
 
 {!./app-builder-lib.Interface.MacConfiguration.md!}
+
+### Reducing recurring Mac update downloads
+
+Set `mac.differentialAsarCompression: true` to reset ZIP compression around packed files of at least 1 MiB inside the signed `Contents/Resources/app.asar`. The first update changes the compressed representation. Compare successive releases built with the option to measure recurring savings. Additional HTTP ranges can increase transfer time on high-latency connections, and the full ZIP can grow. Test the previous and skipped-version updates, range count, elapsed time and full ZIP before enabling it for your app.
+
+The option uses zlib level 6 for that ZIP entry. The DMG, installed contents and standard updater format stay the same. Stored ZIPs, ASARs of 4 GB or larger, apps without qualifying packed files and the native ZIP filename fallback use the normal archiver.
