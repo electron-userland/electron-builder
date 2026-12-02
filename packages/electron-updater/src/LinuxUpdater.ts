@@ -43,9 +43,10 @@ shift 4
 dir=
 trap 'test -z "$dir" || rm -rf -- "$dir"' EXIT
 trap 'exit 74' HUP INT PIPE TERM
+command -v "\${alg}sum" > /dev/null || exit 69
 dir=$(mktemp -d /var/tmp/electron-updater.XXXXXXXXXX) || exit 73
 head -c "$((size + 1))" > "$dir/$name" || exit 73
-actual=$("\${alg}sum" < "$dir/$name") || exit 69
+actual=$("\${alg}sum" < "$dir/$name") || exit 73
 test "\${actual%% *}" = "$sum" || exit 65
 trap : HUP INT PIPE TERM
 "$@" "$dir/$name" || { echo "\${1##*/} exited with code $?" >&2; exit 70; }
@@ -59,7 +60,7 @@ const CHECKED_INSTALL_EXIT = {
   noHashCommand: 69,
   /** The package manager ran and failed: the plan's recovery chain may repair what it left. */
   packageManagerFailed: 70,
-  /** No new directory in /var/tmp, or the copy could not be written there. Nothing was installed. */
+  /** No new directory in /var/tmp, or the copy could not be written there or hashed. Nothing was installed. */
   noCopy: 73,
   /** Interrupted before the package manager ran. Nothing was installed. */
   interrupted: 74,
@@ -177,9 +178,11 @@ export class ElevationDeniedError extends Error {
  * {@link CHECKED_INSTALL_SCRIPT}, which ends a failing package manager with 70 and its own failures with other codes, so a
  * shell's 126 or 127 (not executable, command not found) never reaches pkexec.
  *
- * sudo exits with 1 when the authentication fails, the same code a failing dpkg exits with, and gksudo, kdesudo and
- * beesu run the command through `/bin/bash`, where 126 and 127 are the shell's: neither tells a refusal apart from a
- * failed command, so their failures keep running the recovery chain.
+ * sudo exits with 1 when it does not run the command (a failed authentication, sudoers rules, no terminal to ask for the
+ * password on), a code a package manager it runs directly can exit with too, so this returns null for sudo: in the checked
+ * install, where a failing package manager ends with 70, {@link checkedInstallFailure} ends the install at sudo's 1 without
+ * the recovery chain. gksudo, kdesudo and beesu run the command through `/bin/bash`, where 126 and 127 are the shell's:
+ * they do not tell a refusal apart from a failed command, so their failures keep running the recovery chain.
  */
 function elevationDenial(error: unknown, elevation: Elevation): ElevationDeniedError | null {
   if (elevation.kind !== "argv" || !(error instanceof CommandExitError)) {
@@ -195,7 +198,8 @@ function elevationDenial(error: unknown, elevation: Elevation): ElevationDeniedE
 /**
  * A checked install (see {@link CHECKED_INSTALL_SCRIPT}) that ended before a package manager ran and failed: the package could
  * not be opened, the copy root read does not have the verified checksum, root could not hash or copy it, or the elevation
- * helper did not run the script (sudo after a wrong password, for example). Nothing was installed, so the {@link InstallPlan}
+ * helper did not run the script (sudo after a wrong password, for example). Nothing was installed, unless the elevation helper
+ * was killed by a signal after the package manager started, which can then still finish the install. The {@link InstallPlan}
  * ends without its recovery chain: the recovery runs only after a package manager ran and failed.
  */
 export class CheckedInstallError extends Error {
@@ -223,6 +227,13 @@ function checkedInstallFailure(error: unknown): unknown {
   if (error.exitCode === CHECKED_INSTALL_EXIT.packageManagerFailed) {
     return error
   }
+  if (error.exitCode == null) {
+    // the script traps no KILL or QUIT: a package manager it started can still finish the install after the helper was killed
+    return new CheckedInstallError(
+      `${error.message}: the elevation helper was stopped by a signal, so it is not known whether the update was installed. See ${CHECKED_INSTALL_DOCS}`,
+      null
+    )
+  }
   const notInstalled = (reason: string, code?: string) =>
     new CheckedInstallError(`${error.message}: the update is not installed, ${reason}. See ${CHECKED_INSTALL_DOCS}`, error.exitCode, code)
   switch (error.exitCode) {
@@ -234,15 +245,20 @@ function checkedInstallFailure(error: unknown): unknown {
       )
     case CHECKED_INSTALL_EXIT.noHashCommand:
       return notInstalled(
-        `root checks the package with sha512sum or sha256sum, and could not run it from ${TRUSTED_COMMAND_DIRS.join(":")}`,
+        `root checks the package with sha512sum or sha256sum, and could not find it in ${TRUSTED_COMMAND_DIRS.join(":")}`,
         "ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND"
       )
     case CHECKED_INSTALL_EXIT.noCopy:
-      return notInstalled("root could not copy the package into a new directory in /var/tmp (is the disk full?)")
+      return notInstalled("root could not copy the package into a new directory in /var/tmp, or hash the copy (is the disk full?)")
     case CHECKED_INSTALL_EXIT.interrupted:
       return notInstalled("it was interrupted before the package manager ran")
     default:
-      return notInstalled("the elevation helper did not run the install")
+      // sudo's own failures end with 1: a failed authentication, sudoers rules, or no terminal (and no askpass helper) to ask for the password on
+      return notInstalled(
+        path.basename(error.command) === "sudo" && error.exitCode === 1
+          ? "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs cannot); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt"
+          : "the elevation helper did not run the install"
+      )
   }
 }
 
@@ -561,8 +577,8 @@ export abstract class LinuxUpdater extends BaseUpdater {
       throw new Error("No update filepath provided, can't quit and install")
     }
     if (elevation.kind === "argv") {
-      this.limitedLogger("checked-install").warn(
-        `electron-updater 7 (electron-builder v27) installs a deb, rpm or pacman update with ${path.basename(elevation.helper[0])} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to it; nothing needs to be done, and a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`
+      this.limitedLogger("checked-install").info(
+        `A deb, rpm or pacman update is installed with ${path.basename(elevation.helper[0])} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`
       )
     }
     if (elevation.kind === "wrapped") {

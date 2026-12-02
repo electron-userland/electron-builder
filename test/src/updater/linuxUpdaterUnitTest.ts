@@ -535,17 +535,19 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     it("says once per updater that pkexec runs the install through /bin/sh, with a link to the migration guide", async ({ tmpDir }) => {
       await setDownloadedPackage(tmpDir)
       vi.spyOn(updater as any, "spawnAsyncLog").mockResolvedValue(undefined)
+      const info = vi.fn()
       const warn = vi.fn()
-      updater.logger = { info() {}, warn, error() {} }
+      updater.logger = { info, warn, error() {} }
 
       expect(await (updater as any).doInstallAsync(options)).toBe(true)
       expect(await (updater as any).doInstallAsync(options)).toBe(true)
 
-      expect(warn.mock.calls).toEqual([
+      expect(info.mock.calls.filter(([message]) => String(message).includes("through /bin/sh"))).toEqual([
         [
-          `electron-updater 7 (electron-builder v27) installs a deb, rpm or pacman update with pkexec through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to it; nothing needs to be done, and a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`,
+          `A deb, rpm or pacman update is installed with pkexec through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`,
         ],
       ])
+      expect(warn).not.toHaveBeenCalled()
     })
 
     it("reports a package manager that is not in the system directories with a link to the migration guide", async ({ tmpDir }) => {
@@ -976,8 +978,9 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(dispatchError.mock.calls[0][0]).not.toBeInstanceOf(CheckedInstallError)
       })
 
-      // the wrapped helpers run dpkg without the checked install, and their 126 and 127 are /bin/bash's
-      it.for([
+      // the wrapped helpers run dpkg without the checked install, and their 126 and 127 are /bin/bash's; they take only a POSIX installer
+      // path, which a temp dir on Windows is not
+      it.skipIf(process.platform === "win32").for([
         ["gksudo", 126],
         ["kdesudo", 127],
         ["beesu", 127],
@@ -1062,16 +1065,22 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(downloaded.clearSync).not.toHaveBeenCalled()
         expect(dispatchError.mock.calls[0][0]).toMatchObject({
           code: "ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND",
-          message: `Command /usr/bin/pkexec exited with code 69: the update is not installed, root checks the package with sha512sum or sha256sum, and could not run it from /usr/sbin:/usr/bin:/sbin:/bin. See ${CHECKED_INSTALL_DOCS}`,
+          message: `Command /usr/bin/pkexec exited with code 69: the update is not installed, root checks the package with sha512sum or sha256sum, and could not find it in /usr/sbin:/usr/bin:/sbin:/bin. See ${CHECKED_INSTALL_DOCS}`,
         })
       })
 
       it.for([
-        ["pkexec", 73, "root could not copy the package into a new directory in /var/tmp (is the disk full?)"],
+        ["pkexec", 73, "root could not copy the package into a new directory in /var/tmp, or hash the copy (is the disk full?)"],
         ["pkexec", 74, "it was interrupted before the package manager ran"],
-        // sudo after a wrong password, or with sudoers rules that do not allow /bin/sh
-        ["sudo", 1, "the elevation helper did not run the install"],
-        ["pkexec", null, "the elevation helper did not run the install"],
+        // sudo after a failed authentication (a wrong password, or no terminal to ask for one), or with sudoers rules that do not allow /bin/sh
+        [
+          "sudo",
+          1,
+          "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs cannot); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt",
+        ],
+        // a code that is neither pkexec's refusal nor the script's, and one sudo does not end with itself
+        ["pkexec", 1, "the elevation helper did not run the install"],
+        ["sudo", 2, "the elevation helper did not run the install"],
       ] as const)("stops at %s exit code %s without the apt-get repair, and keeps the downloaded update", async ([helper, exitCode, reason], { tmpDir }) => {
         const { installed, privileged, dispatchError, downloaded } = await install(tmpDir, mode, exitError(`/usr/bin/${helper}`, exitCode), helper)
 
@@ -1083,6 +1092,26 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(error).toBeInstanceOf(CheckedInstallError)
         expect(error).toMatchObject({ message: `Command /usr/bin/${helper} exited with code ${exitCode}: the update is not installed, ${reason}. See ${CHECKED_INSTALL_DOCS}` })
       })
+
+      // the script traps no KILL or QUIT, and a user can kill sudo: the package manager it started can still finish the install
+      it.for(["pkexec", "sudo"])(
+        "stops at %s killed by a signal without the apt-get repair, keeps the downloaded update, and says the outcome is not known",
+        async (helper, { tmpDir }) => {
+          const failure = new CommandExitError(`Command /usr/bin/${helper} exited with code null, signal SIGKILL`, `/usr/bin/${helper}`, null, "SIGKILL")
+          const { installed, privileged, dispatchError, downloaded } = await install(tmpDir, mode, failure, helper)
+
+          expect(installed).toBe(false)
+          expect(privileged).toHaveLength(1)
+          expect(downloaded.clearSync).not.toHaveBeenCalled()
+          expect(dispatchError).toHaveBeenCalledTimes(1)
+          const [[error]] = dispatchError.mock.calls
+          expect(error).toBeInstanceOf(CheckedInstallError)
+          expect(error).toMatchObject({
+            exitCode: null,
+            message: `Command /usr/bin/${helper} exited with code null, signal SIGKILL: the elevation helper was stopped by a signal, so it is not known whether the update was installed. See ${CHECKED_INSTALL_DOCS}`,
+          })
+        }
+      )
 
       it("stops without the apt-get repair when the elevation helper cannot be started", async ({ tmpDir }) => {
         const { privileged, dispatchError } = await install(tmpDir, mode, Object.assign(new Error("spawn /usr/bin/pkexec EACCES"), { code: "EACCES" }))
@@ -1512,6 +1541,26 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       }
     })
 
+    it("ends with 69 when the hash command is not in the system directories", () => {
+      const result = spawnSync("/bin/sh", ["-c", CHECKED_INSTALL_SCRIPT, "electron-updater", "no-such-hash", "0", "0", "update.deb", "/bin/sh", "-c", "exit 0"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+
+      expect(result.status).toBe(69)
+    })
+
+    it("ends with 73 when the hash command fails", async ({ tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "failing-hash" })
+      await mkdir(dir, { recursive: true })
+      // the script runs `${alg}sum`: an algorithm given as a path names a hash command by its path, here one that fails
+      await writeFile(path.join(dir, "failingsum"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+      const result = spawnSync("/bin/sh", ["-c", CHECKED_INSTALL_SCRIPT, "electron-updater", path.join(dir, "failing"), "0", "0", "update.deb", "/bin/sh", "-c", "exit 0"], {
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+
+      expect(result.status).toBe(73)
+    })
+
     it("ends with 74 when it is stopped before the package manager ran", async () => {
       // stdin is a pipe that stays open and empty, so the copy waits; a logout or a kill stops the whole process group
       const child = spawn("/bin/sh", scriptArgs("deb package", "/bin/sh", "-c", "exit 0"), { stdio: ["pipe", "ignore", "ignore"], detached: true })
@@ -1592,6 +1641,16 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       // a pipe would tie the command to the app: SIGPIPE on its next write to stderr once the app quit
       const script = `"const fs=require('fs');process.stderr.write(fs.fstatSync(2).isFile()+' '+fs.readdirSync('${dir}').length);process.exit(1)"`
       await expect((updater as any).spawnAsyncLog(node, ["-e", script])).rejects.toThrow(/exited with code 1: true 0$/)
+    })
+
+    it("logs an argument of several lines, such as a script, by its first line", async ({ tmpDir }) => {
+      const info = vi.fn()
+      updater.logger = { info, warn() {}, error() {} }
+      await captureStderrIn(tmpDir)
+
+      await (updater as any).spawnAsyncLog(process.execPath, ["-e", "// first line\nprocess.exit(0)", "a b"], {}, false)
+
+      expect(info).toHaveBeenCalledWith(`Executing: ${process.execPath} with args: -e,// first line …,a b`)
     })
 
     it("keeps only the end of a long stderr in the error message", async ({ tmpDir }) => {
@@ -1736,6 +1795,16 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       } finally {
         closeSync(fd)
       }
+    })
+
+    it("logs an argument of several lines, such as a script, by its first line", () => {
+      const realUpdater = createRealUpdater()
+      const info = vi.fn()
+      realUpdater.logger = { info, warn() {}, error() {} }
+
+      ;(realUpdater as any).spawnSyncLog(process.execPath, ["-e", "// first line\nprocess.exit(0)", "a b"], {}, false)
+
+      expect(info).toHaveBeenCalledWith(`Executing: ${process.execPath} with args: -e,// first line …,a b`)
     })
 
     // Windows has no signals: there, a process "killing itself with SIGTERM" is terminated with exit code 1

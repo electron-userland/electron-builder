@@ -36,6 +36,17 @@ function shellCommandLine(cmd: string, args: readonly string[]): string {
   return [cmd, ...args].join(" ")
 }
 
+/** `args` as the "Executing:" log line shows them: an argument of several lines, such as a script, by its first line. */
+function loggedArgs(args: readonly unknown[]): string {
+  return args
+    .map(arg => {
+      const text = String(arg)
+      const lineEnd = text.indexOf("\n")
+      return lineEnd === -1 ? text : `${text.slice(0, lineEnd)} …`
+    })
+    .join(",")
+}
+
 /**
  * A command that ran and did not succeed: it exited with a non-zero code, or was killed by a signal. Thrown by
  * {@link BaseUpdater.spawnSyncLog} and {@link BaseUpdater.spawnAsyncLog}, so that callers can tell from the exit code
@@ -941,7 +952,7 @@ export abstract class BaseUpdater extends AppUpdater {
    * closed at once.
    */
   protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): string {
-    this.log.info(`Executing: ${cmd} with args: ${args}`)
+    this.log.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
     const response = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
       env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
@@ -1005,7 +1016,7 @@ export abstract class BaseUpdater extends AppUpdater {
   protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): Promise<void> {
     // logging runs in child-process callbacks, where a throwing logger would escape as an uncaught exception
     const logger = this.log
-    logger.info(`Executing: ${cmd} with args: ${args}`)
+    logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
     const stderr = await StderrCapture.open(this.commandStderrDir(), logger)
     try {
