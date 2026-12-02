@@ -564,8 +564,8 @@ export class NsisUpdater extends BaseUpdater {
     }
     const startUsingElevation = (): Promise<boolean> => this.spawnLog(path.join(process.resourcesPath, "elevate.exe"), [installerPath].concat(args)).then(() => true, fail)
 
-    // for an update with isAdminRightsRequired, why elevate.exe may not run (null: it may), found before the update is hashed again; an EACCES
-    // or UNKNOWN of the direct start below reuses it
+    // With isAdminRightsRequired, adminRightsRefusal is why elevate.exe may not start the installer (null when it may). It is found before
+    // the downloaded update is hashed again, and the EACCES / UNKNOWN retry of the direct start below reuses it.
     const adminRightsRefusal = options.isAdminRightsRequired ? this.elevationRefusal() : null
     if (!this.verifyDownloadedUpdateBeforeInstall()) {
       return false

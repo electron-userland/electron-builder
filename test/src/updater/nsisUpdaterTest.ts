@@ -1569,6 +1569,19 @@ describe("NsisUpdater — installer start failure and elevate.exe", () => {
         expect(spawnLog.mock.invocationCallOrder[0]).toBeGreaterThan(hash)
       }
     )
+
+    test(
+      `an update with isAdminRightsRequired that changed after it was verified is not started, where ${writable.length === 0 ? "elevate.exe" : "the installer"} would start it`,
+      config,
+      async ({ expect, tmpDir }) => {
+        const verifyDownloadedFilesSync = vi.fn<() => string | null>().mockReturnValue("installer changed since it was verified")
+        const { errors, spawnLog } = await install(tmpDir, { isAdminRightsRequired: true, writable, verifyDownloadedFilesSync })
+
+        expect(verifyDownloadedFilesSync).toHaveBeenCalledTimes(1)
+        expect(spawnLog).not.toHaveBeenCalled()
+        expect(errors.map(it => (it as any).code)).toEqual(["ERR_UPDATER_UPDATE_FILE_CHANGED"])
+      }
+    )
   }
 
   test("ENOENT fails the install without elevate.exe or the shell, even where elevate.exe may run", config, async ({ expect, tmpDir }) => {
