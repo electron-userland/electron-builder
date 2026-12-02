@@ -564,15 +564,15 @@ export class NsisUpdater extends BaseUpdater {
     }
     const startUsingElevation = (): Promise<boolean> => this.spawnLog(path.join(process.resourcesPath, "elevate.exe"), [installerPath].concat(args)).then(() => true, fail)
 
+    // for an update with isAdminRightsRequired, why elevate.exe may not run (null: it may), found before the update is hashed again; an EACCES
+    // or UNKNOWN of the direct start below reuses it
+    const adminRightsRefusal = options.isAdminRightsRequired ? this.elevationRefusal() : null
     if (!this.verifyDownloadedUpdateBeforeInstall()) {
       return false
     }
 
-    // set when an update with isAdminRightsRequired found that elevate.exe may not run; an EACCES or UNKNOWN of the direct start below reuses it
-    let adminRightsRefusal: string | null = null
     if (options.isAdminRightsRequired) {
-      const refusal = this.elevationRefusal()
-      if (refusal == null) {
+      if (adminRightsRefusal == null) {
         this.log.info("isAdminRightsRequired is set to true, run installer using elevate.exe")
         return startUsingElevation()
       }
@@ -581,9 +581,8 @@ export class NsisUpdater extends BaseUpdater {
       // Windows refuses, with EACCES, to start a per-machine installer (RequestExecutionLevel admin) from an app that does not run elevated, and
       // that is refused below: a folder any process of the user can modify (e.g. an app installed per user) still gets no elevated installer
       this.log.info(
-        `isAdminRightsRequired is set to true, but elevate.exe is not used (${refusal}): the installer is started directly and gets the rights of the app, so it installs only if the app runs with administrator rights. See ${INSTALLER_START_DOCS}`
+        `isAdminRightsRequired is set to true, but elevate.exe is not used (${adminRightsRefusal}): the installer is started directly and gets the rights of the app, so it installs only if the app runs with administrator rights. See ${INSTALLER_START_DOCS}`
       )
-      adminRightsRefusal = refusal
     }
 
     return (

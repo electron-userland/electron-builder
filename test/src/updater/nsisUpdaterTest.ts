@@ -1550,6 +1550,27 @@ describe("NsisUpdater — installer start failure and elevate.exe", () => {
     }
   }
 
+  // whether the current user can modify elevate.exe and its folders is found out first, then the update is hashed again, then started
+  for (const writable of [[], ["elevate.exe"]] satisfies Array<Array<Writable>>) {
+    test(
+      `an update with isAdminRightsRequired is hashed again after the elevate.exe check, right before ${writable.length === 0 ? "elevate.exe" : "the installer"} is started`,
+      config,
+      async ({ expect, tmpDir }) => {
+        const verifyDownloadedFilesSync = vi.fn<() => string | null>().mockReturnValue(null)
+        const { spawnLog } = await install(tmpDir, { isAdminRightsRequired: true, writable, verifyDownloadedFilesSync })
+
+        const openSync = vi.mocked(fs.openSync)
+        const probes = openSync.mock.calls.flatMap((call, i) => (call[1] === "r+" || call[1] === "wx" ? [openSync.mock.invocationCallOrder[i]] : []))
+        expect(probes.length).toBeGreaterThan(0)
+        expect(verifyDownloadedFilesSync).toHaveBeenCalledTimes(1)
+        const [hash] = verifyDownloadedFilesSync.mock.invocationCallOrder
+        expect(Math.max(...probes)).toBeLessThan(hash)
+        expect(spawnLog).toHaveBeenCalledTimes(1)
+        expect(spawnLog.mock.invocationCallOrder[0]).toBeGreaterThan(hash)
+      }
+    )
+  }
+
   test("ENOENT fails the install without elevate.exe or the shell, even where elevate.exe may run", config, async ({ expect, tmpDir }) => {
     const { result, errors, spawnLog, installerPath } = await install(tmpDir, { isAdminRightsRequired: false, startError: spawnError("ENOENT") })
     expect(result).toBe(true)
