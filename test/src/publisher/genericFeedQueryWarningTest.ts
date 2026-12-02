@@ -49,6 +49,38 @@ describe("generic publish url with a query string", () => {
     }
   })
 
+  // a query part without `=`, or with nothing before it, is a value without a name (such as a bare token): counted, never named
+  test.for([
+    { query: "?BARESECRET", queryParameters: "1 value without a name" },
+    { query: "?a=1&BARESECRET", queryParameters: "a, 1 value without a name" },
+    { query: "?ONE-SECRET&b=1&TWO-SECRET", queryParameters: "b, 2 values without a name" },
+    { query: "?token=abc", queryParameters: "token" },
+    { query: "?=x", queryParameters: "1 value without a name" },
+    { query: "?a&b=", queryParameters: "b, 1 value without a name" },
+    // so is a part whose value is only `=`: the base64 padding of a bare token, also as URLSearchParams writes it back (`?dGVzdA=%3D`)
+    { query: "?dGVzdA==", queryParameters: "1 value without a name" },
+    { query: "?a=1&dGVzdA==", queryParameters: "a, 1 value without a name" },
+    { query: "?dGVzdA=%3D", queryParameters: "1 value without a name" },
+    // a single `=` of padding cannot be told apart from a name with an empty value, which is listed
+    { query: "?token=", queryParameters: "token" },
+    // a name is decoded like URLSearchParams does, and an encoded `=` does not give a value a name
+    { query: "?to%6Ben=abc&my+key=1&BARE%3DSECRET", queryParameters: "token, my key, 1 value without a name" },
+    // a doubled `??`: the second `?` is a name, as URL.searchParams reads it
+    { query: "??=x", queryParameters: "?" },
+    { query: "?&#BARESECRET", queryParameters: "(none)" },
+  ])("names the query parameters of $query, never a value", ({ query, queryParameters }, { expect }) => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
+
+    warnAboutGenericFeedQuery(generic(`https://updates.example.com/app/${query}`))
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect((warn.mock.calls[0][0] as unknown as Record<string, string>).queryParameters).toBe(queryParameters)
+    const logged = JSON.stringify(warn.mock.calls)
+    for (const secret of ["SECRET", "dGVzdA"]) {
+      expect(logged).not.toContain(secret)
+    }
+  })
+
   test.for([
     { name: "a generic url without a query", config: generic("https://updates.example.com/app/") },
     { name: "a non-generic provider", config: { provider: "github", owner: "o", repo: "r" } as PublishConfiguration },

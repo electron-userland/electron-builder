@@ -5,6 +5,7 @@ export {
   detectSha512Encoding,
   filterHeaders,
   hashSensitiveValue,
+  queryParameterNamesForLog,
   REDACTED_VALUE,
   safeStringifyJson,
   urlWithoutQuery,

@@ -1,5 +1,14 @@
 import { createRequire } from "node:module"
-import { blockMapV2ToV3Keys, decodeBlockMapV3, filterHeaders, isBlockMapV3, LogLimiter, toBlockMap, urlWithoutQuery } from "builder-util-runtime/internal"
+import {
+  blockMapV2ToV3Keys,
+  decodeBlockMapV3,
+  filterHeaders,
+  isBlockMapV3,
+  LogLimiter,
+  queryParameterNamesForLog,
+  toBlockMap,
+  urlWithoutQuery,
+} from "builder-util-runtime/internal"
 import {
   AllPublishOptions,
   asArray,
@@ -1340,7 +1349,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   // Only names are logged (query parameter names, origins), never values. The headers left off are announced by
   // announceDroppedCrossOriginHeaders; the feed query has no option.
   private announceCrossOriginDownload(url: URL, feedBaseUrl: URL): void {
-    const feedQueryNames = [...new Set(feedBaseUrl.searchParams.keys())]
+    const feedQueryNames = queryParameterNamesForLog(feedBaseUrl.search.slice(1))
     if (feedQueryNames.length !== 0) {
       this.limitedLogger("cross-origin-feed-query").warn(
         `electron-updater adds the feed URL's query string (${feedQueryNames.join(", ")}) only to URLs on the update feed's origin (${feedBaseUrl.origin}): ` +

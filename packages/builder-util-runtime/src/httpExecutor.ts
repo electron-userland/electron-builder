@@ -734,6 +734,22 @@ export function urlWithoutQuery(url: URL | string): string {
   return `${parsed.protocol}//${parsed.host}${parsed.pathname}`
 }
 
+/**
+ * The parameter names of a URL query (`query`: the text after its `?`, up to a `#`) as logs name them, decoded like URLSearchParams and
+ * each once. A part without a name (without `=` or with nothing before it, such as `?token` or `?=token`) is a value, such as a bare
+ * token, and so is a part whose decoded value is only `=` (the base64 padding of a bare token, such as `?dGVzdA==`, or `?dGVzdA=%3D` as
+ * URLSearchParams writes it back): it is only counted, in a last entry such as `1 value without a name`. A token with a single `=` of
+ * padding (`?YWI=`) cannot be told apart from a name with an empty value (`?token=`), so it is listed as a name.
+ */
+export function queryParameterNamesForLog(query: string): Array<string> {
+  const parameters = query.split("&").filter(it => it !== "")
+  // `&` first, or URLSearchParams drops the leading `?` of a doubled `??`, which URL.searchParams keeps as a name
+  const named = [...new URLSearchParams(`&${parameters.filter(it => it.indexOf("=") > 0).join("&")}`)].filter(([, value]) => !/^=+$/.test(value))
+  const names = [...new Set(named.map(([name]) => name))]
+  const unnamed = parameters.length - named.length
+  return unnamed === 0 ? names : [...names, `${unnamed} ${unnamed === 1 ? "value" : "values"} without a name`]
+}
+
 function parseUrl(url: string, options: RequestOptions): URL {
   try {
     // Would throw exception if url is not absolute
