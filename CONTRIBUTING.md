@@ -41,6 +41,7 @@ This repository is a **monorepo** made up of several published packages. Take a 
     - [VS Code](#vs-code)
     - [IntelliJ IDEA / WebStorm](#intellij-idea--webstorm)
   - [Documentation](#documentation)
+    - [Changelog page](#changelog-page)
   - [Filing Issues](#filing-issues)
 
 ---
@@ -340,6 +341,25 @@ pnpm docs:all        # prebuild + build
 ```
 
 API reference pages under `website/docs/api/` are generated from `packages/*` with TypeDoc and are **not** committed (see `website/.gitignore`). Update the TSDoc comments in the source rather than editing those pages by hand.
+
+### Changelog page
+
+The [changelog page](https://www.electron.build/changelog) is built from the root `CHANGELOG.md`, which `scripts/aggregate-changesets.mjs` writes from the changesets of each release. A release from `master` gets its section during the release run (`pnpm ci:version`). A release from a maintenance branch such as `release/v26` does not reach `master`'s `CHANGELOG.md`, so after each one, add its section on a branch off `master` and open a PR:
+
+```sh
+git fetch origin --tags                 # the script needs the tags and the full history
+export GITHUB_TOKEN="$(gh auth token)"  # it looks up the PR of each changeset
+TAG=electron-builder@26.18.2            # the release to add
+FROM=$(git describe --tags --abbrev=0 --match 'electron-builder@*' "$TAG^")  # the release before it on the same branch
+node scripts/aggregate-changesets.mjs --mode range --from "$FROM" --to "$TAG" --insert CHANGELOG.md
+TEST_FILES=docsChangelogTest pnpm ci:test  # parses CHANGELOG.md like the docs build does
+```
+
+- Leave out `--insert CHANGELOG.md` to print the section without writing it.
+- `--from` must be the release just before `--to` on the same branch: if one is skipped, its changesets are folded into the next section without an error. Add every missing release; a section whose compare link starts at a release that has no section fails the docs build. The order of the runs doesn't matter: each section is placed by its version.
+- Running it again for a release that is already in the file replaces its section and keeps its date.
+- For a release of `electron-updater` alone, use `electron-updater@` tags for `TAG` and `--match`.
+- Don't edit the sections by hand: the page parses `CHANGELOG.md` strictly, and a line it doesn't recognize fails the docs build.
 
 ---
 
