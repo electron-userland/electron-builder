@@ -39,7 +39,9 @@
       # packages built with this installer. Any arch is accepted: electron-updater selects the package by its process arch, this installer
       # by the native machine arch. nsisWeb.allowUnverifiedAppPackage (ALLOW_UNVERIFIED_APP_PACKAGE) skips this for a deliberately foreign
       # package (use case - one installer suitable for any app version).
-      ${if} ${FileExists} "$packageFile"
+      # An explicit --package-file is always copied: one that does not exist fails the copy, which aborts the installation below.
+      ${if} $isPackageFileExplicitlySpecified == "true"
+      ${orIf} ${FileExists} "$packageFile"
         # A local package ($4) is copied into the installer's own temporary directory first. The copy is what is verified and
         # extracted. It isn't named package.7z, which a download resumes into.
         Push "$PLUGINSDIR\package-staged.7z"
