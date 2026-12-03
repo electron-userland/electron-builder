@@ -118,6 +118,7 @@ export async function publishPackageWithTasks(
     await checkUpdateManifestBeforeUpload(file, packager.config)
   }
   const appInfo = new AppInfo(packager, buildVersion)
+  packager.setAppInfo(appInfo)
   const publishManager = new PublishManager(packager, options, cancellationToken)
 
   const sigIntHandler = () => {
