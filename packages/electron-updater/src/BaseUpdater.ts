@@ -36,6 +36,17 @@ function shellCommandLine(cmd: string, args: readonly string[]): string {
   return [cmd, ...args].join(" ")
 }
 
+/** `args` as the "Executing:" log line shows them: an argument of several lines, such as a script, by its first line. */
+export function loggedArgs(args: readonly unknown[]): string {
+  return args
+    .map(arg => {
+      const text = String(arg)
+      const lineEnd = text.indexOf("\n")
+      return lineEnd === -1 ? text : `${text.slice(0, lineEnd)} …`
+    })
+    .join(",")
+}
+
 /**
  * A command that ran and did not succeed: it exited with a non-zero code, or was killed by a signal. Thrown by
  * {@link BaseUpdater.spawnSyncLog} and {@link BaseUpdater.spawnAsyncLog}, so that callers can tell from the exit code
@@ -937,15 +948,17 @@ export abstract class BaseUpdater extends AppUpdater {
    *
    * With `useShell` (the default), the shell gets the command line Node would have joined from `cmd` and `args` (see
    * {@link shellCommandLine}), so the caller escapes them. Without it, the arguments are passed as an argv array and
-   * nothing has to be escaped.
+   * nothing has to be escaped. `stdin`, a file descriptor, becomes the command's stdin; without it stdin is a pipe that is
+   * closed at once.
    */
-  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true): string {
-    this.log.info(`Executing: ${cmd} with args: ${args}`)
+  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): string {
+    this.log.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
     const response = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
       env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
       encoding: "utf-8",
       shell: useShell,
+      stdio: [stdin ?? "pipe", "pipe", "pipe"],
     })
 
     const { error, status, signal, stdout, stderr } = response
@@ -998,11 +1011,12 @@ export abstract class BaseUpdater extends AppUpdater {
    *
    * `useShell` is opt-out: without a shell the arguments are passed as an argv array, so nothing has to be
    * escaped. With a shell, the shell gets the command line Node would have joined from them (see {@link shellCommandLine}).
+   * `stdin`, a file descriptor, becomes the command's stdin; without it the command gets none.
    */
-  protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true): Promise<void> {
+  protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): Promise<void> {
     // logging runs in child-process callbacks, where a throwing logger would escape as an uncaught exception
     const logger = this.log
-    logger.info(`Executing: ${cmd} with args: ${args}`)
+    logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
     const stderr = await StderrCapture.open(this.commandStderrDir(), logger)
     try {
@@ -1010,7 +1024,7 @@ export abstract class BaseUpdater extends AppUpdater {
         const child = spawn(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
           env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
           shell: useShell,
-          stdio: ["ignore", "ignore", stderr == null ? "ignore" : stderr.fd],
+          stdio: [stdin ?? "ignore", "ignore", stderr == null ? "ignore" : stderr.fd],
         })
         child.on("error", error => reject(error))
         child.on("close", (status, signal) => resolve({ status, signal }))

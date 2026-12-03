@@ -1,6 +1,8 @@
 import { hashFile } from "builder-util-runtime"
 import type { UpdateFileInfo, UpdateInfo } from "builder-util-runtime"
+import { createHash } from "crypto"
 import { EventEmitter } from "events"
+import { readFile } from "fs/promises"
 import { outputFile, pathExists } from "fs-extra"
 import * as path from "path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -8,7 +10,7 @@ import { DebUpdater, NsisUpdater, PacmanUpdater, RpmUpdater } from "electron-upd
 import type { AppAdapter, CancellableQuitEvent } from "electron-updater/src/AppAdapter"
 import type { UpdateInfoAndProvider } from "electron-updater/src/AppUpdater"
 import { CommandExitError } from "electron-updater/src/BaseUpdater"
-import { ElevationDeniedError } from "electron-updater/src/LinuxUpdater"
+import { CHECKED_INSTALL_SCRIPT, ElevationDeniedError } from "electron-updater/src/LinuxUpdater"
 import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
 import { ElectronAppAdapter } from "electron-updater/src/ElectronAppAdapter"
 import type { Logger, VerifyUpdateFileResult } from "electron-updater/src/types"
@@ -125,6 +127,24 @@ describe("install on quit", { concurrent: false }, () => {
     return updateInfoAndProvider
   }
 
+  /** The arguments pkexec gets to install `file` with `command`: the checked install, which appends the path of root's copy of `file`. */
+  async function checkedInstall(file: string, ...command: string[]): Promise<string[]> {
+    const content = await readFile(file)
+    const digest = createHash("sha512").update(content).digest("hex")
+    return [
+      "--disable-internal-agent",
+      "/bin/sh",
+      "-c",
+      CHECKED_INSTALL_SCRIPT,
+      "electron-updater",
+      "sha512",
+      digest,
+      String(content.length),
+      `update${path.extname(file)}`,
+      ...command,
+    ]
+  }
+
   /** The update install failure that the updater's own "error" listener logged, once per failure. */
   function loggedInstallErrors(message: string): string[] {
     return log.errors.filter(it => it.startsWith("Error: ") && it.includes(message))
@@ -132,7 +152,8 @@ describe("install on quit", { concurrent: false }, () => {
 
   /**
    * A DebUpdater whose update finished downloading, installing with dpkg through pkexec. `pkexecExitCode` is what every
-   * pkexec command exits with: 126 is the authentication dialog dismissed, 127 authorization not obtained, 1 a dpkg failure.
+   * pkexec command exits with: 126 is the authentication dialog dismissed, 127 authorization not obtained, 70 a dpkg failure
+   * (what the checked install exits with for a failing package manager).
    */
   function createDebUpdater(app: StubApp, pkexecExitCode: number, options: { cancelQuitOnInstallFailure?: boolean } = {}) {
     const updater = new DebUpdater(null, app)
@@ -203,15 +224,15 @@ describe("install on quit", { concurrent: false }, () => {
     test("still repairs with apt-get when dpkg itself fails", async () => {
       await seedDownloadedUpdate()
       const app = makeStubApp()
-      const { errors, pkexecCalls } = createDebUpdater(app, 1)
+      const { errors, pkexecCalls } = createDebUpdater(app, 70)
 
       expect(app.quitApp()).toBe(true)
 
       expect(pkexecCalls.map(it => it.slice(1, 3))).toEqual([
-        ["/usr/bin/dpkg", "-i"],
+        ["/bin/sh", "-c"],
         ["/usr/bin/apt-get", "install"],
       ])
-      expect(errors.map(it => it.message)).toEqual(["Command pkexec exited with code 1"])
+      expect(errors.map(it => it.message)).toEqual(["Command pkexec exited with code 70"])
       expect(log.warns.some(it => it.includes("trying to fix broken dependencies with apt-get"))).toBe(true)
     })
 
@@ -344,7 +365,7 @@ describe("install on quit", { concurrent: false }, () => {
       setPkexecExitCode(0)
 
       expect(app.quitApp()).toBe(true)
-      expect(pkexecCalls.slice(1)).toEqual([["--disable-internal-agent", "/usr/bin/dpkg", "-i", path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.2.deb")]])
+      expect(pkexecCalls.slice(1)).toEqual([await checkedInstall(path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.2.deb"), "/usr/bin/dpkg", "-i")])
       expect(errors.length).toBe(1)
     })
 
@@ -399,7 +420,7 @@ describe("install on quit", { concurrent: false }, () => {
 
     expect(app.quitApp()).toBe(true)
 
-    expect(pkexecCalls).toEqual([["--disable-internal-agent", "/usr/bin/dpkg", "-i", path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.1.deb")]])
+    expect(pkexecCalls).toEqual([await checkedInstall(path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.1.deb"), "/usr/bin/dpkg", "-i")])
     expect(errors).toEqual([])
   })
 
@@ -996,7 +1017,7 @@ describe("install on quit", { concurrent: false }, () => {
         const pkexecCallCount = pkexecCalls.length
 
         expect(app.quitApp()).toBe(true)
-        expect(pkexecCalls.slice(pkexecCallCount)).toEqual([["--disable-internal-agent", "/usr/bin/dpkg", "-i", path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.2.deb")]])
+        expect(pkexecCalls.slice(pkexecCallCount)).toEqual([await checkedInstall(path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.2.deb"), "/usr/bin/dpkg", "-i")])
       })
     })
 
@@ -1201,7 +1222,7 @@ describe("install on quit", { concurrent: false }, () => {
 
         expect(app.quitApp()).toBe(true)
 
-        expect(pkexecCalls).toEqual([["--disable-internal-agent", "/usr/bin/dpkg", "-i", debInstaller()]])
+        expect(pkexecCalls).toEqual([await checkedInstall(debInstaller(), "/usr/bin/dpkg", "-i")])
         expect(errors).toEqual([])
       })
 
@@ -1248,8 +1269,8 @@ describe("install on quit", { concurrent: false }, () => {
     }
 
     describe.each([
-      ["rpm", "TestApp-1.0.1.rpm", ["--disable-internal-agent", "/usr/bin/dnf", "install", "--nogpgcheck", "-y"]],
-      ["pacman", "TestApp-1.0.1.pacman", ["--disable-internal-agent", "/usr/bin/pacman", "-U", "--noconfirm"]],
+      ["rpm", "TestApp-1.0.1.rpm", ["/usr/bin/dnf", "install", "--nogpgcheck", "-y"]],
+      ["pacman", "TestApp-1.0.1.pacman", ["/usr/bin/pacman", "-U", "--noconfirm"]],
     ] as const)("%s on quit", (target, fileName, command) => {
       const packagePath = () => path.join(helper.cacheDirForPendingUpdate, fileName)
 
@@ -1260,7 +1281,7 @@ describe("install on quit", { concurrent: false }, () => {
 
         expect(app.quitApp()).toBe(true)
 
-        expect(pkexecCalls).toEqual([[...command, packagePath()]])
+        expect(pkexecCalls).toEqual([await checkedInstall(packagePath(), ...command)])
         expect(errors).toEqual([])
       })
 
@@ -1285,7 +1306,7 @@ describe("install on quit", { concurrent: false }, () => {
 
       await expect(updater.installAsync(true, false)).resolves.toBe(true)
 
-      expect(spawnAsyncLog).toHaveBeenCalledWith("/usr/bin/pkexec", ["--disable-internal-agent", "/usr/bin/dpkg", "-i", debInstaller()], {}, false)
+      expect(spawnAsyncLog).toHaveBeenCalledWith("/usr/bin/pkexec", await checkedInstall(debInstaller(), "/usr/bin/dpkg", "-i"), {}, false, expect.any(Number))
       expect(errors).toEqual([])
     })
 
