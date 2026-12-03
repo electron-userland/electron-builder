@@ -41,7 +41,10 @@ export class MacUpdater extends AppUpdater {
    * On arm64 Macs (including Rosetta), arm64 files are preferred when available.
    * On x64 Macs, arm64 files are excluded. */
   protected static filterFilesForArch(files: ResolvedUpdateFileInfo[], isArm64Mac: boolean): ResolvedUpdateFileInfo[] {
-    const isArm64File = (file: ResolvedUpdateFileInfo) => file.url.pathname.includes("arm64") || file.info.url?.includes("arm64")
+    // as in findFile, the last segment of the URL path, as a directory (a private GitHub repository, a feed's base path) may be named for arm64,
+    // and the url only if it is a string: the update info is parsed without a schema
+    const isArm64File = (file: ResolvedUpdateFileInfo) =>
+      file.url.pathname.slice(file.url.pathname.lastIndexOf("/") + 1).includes("arm64") || (typeof file.info.url === "string" && file.info.url.includes("arm64"))
     if (isArm64Mac && files.some(isArm64File)) {
       return files.filter(file => isArm64Mac === isArm64File(file))
     }

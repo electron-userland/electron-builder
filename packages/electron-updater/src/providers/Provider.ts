@@ -211,8 +211,15 @@ export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string
     throw newError("No files provided", "ERR_UPDATER_NO_FILES_PROVIDED")
   }
 
-  const filteredFiles = files.filter(it => it.url.pathname.toLowerCase().endsWith(`.${extension.toLowerCase()}`))
-  const namesArch = (it: ResolvedUpdateFileInfo, arch: string) => [it.url.pathname, it.info.url].some(n => n.includes(arch))
+  // A file is told by its own name (`info.url`) and by its URL path: a private GitHub release asset is downloaded from an API URL without the file name
+  // (`/repos/<owner>/<repo>/releases/assets/<id>`). Its arch is read from the last segment of the path only, as a directory (a repository, a feed's base path)
+  // may be named for an arch and would then name every file. The update info is parsed without a schema, and a custom provider may leave out a file's url,
+  // so a url that is not a string is not read.
+  const hasExtension = (it: ResolvedUpdateFileInfo, ext: string) =>
+    [it.url.pathname, it.info.url].some(n => typeof n === "string" && n.toLowerCase().endsWith(`.${ext.toLowerCase()}`))
+  const filteredFiles = files.filter(it => hasExtension(it, extension))
+  const namesArch = (it: ResolvedUpdateFileInfo, arch: string) =>
+    [it.url.pathname.slice(it.url.pathname.lastIndexOf("/") + 1), it.info.url].some(n => typeof n === "string" && n.includes(arch))
   // Picked by name, not by position: the order of files is not covered by the update manifest signature.
   // The default arch's file has no arch suffix (e.g. `App Setup 1.0.0.exe` next to `App Setup 1.0.0-arm64.exe`), so without a file named for this arch,
   // one that names no other arch is preferred.
@@ -223,7 +230,7 @@ export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string
   } else if (not == null) {
     return files[0]
   } else {
-    return files.find(fileInfo => !not.some(ext => fileInfo.url.pathname.toLowerCase().endsWith(`.${ext.toLowerCase()}`)))
+    return files.find(fileInfo => !not.some(ext => hasExtension(fileInfo, ext)))
   }
 }
 
