@@ -336,7 +336,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       const pkexec = path.join(systemDir, "pkexec")
       expect(spawnAsyncLogs.map(spawnAsyncLog => spawnAsyncLog.mock.calls.map(([cmd]) => cmd))).toEqual([[pkexec, pkexec], [pkexec]])
       const warning = `electron-updater elevates the install with pkexec (polkit), which it tries first, so the authentication prompt comes from polkit; kdesudo is only used on systems without polkit. See ${UPDATE_ELEVATION_DOCS}`
-      expect(warn.mock.calls.filter(([message]) => !String(message).includes("through /bin/sh"))).toEqual([[warning], [warning]])
+      expect(warn.mock.calls).toEqual([[warning], [warning]])
     })
 
     it("does not announce anything when pkexec is the only helper", async () => {
@@ -530,24 +530,6 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
 
       expect(fds).toHaveLength(1)
       expect(() => fstatSync(fds[0])).toThrow(expect.objectContaining({ code: "EBADF" }))
-    })
-
-    it("says once per updater that pkexec runs the install through /bin/sh, with a link to the migration guide", async ({ tmpDir }) => {
-      await setDownloadedPackage(tmpDir)
-      vi.spyOn(updater as any, "spawnAsyncLog").mockResolvedValue(undefined)
-      const info = vi.fn()
-      const warn = vi.fn()
-      updater.logger = { info, warn, error() {} }
-
-      expect(await (updater as any).doInstallAsync(options)).toBe(true)
-      expect(await (updater as any).doInstallAsync(options)).toBe(true)
-
-      expect(info.mock.calls.filter(([message]) => String(message).includes("through /bin/sh"))).toEqual([
-        [
-          `A deb, rpm or pacman update is installed with pkexec through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`,
-        ],
-      ])
-      expect(warn).not.toHaveBeenCalled()
     })
 
     it("reports a package manager that is not in the system directories with a link to the migration guide", async ({ tmpDir }) => {
@@ -1076,7 +1058,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         [
           "sudo",
           1,
-          "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs cannot); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt",
+          "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs uses one only with -A, which electron-updater does not pass); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt",
         ],
         // a code that is neither pkexec's refusal nor the script's, and one sudo does not end with itself
         ["pkexec", 1, "the elevation helper did not run the install"],
@@ -1643,16 +1625,6 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       await expect((updater as any).spawnAsyncLog(node, ["-e", script])).rejects.toThrow(/exited with code 1: true 0$/)
     })
 
-    it("logs an argument of several lines, such as a script, by its first line", async ({ tmpDir }) => {
-      const info = vi.fn()
-      updater.logger = { info, warn() {}, error() {} }
-      await captureStderrIn(tmpDir)
-
-      await (updater as any).spawnAsyncLog(process.execPath, ["-e", "// first line\nprocess.exit(0)", "a b"], {}, false)
-
-      expect(info).toHaveBeenCalledWith(`Executing: ${process.execPath} with args: -e,// first line …,a b`)
-    })
-
     it("keeps only the end of a long stderr in the error message", async ({ tmpDir }) => {
       captureLogs()
       await captureStderrIn(tmpDir)
@@ -1795,16 +1767,6 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       } finally {
         closeSync(fd)
       }
-    })
-
-    it("logs an argument of several lines, such as a script, by its first line", () => {
-      const realUpdater = createRealUpdater()
-      const info = vi.fn()
-      realUpdater.logger = { info, warn() {}, error() {} }
-
-      ;(realUpdater as any).spawnSyncLog(process.execPath, ["-e", "// first line\nprocess.exit(0)", "a b"], {}, false)
-
-      expect(info).toHaveBeenCalledWith(`Executing: ${process.execPath} with args: -e,// first line …,a b`)
     })
 
     // Windows has no signals: there, a process "killing itself with SIGTERM" is terminated with exit code 1

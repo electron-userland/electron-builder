@@ -37,7 +37,7 @@ function shellCommandLine(cmd: string, args: readonly string[]): string {
 }
 
 /** `args` as the "Executing:" log line shows them: an argument of several lines, such as a script, by its first line. */
-function loggedArgs(args: readonly unknown[]): string {
+export function loggedArgs(args: readonly unknown[]): string {
   return args
     .map(arg => {
       const text = String(arg)

@@ -256,7 +256,7 @@ function checkedInstallFailure(error: unknown): unknown {
       // sudo's own failures end with 1: a failed authentication, sudoers rules, or no terminal (and no askpass helper) to ask for the password on
       return notInstalled(
         path.basename(error.command) === "sudo" && error.exitCode === 1
-          ? "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs cannot); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt"
+          ? "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs uses one only with -A, which electron-updater does not pass); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt"
           : "the elevation helper did not run the install"
       )
   }
