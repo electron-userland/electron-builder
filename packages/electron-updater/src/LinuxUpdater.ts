@@ -24,6 +24,21 @@ const UPDATE_ELEVATION_DOCS = "https://www.electron.build/docs/migration/v27-run
 /** Ends every message about the checked install of {@link CHECKED_INSTALL_SCRIPT}: the v27 migration section. */
 const CHECKED_INSTALL_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#linux-update-checked-copy"
 
+
+/** The exit codes of {@link CHECKED_INSTALL_SCRIPT} other than the package manager's success. */
+const CHECKED_INSTALL_EXIT = {
+  /** The copy does not have the verified checksum. Nothing was installed. */
+  packageChanged: 65,
+  /** `sha512sum` (or `sha256sum`) is not in the system directories. Nothing was installed. */
+  noHashCommand: 69,
+  /** The package manager ran and failed: the plan's recovery chain may repair what it left. */
+  packageManagerFailed: 70,
+  /** No new directory in /var/tmp, or the copy could not be written there or hashed. Nothing was installed. */
+  noCopy: 73,
+  /** Interrupted before the package manager ran. Nothing was installed. */
+  interrupted: 74,
+} as const
+
 /**
  * Run by pkexec or sudo with `/bin/sh -c` to install a deb, rpm or pacman update. The package comes on stdin, from a descriptor
  * the app opened before the authentication prompt. Root copies at most `size + 1` bytes of it into a new directory that only
@@ -42,29 +57,15 @@ alg=$1 sum=$2 size=$3 name=$4
 shift 4
 dir=
 trap 'test -z "$dir" || rm -rf -- "$dir"' EXIT
-trap 'exit 74' HUP INT PIPE TERM
-command -v "\${alg}sum" > /dev/null || exit 69
-dir=$(mktemp -d /var/tmp/electron-updater.XXXXXXXXXX) || exit 73
-head -c "$((size + 1))" > "$dir/$name" || exit 73
-actual=$("\${alg}sum" < "$dir/$name") || exit 73
-test "\${actual%% *}" = "$sum" || exit 65
+trap 'exit ${CHECKED_INSTALL_EXIT.interrupted}' HUP INT PIPE TERM
+command -v "\${alg}sum" > /dev/null || exit ${CHECKED_INSTALL_EXIT.noHashCommand}
+dir=$(mktemp -d /var/tmp/electron-updater.XXXXXXXXXX) || exit ${CHECKED_INSTALL_EXIT.noCopy}
+head -c "$((size + 1))" > "$dir/$name" || exit ${CHECKED_INSTALL_EXIT.noCopy}
+actual=$("\${alg}sum" < "$dir/$name") || exit ${CHECKED_INSTALL_EXIT.noCopy}
+test "\${actual%% *}" = "$sum" || exit ${CHECKED_INSTALL_EXIT.packageChanged}
 trap : HUP INT PIPE TERM
-"$@" "$dir/$name" || { echo "\${1##*/} exited with code $?" >&2; exit 70; }
+ "$@" "$dir/$name" || { echo "\${1##*/} exited with code $?" >&2; exit ${CHECKED_INSTALL_EXIT.packageManagerFailed}; }
 `
-
-/** The exit codes of {@link CHECKED_INSTALL_SCRIPT} other than the package manager's success. */
-const CHECKED_INSTALL_EXIT = {
-  /** The copy does not have the verified checksum. Nothing was installed. */
-  packageChanged: 65,
-  /** `sha512sum` (or `sha256sum`) is not in the system directories. Nothing was installed. */
-  noHashCommand: 69,
-  /** The package manager ran and failed: the plan's recovery chain may repair what it left. */
-  packageManagerFailed: 70,
-  /** No new directory in /var/tmp, or the copy could not be written there or hashed. Nothing was installed. */
-  noCopy: 73,
-  /** Interrupted before the package manager ran. Nothing was installed. */
-  interrupted: 74,
-} as const
 
 /** The downloaded package, opened for a checked install: see {@link CHECKED_INSTALL_SCRIPT}. */
 interface PackageInput {
