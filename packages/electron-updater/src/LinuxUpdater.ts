@@ -24,7 +24,6 @@ const UPDATE_ELEVATION_DOCS = "https://www.electron.build/docs/migration/v27-run
 /** Ends every message about the checked install of {@link CHECKED_INSTALL_SCRIPT}: the v27 migration section. */
 const CHECKED_INSTALL_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#linux-update-checked-copy"
 
-
 /** The exit codes of {@link CHECKED_INSTALL_SCRIPT} other than the package manager's success. */
 const CHECKED_INSTALL_EXIT = {
   /** The copy does not have the verified checksum. Nothing was installed. */
