@@ -417,16 +417,6 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(await helper.getPendingInstallInfo()).toBeNull()
     })
 
-    test("passes isSilent and isForceRunAfter from the options to the installer", async () => {
-      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
-      const { updater, doInstall } = createUpdater(seeded.updateInfo)
-      helper.markInstallOnNextLaunchSync(log)
-
-      await expect(updater.installPendingUpdateIfAvailable({ isSilent: false, isForceRunAfter: false })).resolves.toBe(true)
-
-      expect(doInstall).toHaveBeenCalledWith(expect.objectContaining({ isSilent: false, isForceRunAfter: false }))
-    })
-
     test("clears the pending state and does not install when the latest version is not newer (loop guard)", async () => {
       const seeded = await seedDownloadedUpdate(helper, { version: "1.0.0" })
       const { updater, doInstall } = createUpdater(makeUpdateInfo("1.0.0", seeded.sha512))

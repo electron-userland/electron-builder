@@ -247,7 +247,6 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * @param options See {@link InstallPendingUpdateOptions}. By default the installer runs silently and relaunches the app.
    * @returns `true` if a pending update was validated and its installation was initiated (the app will quit).
    */
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   installPendingUpdateIfAvailable(options?: InstallPendingUpdateOptions): Promise<boolean> {
     this.log.info("installPendingUpdateIfAvailable is not supported by this updater implementation, skipping")
     return Promise.resolve(false)
