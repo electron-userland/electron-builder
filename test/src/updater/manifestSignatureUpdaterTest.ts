@@ -359,7 +359,7 @@ describe("AppUpdater: stagingPercentage in a signed manifest", () => {
     return updater
   }
   // the update check up to the rollout decision: fetch and verify the manifest, then decide whether this install takes it
-  async function isUpdateAvailable(info: UpdateInfo): Promise<boolean> {
+  async function isUpdateAvailable(info: UpdateInfo): Promise<boolean | "notInRollout"> {
     const updater = makeUpdater(info)
     const result = await (updater as any).getUpdateInfoAndProvider()
     return (updater as any).isUpdateAvailable(result.info)
@@ -386,7 +386,7 @@ describe("AppUpdater: stagingPercentage in a signed manifest", () => {
 
   it("rolls the release out to the configured share of installs once latest.yml is signed again, as the docs describe", async ({ expect }) => {
     await expect(isUpdateAvailable(parse(setStagingPercentageAndSign(publishedYml, 90, [privateKeyPem])))).resolves.toBe(true)
-    await expect(isUpdateAvailable(parse(setStagingPercentageAndSign(publishedYml, 10, [privateKeyPem])))).resolves.toBe(false)
+    await expect(isUpdateAvailable(parse(setStagingPercentageAndSign(publishedYml, 10, [privateKeyPem])))).resolves.toBe("notInRollout")
     // the new entry carries the id of the key that made it, like an entry written at build time
     const signedAgain = parse(setStagingPercentageAndSign(publishedYml, 10, [privateKeyPem]))
     expect(signedAgain.signatures).toEqual([{ keyId: computeUpdateManifestKeyId(publicKeyPem), signature: signedAgain.signature }])

@@ -24,6 +24,9 @@ export const WEB_INSTALLER_DOCS = "https://www.electron.build/docs/migration/v27
 /** Ends every ERR_UPDATER_WEB_INSTALLER_DISABLED message: how to opt in. */
 export const WEB_INSTALLER_DISABLED_HINT = `Set autoUpdater.disableWebInstaller to false to allow web-installer updates. See ${WEB_INSTALLER_DOCS}`
 
+/** Ends every ERR_UPDATER_UPDATE_FILE_NOT_FOUND message: a download whose update info has no file for the target. */
+export const UPDATE_FILE_NOT_FOUND_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#updates-without-a-file-for-the-target-are-rejected"
+
 /** Where the rule that a pending update must be the file `findUpdateFile` picks is described. */
 const PENDING_FILE_RULE_DOCS = "See https://www.electron.build/docs/migration/v27-runtime-changes#downloaded-updates-are-checked-again-before-they-are-installed"
 
@@ -142,19 +145,25 @@ interface InstallOnQuitSkip {
 
 /**
  * Where the update install is in this session. {@link BaseUpdater.beginInstall} and {@link BaseUpdater.endInstall} move
- * it; a `quitAndInstall({ waitUntilNextLaunch: true })` that marked the update for the next launch hands it off directly.
+ * it; a `quitAndInstall({ waitUntilNextLaunch: true })` that marked the update for the next launch moves it to `markedForNextLaunch` directly.
  * - `idle`: no install runs, one can start.
  * - `installing`: an install runs. `updateId` is the update it installs (`downloadedUpdateId`), should the download
  *   helper move on to another one meanwhile; `isQuitDeferred`: a quit was cancelled to let it finish, and the app quits once it settled.
- * - `handedOff`: the update is installed, its installer started, or it is marked for the next launch, and the app
- *   quits: no other install starts in this session.
+ * - `handedOff`: the update is installed or its installer started, and the app quits: no other install starts in this session.
+ * - `markedForNextLaunch`: the update is handed off to the next launch, which installs it, and the app quits: no other install
+ *   starts in this session either.
  */
-type InstallState = { readonly kind: "idle" } | { readonly kind: "installing"; readonly updateId: string | null; isQuitDeferred: boolean } | { readonly kind: "handedOff" }
+type InstallState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "installing"; readonly updateId: string | null; isQuitDeferred: boolean }
+  | { readonly kind: "handedOff" }
+  | { readonly kind: "markedForNextLaunch" }
 
 type Installing = Extract<InstallState, { readonly kind: "installing" }>
 
 const IDLE: InstallState = { kind: "idle" }
 const HANDED_OFF: InstallState = { kind: "handedOff" }
+const MARKED_FOR_NEXT_LAUNCH: InstallState = { kind: "markedForNextLaunch" }
 
 /**
  * What started an install: `install()` or `installAsync()` (the app's own call, or the install on quit),
@@ -264,7 +273,7 @@ export abstract class BaseUpdater extends AppUpdater {
     if (waitUntilNextLaunch) {
       this.log.info(`Deferring install to next launch on explicit quitAndInstall (waitUntilNextLaunch)`)
       if (this.markPendingInstallOnNextLaunch()) {
-        this.installState = HANDED_OFF
+        this.installState = MARKED_FOR_NEXT_LAUNCH
         setImmediate(() => this.app.quit())
       }
       return
@@ -719,10 +728,13 @@ export abstract class BaseUpdater extends AppUpdater {
   }
 
   /**
-   * Why the quit handler has nothing to install: an install was triggered already, or no update finished downloading.
-   * Checked before the exit code, see {@link handleQuit}.
+   * Why the quit handler has nothing to install: an install was triggered already, the update is marked for the next
+   * launch, or no update finished downloading. Checked before the exit code, see {@link handleQuit}.
    */
   private get installOnQuitUnavailableReason(): InstallOnQuitSkip | null {
+    if (this.installState.kind === "markedForNextLaunch") {
+      return { level: "info", message: "No update is installed on quit: quitAndInstall({ waitUntilNextLaunch: true }) marked the update for install on next launch" }
+    }
     if (this.installState.kind !== "idle") {
       return { level: "info", message: "Update installer has already been triggered. Quitting application." }
     }
@@ -949,12 +961,18 @@ export abstract class BaseUpdater extends AppUpdater {
     })
 
     const { error, status, signal, stdout, stderr } = response
+    // no empty error line for a command that wrote nothing to stderr (`command -v` for a missing command), nor for one that could not be spawned, which has no stderr
+    const hasErrorOutput = typeof stderr === "string" && stderr.trim().length !== 0
     if (error != null) {
-      this.log.error(stderr)
+      if (hasErrorOutput) {
+        this.log.error(stderr)
+      }
       throw error
     } else if (status !== 0) {
       // a command killed by a signal has no exit code, and did not succeed either
-      this.log.error(stderr)
+      if (hasErrorOutput) {
+        this.log.error(stderr)
+      }
       throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
     }
 

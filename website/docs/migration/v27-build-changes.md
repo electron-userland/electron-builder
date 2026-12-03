@@ -31,6 +31,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
+| [`app.asar` must match its header](#app-asar-must-match-its-header) | Fails build / warns | Only if something changes `app.asar` after it is packed, such as an `afterPack` hook: keep its header and its content in step. A header that describes more bytes than the file has (asarmor's bloat patch) only warns |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
 | [macOS names are no longer NFD-normalized](#macos-productname-and-executablename-are-validated-not-sanitized) | Silent | Update tooling that matches the normalized on-disk bundle filename |
@@ -317,6 +318,20 @@ Two consequences for projects that already set the option:
 - **A missing ordering file is now an error.** The path is resolved relative to the build resources directory, then the project directory, and the build fails with `InvalidConfigurationError` when neither has it.
 
 Remove the option to keep the default layout, which is tuned for small differential updates.
+
+### `app.asar` must match its header {#app-asar-must-match-its-header}
+
+**How you'll find out:** **Fails the build**, with a link here, when `app.asar` has more bytes than its header describes, or its entry file or `package.json` is cut off. A header that describes more bytes than the file has **warns** once, also with a link here.
+
+The `app.asar` sanity check, which runs after the `afterPack` hooks, now also compares the archive's size with the size its header describes. In v26 it only checked that the header lists the entry file and `package.json` with a non-zero size, so an archive whose bytes no longer matched its header was packaged, and the app read the wrong bytes at runtime.
+
+- An archive with bytes after the last file that fits in it fails the build with `"…/app.asar" is corrupted: the header describes an archive of … bytes, but it is … bytes`. This includes an archive cut inside a file.
+- An entry file or `package.json` whose content ends past the end of the archive fails the build with `… is corrupted: its content ends at byte …, but the archive is … bytes`.
+- Other header entries that point past the end of the file only log a warning, and the build goes on: asarmor's default bloat patch adds such entries on purpose, and the header cannot tell them from files cut off at a file boundary.
+
+With `asar.contentAlignment` or `asar.stableLayout`, the archive is also checked against its header right after it is packed, and a mismatch fails the build (`… refusing to re-lay it out`) instead of being rewritten.
+
+**Action is required only if** a build fails here: find what changes `app.asar` after it is packed (usually an `afterPack` hook) and have it keep the header and the content in step. A `… refusing to re-lay it out` failure comes before the `afterPack` hooks run: the archive did not match its header right after it was packed, for example because one of the app's files changed while it was being packed. `asar.disableSanityCheck: true` skips the check after the `afterPack` hooks (not the one before a re-layout); set it only for an archive that deliberately differs from its header.
 
 ---
 

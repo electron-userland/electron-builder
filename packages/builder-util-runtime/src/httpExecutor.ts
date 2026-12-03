@@ -494,7 +494,7 @@ Please double check that your authentication token is correct. Due to security r
         // the body is not used: drain it, so the response ends and releases its socket (see the redirect below)
         response.resume()
         // the path without its query, which can carry credentials (e.g. a signed release asset link)
-        const url = `${requestOptions.protocol || "https:"}//${requestOptions.hostname}${urlWithoutQuery(requestOptions.path ?? "")}`
+        const url = `${requestOptions.protocol || "https:"}//${requestOptions.hostname}${requestOptions.port ? `:${requestOptions.port}` : ""}${urlWithoutQuery(requestOptions.path ?? "")}`
         options.callback(new HttpError(code, `Cannot download "${url}", status ${code}: ${response.statusMessage}`))
         return
       }

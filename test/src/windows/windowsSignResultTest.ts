@@ -1,7 +1,7 @@
 import { WinPackager } from "app-builder-lib"
 import { AuthenticodeSignatureStatus, AuthenticodeSignerInfo } from "app-builder-lib/src/codeSign/win/authenticodeSignature"
 import { SignManager } from "app-builder-lib/src/codeSign/win/signManager"
-import { CustomWindowsSign, SigntoolSignManager } from "app-builder-lib/src/codeSign/win/signtoolBaseSignManager"
+import { CertificateFromStoreInfo, CustomWindowsSign, FileCodeSigningInfo, SigntoolSignManager } from "app-builder-lib/src/codeSign/win/signtoolBaseSignManager"
 import { SignFileResult, SigningResult } from "app-builder-lib/src/codeSign/signResult"
 import { signWindows, WindowsSignOptions } from "app-builder-lib/src/codeSign/win/windowsCodeSign"
 import { WindowsConfiguration } from "app-builder-lib/src/options/winOptions"
@@ -16,8 +16,11 @@ import { app } from "../helpers/packTester"
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
-function makePackagerWithManager(signFile: (options: WindowsSignOptions) => Promise<SignFileResult>): WinPackager {
-  const manager = { signFile } as unknown as SignManager
+function makePackagerWithManager(
+  signFile: (options: WindowsSignOptions) => Promise<SignFileResult>,
+  cscInfo: FileCodeSigningInfo | CertificateFromStoreInfo | null = null
+): WinPackager {
+  const manager = { signFile, cscInfo: { value: Promise.resolve(cscInfo) } } as unknown as SignManager
   return {
     signingManager: { value: Promise.resolve(manager) },
   } as unknown as WinPackager
@@ -35,11 +38,14 @@ afterEach(() => {
 // ─── signWindows: result plumbing and logging ─────────────────────────────────
 
 describe("signWindows result and logging", () => {
-  test(`returns "signed" and logs "signed with signtool.exe" for the default signtool configuration`, async ({ expect }) => {
-    const infoSpy = vi.spyOn(log, "info")
-    const packager = makePackagerWithManager(() => Promise.resolve("signed"))
+  const CERTIFICATE_FILE: FileCodeSigningInfo = { file: "/certs/cert.p12", password: null }
+  const STORE_CERTIFICATE: CertificateFromStoreInfo = { thumbprint: "0123456789ABCDEF", subject: "CN=Test", store: "My", isLocalMachineStore: false }
 
-    const result = await signWindows({ path: "/out/app.exe", options: { sign: { type: "signtool" } } }, packager)
+  test(`returns "signed" and logs "signed with signtool.exe" for the default signtool configuration on Windows`, async ({ expect }) => {
+    const infoSpy = vi.spyOn(log, "info")
+    const packager = makePackagerWithManager(() => Promise.resolve("signed"), CERTIFICATE_FILE)
+
+    const result = await withPlatform("win32", () => signWindows({ path: "/out/app.exe", options: { sign: { type: "signtool" } } }, packager))
 
     expect(result).toBe("signed")
     const messages = infoMessages(infoSpy)
@@ -48,6 +54,23 @@ describe("signWindows result and logging", () => {
     expect(messages.some(m => m.startsWith("Signing "))).toBe(false)
     expect(messages.some(m => m.includes("skipped"))).toBe(false)
   })
+
+  // off Windows, osslsigncode signs, except an .appx and a file signed with a certificate from a certificate store, which signtool.exe signs in the Windows VM
+  for (const [file, cscInfo, expectedMessage] of [
+    ["/out/app.exe", CERTIFICATE_FILE, "signed with osslsigncode"],
+    ["/out/app.appx", CERTIFICATE_FILE, "signed with signtool.exe"],
+    ["/out/app.exe", STORE_CERTIFICATE, "signed with signtool.exe"],
+  ] as const) {
+    test(`names the tool that signed ${file} off Windows (${"file" in cscInfo ? "certificate file" : "certificate store"}): ${expectedMessage}`, async ({ expect }) => {
+      const infoSpy = vi.spyOn(log, "info")
+      const packager = makePackagerWithManager(() => Promise.resolve("signed"), cscInfo)
+
+      await withPlatform("linux", () => signWindows({ path: file, options: { sign: { type: "signtool" } } }, packager))
+
+      const messages = infoMessages(infoSpy)
+      expect(messages.filter(m => m.startsWith("signed with"))).toEqual([expectedMessage])
+    })
+  }
 
   for (const [type, expectedMessage] of [
     ["azure", "signed with Azure Trusted Signing"],
@@ -160,6 +183,8 @@ function makeWinPackager(
   ;(packager as any).signingManager = {
     value: Promise.resolve({
       signFile: () => (signFileResult instanceof Error ? Promise.reject(signFileResult) : Promise.resolve(signFileResult)),
+      // read to name the tool that signed a file
+      cscInfo: { value: Promise.resolve(null) },
     }),
   }
   ;(packager as any).readAuthenticodeSignature = vi.fn(() => Promise.resolve(signer))

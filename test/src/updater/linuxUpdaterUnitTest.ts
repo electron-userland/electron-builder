@@ -1445,6 +1445,17 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       const installComment = sudoWithArgsSpy.mock.calls[0][0] as string
       expect(installComment).toContain("My App 2.0")
     })
+
+    it.each([
+      ["pkexec", "/usr/bin/pkexec,--disable-internal-agent"],
+      ["sudo", "/usr/bin/sudo"],
+    ])("names the elevation helper it installs with (%s)", (helper, command) => {
+      vi.spyOn(updater as any, "findTrustedCommand").mockImplementation((...args: unknown[]) => (args[0] === helper ? `/usr/bin/${helper}` : null))
+      vi.spyOn(updater as any, "hasCommand").mockReturnValue(false)
+      const info = vi.spyOn((updater as any).logger, "info")
+      ;(updater as any).resolveElevation()
+      expect(info).toHaveBeenCalledWith(`Running as non-root user, using ${helper} to install: ${command}`)
+    })
   })
 })
 

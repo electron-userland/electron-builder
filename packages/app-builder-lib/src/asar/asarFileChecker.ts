@@ -1,7 +1,11 @@
 import * as asar from "@electron/asar"
 import { log } from "builder-util"
 import fs from "fs-extra"
+import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 import { describedArchiveSize, type Node, readAsarHeader } from "./asar.js"
+
+/** Ends the errors (here and before a re-layout) and the warning of the archive size check: the migration section that describes them. */
+export const ARCHIVE_SIZE_CHECK_DOCS = `${BUILD_CHANGES_URL}#app-asar-must-match-its-header`
 
 // Entry types come from the return type of `statFile`.
 type FilesystemEntry = ReturnType<typeof asar.statFile>
@@ -34,14 +38,18 @@ export async function checkFilesInArchive(asarFile: string, files: Array<Archive
   const { size: expectedSize, sizeWithin } = describedArchiveSize(JSON.parse(header) as Node, headerSize, actualSize)
   // Bytes after the last entry that fits in the file are trailing bytes, even when other entries point past the end (bloat).
   if (actualSize > sizeWithin) {
-    throw new Error(`"${asarFile}" is corrupted: the header describes an archive of ${sizeWithin} bytes, but it is ${actualSize} bytes`)
+    throw new Error(`"${asarFile}" is corrupted: the header describes an archive of ${sizeWithin} bytes, but it is ${actualSize} bytes. See ${ARCHIVE_SIZE_CHECK_DOCS}`)
   }
   // An entry past the end of the file may be bloat, but not a file being checked: its content has to be inside the archive.
   for (const { file, messagePrefix, stat } of stats) {
     if (stat.offset != null && !stat.unpacked) {
       const fileEnd = 8 + headerSize + parseInt(stat.offset, 10) + stat.size
       if (fileEnd > actualSize) {
-        throw archiveFileError(asarFile, { file, messagePrefix }, `is corrupted: its content ends at byte ${fileEnd}, but the archive is ${actualSize} bytes`)
+        throw archiveFileError(
+          asarFile,
+          { file, messagePrefix },
+          `is corrupted: its content ends at byte ${fileEnd}, but the archive is ${actualSize} bytes. See ${ARCHIVE_SIZE_CHECK_DOCS}`
+        )
       }
     }
   }
@@ -53,7 +61,8 @@ export async function checkFilesInArchive(asarFile: string, files: Array<Archive
       { file: log.filePath(asarFile), headerBytes: expectedSize, archiveBytes: actualSize },
       `the header describes an archive of ${expectedSize} bytes, but it is ${actualSize} bytes; continuing. ` +
         "This is expected when an afterPack hook patches the header (such as asarmor); otherwise files other than the checked ones may be cut off. " +
-        "Set asar.disableSanityCheck to skip this check"
+        "electron-builder v27 compares the archive's size with the size its header describes (v26 did not). " +
+        `Set asar.disableSanityCheck to skip this check. See ${ARCHIVE_SIZE_CHECK_DOCS}`
     )
   }
 }

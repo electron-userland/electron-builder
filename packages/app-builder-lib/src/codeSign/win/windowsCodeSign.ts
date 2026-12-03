@@ -2,6 +2,7 @@ import { log, retry } from "builder-util"
 import { resolveWindowsSigningConfiguration, WindowsConfiguration } from "../../options/winOptions.js"
 import { WinPackager } from "../../winPackager.js"
 import { SignFileResult } from "../signResult.js"
+import { isSignedInVmIfNotOnWindows } from "./signtoolBaseSignManager.js"
 
 export interface WindowsSignOptions {
   readonly path: string
@@ -27,7 +28,9 @@ export async function signWindows(options: WindowsSignOptions, packager: WinPack
   } else if (signing?.type === "pkcs11") {
     log.info({ path }, "signed with osslsigncode (PKCS#11)")
   } else {
-    log.info({ path }, "signed with signtool.exe")
+    // the tool SigntoolSignManager.doSign ran
+    const isSignedWithSigntool = process.platform === "win32" || isSignedInVmIfNotOnWindows(options.path, await packageManager.cscInfo.value)
+    log.info({ path }, isSignedWithSigntool ? "signed with signtool.exe" : "signed with osslsigncode")
   }
 
   return result

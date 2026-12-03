@@ -1,6 +1,7 @@
 import { AllPublishOptions, newError } from "builder-util-runtime"
 import { AppAdapter } from "./AppAdapter.js"
 import { DownloadUpdateOptions } from "./AppUpdater.js"
+import { UPDATE_FILE_NOT_FOUND_DOCS } from "./BaseUpdater.js"
 import { DOWNLOAD_PROGRESS, Logger, DownloadExecutorResult, ResolvedUpdateFileInfo } from "./types.js"
 import { findFile } from "./providers/Provider.js"
 import { InstallPlan, LinuxUpdater, runInstallPlan } from "./LinuxUpdater.js"
@@ -19,7 +20,12 @@ export class PacmanUpdater extends LinuxUpdater {
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
     const fileInfo = this.findUpdateFile(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info))
     if (fileInfo == null) {
-      return Promise.reject(newError(`No .pacman file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"))
+      return Promise.reject(
+        newError(
+          `No .pacman file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}. See ${UPDATE_FILE_NOT_FOUND_DOCS}`,
+          "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"
+        )
+      )
     }
     return this.executeDownload({
       fileExtension: "pacman",

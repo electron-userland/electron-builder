@@ -125,9 +125,9 @@ describe("install on quit", { concurrent: false }, () => {
     return updateInfoAndProvider
   }
 
-  /** The update install failure that the updater's own "error" listener logged, once per failure. */
+  /** The update install failure that the updater's own "error" listener logged (the error's stack), once per failure. */
   function loggedInstallErrors(message: string): string[] {
-    return log.errors.filter(it => it.startsWith("Error: ") && it.includes(message))
+    return log.errors.filter(it => it.startsWith(`ElevationDeniedError: ${message}`))
   }
 
   /**

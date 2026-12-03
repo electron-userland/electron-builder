@@ -131,7 +131,7 @@ export class DownloadedUpdateHelper {
     if (cachedUpdateFile === null) {
       return null
     }
-    this.logger.info(`Update has already been downloaded to ${updateFile}).`)
+    this.logger.info(`Update has already been downloaded to ${updateFile}.`)
     this._file = cachedUpdateFile
     // not verified in this session yet
     this._updateInfoAndProvider = null

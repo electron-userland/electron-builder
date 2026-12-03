@@ -519,7 +519,8 @@ async function downloadArtifactToFile(config: ElectronArtifactDetails, label: st
         state.bar.update(pct)
       } else {
         // log every 25% milestone for non-TTY environments (e.g. CI logs) to provide some visibility into download progress without overwhelming logs with too many updates
-        const percentCompleted = info.transferred && info.total ? Math.floor((info.transferred / info.total) * 100) : Math.floor(pct / 25) * 25
+        const percent = info.transferred && info.total ? (info.transferred / info.total) * 100 : pct
+        const percentCompleted = Math.floor(percent / 25) * 25
         if (percentCompleted > lastLoggedMilestone && percentCompleted > 0) {
           lastLoggedMilestone = percentCompleted
           log.info({ label, progress: `${percentCompleted}%` }, percentCompleted !== 100 ? "downloading" : "downloaded")

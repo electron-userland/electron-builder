@@ -332,6 +332,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
 
       expect(await helper.validateDownloadedPath(installerPath, makeUpdateInfo(), fileInfo)).toBe(installerPath)
       expect(helper.packageFile).toBe(packagePath)
+      expect(log.infos).toContain(`Update has already been downloaded to ${installerPath}.`)
     })
 
     test("returns null and cleans the cache when the package does not match packageInfo.sha512", async () => {

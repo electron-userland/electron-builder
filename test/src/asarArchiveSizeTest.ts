@@ -2,9 +2,11 @@ import { readAsarHeader } from "app-builder-lib/src/asar/asar"
 import { alignAsarContent } from "app-builder-lib/src/asar/asarAlign"
 import { checkFilesInArchive } from "app-builder-lib/src/asar/asarFileChecker"
 import { dynamicImport } from "app-builder-lib/src/util/dynamicImport"
+import { log } from "builder-util"
 import * as fs from "fs/promises"
 import { createRequire } from "module"
 import * as path from "path"
+import { afterEach, vi } from "vitest"
 
 type Asar = { createPackage(src: string, dest: string): Promise<void> }
 const asar = () => dynamicImport<Asar>("@electron/asar")
@@ -22,8 +24,13 @@ async function packArchive(tmp: string, indexLines = 200): Promise<string> {
   return out
 }
 
-const sizeMismatch = /is corrupted: the header describes an archive of \d+ bytes, but it is \d+ bytes/
-const cutOff = /is corrupted: its content ends at byte \d+, but the archive is \d+ bytes/
+// each error and the warning of the check end with a link to the migration section that describes them
+const ARCHIVE_SIZE_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#app-asar-must-match-its-header"
+const sizeMismatch = new RegExp(String.raw`is corrupted: the header describes an archive of \d+ bytes, but it is \d+ bytes\. See ` + ARCHIVE_SIZE_DOCS + "$")
+const cutOff = new RegExp(String.raw`is corrupted: its content ends at byte \d+, but the archive is \d+ bytes\. See ` + ARCHIVE_SIZE_DOCS + "$")
+const headerPastEnd = new RegExp(String.raw`^the header describes an archive of \d+ bytes, but it is \d+ bytes; continuing\. .+\. See ` + ARCHIVE_SIZE_DOCS + "$")
+
+afterEach(() => vi.restoreAllMocks())
 
 test("an archive whose size matches its header passes the sanity check", async ({ expect, tmpDir }) => {
   const file = await packArchive(await tmpDir.getTempDir({ prefix: "asar-size" }))
@@ -72,6 +79,7 @@ test("an archive cut at a file boundary fails the sanity check for the file that
 test("an archive cut at a file boundary passes when the file cut off is not one the check names", async ({ expect, tmpDir }) => {
   const file = await packArchive(await tmpDir.getTempDir({ prefix: "asar-size" }))
   const { kept } = await cutAtLastFile(file)
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
   // the header alone cannot tell a cut-off file it does not check from a bloat entry
   await expect(
     checkFilesInArchive(
@@ -79,6 +87,11 @@ test("an archive cut at a file boundary passes when the file cut off is not one 
       kept.map(it => ({ file: it, messagePrefix: "Application" }))
     )
   ).resolves.toBeUndefined()
+  // so it only warns. The warning is once per process, and this is the first check in this file that reaches it.
+  expect(warn).toHaveBeenCalledTimes(1)
+  expect(warn.mock.calls[0][1]).toMatch(headerPastEnd)
+  // the warning is how an app that patches the header (asarmor) learns of the v27 check
+  expect(warn.mock.calls[0][1]).toContain("electron-builder v27")
 })
 
 test("every file the check names must fit in the archive, not only the first", async ({ expect, tmpDir }) => {
@@ -141,6 +154,6 @@ test("alignAsarContent refuses an archive longer than its header describes and l
   const file = await packArchive(await tmpDir.getTempDir({ prefix: "asar-size" }))
   await fs.appendFile(file, Buffer.alloc(2482))
   const before = await fs.readFile(file)
-  await expect(alignAsarContent(file, 512)).rejects.toThrow("refusing to re-lay it out")
+  await expect(alignAsarContent(file, 512)).rejects.toThrow(`refusing to re-lay it out. See ${ARCHIVE_SIZE_DOCS}`)
   expect((await fs.readFile(file)).equals(before), "input must not be replaced").toBe(true)
 })

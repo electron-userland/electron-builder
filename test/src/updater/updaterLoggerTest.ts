@@ -98,6 +98,17 @@ describe("AppUpdater logger", () => {
     expect(withoutDebug.info).toHaveBeenCalledWith(expect.stringContaining(SKIP_MESSAGE))
   })
 
+  test("an error event is logged once, as the error's stack, whose first line names the error", ({ expect }) => {
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+    const updater = newUpdater(logger)
+    const error = new Error("update failed")
+
+    updater.emit("error", error)
+
+    expect(logger.error.mock.calls).toEqual([[error.stack]])
+    expect(logger.error.mock.calls[0][0]).toMatch(/^Error: update failed\n/)
+  })
+
   test("setting the logger to null disables logging", async ({ expect }) => {
     const updater = newUpdater(null)
 

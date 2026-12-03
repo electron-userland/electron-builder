@@ -272,6 +272,19 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(await helper.getPendingInstallInfo()).toMatchObject({ installOnNextLaunch: true })
     })
 
+    test("the quit after quitAndInstall with waitUntilNextLaunch says the update is installed on next launch, not that an installer started", async () => {
+      const { updater, app, doInstall } = createUpdater()
+      await seedDownloadedUpdate(helper)
+
+      updater.quitAndInstall({ isSilent: true, isForceRunAfter: true, waitUntilNextLaunch: true })
+      // the quit that quitAndInstall requested
+      app.emitQuit(0)
+
+      expect(doInstall).not.toHaveBeenCalled()
+      expect(log.infos).toContain("No update is installed on quit: quitAndInstall({ waitUntilNextLaunch: true }) marked the update for install on next launch")
+      expect(log.infos).not.toContain("Update installer has already been triggered. Quitting application.")
+    })
+
     test("installs on quit when autoInstallEvent is switched from 'manual' to 'onQuit' after the download", async () => {
       const app = makeStubApp()
       const updater = new DebUpdater(null, app)

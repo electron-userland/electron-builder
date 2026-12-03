@@ -287,7 +287,7 @@ export abstract class LinuxUpdater extends BaseUpdater {
       return { kind: "root" }
     }
     const helper = this.sudoWithArgs(this.installComment())
-    this.log.info(`Running as non-root user, using sudo to install: ${helper}`)
+    this.log.info(`Running as non-root user, using ${path.basename(helper[0])} to install: ${helper}`)
     return { kind: this.takesArgv(helper[0]) ? "argv" : "wrapped", helper }
   }
 

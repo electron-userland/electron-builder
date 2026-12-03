@@ -8,7 +8,7 @@ import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHel
 import type { DownloadExecutorTask } from "electron-updater/src/AppUpdater"
 import { outputFile, pathExists, readFile, stat } from "fs-extra"
 import { createVerifyUpdateFileMock, expectVerifyUpdateFileFailure, makeLogger } from "../helpers/updaterTestUtil.js"
-import { CancellationError, hashFile } from "builder-util-runtime"
+import { CancellationError, hashFile, type UpdateInfo } from "builder-util-runtime"
 
 const stubApp: AppAdapter = {
   name: "TestApp",
@@ -44,6 +44,67 @@ it("preserves fractional staged rollout percentages", async () => {
   })
 
   await expect((updater as any).isStagingMatch({ stagingPercentage: 0.5 })).resolves.toBe(true)
+})
+
+const UPDATE_INFO: UpdateInfo = {
+  version: "2.0.0",
+  files: [{ url: "TestApp-2.0.0.deb", sha512: "hash", size: 1024 }],
+  path: "TestApp-2.0.0.deb",
+  sha512: "hash",
+  releaseDate: "2026-01-01T00:00:00.000Z",
+}
+
+/**
+ * A packaged app's updater whose update check finds `info` on a stub feed. Its staging value (bytes 12..15 of the staging user id
+ * / 0xffffffff) is ≈0.878: inside a 90% rollout, outside a 10% one.
+ */
+function createCheckingUpdater(dir: string, info: UpdateInfo, logger: ReturnType<typeof makeLogger>): DebUpdater {
+  const updater = new DebUpdater(null, { ...stubApp, isPackaged: true, appUpdateConfigPath: path.join(dir, "app-update.yml"), userDataPath: dir, baseCachePath: dir })
+  updater.logger = logger
+  updater.crossOriginHeaders = () => []
+  Object.defineProperty(updater, "stagingUserIdPromise", { value: { value: Promise.resolve("12a70172-80f8-5cc4-8131-28f5e0edd2a1") } })
+  ;(updater as any).clientPromise = Promise.resolve({
+    feedBaseUrl: new URL("https://feed.example.com/"),
+    setRequestHeaders: () => {},
+    getLatestVersion: () => Promise.resolve(info),
+  })
+  return updater
+}
+
+it.for([
+  { reason: "the staged rollout withholds it", info: { ...UPDATE_INFO, stagingPercentage: 10 }, expected: "latest version: 2.0.0, this install is not in the staged rollout" },
+  { reason: "it is older and downgrade is disallowed", info: { ...UPDATE_INFO, version: "0.9.0" }, expected: "latest version: 0.9.0, downgrade is disallowed" },
+])("an update check that finds no update says why: $reason", async ({ info, expected }, context) => {
+  const log = makeLogger()
+  const updater = createCheckingUpdater(await context.tmpDir.getTempDir({ prefix: "update-not-available" }), info, log)
+
+  await expect(updater.checkForUpdates()).resolves.toMatchObject({ isUpdateAvailable: false })
+  expect(log.infos.filter(it => it.includes("is not available"))).toEqual([`Update for version 1.0.0 is not available (${expected}).`])
+})
+
+it("checkForUpdates: a failed automatic download emits error, and an app that ignores downloadPromise gets no unhandled rejection", async context => {
+  const log = makeLogger()
+  const updater = createCheckingUpdater(await context.tmpDir.getTempDir({ prefix: "download-promise" }), UPDATE_INFO, log)
+  const failure = new Error("download failed")
+  vi.spyOn(updater as any, "doDownloadUpdate").mockRejectedValue(failure)
+  const errors: Array<Error> = []
+  updater.on("error", (error: Error) => errors.push(error))
+  const unhandledRejections: Array<unknown> = []
+  const onUnhandledRejection = (reason: unknown) => unhandledRejections.push(reason)
+  process.on("unhandledRejection", onUnhandledRejection)
+  try {
+    // the documented `await autoUpdater.checkForUpdates()`, which leaves downloadPromise alone
+    const result = await updater.checkForUpdates()
+    // Node reports a rejection that has no handler once the microtask queue is drained
+    await new Promise(resolve => setImmediate(resolve))
+
+    expect(errors).toEqual([failure])
+    expect(unhandledRejections).toEqual([])
+    // a caller that awaits downloadPromise still gets the rejection
+    await expect(result?.downloadPromise).rejects.toBe(failure)
+  } finally {
+    process.off("unhandledRejection", onUnhandledRejection)
+  }
 })
 
 describe("AppUpdater channel validation", () => {
@@ -117,6 +178,31 @@ describe.ifNotWindows("BaseUpdater sanitizeEnvPath PATH handling", () => {
 
   it("handles an already-empty PATH", () => {
     expect(sanitize("")).toBe("")
+  })
+})
+
+// ─── BaseUpdater.spawnSyncLog — what a failed command wrote to stderr ─────────
+
+describe("BaseUpdater spawnSyncLog stderr logging", () => {
+  /** Runs `command` (without a shell, so it runs the same everywhere), expecting `failure`; returns what was logged at error level. */
+  function loggedErrorsOfFailing(command: string, args: Array<string>, failure: RegExp): Array<string> {
+    const updater = new DebUpdater(null, stubApp)
+    const log = makeLogger()
+    updater.logger = log
+    expect(() => (updater as any).spawnSyncLog(command, args, {}, false)).toThrow(failure)
+    return log.errors
+  }
+
+  it("logs what a failed command wrote to stderr", () => {
+    expect(loggedErrorsOfFailing(process.execPath, ["-e", "process.stderr.write('boom'); process.exit(3)"], /exited with code 3/)).toEqual(["boom"])
+  })
+
+  it("logs no empty error line for a failed command that wrote nothing to stderr, such as `command -v` for a missing command", () => {
+    expect(loggedErrorsOfFailing(process.execPath, ["-e", "process.exit(3)"], /exited with code 3/)).toEqual([])
+  })
+
+  it("logs no error line for a command that cannot be spawned, which has no stderr", () => {
+    expect(loggedErrorsOfFailing("electron-updater-test-no-such-command", [], /ENOENT/)).toEqual([])
   })
 })
 
@@ -502,7 +588,10 @@ describe("doDownloadUpdate when the update info has no file for the target", () 
         cancellationToken: new CancellationToken(),
         disableDifferentialDownload: true,
       })
-    ).rejects.toMatchObject({ code: "ERR_UPDATER_UPDATE_FILE_NOT_FOUND", message: `No .${extension} file in the files of update 2.0.0` })
+    ).rejects.toMatchObject({
+      code: "ERR_UPDATER_UPDATE_FILE_NOT_FOUND",
+      message: `No .${extension} file in the files of update 2.0.0. See https://www.electron.build/docs/migration/v27-runtime-changes#updates-without-a-file-for-the-target-are-rejected`,
+    })
     expect(executeDownload).not.toHaveBeenCalled()
   })
 })

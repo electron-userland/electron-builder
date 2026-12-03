@@ -4,7 +4,7 @@ import fsExtra from "fs-extra"
 import { copyFileSync, linkSync, renameSync, rmSync } from "fs"
 import * as path from "path"
 import { DownloadUpdateOptions } from "./AppUpdater.js"
-import { BaseUpdater, InstallOptions } from "./BaseUpdater.js"
+import { BaseUpdater, InstallOptions, UPDATE_FILE_NOT_FOUND_DOCS } from "./BaseUpdater.js"
 import { DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader.js"
 import { FileWithEmbeddedBlockMapDifferentialDownloader } from "./differentialDownloader/FileWithEmbeddedBlockMapDifferentialDownloader.js"
 import { findFile, Provider } from "./providers/Provider.js"
@@ -42,7 +42,12 @@ export class AppImageUpdater extends BaseUpdater {
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
     const fileInfo = this.findUpdateFile(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info))
     if (fileInfo == null) {
-      return Promise.reject(newError(`No .AppImage file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"))
+      return Promise.reject(
+        newError(
+          `No .AppImage file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}. See ${UPDATE_FILE_NOT_FOUND_DOCS}`,
+          "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"
+        )
+      )
     }
     return this.executeDownload({
       fileExtension: "AppImage",

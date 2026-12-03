@@ -2,6 +2,7 @@ import { InvalidConfigurationError, log } from "builder-util"
 import chromiumPickleJs from "chromium-pickle-js"
 import fs from "fs-extra"
 import { Node, readAsarHeader } from "./asar.js"
+import { ARCHIVE_SIZE_CHECK_DOCS } from "./asarFileChecker.js"
 
 export interface AsarAlignmentResult {
   /** packed files whose content was re-laid */
@@ -166,7 +167,9 @@ export async function relayoutAsarContent<P extends { offsets: Array<number> }>(
   // would come out the right size and pass the sanity check. Refuse it before anything is rewritten.
   const expectedSizeBefore = contentStart + files.reduce((end, file) => Math.max(end, file.offset + file.size), 0)
   if (sizeBefore !== expectedSizeBefore) {
-    throw new Error(`"${asarFile}" is corrupted: the header describes an archive of ${expectedSizeBefore} bytes, but it is ${sizeBefore} bytes; refusing to re-lay it out`)
+    throw new Error(
+      `"${asarFile}" is corrupted: the header describes an archive of ${expectedSizeBefore} bytes, but it is ${sizeBefore} bytes; refusing to re-lay it out. See ${ARCHIVE_SIZE_CHECK_DOCS}`
+    )
   }
 
   const units = groupIntoUnits(files)

@@ -91,6 +91,15 @@ export function getSigntoolFamilyConfig(config: WindowsConfiguration): WindowsSi
   return s
 }
 
+/**
+ * Whether signtool.exe signs `file` off Windows too, in the Windows VM: an `.appx`, and any file signed with a certificate from a
+ * certificate store (no `file`), which only Windows can look up. Off Windows, osslsigncode signs the others.
+ */
+export function isSignedInVmIfNotOnWindows(file: string, cscInfo: FileCodeSigningInfo | CertificateFromStoreInfo | null): boolean {
+  // cscInfo can be null (e.g. PKCS#11 with no cert file); guard before using `in`
+  return file.endsWith(".appx") || (cscInfo != null && !("file" in cscInfo))
+}
+
 /** The certificate subject in the format Windows reports it, which electron-updater matches publisherName against. */
 export function certificateWindowsSubjectDn(certInfo: CertificateInfo): string {
   return certInfo.windowsSubjectDn ?? certInfo.bloodyMicrosoftSubjectDn
@@ -551,10 +560,7 @@ export abstract class SigntoolBaseSignManager implements SignManager {
     const timeout = parseInt(process.env.SIGNTOOL_TIMEOUT as any, 10) || 10 * 60 * 1000
     let args: Array<string>
     let vm: VmManager
-    // cscInfo can be null (e.g. PKCS#11 with no cert file); guard before using `in`.
-    // CertificateFromStoreInfo (no `file` property) requires a Windows VM for cert-store lookup.
-    const cscInfo = configuration.cscInfo
-    const useVmIfNotOnWin = configuration.path.endsWith(".appx") || (cscInfo != null && !("file" in cscInfo))
+    const useVmIfNotOnWin = isSignedInVmIfNotOnWindows(configuration.path, configuration.cscInfo)
     const isWin = process.platform === "win32" || useVmIfNotOnWin
     const toolInfo = await getSignToolPath(this.packager.config.toolsets?.winCodeSign, isWin, this.packager.buildResourcesDir)
     const tool = toolInfo.path

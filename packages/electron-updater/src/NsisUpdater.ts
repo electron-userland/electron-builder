@@ -3,7 +3,7 @@ import { urlWithoutQuery } from "builder-util-runtime/internal"
 import * as path from "path"
 import { AppAdapter } from "./AppAdapter.js"
 import { DownloadUpdateOptions, UpdateInfoAndProvider } from "./AppUpdater.js"
-import { BaseUpdater, InstallOptions, WEB_INSTALLER_DISABLED_HINT, WEB_INSTALLER_DOCS } from "./BaseUpdater.js"
+import { BaseUpdater, InstallOptions, UPDATE_FILE_NOT_FOUND_DOCS, WEB_INSTALLER_DISABLED_HINT, WEB_INSTALLER_DOCS } from "./BaseUpdater.js"
 import { DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
 import { DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader.js"
 import { FileWithEmbeddedBlockMapDifferentialDownloader } from "./differentialDownloader/FileWithEmbeddedBlockMapDifferentialDownloader.js"
@@ -230,7 +230,12 @@ export class NsisUpdater extends BaseUpdater {
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
     const fileInfo = this.findUpdateFile(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info))
     if (fileInfo == null) {
-      return Promise.reject(newError(`No .exe file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"))
+      return Promise.reject(
+        newError(
+          `No .exe file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}. See ${UPDATE_FILE_NOT_FOUND_DOCS}`,
+          "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"
+        )
+      )
     }
     const webInstallerDisabled = downloadUpdateOptions.disableWebInstaller ?? true
     // the app set disableWebInstaller to false (read with the options above), not the default of an install made by an nsis-web installer

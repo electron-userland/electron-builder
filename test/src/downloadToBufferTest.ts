@@ -52,6 +52,16 @@ test("rejects a failed download with an HttpError that leaves the query out of i
   expect(error instanceof HttpError && error.isServerError()).toBe(true)
 })
 
+test("names the port of a failed download in its message, still without the query", async () => {
+  const executor = new BufferExecutor()
+  Object.assign(executor.response, { statusCode: 404, statusMessage: "Not Found", resume: vi.fn() })
+  const download = executor.downloadToBuffer(new URL("https://example.com:8443/update.zip?sig=secret-sig#frag"), {
+    cancellationToken: new CancellationToken(),
+  })
+
+  await expect(download).rejects.toMatchObject({ statusCode: 404, message: 'Cannot download "https://example.com:8443/update.zip", status 404: Not Found' })
+})
+
 describe("API request size limit (maxResponseSize)", () => {
   function fakeResponse(statusCode = 200, headers: Record<string, string> = {}) {
     return Object.assign(new EventEmitter(), { statusCode, statusMessage: "", headers, setEncoding: vi.fn() })

@@ -687,7 +687,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     super()
 
     this.on("error", (error: Error) => {
-      this.log.error(`Error: ${error.stack || error.message}`)
+      // the stack's first line already names the error ("Error: …")
+      this.log.error(error.stack || `Error: ${error.message}`)
     })
 
     if (app == null) {
@@ -858,7 +859,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     return headers
   }
 
-  private async isUpdateAvailable(updateInfo: UpdateInfo): Promise<boolean> {
+  /** Whether `updateInfo` is an update for this install; `"notInRollout"` when the staged rollout ({@link isUserWithinRollout}) withholds it from this install. */
+  private async isUpdateAvailable(updateInfo: UpdateInfo): Promise<boolean | "notInRollout"> {
     const latestVersion = parseVersion(updateInfo.version)
     if (latestVersion == null) {
       throw newError(
@@ -878,7 +880,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     const isUserWithinRollout = await Promise.resolve(this.isUserWithinRollout(updateInfo))
     if (!isUserWithinRollout) {
-      return false
+      return "notInRollout"
     }
 
     // https://github.com/electron-userland/electron-builder/pull/3111#issuecomment-405033227
@@ -1138,12 +1140,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     const result = await this.getUpdateInfoAndProvider()
     const updateInfo = result.info
-    if (!(await this.isUpdateAvailable(updateInfo))) {
-      this.log.info(
-        `Update for version ${this.currentVersion.format()} is not available (latest version: ${updateInfo.version}, downgrade is ${
-          this.allowDowngrade ? "allowed" : "disallowed"
-        }).`
-      )
+    const isUpdateAvailable = await this.isUpdateAvailable(updateInfo)
+    if (isUpdateAvailable !== true) {
+      const reason = isUpdateAvailable === "notInRollout" ? "this install is not in the staged rollout" : `downgrade is ${this.allowDowngrade ? "allowed" : "disallowed"}`
+      this.log.info(`Update for version ${this.currentVersion.format()} is not available (latest version: ${updateInfo.version}, ${reason}).`)
       this.emit("update-not-available", updateInfo)
       return {
         isUpdateAvailable: false,
@@ -1157,12 +1157,17 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     const cancellationToken = new CancellationToken()
     //noinspection ES6MissingAwait
+    const downloadPromise = this.autoDownload ? this.downloadUpdate(cancellationToken) : null
+    // an app that leaves downloadPromise alone (`await autoUpdater.checkForUpdates()`) gets no unhandled rejection for a failed download; awaiting it still rejects
+    void downloadPromise?.catch(() => {
+      // downloadUpdate already dispatches the error event
+    })
     return {
       isUpdateAvailable: true,
       versionInfo: updateInfo,
       updateInfo,
       cancellationToken,
-      downloadPromise: this.autoDownload ? this.downloadUpdate(cancellationToken) : null,
+      downloadPromise,
     }
   }
 
