@@ -569,12 +569,13 @@ async function main() {
     return
   }
   // The releases of older release lines that the file doesn't have yet: the tags that HEAD doesn't contain and that were
-  // released with an older electron-builder than the one HEAD releases (master's newer releases are not a release/v*
-  // branch's; electron-updater's own version doesn't tell the lines apart), oldest first. Each is written from the
-  // release before it on its branch, of either package (from the previous electron-updater@ tag, a release of
-  // electron-updater alone would also list the changesets of the electron-builder releases in between), and put right
-  // above that release. electron-updater released with electron-builder has a sub-section once the electron-builder
-  // releases are written, so only a release of electron-updater alone gets a section of its own.
+  // released with an older electron-builder major than the one HEAD releases (master's newer releases are not a
+  // release/v* branch's, also not one of electron-updater alone that master makes while its electron-builder is still on
+  // the major the branch was cut at; electron-updater's own version doesn't tell the lines apart), oldest first. Each is
+  // written from the release before it on its branch, of either package (from the previous electron-updater@ tag, a
+  // release of electron-updater alone would also list the changesets of the electron-builder releases in between), and
+  // put right above that release. electron-updater released with electron-builder has a sub-section once the
+  // electron-builder releases are written, so only a release of electron-updater alone gets a section of its own.
   const previous = tag => run("git", ["describe", "--tags", "--abbrev=0", "--match", "electron-builder@*", "--match", "electron-updater@*", `${tag}^`]).trim()
   const builderVersion = tag => readJson(gitShow(tag, "packages/electron-builder/package.json")).version
   const current = workspace.packages.find(p => p.packageJson.name === "electron-builder").packageJson.version
@@ -584,7 +585,7 @@ async function main() {
     const versions = run("git", ["tag", "--list", `${name}@*`, "--no-merged", "HEAD"])
       .split("\n")
       .map(tag => tag.slice(name.length + 1))
-      .filter(version => semver.valid(version) && !released.has(version) && semver.lt(builderVersion(`${name}@${version}`), current))
+      .filter(version => semver.valid(version) && !released.has(version) && semver.major(builderVersion(`${name}@${version}`)) < semver.major(current))
       .sort(semver.compare)
     for (const version of versions) {
       const to = `${name}@${version}`

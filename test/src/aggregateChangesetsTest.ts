@@ -496,6 +496,14 @@ describe("aggregate-changesets", () => {
     commit(dir, "chore(deploy): Release (#11)")
     git(dir, "tag", "electron-builder@2.0.0-alpha.0")
     git(dir, "tag", "electron-updater@1.0.1-alpha.0")
+    // nor a release of electron-updater alone made after the cut while electron-builder was still 1.x, as master can
+    // make one before its own electron-builder leaves the major the branch was cut at
+    git(dir, "checkout", "-q", "-b", "updater-before-next-major", "electron-builder@1.0.0")
+    writeChangeset(dir, "updater-feature", { "electron-updater": "minor" }, "feat: an updater feature")
+    commit(dir, "feat: an updater feature (#12)")
+    changeset(dir, "version")
+    commit(dir, "chore(deploy): Release (#13)")
+    git(dir, "tag", "electron-updater@1.1.0")
     git(dir, "checkout", "-q", "release/v1")
     const branch = rootChangelog(dir)
     aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md")
