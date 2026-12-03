@@ -67,6 +67,7 @@ import { WinPackager } from "../winPackager.js"
 import { createUpdateInfoTasks, UpdateInfoFileTask, writeUpdateInfoFiles } from "./updateInfoBuilder.js"
 import { findUpdaterSettingsMentions, UpdaterSettingsMentions, warnAboutUpdaterSettings } from "./updaterSettingsCheck.js"
 import { resolveModule } from "../util/resolve.js"
+import { expandMacro } from "../util/macroExpander.js"
 import { safeStringifyConfig } from "../util/config/config.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
@@ -1079,12 +1080,16 @@ function isSuitableWindowsTarget(target: Target) {
   return target.name === "nsis" || target.name.startsWith("nsis-")
 }
 
-function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null): void {
+function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null, fallbackPackager?: Packager): void {
+  // without a platform packager (the root `publish` of getGlobalPublishConfigurations), the Packager's AppInfo expands the macros, as in v26,
+  // except `${os}`: no platform defines it there, so it stays as written instead of failing the build (as v26 did);
+  // while the Packager has no AppInfo, the values stay as they are
+  const appInfo = fallbackPackager?.appInfoOrNull
   for (const name of Object.keys(options)) {
     const value = options[name]
     if (typeof value === "string") {
       const archValue = arch == null ? null : Arch[arch]
-      const expanded = platformPackager == null ? value : platformPackager.expandMacro(value, archValue)
+      const expanded = platformPackager != null ? platformPackager.expandMacro(value, archValue) : appInfo == null ? value : expandMacro(value, archValue, appInfo, { os: "${os}" })
       if (expanded !== value) {
         options[name] = expanded
       }
@@ -1143,7 +1148,7 @@ async function getResolvedPublishConfig(
   fallbackPackager?: Packager
 ): Promise<PublishConfiguration | GithubOptions | BitbucketOptions | GitlabOptions | null> {
   options = { ...options }
-  expandPublishConfig(options, platformPackager, arch)
+  expandPublishConfig(options, platformPackager, arch, fallbackPackager)
 
   const ctx = platformPackager ?? fallbackPackager!
   let channelFromAppVersion: string | null = null

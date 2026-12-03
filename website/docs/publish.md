@@ -83,7 +83,7 @@ You can also configure publishing using CLI arguments, for example, to force pub
 A [custom](#custom-publisher) publish provider can be used if needed.
 
 :::tip[Macros]
-In all publish options [File Macros](./file-patterns.md#file-macros) are supported.
+In all publish options [File Macros](./file-patterns.md#file-macros) are supported. The files that `afterAllArtifactBuild` returns are uploaded with the root `publish` configuration and no target platform or arch, so there `${os}` stays as written and `${arch}` is removed.
 :::
 
 ## How to Publish
