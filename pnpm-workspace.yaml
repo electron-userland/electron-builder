@@ -30,6 +30,8 @@ minimumReleaseAgeExclude:
   - markdown-it@14.3.3
   # Renovate security update: electron@42.11.16
   - electron@42.11.16
+  # Renovate security update: websocket-driver@0.8.3
+  - websocket-driver@0.8.3
 patchedDependencies:
   '@changesets/cli@2.29.7': patches/@changesets__cli@2.29.7.patch
   '@changesets/assemble-release-plan@6.0.9': patches/@changesets__assemble-release-plan@6.0.9.patch
@@ -63,7 +65,7 @@ overrides:
   follow-redirects: '>=1.16.1 <2' # GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c (high)
   'ws@>=7 <7.5.11': '^7.5.11' # GHSA-96hv-2xvq-fx4p (high)
   'ws@>=8 <8.21.0': '^8.21.0' # GHSA-96hv-2xvq-fx4p (high), GHSA-58qx-3vcg-4xpx (med)
-  websocket-driver: '>=0.7.5 <0.8' # GHSA-xv26-6w52-cph6 (critical), GHSA-mp7j-qc5w-4988 (med)
+  websocket-driver: '>=0.7.5 <0.9' # GHSA-xv26-6w52-cph6 (critical), GHSA-mp7j-qc5w-4988 (med)
   proxy-addr: '>=2.0.8 <3' # GHSA-jqcg-44mw-7w3h (critical)
   compression: '>=1.8.2 <2' # GHSA-vc2v-76pw-4v95 (high)
   joi: '>=17.13.7 <18' # GHSA-6h2x-m376-mqjq (high)
