@@ -369,6 +369,18 @@ export class NsisTarget extends Target {
       logFields
     )
 
+    // multiUser.nsh: on Windows on ARM, the per-machine mode (INSTALL_MODE_PER_ALL_USERS_REQUIRED) installs the arm64 app into Program Files,
+    // not Program Files (x86), since v27. With the x64 app in the installer, the folder was Program Files there already.
+    if ((!oneClick || isPerMachine) && archs.has(Arch.arm64) && !archs.has(Arch.x64)) {
+      log
+        .once("nsis-arm64-per-machine-folder")
+        .warn(
+          { target: this.name, solution: "pass /D=<folder> to the installer to install elsewhere" },
+          "Since electron-builder v27, an NSIS installer for arm64 without x64 puts a new per-machine installation into Program Files on Windows on ARM instead of Program Files (x86); " +
+            "an existing installation keeps its folder. See https://www.electron.build/docs/migration/v27-build-changes#nsis-arm64-per-machine-program-files"
+        )
+    }
+
     const uninstallAppKey = this.appGuid.replace(/\\/g, " - ")
     const defines: Defines = {
       APP_ID: appInfo.id,

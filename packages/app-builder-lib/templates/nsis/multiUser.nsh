@@ -89,6 +89,12 @@ Var installMode
           StrCpy $0 "$PROGRAMFILES64"
         ${endif}
       !endif
+      # on Windows on ARM the installer installs the arm64 app, a 64-bit app too
+      !ifdef APP_ARM64
+        ${if} ${IsNativeARM64}
+          StrCpy $0 "$PROGRAMFILES64"
+        ${endif}
+      !endif
 
       !ifdef MENU_FILENAME
         StrCpy $0 "$0\${MENU_FILENAME}"
