@@ -245,7 +245,16 @@ export class PublishManager implements PublishContext {
       )
     }
 
-    packager.onTargetsCreated(plan => this.requireSigningKeysForPlannedTargets(plan))
+    packager.onTargetsCreated(async plan => {
+      // the files that afterAllArtifactBuild returns are uploaded after packaging, with the root `publish` (getGlobalPublishConfigurations):
+      // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
+      if (this.isPublish && packager.config.afterAllArtifactBuild != null) {
+        for (const publishConfig of asArray(packager.config.publish)) {
+          expandPublishConfig(typeof publishConfig === "string" ? { provider: publishConfig } : { ...publishConfig }, null, null, packager)
+        }
+      }
+      await this.requireSigningKeysForPlannedTargets(plan)
+    })
 
     packager.onAfterPack(async event => {
       const packager = event.packager
@@ -339,7 +348,20 @@ export class PublishManager implements PublishContext {
 
   async getGlobalPublishConfigurations(): Promise<Array<PublishConfiguration> | null> {
     const publishers = this.packager.config.publish
-    return await resolvePublishConfigurations(publishers, null, null, true, this.packager)
+    const publishConfigurations = await resolvePublishConfigurations(publishers, null, null, true, this.packager)
+    // these uploads have no target platform, so `${os}` stays as written (see expandPublishConfig); a generic provider uploads nothing
+    if (publishConfigurations?.some(it => it.provider !== "generic" && Object.values(it).some(value => typeof value === "string" && value.includes("${os}")))) {
+      log.once("root-publish-os-macro").warn(
+        {
+          solution:
+            "to upload them to a folder per OS, use ${platform} (the process.platform of the machine that runs electron-builder) or ${env.NAME} in the root `publish` configuration; " +
+            "mac.publish, win.publish and linux.publish can keep ${os} for the platform artifacts",
+        },
+        "the root `publish` configuration contains ${os}. The files that afterAllArtifactBuild returns, and the files of `electron-builder publish`, are uploaded with it " +
+          "and no target platform, so there ${os} stays as written. See https://www.electron.build/docs/publish#publish-macros"
+      )
+    }
+    return publishConfigurations
   }
 
   async scheduleUpload(publishConfig: PublishConfiguration, event: UploadTask, appInfo: AppInfo): Promise<void> {
