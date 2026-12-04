@@ -372,9 +372,12 @@ describe("docs changelog", () => {
     test("compares across release lines, cumulative releases and updated changesets", ({ expect }) => {
       const counts = (from: string, to: string) => BUMPS.map(bump => compare(real, from, to)[bump].length)
       const keys = (from: string, to: string) => BUMPS.flatMap(bump => compare(real, from, to)[bump].map(change => change.entry.key)).sort((a, b) => a - b)
-      // only the 27 alphas: 26.15.4 .. 26.17.0 were released from release/v26 in parallel
+      // only the 27 alphas: 26.15.4 .. 26.18.1 were released from release/v26 in parallel
       expect(counts("26.15.3", "27.0.0-alpha.11")).toEqual([41, 38, 151])
       expect(keys("26.17.0", "27.0.0-alpha.11")).toEqual(keys("26.15.3", "27.0.0-alpha.11"))
+      expect(keys("26.18.1", "27.0.0-alpha.11")).toEqual(keys("26.15.3", "27.0.0-alpha.11"))
+      // 26.18.0 (1 minor, 14 patch) and 26.18.1 (12 patch), from release/v26
+      expect(counts("26.17.0", "26.18.1")).toEqual([0, 1, 26])
       // 26.0.0 follows 25.1.8 and lists the changesets of its alphas again
       expect(counts("25.1.6", "26.0.0")).toEqual([5, 11, 44])
       // across all of v25
