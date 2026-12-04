@@ -292,13 +292,13 @@ function redactUrlCredentials(value: any): any {
   return value
 }
 
-// a parameter whose value is only `=` padding (`dGVzdA==`, or `dGVzdA=%3D` once URLSearchParams wrote it back) is a bare base64 token, not a name
-// with a value. A single `=` (`YWI=`) cannot be told apart from a name with an empty value (`token=`), so that name is kept.
-const PADDING_ONLY_VALUE = /^(?:=|%3D)+$/i
+// a parameter whose value is empty or only `=` padding (`YWI=`, `dGVzdA==`, or `dGVzdA=%3D` once URLSearchParams wrote it back) is a bare base64
+// token, not a name with a value. A name with an empty value (`token=`) cannot be told apart from it and is written the same way.
+const EMPTY_OR_PADDING_VALUE = /^(?:=|%3D)*$/i
 
 /**
  * `parameters` (the text of a query after its `?`, up to a `#`) with every parameter value replaced by `<redacted>`: `name=value` as
- * `name=<redacted>`, a parameter without `=` or with only `=` padding after its first `=` (a bare token) as `<redacted>`.
+ * `name=<redacted>`, a parameter without `=`, or with nothing or only `=` padding after its first `=` (a bare token), as `<redacted>`.
  */
 function redactQueryParameters(parameters: string): string {
   return parameters
@@ -308,7 +308,7 @@ function redactQueryParameters(parameters: string): string {
         return parameter
       }
       const separator = parameter.indexOf("=")
-      return separator < 0 || PADDING_ONLY_VALUE.test(parameter.slice(separator + 1)) ? "<redacted>" : `${parameter.slice(0, separator + 1)}<redacted>`
+      return separator < 0 || EMPTY_OR_PADDING_VALUE.test(parameter.slice(separator + 1)) ? "<redacted>" : `${parameter.slice(0, separator + 1)}<redacted>`
     })
     .join("&")
 }

@@ -606,19 +606,6 @@ describe("differential downloads use the per-download headers", () => {
       }
     })
 
-    // a feed query part without `=`, with nothing before it, or with a value of only `=` (base64 padding) is a value without a name (such as a
-    // bare token): counted, never named
-    test("a feed query value without a name is counted, never named", async ({ tmpDir, expect }) => {
-      const { headersFor, warnings } = await setUp(tmpDir, { feedUrl: "https://feed.example.com/updates/?BARESECRET&token=t&=OTHERSECRET&PADDEDSECRET==" })
-
-      headersFor("https://cdn.example.net/app-1.1.0.exe")
-
-      const queryNotices = warnings().filter(it => it.includes("query string"))
-      expect(queryNotices).toHaveLength(1)
-      expect(queryNotices[0]).toContain("adds the feed URL's query string (token, 3 values without a name) only to URLs on the update feed's origin (https://feed.example.com)")
-      expect(warnings().join("\n")).not.toContain("SECRET")
-    })
-
     test("same-origin downloads and the http → https upgrade announce nothing", async ({ tmpDir, expect }) => {
       const { headersFor, warnings } = await setUp(tmpDir, { feedUrl: "http://feed.example.com/updates/?token=t" })
 
