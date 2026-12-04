@@ -349,7 +349,8 @@ The [changelog page](https://www.electron.build/changelog) is built from the roo
 To add them sooner, run the same step on a branch off `master` and open a PR:
 
 ```sh
-git fetch origin --tags                 # the script needs the tags and the full history
+git fetch origin --tags                 # the script needs the tags and the full history:
+git rev-parse --is-shallow-repository | grep -q true && git fetch origin --unshallow
 export GITHUB_TOKEN="$(gh auth token)"  # it looks up the PR of each changeset
 node scripts/aggregate-changesets.mjs --mode backfill --insert CHANGELOG.md
 TEST_FILES=docsChangelogTest pnpm ci:test  # parses CHANGELOG.md like the docs build does
