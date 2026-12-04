@@ -1,4 +1,4 @@
-import { PublishManager } from "app-builder-lib"
+import { Packager, PublishManager } from "app-builder-lib"
 import { Arch } from "builder-util"
 import * as fsp from "fs/promises"
 import * as path from "path"
@@ -105,5 +105,81 @@ describe("publish -f configuration", () => {
       { provider: "generic", url: "https://example.com/override", channel: "beta" }
     )
     expect(configs).toEqual([expect.objectContaining({ provider: "generic", url: "https://example.com/override", channel: "beta" })])
+  })
+})
+
+// publish -f loaded a custom publisher with the module type of the Packager's AppInfo, which only a build sets: it failed with "Cannot read
+// properties of null (reading 'type')" and uploaded nothing, not even to the other entries of a publish list
+describe("publish -f with a custom publisher", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // a project whose custom publisher appends what `record` evaluates to in upload() to build/uploads.txt, one JSON line per upload
+  async function writeCustomPublisherProject(projectDir: string, publish: unknown, record: string) {
+    await fsp.mkdir(path.join(projectDir, "build"), { recursive: true })
+    await fsp.writeFile(path.join(projectDir, "package.json"), JSON.stringify({ name: "publish-test", version: "1.0.0", description: "test", author: "test" }))
+    await fsp.writeFile(path.join(projectDir, "electron-builder.json"), JSON.stringify({ publish }))
+    await fsp.writeFile(
+      path.join(projectDir, "build", "electron-publisher-custom.cjs"),
+      `const fs = require("fs")
+const path = require("path")
+module.exports = class CustomPublisher {
+  constructor(context) {
+    this.context = context
+  }
+  async upload(task) {
+    fs.appendFileSync(path.join(__dirname, "uploads.txt"), JSON.stringify(${record}) + "\\n")
+  }
+}
+`
+    )
+  }
+
+  async function publishWithCustomPublisher(projectDir: string, publish: unknown, record: string) {
+    await writeCustomPublisherProject(projectDir, publish, record)
+    const file = path.join(projectDir, "notes.txt")
+    await fsp.writeFile(file, "release notes")
+    vi.spyOn(process, "cwd").mockReturnValue(projectDir)
+    const result = await publishArtifactsWithOptions([{ file, arch: null }])
+    return { file, result }
+  }
+
+  async function readUploads(projectDir: string) {
+    const lines = await fsp.readFile(path.join(projectDir, "build", "uploads.txt"), "utf8")
+    return lines
+      .split("\n")
+      .filter(it => it.length > 0)
+      .map(it => JSON.parse(it))
+  }
+
+  for (const { title, publish } of [
+    { title: "a custom provider uploads the file", publish: { provider: "custom" } },
+    { title: "a custom provider in a publish list uploads the file", publish: [{ provider: "generic", url: "https://example.com/updates" }, { provider: "custom" }] },
+  ]) {
+    test(title, async ({ expect, tmpDir }) => {
+      const projectDir = await tmpDir.getTempDir({ prefix: "publish-cli" })
+      const { file, result } = await publishWithCustomPublisher(projectDir, publish, "task.file")
+      expect(result).not.toBeNull()
+      expect(await readUploads(projectDir)).toEqual([file])
+    })
+  }
+
+  test("a custom publisher reads the app version from its context's packager", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.getTempDir({ prefix: "publish-cli" })
+    const { file, result } = await publishWithCustomPublisher(projectDir, { provider: "custom" }, "{ file: task.file, version: this.context.packager.appInfo.version }")
+    expect(result).not.toBeNull()
+    expect(await readUploads(projectDir)).toEqual([{ file, version: "1.0.0" }])
+  })
+
+  // PublishManager is exported, and a Packager that has not built has no AppInfo (the publish command's had none either): resolving a
+  // custom provider must not read it
+  test("PublishManager resolves a custom provider with a Packager that has not built", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.getTempDir({ prefix: "publish-cli" })
+    await writeCustomPublisherProject(projectDir, { provider: "custom" }, "task.file")
+    // as the publish command configures it: detecting the update channel reads the AppInfo too
+    const packager = new Packager({ projectDir, config: { detectUpdateChannel: false } })
+    await packager.validateConfig()
+    expect(await new PublishManager(packager, {}).getGlobalPublishConfigurations()).toEqual([expect.objectContaining({ provider: "custom" })])
   })
 })
