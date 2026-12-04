@@ -367,7 +367,7 @@ export class PublishManager implements PublishContext {
             "mac.publish, win.publish and linux.publish can keep ${os} for the platform artifacts",
         },
         "the root `publish` configuration contains ${os}. The files that afterAllArtifactBuild returns, and the files of `electron-builder publish`, are uploaded with it " +
-          "and no target platform, so there ${os} stays as written. See https://www.electron.build/docs/publish#publish-macros"
+          "and no target platform, so there ${os} stays as written while the other macros are expanded. See https://www.electron.build/docs/publish#publish-macros"
       )
     }
     return publishConfigurations
