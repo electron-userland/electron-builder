@@ -63,7 +63,7 @@ overrides:
   linkify-it: '>=5.0.2 <6' # GHSA-v245-v573-v5vm (high)
   launch-editor: '>=2.14.2 <3' # GHSA-587h-7wmj-h5pm (high)
   follow-redirects: '>=1.16.1 <2' # GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c (high)
-  'ws@>=7 <7.5.11': '^7.5.11' # GHSA-96hv-2xvq-fx4p (high)
+  'ws@>=7 <7.5.14': '7.5.14' # GHSA-96hv-2xvq-fx4p (high), GHSA-37g9-w4hg-h9qr; pinned so webpack-bundle-analyzer (ws ^7) stays on 7.x
   'ws@>=8 <8.21.0': '^8.21.0' # GHSA-96hv-2xvq-fx4p (high), GHSA-58qx-3vcg-4xpx (med)
   websocket-driver: '>=0.7.5 <0.8' # GHSA-xv26-6w52-cph6 (critical), GHSA-mp7j-qc5w-4988 (med)
   proxy-addr: '>=2.0.8 <3' # GHSA-jqcg-44mw-7w3h (critical)
