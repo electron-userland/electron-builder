@@ -18,10 +18,10 @@ function loadedPackager(withAppInfo: boolean, rootPublish: unknown = publish): P
     onTargetsCreated: () => undefined,
     onAfterPack: () => undefined,
     onArtifactCreated: () => undefined,
-    appInfoOrNull: null as AppInfo | null,
+    _appInfo: null as AppInfo | null,
   }
   if (withAppInfo) {
-    packager.appInfoOrNull = new AppInfo(packager as unknown as Packager, null)
+    packager._appInfo = new AppInfo(packager as unknown as Packager, null)
   }
   return packager as unknown as Packager
 }

@@ -152,12 +152,6 @@ export class Packager {
   private readonly eventEmitter = new AsyncEventEmitter<PackagerEvents>()
 
   _appInfo: AppInfo | null = null
-
-  /** @internal `appInfo`, or `null` while there is none yet (a build creates it) */
-  get appInfoOrNull(): AppInfo | null {
-    return this._appInfo
-  }
-
   get appInfo(): AppInfo {
     return this._appInfo!
   }

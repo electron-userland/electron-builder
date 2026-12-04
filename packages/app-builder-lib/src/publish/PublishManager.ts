@@ -1114,9 +1114,9 @@ function isSuitableWindowsTarget(target: Target) {
 
 function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null, fallbackPackager?: Packager): void {
   // without a platform packager (the root `publish` of getGlobalPublishConfigurations), the Packager's AppInfo expands the macros, as in v26,
-  // except `${os}`: no platform defines it there, so it stays as written instead of failing the build (as v26 did);
-  // while the Packager has no AppInfo, the values stay as they are
-  const appInfo = fallbackPackager?.appInfoOrNull
+  // except `${os}`: no platform defines it there, so it stays as written instead of failing the build (as v26 did). A build and the publish
+  // command set that AppInfo; a Packager that has neither built nor published has none, and the values stay as they are
+  const appInfo = fallbackPackager?._appInfo
   for (const name of Object.keys(options)) {
     const value = options[name]
     if (typeof value === "string") {
