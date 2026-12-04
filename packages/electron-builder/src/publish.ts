@@ -117,7 +117,9 @@ export async function publishPackageWithTasks(
   for (const { file } of uploadTasks) {
     await checkUpdateManifestBeforeUpload(file, packager.config)
   }
+  // a Packager that does not build has no AppInfo of its own; custom publishers read it as `context.packager.appInfo`
   const appInfo = new AppInfo(packager, buildVersion)
+  packager._appInfo = appInfo
   const publishManager = new PublishManager(packager, options, cancellationToken)
 
   const sigIntHandler = () => {

@@ -927,7 +927,7 @@ export async function createPublisher(
   }
 }
 
-async function requireProviderClass(provider: string, packager: { buildResourcesDir: string; appInfo: AppInfo }): Promise<any | null> {
+async function requireProviderClass(provider: string, packager: { buildResourcesDir: string }): Promise<any | null> {
   switch (provider) {
     case "github":
       return GitHubPublisher
@@ -964,7 +964,8 @@ async function requireProviderClass(provider: string, packager: { buildResources
       const validPublisherFiles = extensions.map(ext => path.join(packager.buildResourcesDir, name(ext)))
       for (const potentialFile of validPublisherFiles) {
         if (await exists(potentialFile)) {
-          const module: any = await resolveModule(packager.appInfo.type, potentialFile)
+          // no module type: resolveModule ignores it (Node decides the format), and a Packager that has not built has no AppInfo to read it from
+          const module: any = await resolveModule(undefined, potentialFile)
           return module.default || module
         }
       }
