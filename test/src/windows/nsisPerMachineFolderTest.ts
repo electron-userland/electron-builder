@@ -135,12 +135,54 @@ function perMachineDefaultFolders(lines: Array<string>): Array<string> {
   return [...result]
 }
 
-async function defaultFolders(tmpDir: TmpDir, nsis: Configuration["nsis"], archs: Array<Arch>) {
+// The InstallLocation reads of each setInstallModePerAllUsers in a preprocessed script: the registry instructions from its first read
+// of InstallLocation to the quote removal that follows, grouped by the conditions they run under ("empty" while that first read found
+// nothing, and the x64.nsh tests). Distinct values only, as every place that inserts the macro must agree.
+function perMachineInstallLocationReads(lines: Array<string>): Array<string> {
+  const result = new Set<string>()
+  lines.forEach((line, macroStart) => {
+    if (line !== "StrCpy $installMode all") {
+      return
+    }
+    const start = lines.findIndex((it, i) => i > macroStart && it.startsWith("ReadRegStr $perMachineInstallationFolder HKLM "))
+    const end = lines.findIndex((it, i) => i > start && it === "Push `$perMachineInstallationFolder`")
+    if (start < 0 || end < 0) {
+      throw new Error(`no InstallLocation read and quote removal after line ${macroStart}`)
+    }
+    // each condition ends at the label its test jumps to when it does not hold
+    let conditions: Array<{ name: string; label: string }> = []
+    const groups: Array<{ condition: string; instructions: Array<string> }> = []
+    for (const it of lines.slice(start, end)) {
+      const empty = /^StrCmp `\$perMachineInstallationFolder` `` `` `(_LogicLib_ElseLabel_\d+)`$/.exec(it)
+      const x64Test = X64_TESTS.find(([pattern]) => pattern.test(it))
+      if (empty != null) {
+        conditions.push({ name: "empty", label: empty[1] })
+      } else if (x64Test != null) {
+        conditions.push({ name: x64Test[1], label: /_LogicLib_ElseLabel_\d+/.exec(it)?.[0] ?? it })
+      } else if (it.endsWith(":")) {
+        conditions = conditions.filter(condition => `${condition.label}:` !== it)
+      } else if (it.startsWith("ReadRegStr $perMachineInstallationFolder HKLM ") || it.startsWith("SetRegView ")) {
+        const instruction = it.startsWith("SetRegView ") ? it : "InstallLocation"
+        const condition = conditions.map(c => c.name).join(" and ")
+        const last = groups[groups.length - 1]
+        if (last?.condition === condition) {
+          last.instructions.push(instruction)
+        } else {
+          groups.push({ condition, instructions: [instruction] })
+        }
+      }
+    }
+    result.add(groups.map(({ condition, instructions }) => (condition === "" ? "" : `${condition}: `) + instructions.join(", ")).join("; "))
+  })
+  return [...result]
+}
+
+async function summarize(tmpDir: TmpDir, nsis: Configuration["nsis"], archs: Array<Arch>, summary: (lines: Array<string>) => Array<string>) {
   const scripts = await captureScripts(tmpDir, nsis, archs)
   const dir = await tmpDir.getTempDir({ prefix: "nsis-ppo" })
   return {
-    installer: perMachineDefaultFolders(await preprocess(dir, scripts.installer)),
-    uninstaller: perMachineDefaultFolders(await preprocess(dir, scripts.uninstaller)),
+    installer: summary(await preprocess(dir, scripts.installer)),
+    uninstaller: summary(await preprocess(dir, scripts.uninstaller)),
   }
 }
 
@@ -157,14 +199,41 @@ const archCases: Array<{ name: string; archs: Array<Arch>; folders: string }> = 
 
 for (const { name, archs, folders } of archCases) {
   test(`per-machine installer for ${name}: default installation folder`, async ({ expect, tmpDir }) => {
-    expect(await defaultFolders(tmpDir, { perMachine: true }, archs)).toStrictEqual({ installer: [folders], uninstaller: [folders] })
+    expect(await summarize(tmpDir, { perMachine: true }, archs, perMachineDefaultFolders)).toStrictEqual({ installer: [folders], uninstaller: [folders] })
   })
 }
 
 test("assisted installer for arm64: every per-machine installation mode starts from the same folder", async ({ expect, tmpDir }) => {
   // initMultiUser, the install mode page, the silent update of a per-machine installation and the uninstaller
   const folders = "$PROGRAMFILES, IsNativeARM64: $PROGRAMFILES64"
-  expect(await defaultFolders(tmpDir, { oneClick: false }, [Arch.arm64])).toStrictEqual({ installer: [folders], uninstaller: [folders] })
+  expect(await summarize(tmpDir, { oneClick: false }, [Arch.arm64], perMachineDefaultFolders)).toStrictEqual({ installer: [folders], uninstaller: [folders] })
+})
+
+// An installer with only the ia32 app records a per-machine installation in the 32-bit registry view. On Windows on ARM, an installer for
+// arm64 without x64 reads the 64-bit view (check64BitAndSetRegView) and defaults to Program Files, so when that view has no InstallLocation
+// it reads the 32-bit one too and updates such an installation in its folder. The uninstaller removes the folder its own installation recorded.
+const READ = "InstallLocation"
+const READ_32_BIT_VIEW_ON_ARM64 = `${READ}; empty and IsNativeARM64: SetRegView 32, InstallLocation, SetRegView 64`
+
+const installLocationCases: Array<{ name: string; archs: Array<Arch>; installer: string }> = [
+  { name: "arm64", archs: [Arch.arm64], installer: READ_32_BIT_VIEW_ON_ARM64 },
+  { name: "arm64 and ia32", archs: [Arch.arm64, Arch.ia32], installer: READ_32_BIT_VIEW_ON_ARM64 },
+  // RunningX64 holds on Windows on ARM too, so an installer with the x64 app defaults to Program Files there through it
+  { name: "x64 and arm64", archs: [Arch.x64, Arch.arm64], installer: READ },
+  { name: "ia32", archs: [Arch.ia32], installer: READ },
+]
+
+for (const { name, archs, installer } of installLocationCases) {
+  test(`per-machine installer for ${name}: folder of an existing installation`, async ({ expect, tmpDir }) => {
+    expect(await summarize(tmpDir, { perMachine: true }, archs, perMachineInstallLocationReads)).toStrictEqual({ installer: [installer], uninstaller: [READ] })
+  })
+}
+
+test("assisted installer for arm64: every per-machine installation mode reads the 32-bit registry view on Windows on ARM", async ({ expect, tmpDir }) => {
+  expect(await summarize(tmpDir, { oneClick: false }, [Arch.arm64], perMachineInstallLocationReads)).toStrictEqual({
+    installer: [READ_32_BIT_VIEW_ON_ARM64],
+    uninstaller: [READ],
+  })
 })
 
 // The build announces the new folder of an arm64 app without the x64 one where the installer can install per machine.

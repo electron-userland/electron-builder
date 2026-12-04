@@ -78,6 +78,20 @@ Var installMode
 
     # сheck registry for previous installation path
     ReadRegStr $perMachineInstallationFolder HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+    !ifndef BUILD_UNINSTALLER
+      !ifdef APP_ARM64
+        !ifndef APP_64
+          # on Windows on ARM this installer reads the 64-bit registry view (check64BitAndSetRegView), and an installer with only the
+          # ia32 app recorded its installation in the 32-bit one: update that installation in its folder, not in the default one below
+          ${if} $perMachineInstallationFolder == ""
+          ${andIf} ${IsNativeARM64}
+            SetRegView 32
+            ReadRegStr $perMachineInstallationFolder HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+            SetRegView 64
+          ${endif}
+        !endif
+      !endif
+    !endif
     # a double quote is invalid in a path: drop the closing quote that an earlier installer kept from a quoted /D= argument
     ${WordReplace} $perMachineInstallationFolder '"' "" "+" $perMachineInstallationFolder
     ${if} $perMachineInstallationFolder != ""
