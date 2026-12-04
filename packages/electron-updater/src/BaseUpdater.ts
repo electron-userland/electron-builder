@@ -10,7 +10,7 @@ import { AppAdapter, CancellableQuitEvent } from "./AppAdapter.js"
 import { AppUpdater, DownloadExecutorTask, UpdateInfoAndProvider } from "./AppUpdater.js"
 import { DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
 import type { Logger, ResolvedUpdateFileInfo, VerifyUpdateFileResult } from "./types.js"
-import { QuitAndInstallOptions, DownloadExecutorResult, verificationFailureMessage } from "./types.js"
+import { InstallPendingUpdateOptions, QuitAndInstallOptions, DownloadExecutorResult, verificationFailureMessage } from "./types.js"
 
 // import.meta is empty when a bundler inlines this module into a CommonJS bundle; Electron resolves "electron" from any base path
 const require = createRequire(import.meta.url ?? process.execPath)
@@ -290,8 +290,8 @@ export abstract class BaseUpdater extends AppUpdater {
       })
   }
 
-  installPendingUpdateIfAvailable(): Promise<boolean> {
-    return this.runPendingInstall(() => this.installPendingUpdate(false))
+  installPendingUpdateIfAvailable(options: InstallPendingUpdateOptions = {}): Promise<boolean> {
+    return this.runPendingInstall(() => this.installPendingUpdate(false, options))
   }
 
   /**
@@ -520,7 +520,7 @@ export abstract class BaseUpdater extends AppUpdater {
    * elevation prompt (`isAutoInstallOnNextLaunchSupported`) and to per-user installs, because an unattended
    * elevation prompt at startup is not acceptable.
    */
-  private async installPendingUpdate(isAutomatic: boolean): Promise<boolean> {
+  private async installPendingUpdate(isAutomatic: boolean, options: InstallPendingUpdateOptions = {}): Promise<boolean> {
     if (!this.isUpdaterActive()) {
       return false
     }
@@ -656,7 +656,8 @@ export abstract class BaseUpdater extends AppUpdater {
     this.log.info(`Installing pending update ${latestInfo.version} on launch`)
     // a failed install returns to idle (see endInstall): with the pending marker cleared above, autoInstallEvent: "onQuit"
     // or an explicit quitAndInstall can still install the cached update
-    const isInstalled = await this.runInstallAsync(true, true, "launch")
+    const { isSilent = true, isForceRunAfter = true } = options
+    const isInstalled = await this.runInstallAsync(isSilent, isForceRunAfter, "launch")
     if (isInstalled) {
       setImmediate(() => this.app.quit())
     }
