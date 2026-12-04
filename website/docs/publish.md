@@ -82,9 +82,11 @@ You can also configure publishing using CLI arguments, for example, to force pub
 
 A [custom](#custom-publisher) publish provider can be used if needed.
 
-:::tip[Macros]
-In all publish options [File Macros](./file-patterns.md#file-macros) are supported.
-:::
+### Macros {#publish-macros}
+
+In all publish options [File Macros](./file-patterns.md#file-macros) are supported. The files that `afterAllArtifactBuild` returns and the files of `electron-builder publish` are uploaded with the root `publish` configuration and no target platform or arch: there the macros are expanded, except that `${os}` stays as written, with a warning, and `${arch}` is removed. To upload these files to a folder per OS, use `${platform}` (the `process.platform` of the machine that runs electron-builder) or an `${env.NAME}` macro in the root `publish` configuration; `mac.publish`, `win.publish` and `linux.publish` can keep `${os}` for the platform artifacts.
+
+When the build publishes and `afterAllArtifactBuild` is set, the macros of the root `publish` configuration are expanded at build start, so a macro that cannot be expanded (an unset `${env.NAME}`, `${author}` without an author, or an unknown macro) fails the build before anything is packed, also when the hook returns no files. `electron-builder publish` fails on such a macro too, before it uploads anything.
 
 ## How to Publish
 

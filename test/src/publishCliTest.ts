@@ -113,6 +113,7 @@ describe("publish -f configuration", () => {
 describe("publish -f with a custom publisher", () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   // a project whose custom publisher appends what `record` evaluates to in upload() to build/uploads.txt, one JSON line per upload
@@ -125,8 +126,9 @@ describe("publish -f with a custom publisher", () => {
       `const fs = require("fs")
 const path = require("path")
 module.exports = class CustomPublisher {
-  constructor(context) {
+  constructor(context, info) {
     this.context = context
+    this.info = info
   }
   async upload(task) {
     fs.appendFileSync(path.join(__dirname, "uploads.txt"), JSON.stringify(${record}) + "\\n")
@@ -170,6 +172,17 @@ module.exports = class CustomPublisher {
     const { file, result } = await publishWithCustomPublisher(projectDir, { provider: "custom" }, "{ file: task.file, version: this.context.packager.appInfo.version }")
     expect(result).not.toBeNull()
     expect(await readUploads(projectDir)).toEqual([{ file, version: "1.0.0" }])
+  })
+
+  // publish -f resolves the root `publish` without a platform: its macros expand with the AppInfo of the publish command, as in a build,
+  // except `${os}`, which only a platform defines
+  test("the macros of the root publish configuration are expanded", async ({ expect, tmpDir }) => {
+    vi.stubEnv("RELEASE_DIR", "stable")
+    const projectDir = await tmpDir.getTempDir({ prefix: "publish-cli" })
+    const publish = { provider: "custom", path: "${productName}/${version}/${env.RELEASE_DIR}/${os}" }
+    const { file, result } = await publishWithCustomPublisher(projectDir, publish, "{ file: task.file, path: this.info.path }")
+    expect(result).not.toBeNull()
+    expect(await readUploads(projectDir)).toEqual([{ file, path: "publish-test/1.0.0/stable/${os}" }])
   })
 
   // PublishManager is exported, and a Packager that has not built has no AppInfo (the publish command's had none either): resolving a
