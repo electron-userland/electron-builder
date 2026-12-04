@@ -419,38 +419,6 @@ test.for([
   expect(findFile(files, "exe")?.info.url).toBe("TestApp Setup 1.1.0.exe")
 })
 
-// A file's arch is told by its name, not by a directory that every file's URL has: a feed whose base path is named for an arch (as a private GitHub
-// repository can be, see privateGithubProviderTest) would otherwise name every file of the feed, and the first one listed would be picked
-test.for([
-  { arch: "x64", names: ["TestApp Setup 1.1.0-arm64.exe", "TestApp Setup 1.1.0.exe"], expected: "TestApp Setup 1.1.0.exe" },
-  { arch: "arm64", names: ["TestApp Setup 1.1.0.exe", "TestApp Setup 1.1.0-arm64.exe"], expected: "TestApp Setup 1.1.0-arm64.exe" },
-])("findFile - an $arch app gets its installer from a feed whose base path names x64 and arm64", ({ arch, names, expected }, { expect }) => {
-  const updateInfo = { version: "1.1.0", files: names.map(url => ({ url, sha512: "abc" })), path: names[0], sha512: "abc", releaseDate: "2024-01-01T00:00:00.000Z" }
-  const files = resolveFiles(updateInfo, new URL("https://cdn.example.com/x64-and-arm64/"))
-  const realArch = Object.getOwnPropertyDescriptor(process, "arch")
-  Object.defineProperty(process, "arch", { ...realArch, value: arch })
-  try {
-    expect(findFile(files, "exe")?.info.url).toBe(expected)
-  } finally {
-    if (realArch != null) {
-      Object.defineProperty(process, "arch", realArch)
-    }
-  }
-})
-
-// A custom provider may resolve its files without a url in their update info (MacUpdater.filterFilesForArch checks it with typeof for the same reason), or with one
-// that is not a string: findFile tells such a file by its URL alone, instead of failing with a TypeError
-test.for([
-  { name: "without a url", info: {} },
-  { name: "with a url that is not a string", info: { url: 1.1 } },
-])("findFile - tells a file of a custom provider $name in its update info by its URL", ({ info }, { expect }) => {
-  const files: Array<ResolvedUpdateFileInfo> = ["TestApp Setup 1.1.0.exe", `TestApp Setup 1.1.0-${process.arch}.exe`].map(name => ({
-    url: new URL(name, "https://cdn.example.com/"),
-    info: { ...info, sha512: "abc" } as any,
-  }))
-  expect(findFile(files, "exe")).toBe(files[1])
-})
-
 function withProcessArch<T>(arch: string, run: () => T): T {
   const realArch = Object.getOwnPropertyDescriptor(process, "arch")
   Object.defineProperty(process, "arch", { ...realArch, value: arch })
@@ -462,6 +430,30 @@ function withProcessArch<T>(arch: string, run: () => T): T {
     }
   }
 }
+
+// A file's arch is told by its name, not by a directory that every file's URL has: a feed whose base path is named for an arch (as a private GitHub
+// repository can be, see privateGithubProviderTest) would otherwise name every file of the feed, and the first one listed would be picked
+test.for([
+  { arch: "x64", names: ["TestApp Setup 1.1.0-arm64.exe", "TestApp Setup 1.1.0.exe"], expected: "TestApp Setup 1.1.0.exe" },
+  { arch: "arm64", names: ["TestApp Setup 1.1.0.exe", "TestApp Setup 1.1.0-arm64.exe"], expected: "TestApp Setup 1.1.0-arm64.exe" },
+])("findFile - an $arch app gets its installer from a feed whose base path names x64 and arm64", ({ arch, names, expected }, { expect }) => {
+  const updateInfo = { version: "1.1.0", files: names.map(url => ({ url, sha512: "abc" })), path: names[0], sha512: "abc", releaseDate: "2024-01-01T00:00:00.000Z" }
+  const files = resolveFiles(updateInfo, new URL("https://cdn.example.com/x64-and-arm64/"))
+  expect(withProcessArch(arch, () => findFile(files, "exe"))?.info.url).toBe(expected)
+})
+
+// A custom provider may resolve its files without a url in their update info, or with one that is not a string: findFile, and namesArchOf, which
+// MacUpdater.filterFilesForArch shares with it, tell such a file by its URL alone, instead of failing with a TypeError
+test.for([
+  { name: "without a url", info: {} },
+  { name: "with a url that is not a string", info: { url: 1.1 } },
+])("findFile - tells a file of a custom provider $name in its update info by its URL", ({ info }, { expect }) => {
+  const files: Array<ResolvedUpdateFileInfo> = ["TestApp Setup 1.1.0.exe", `TestApp Setup 1.1.0-${process.arch}.exe`].map(name => ({
+    url: new URL(name, "https://cdn.example.com/"),
+    info: { ...info, sha512: "abc" } as any,
+  }))
+  expect(findFile(files, "exe")).toBe(files[1])
+})
 
 // A directory that differs between files names their arch: a custom provider may resolve the files of one name in its update info to per-arch directories
 test.for([
