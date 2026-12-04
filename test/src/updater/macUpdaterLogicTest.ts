@@ -66,7 +66,7 @@ describe("MacUpdater.filterFilesForArch", () => {
 
   // a private GitHub release asset is downloaded from its API URL (`/repos/<owner>/<repo>/releases/assets/<id>`), so a repository named for
   // arm64, like a feed whose base path is, puts arm64 in the URL of every file
-  test("arm64 in a directory of the URL path is not the file's arch", () => {
+  test("arm64 in a directory that every file's URL path has is not the file's arch", () => {
     const asset = (id: number, name: string): ResolvedUpdateFileInfo => ({
       url: new URL(`https://api.github.com/repos/acme/app-arm64-builds/releases/assets/${id}`),
       info: { url: name, sha512: "abc", size: 100 },
@@ -83,5 +83,27 @@ describe("MacUpdater.filterFilesForArch", () => {
       info: { url: 1.1 as any, sha512: "abc", size: 100 },
     }
     expect(filterFilesForArch([file], false)).toEqual([file])
+  })
+
+  // a custom provider may resolve the zips of one name in its update info to per-arch directories: a directory that differs between files is their arch
+  test("arm64 in a directory that differs between files is the file's arch", () => {
+    const zip = (directory: string): ResolvedUpdateFileInfo => ({
+      url: new URL(`https://cdn.example.com/releases/${directory}/app-1.1.0-mac.zip`),
+      info: { url: "app-1.1.0-mac.zip", sha512: "abc", size: 100 },
+    })
+    const files = [zip("arm64"), zip("x64")]
+    expect(filterFilesForArch(files, false)).toEqual([files[1]])
+    expect(filterFilesForArch(files, true)).toEqual([files[0]])
+  })
+
+  // a channel file may list absolute URLs: a directory that all of them have, here one named for arm64, is the arch of none of the files
+  test("arm64 in a directory of every file's absolute URL is not the file's arch", () => {
+    const zip = (name: string): ResolvedUpdateFileInfo => {
+      const url = `https://cdn.example.com/acme-arm64/${name}`
+      return { url: new URL(url), info: { url, sha512: "abc", size: 100 } }
+    }
+    const files = [zip("app-1.1.0-mac.zip"), zip("app-1.1.0-arm64-mac.zip")]
+    expect(filterFilesForArch(files, false)).toEqual([files[0]])
+    expect(filterFilesForArch(files, true)).toEqual([files[1]])
   })
 })

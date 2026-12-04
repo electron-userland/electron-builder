@@ -419,7 +419,7 @@ test.for([
   expect(findFile(files, "exe")?.info.url).toBe("TestApp Setup 1.1.0.exe")
 })
 
-// A file's arch is told by its name, not by a directory of its URL: a feed whose base path is named for an arch (as a private GitHub
+// A file's arch is told by its name, not by a directory that every file's URL has: a feed whose base path is named for an arch (as a private GitHub
 // repository can be, see privateGithubProviderTest) would otherwise name every file of the feed, and the first one listed would be picked
 test.for([
   { arch: "x64", names: ["TestApp Setup 1.1.0-arm64.exe", "TestApp Setup 1.1.0.exe"], expected: "TestApp Setup 1.1.0.exe" },
@@ -449,4 +449,39 @@ test.for([
     info: { ...info, sha512: "abc" } as any,
   }))
   expect(findFile(files, "exe")).toBe(files[1])
+})
+
+function withProcessArch<T>(arch: string, run: () => T): T {
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch")
+  Object.defineProperty(process, "arch", { ...realArch, value: arch })
+  try {
+    return run()
+  } finally {
+    if (realArch != null) {
+      Object.defineProperty(process, "arch", realArch)
+    }
+  }
+}
+
+// A directory that differs between files names their arch: a custom provider may resolve the files of one name in its update info to per-arch directories
+test.for([
+  { arch: "x64", directories: ["arm64", "x64"] },
+  { arch: "arm64", directories: ["x64", "arm64"] },
+])("findFile - an $arch app gets its installer from the per-arch directories of a custom provider", ({ arch, directories }, { expect }) => {
+  const files: Array<ResolvedUpdateFileInfo> = directories.map(directory => ({
+    url: new URL(`https://cdn.example.com/releases/${directory}/TestApp Setup 1.1.0.exe`),
+    info: { url: "TestApp Setup 1.1.0.exe", sha512: "abc" },
+  }))
+  expect(withProcessArch(arch, () => findFile(files, "exe"))?.url.pathname).toBe(`/releases/${arch}/TestApp%20Setup%201.1.0.exe`)
+})
+
+// A channel file may list absolute URLs: a directory that all of them have, here one named for arm64, names the arch of none of the files
+test.for([
+  { arch: "x64", names: ["TestApp Setup 1.1.0-arm64.exe", "TestApp Setup 1.1.0.exe"], expected: "TestApp Setup 1.1.0.exe" },
+  { arch: "arm64", names: ["TestApp Setup 1.1.0.exe", "TestApp Setup 1.1.0-arm64.exe"], expected: "TestApp Setup 1.1.0-arm64.exe" },
+])("findFile - an $arch app gets its installer from absolute URLs in a directory named for arm64", ({ arch, names, expected }, { expect }) => {
+  const urls = names.map(name => `https://cdn.example.com/acme-arm64/${name}`)
+  const updateInfo = { version: "1.1.0", files: urls.map(url => ({ url, sha512: "abc" })), path: urls[0], sha512: "abc", releaseDate: "2024-01-01T00:00:00.000Z" }
+  const files = resolveFiles(updateInfo, new URL("https://updates.example.com/"))
+  expect(withProcessArch(arch, () => findFile(files, "exe"))?.info.url).toBe(`https://cdn.example.com/acme-arm64/${expected}`)
 })
