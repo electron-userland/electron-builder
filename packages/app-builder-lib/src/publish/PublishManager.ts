@@ -250,7 +250,16 @@ export class PublishManager implements PublishContext {
       // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
       if (this.isPublish && packager.config.afterAllArtifactBuild != null) {
         for (const publishConfig of asArray(packager.config.publish)) {
-          expandPublishConfig(typeof publishConfig === "string" ? { provider: publishConfig } : { ...publishConfig }, null, null, packager)
+          try {
+            expandPublishConfig(typeof publishConfig === "string" ? { provider: publishConfig } : { ...publishConfig }, null, null, packager)
+          } catch (e: any) {
+            // expandMacro throws only InvalidConfigurationError: keep its code, and say why the root `publish` is read before anything is packed
+            throw new InvalidConfigurationError(
+              `${e.message}. The macros of the root \`publish\` configuration are expanded at build start when the build publishes and afterAllArtifactBuild is set, ` +
+                "because the files it returns are uploaded with that configuration. See https://www.electron.build/docs/publish#publish-macros",
+              e.code
+            )
+          }
         }
       }
       await this.requireSigningKeysForPlannedTargets(plan)

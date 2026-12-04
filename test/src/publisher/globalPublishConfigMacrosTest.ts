@@ -78,9 +78,13 @@ describe("the root publish configuration at build start", () => {
     vi.unstubAllEnvs()
   })
 
-  /** Runs the handler a build runs once its targets are planned, before anything is packed, for a root `publish` with a typo of `${version}`. */
-  function buildStart(publishPolicy: "always" | "never", afterAllArtifactBuild: unknown): Promise<void> {
-    const packager = loadedPackager(true, { provider: "s3", bucket: "updates", path: "${verison}" }) as any
+  /** Runs the handler a build runs once its targets are planned, before anything is packed, by default for a root `publish` with a typo of `${version}`. */
+  function buildStart(
+    publishPolicy: "always" | "never",
+    afterAllArtifactBuild: unknown,
+    rootPublish: unknown = { provider: "s3", bucket: "updates", path: "${verison}" }
+  ): Promise<void> {
+    const packager = loadedPackager(true, rootPublish) as any
     packager.config.afterAllArtifactBuild = afterAllArtifactBuild
     let targetsCreated: (plan: ReadonlyArray<unknown>) => Promise<void> = () => Promise.resolve()
     packager.onTargetsCreated = (handler: typeof targetsCreated) => {
@@ -95,6 +99,17 @@ describe("the root publish configuration at build start", () => {
 
     await expect(starting).rejects.toThrow(InvalidConfigurationError)
     await expect(starting).rejects.toThrow('cannot expand pattern "${verison}": macro verison is not defined')
+    // the error says why the root `publish` is read at build start, and keeps the code of the macro error
+    await expect(starting).rejects.toThrow("expanded at build start when the build publishes and afterAllArtifactBuild is set")
+    await expect(starting).rejects.toMatchObject({ code: "ERR_ELECTRON_BUILDER_MACRO_NOT_DEFINED" })
+  })
+
+  test("leaves the root publish configuration as written for the platforms that resolve it", async ({ expect }) => {
+    const rootPublish = { provider: "s3", bucket: "updates", path: "${version}/${os}" }
+
+    await buildStart("always", () => [], rootPublish)
+
+    expect(rootPublish).toEqual({ provider: "s3", bucket: "updates", path: "${version}/${os}" })
   })
 
   test.for([
