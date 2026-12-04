@@ -357,7 +357,7 @@ electron-builder now **rejects** a macOS `productName` or `executableName` that 
 
 On Windows on ARM, such an installer now puts a new per-machine installation of the arm64 app into `Program Files`. It used to choose `Program Files (x86)`, the folder for 32-bit apps. An installer that also contains the `x64` app already chose `Program Files`, and nothing changes on x64 or 32-bit Windows or for per-user installations.
 
-An existing per-machine installation keeps its folder: a per-machine update or reinstall goes to the folder recorded in the registry (`InstallLocation`), including the one an `ia32`-only installer recorded in the 32-bit registry view. `/D=<folder>` still overrides the folder.
+An existing per-machine installation keeps its folder: a per-machine update or reinstall goes to the folder recorded in the registry (`InstallLocation`). An installation by an `ia32`-only installer is recorded in the 32-bit registry view: the installer reads its folder there and uninstalls the old `ia32` version as in a normal update, then records the `arm64` installation in the 64-bit view. `/D=<folder>` still overrides the folder.
 
 **Action is required only if** something expects a new per-machine installation of your arm64 app in `Program Files (x86)`, such as a deployment script: update it, or pass `/D=<folder>` to the installer.
 

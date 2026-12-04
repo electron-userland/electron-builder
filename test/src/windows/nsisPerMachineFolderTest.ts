@@ -232,6 +232,73 @@ test("assisted installer for arm64: every per-machine installation mode reads th
   })
 })
 
+// The steps of the install section (installSection.nsh) that read the installed version in the registry, in order: the shortcuts it
+// recorded (setLinkVars), each uninstallation of an installed version (uninstallOldVersion with its root key) and the registry view
+// changes between them, with the conditions each one runs under ("ia32-only installation" when setInstallModePerAllUsers found the
+// installation in the 32-bit view, "per machine" for a per-machine installation).
+function installSectionRegistrySteps(lines: Array<string>): Array<string> {
+  const start = lines.findIndex(it => it.startsWith('StrCpy $appExe "$INSTDIR\\'))
+  const end = lines.indexOf("SectionEnd", start)
+  if (start < 0 || end < 0) {
+    throw new Error("no install section")
+  }
+  const conditionPatterns: Array<[RegExp, string]> = [
+    [/^StrCmp `\$perMachineInstallationIn32BitView` `1` `` `(_LogicLib_\w+)`$/, "ia32-only installation"],
+    [/^StrCmp `\$installMode` `all` `` `(_LogicLib_\w+)`$/, "per machine"],
+  ]
+  // each condition ends at the label its test jumps to when it does not hold
+  let conditions: Array<{ name: string; label: string }> = []
+  const steps: Array<string> = []
+  lines.slice(start, end).forEach((line, index, section) => {
+    const condition = conditionPatterns.find(([pattern]) => pattern.test(line))
+    let step: string | null = null
+    if (condition != null) {
+      conditions.push({ name: condition[1], label: condition[0].exec(line)?.[1] ?? line })
+    } else if (line.endsWith(":")) {
+      conditions = conditions.filter(it => `${it.label}:` !== line)
+    } else if (line.startsWith("SetRegView ")) {
+      step = line
+    } else if (line.startsWith("ReadRegStr $oldShortcutName ")) {
+      step = "shortcuts"
+    } else if (line === "Call uninstallOldVersion") {
+      step = `uninstall ${/^Push "(.*)"$/.exec(section[index - 1])?.[1] ?? section[index - 1]}`
+    }
+    if (step != null) {
+      steps.push(conditions.length === 0 ? step : `${conditions.map(it => it.name).join(" and ")}: ${step}`)
+    }
+  })
+  return steps
+}
+
+// A per-machine installation by an installer with only the ia32 app is updated in the 32-bit registry view, where it is recorded, as an
+// ia32 installer updates it: its shortcuts, and its uninstaller runs (removing its files and its registry keys there). The new version is
+// recorded in the 64-bit view.
+const UPDATE = ["shortcuts", "uninstall SHELL_CONTEXT", "per machine: uninstall HKEY_CURRENT_USER"]
+const UPDATE_IN_32_BIT_VIEW = [
+  "ia32-only installation and per machine: SetRegView 32",
+  "shortcuts",
+  "uninstall SHELL_CONTEXT",
+  "ia32-only installation and per machine: SetRegView 64",
+  "per machine: uninstall HKEY_CURRENT_USER",
+]
+
+const updateCases: Array<{ name: string; nsis: Configuration["nsis"]; archs: Array<Arch>; steps: Array<string> }> = [
+  { name: "per-machine installer for arm64", nsis: { perMachine: true }, archs: [Arch.arm64], steps: UPDATE_IN_32_BIT_VIEW },
+  { name: "per-machine installer for arm64 and ia32", nsis: { perMachine: true }, archs: [Arch.arm64, Arch.ia32], steps: UPDATE_IN_32_BIT_VIEW },
+  { name: "assisted installer for arm64", nsis: { oneClick: false }, archs: [Arch.arm64], steps: UPDATE_IN_32_BIT_VIEW },
+  // these installers read the installation of an ia32-only installer in the view it is recorded in (see installLocationCases)
+  { name: "per-machine installer for x64 and arm64", nsis: { perMachine: true }, archs: [Arch.x64, Arch.arm64], steps: UPDATE },
+  { name: "per-machine installer for ia32", nsis: { perMachine: true }, archs: [Arch.ia32], steps: UPDATE },
+]
+
+for (const { name, nsis, archs, steps } of updateCases) {
+  test(`${name}: registry view of the update of an existing installation`, async ({ expect, tmpDir }) => {
+    const { installer } = await captureScripts(tmpDir, nsis, archs)
+    const lines = await preprocess(await tmpDir.getTempDir({ prefix: "nsis-ppo" }), installer)
+    expect(installSectionRegistrySteps(lines)).toStrictEqual(steps)
+  })
+}
+
 // The build warning about the new folder of an arm64 app without the x64 one links this section of the build changes page.
 const DOCS_ANCHOR = "nsis-arm64-per-machine-program-files"
 

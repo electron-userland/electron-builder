@@ -61,6 +61,17 @@ Var installMode
 
 !ifdef INSTALL_MODE_PER_ALL_USERS_REQUIRED
   Var perMachineInstallationFolder
+  !ifndef BUILD_UNINSTALLER
+    !ifdef APP_ARM64
+      !ifndef APP_64
+        # on Windows on ARM this installer reads the 64-bit registry view (check64BitAndSetRegView), and an installer with only the
+        # ia32 app recorded its per-machine installation in the 32-bit one: "1" when setInstallModePerAllUsers found that installation,
+        # so installSection.nsh updates it in the 32-bit view as an ia32 installer would
+        !define PER_MACHINE_INSTALLATION_32_BIT_VIEW
+        Var perMachineInstallationIn32BitView
+      !endif
+    !endif
+  !endif
 
   !macro setInstallModePerAllUsers
     StrCpy $installMode all
@@ -78,19 +89,18 @@ Var installMode
 
     # сheck registry for previous installation path
     ReadRegStr $perMachineInstallationFolder HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
-    !ifndef BUILD_UNINSTALLER
-      !ifdef APP_ARM64
-        !ifndef APP_64
-          # on Windows on ARM this installer reads the 64-bit registry view (check64BitAndSetRegView), and an installer with only the
-          # ia32 app recorded its installation in the 32-bit one: update that installation in its folder, not in the default one below
-          ${if} $perMachineInstallationFolder == ""
-          ${andIf} ${IsNativeARM64}
-            SetRegView 32
-            ReadRegStr $perMachineInstallationFolder HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
-            SetRegView 64
-          ${endif}
-        !endif
-      !endif
+    !ifdef PER_MACHINE_INSTALLATION_32_BIT_VIEW
+      # update an installation in the 32-bit view in its folder, not in the default one below
+      StrCpy $perMachineInstallationIn32BitView "0"
+      ${if} $perMachineInstallationFolder == ""
+      ${andIf} ${IsNativeARM64}
+        SetRegView 32
+        ReadRegStr $perMachineInstallationFolder HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+        SetRegView 64
+        ${if} $perMachineInstallationFolder != ""
+          StrCpy $perMachineInstallationIn32BitView "1"
+        ${endif}
+      ${endif}
     !endif
     # a double quote is invalid in a path: drop the closing quote that an earlier installer kept from a quoted /D= argument
     ${WordReplace} $perMachineInstallationFolder '"' "" "+" $perMachineInstallationFolder
