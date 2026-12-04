@@ -1,5 +1,14 @@
 # builder-util-runtime
 
+## 10.0.0-alpha.15
+### Major Changes
+
+- Feat(runtime)!: an `HttpExecutor` without a cross-origin header policy of its own, such as builder-util's `httpExecutor`, sends a redirect to another origin only the headers that carry no credential (`Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Type`, `If-Match`, `If-Modified-Since`, `If-None-Match`, `If-Range`, `If-Unmodified-Since`, `Pragma`, `Range`, `User-Agent`); every other header, a custom credential header such as `X-Api-Token` too, stays on its origin. builder-util's `NodeHttpExecutor` warns once per process, at the first redirect that leaves out headers other than the well-known credential headers (`Authorization`, `Cookie`, `PRIVATE-TOKEN`, `X-Api-Key` and the like), naming them and both origins (never a value). electron-updater keeps its own policy (`autoUpdater.crossOriginHeaders`). https://www.electron.build/docs/migration/v27-developer-changes#builder-util-runtime-default-cross-origin-headers _[`#10665`](https://github.com/electron-userland/electron-builder/pull/10665) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8)_
+
+### Minor Changes
+
+- Feat: add the optional `blockMapSha512` field to `UpdateFileInfo`. It is not covered by the manifest signature. `decodeBlockMapV3` and `checkBlockMapV3Header` reject an empty map (no blocks, or a 0-byte file), a region that is empty or extends past the file, and blocks that do not cover the file _[`#10496`](https://github.com/electron-userland/electron-builder/pull/10496) [`d0d4046`](https://github.com/electron-userland/electron-builder/commit/d0d4046bd2a30f57150ecfa2ef615315dcb96619)_
+
 ## 10.0.0-alpha.14
 ### Major Changes
 

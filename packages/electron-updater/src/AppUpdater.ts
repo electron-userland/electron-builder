@@ -52,6 +52,7 @@ import {
   AutoInstallEvent,
   CrossOriginHeadersCallback,
   DOWNLOAD_PROGRESS,
+  InstallPendingUpdateOptions,
   Logger,
   QuitAndInstallOptions,
   ResolvedUpdateFileInfo,
@@ -243,9 +244,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * On macOS this resolves to `false`: Squirrel.Mac already stages downloaded updates natively and applies them when
    * the app is relaunched after quit, so there is no pending-install state managed by electron-updater.
    *
+   * @param options See {@link InstallPendingUpdateOptions}. By default the installer runs silently and relaunches the app.
    * @returns `true` if a pending update was validated and its installation was initiated (the app will quit).
    */
-  installPendingUpdateIfAvailable(): Promise<boolean> {
+  installPendingUpdateIfAvailable(options?: InstallPendingUpdateOptions): Promise<boolean> {
     this.log.info("installPendingUpdateIfAvailable is not supported by this updater implementation, skipping")
     return Promise.resolve(false)
   }

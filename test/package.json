@@ -41,7 +41,7 @@
     "resedit": "^3.1.0",
     "sanitize-filename": "^1.6.3",
     "semver": "7.7.2",
-    "tar": "^7.5.7",
+    "tar": "^8.0.0",
     "temp-file": "^3.4.0",
     "unzipper": "^0.12.3",
     "vite": "^6.4.4",
