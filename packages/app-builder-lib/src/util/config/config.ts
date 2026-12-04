@@ -315,7 +315,8 @@ function redactQueryParameters(parameters: string): string {
 
 /**
  * `word` (text without whitespace, such as `https://user:password@host/path?token=value` or `--registry=//user:password@host`) with the
- * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept. Text with `//` is a
+ * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept, except where nothing
+ * or only `=` padding follows the first `=` (see redactQueryParameters). Text with `//` is a
  * URL from its first `//`, and text without `//` only when it has user info with a `:` (see USER_INFO_PREFIX_WITHOUT_SLASHES), so
  * `user@host` and `git@host:owner/repo.git` stay as they are. The user info is masked first, up to the last `@` (see URL_USER_INFO), so a
  * `/`, `?`, `#` or `@` in a password does not leak; an `@` elsewhere, such as in a path (`/npm/@scope/pkg`) or a query
