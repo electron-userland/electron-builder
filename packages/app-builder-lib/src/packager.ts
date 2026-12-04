@@ -156,14 +156,6 @@ export class Packager {
     return this._appInfo!
   }
 
-  /**
-   * Sets the AppInfo of a Packager that does not build, such as the `publish` command's (a build creates its own): custom publishers read it
-   * as `context.packager.appInfo`.
-   */
-  setAppInfo(appInfo: AppInfo): void {
-    this._appInfo = appInfo
-  }
-
   readonly tempDirManager = new TmpDir("packager")
 
   // Tasks that must run after EVERY target has finished building — the only point at which the
