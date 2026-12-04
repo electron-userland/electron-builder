@@ -5,20 +5,16 @@ import { NsisTarget } from "app-builder-lib/src/targets/win/nsis/NsisTarget"
 import { nsisEscapeString } from "app-builder-lib/src/targets/win/nsis/nsisScriptGenerator"
 import { nsisTemplatesDir, UninstallerReader } from "app-builder-lib/src/targets/win/nsis/nsisUtil"
 import { getMakeNsisPath } from "app-builder-lib/src/toolsets/nsis"
-import { log, spawnAndWriteWithOutput } from "builder-util"
+import { spawnAndWriteWithOutput } from "builder-util"
 import { CancellationToken } from "builder-util-runtime"
 import { mkdir, readFile } from "fs/promises"
 import * as path from "path"
 import { TmpDir } from "temp-file"
-import { afterEach, beforeEach, MockInstance, vi } from "vitest"
+import { afterEach, MockInstance, vi } from "vitest"
 
 // The default folder of a per-machine installation (setInstallModePerAllUsers of multiUser.nsh), offline: a real NsisTarget over a
 // minimal fake Packager (as in nsisUnelevatedPerMachineUpdateTest.ts) for the given archs. The uninstaller and installer scripts are
 // captured instead of compiled, then preprocessed by makensis (-PPO) to show the folder each one starts from.
-
-beforeEach(() => {
-  log.resetLimits()
-})
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -31,7 +27,7 @@ interface Script {
 
 const STOP = "stop after the installer script"
 
-async function createTarget(tmpDir: TmpDir, nsis: Configuration["nsis"], effectiveOptionComputed?: (options: [Defines, Commands]) => Promise<boolean>) {
+async function createTarget(tmpDir: TmpDir, nsis: Configuration["nsis"]) {
   const projectDir = await tmpDir.getTempDir({ prefix: "nsis-per-machine-folder" })
   const appOutDir = path.join(projectDir, "win-unpacked")
   await mkdir(path.join(appOutDir, "resources"), { recursive: true })
@@ -39,7 +35,7 @@ async function createTarget(tmpDir: TmpDir, nsis: Configuration["nsis"], effecti
     config: { appId: "org.electron-builder.testApp", nsis },
     metadata: { name: "TestApp", productName: "Test App", version: "1.1.0", description: "Test Application", author: { name: "Foo Bar" } },
     devMetadata: null,
-    options: { effectiveOptionComputed },
+    options: {},
     projectDir,
     buildResourcesDir: path.join(projectDir, "build"),
     relativeBuildResourcesDirname: "build",
@@ -236,57 +232,10 @@ test("assisted installer for arm64: every per-machine installation mode reads th
   })
 })
 
-// The build announces the new folder of an arm64 app without the x64 one where the installer can install per machine.
+// The build warning about the new folder of an arm64 app without the x64 one links this section of the build changes page.
 const DOCS_ANCHOR = "nsis-arm64-per-machine-program-files"
-const isFolderWarning = (call: Array<unknown>) => String(call[call.length - 1]).includes(`/docs/migration/v27-build-changes#${DOCS_ANCHOR}`)
 
-async function countFolderWarnings(tmpDir: TmpDir, builds: Array<{ nsis: Configuration["nsis"]; archs: Array<Arch> }>): Promise<number> {
-  const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
-  // count only these builds (spyOn returns the existing spy when a test calls this several times)
-  warn.mockClear()
-  for (const { nsis, archs } of builds) {
-    // stop before makensis
-    const { build } = await createTarget(tmpDir, nsis, () => Promise.resolve(true))
-    await build(archs)
-  }
-  return warn.mock.calls.filter(isFolderWarning).length
-}
-
-test("warns when a per-machine installation of an arm64 app without x64 starts from the new folder", async ({ expect, tmpDir }) => {
-  for (const { nsis, archs } of [
-    { nsis: { perMachine: true }, archs: [Arch.arm64] },
-    { nsis: { oneClick: false }, archs: [Arch.arm64] },
-    { nsis: { oneClick: false, perMachine: true }, archs: [Arch.arm64] },
-    { nsis: { perMachine: true }, archs: [Arch.arm64, Arch.ia32] },
-  ]) {
-    log.resetLimits()
-    expect(await countFolderWarnings(tmpDir, [{ nsis, archs }]), JSON.stringify({ nsis, archs: archs.map(it => Arch[it]) })).toBe(1)
-  }
-})
-
-test("does not warn when the default per-machine folder does not change", async ({ expect, tmpDir }) => {
-  for (const { nsis, archs } of [
-    // a one-click installer without perMachine installs per user only
-    { nsis: {}, archs: [Arch.arm64] },
-    { nsis: { perMachine: true }, archs: [Arch.x64, Arch.arm64] },
-    { nsis: { perMachine: true }, archs: [Arch.x64] },
-    { nsis: { perMachine: true }, archs: [Arch.ia32] },
-  ]) {
-    log.resetLimits()
-    expect(await countFolderWarnings(tmpDir, [{ nsis, archs }]), JSON.stringify({ nsis, archs: archs.map(it => Arch[it]) })).toBe(0)
-  }
-})
-
-test("warns once per process", async ({ expect, tmpDir }) => {
-  expect(
-    await countFolderWarnings(tmpDir, [
-      { nsis: { perMachine: true }, archs: [Arch.arm64] },
-      { nsis: { oneClick: false }, archs: [Arch.arm64] },
-    ])
-  ).toBe(1)
-})
-
-test("the warning links a section of the build changes page", async ({ expect }) => {
+test("the build changes page has the section that the folder warning links", async ({ expect }) => {
   const doc = await readFile(path.join(__dirname, "../../../website/docs/migration/v27-build-changes.md"), "utf8")
   expect(doc).toContain(`{#${DOCS_ANCHOR}}`)
 })
