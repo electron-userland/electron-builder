@@ -67,6 +67,8 @@ import { WinPackager } from "../winPackager.js"
 import { createUpdateInfoTasks, UpdateInfoFileTask, writeUpdateInfoFiles } from "./updateInfoBuilder.js"
 import { findUpdaterSettingsMentions, UpdaterSettingsMentions, warnAboutUpdaterSettings } from "./updaterSettingsCheck.js"
 import { resolveModule } from "../util/resolve.js"
+import { expandMacro } from "../util/macroExpander.js"
+import { safeStringifyConfig } from "../util/config/config.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
@@ -243,7 +245,25 @@ export class PublishManager implements PublishContext {
       )
     }
 
-    packager.onTargetsCreated(plan => this.requireSigningKeysForPlannedTargets(plan))
+    packager.onTargetsCreated(async plan => {
+      // the files that afterAllArtifactBuild returns are uploaded after packaging, with the root `publish` (getGlobalPublishConfigurations):
+      // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
+      if (this.isPublish && packager.config.afterAllArtifactBuild != null) {
+        for (const publishConfig of asArray(packager.config.publish)) {
+          try {
+            expandPublishConfig(typeof publishConfig === "string" ? { provider: publishConfig } : { ...publishConfig }, null, null, packager)
+          } catch (e: any) {
+            // expandMacro throws only InvalidConfigurationError: keep its code, and say why the root `publish` is read before anything is packed
+            throw new InvalidConfigurationError(
+              `${e.message}. The macros of the root \`publish\` configuration are expanded at build start when the build publishes and afterAllArtifactBuild is set, ` +
+                "because the files it returns are uploaded with that configuration. See https://www.electron.build/docs/publish#publish-macros",
+              e.code
+            )
+          }
+        }
+      }
+      await this.requireSigningKeysForPlannedTargets(plan)
+    })
 
     packager.onAfterPack(async event => {
       const packager = event.packager
@@ -289,7 +309,9 @@ export class PublishManager implements PublishContext {
         this.taskManager.addTask(this.artifactCreatedWithoutExplicitPublishConfig(event))
       } else if (this.isPublish) {
         if (debug.enabled) {
-          debug(`artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyJson(event, new Set(["packager"]))},\n  publishConfig: ${safeStringifyJson(publishConfiguration)}`)
+          debug(
+            `artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyConfig(event, new Set(["packager"]))},\n  publishConfig: ${safeStringifyConfig(publishConfiguration)}`
+          )
         }
         await this.scheduleUpload(publishConfiguration, event, this.getAppInfo(event.packager))
       }
@@ -335,7 +357,20 @@ export class PublishManager implements PublishContext {
 
   async getGlobalPublishConfigurations(): Promise<Array<PublishConfiguration> | null> {
     const publishers = this.packager.config.publish
-    return await resolvePublishConfigurations(publishers, null, null, true, this.packager)
+    const publishConfigurations = await resolvePublishConfigurations(publishers, null, null, true, this.packager)
+    // these uploads have no target platform, so `${os}` stays as written (see expandPublishConfig); a generic provider uploads nothing
+    if (publishConfigurations?.some(it => it.provider !== "generic" && Object.values(it).some(value => typeof value === "string" && value.includes("${os}")))) {
+      log.once("root-publish-os-macro").warn(
+        {
+          solution:
+            "to upload them to a folder per OS, use ${platform} (the process.platform of the machine that runs electron-builder) or ${env.NAME} in the root `publish` configuration; " +
+            "mac.publish, win.publish and linux.publish can keep ${os} for the platform artifacts",
+        },
+        "the root `publish` configuration contains ${os}. The files that afterAllArtifactBuild returns, and the files of `electron-builder publish`, are uploaded with it " +
+          "and no target platform, so there ${os} stays as written while the other macros are expanded. See https://www.electron.build/docs/publish#publish-macros"
+      )
+    }
+    return publishConfigurations
   }
 
   async scheduleUpload(publishConfig: PublishConfiguration, event: UploadTask, appInfo: AppInfo): Promise<void> {
@@ -349,7 +384,7 @@ export class PublishManager implements PublishContext {
         {
           file: log.filePath(event.file),
           reason: "publisher is null",
-          publishConfig: safeStringifyJson(publishConfig),
+          publishConfig: safeStringifyConfig(publishConfig),
         },
         "not published"
       )
@@ -375,7 +410,7 @@ export class PublishManager implements PublishContext {
     const publishConfigs = await getPublishConfigs(platformPackager, target == null ? null : target.options, event.arch, this.isPublish)
 
     if (debug.enabled) {
-      debug(`artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyJson(event, new Set(["packager"]))},\n  publishConfigs: ${safeStringifyJson(publishConfigs)}`)
+      debug(`artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyConfig(event, new Set(["packager"]))},\n  publishConfigs: ${safeStringifyConfig(publishConfigs)}`)
     }
 
     const eventFile = event.file
@@ -821,11 +856,11 @@ export async function getPublishConfigsForUpdateInfo(
     // https://github.com/electron-userland/electron-builder/issues/925#issuecomment-261732378
     // default publish config is github, file should be generated regardless of publish state (user can test installer locally or manage the release process manually)
     const repositoryInfo = await packager.repositoryInfo
-    debug(`getPublishConfigsForUpdateInfo: ${safeStringifyJson(repositoryInfo)}`)
+    debug(`getPublishConfigsForUpdateInfo: ${safeStringifyConfig(repositoryInfo)}`)
     if (repositoryInfo != null && repositoryInfo.type === "github") {
       const resolvedPublishConfig = await getResolvedPublishConfig(packager, { provider: repositoryInfo.type }, arch, false)
       if (resolvedPublishConfig != null) {
-        debug(`getPublishConfigsForUpdateInfo: resolve to publish config ${safeStringifyJson(resolvedPublishConfig)}`)
+        debug(`getPublishConfigsForUpdateInfo: resolve to publish config ${safeStringifyConfig(resolvedPublishConfig)}`)
         return [resolvedPublishConfig]
       }
     }
@@ -892,7 +927,7 @@ export async function createPublisher(
   }
 }
 
-async function requireProviderClass(provider: string, packager: { buildResourcesDir: string; appInfo: AppInfo }): Promise<any | null> {
+async function requireProviderClass(provider: string, packager: { buildResourcesDir: string }): Promise<any | null> {
   switch (provider) {
     case "github":
       return GitHubPublisher
@@ -929,7 +964,8 @@ async function requireProviderClass(provider: string, packager: { buildResources
       const validPublisherFiles = extensions.map(ext => path.join(packager.buildResourcesDir, name(ext)))
       for (const potentialFile of validPublisherFiles) {
         if (await exists(potentialFile)) {
-          const module: any = await resolveModule(packager.appInfo.type, potentialFile)
+          // no module type: resolveModule ignores it (Node decides the format), and a Packager that has not built has no AppInfo to read it from
+          const module: any = await resolveModule(undefined, potentialFile)
           return module.default || module
         }
       }
@@ -1033,7 +1069,7 @@ async function resolvePublishConfigurations(
     return []
   }
 
-  debug(`Explicit publish provider: ${safeStringifyJson(publishers)}`)
+  debug(`Explicit publish provider: ${safeStringifyConfig(publishers)}`)
   return (await Promise.all(
     asArray(publishers).map(it => getResolvedPublishConfig(platformPackager, typeof it === "string" ? { provider: it } : it, arch, errorIfCannot, fallbackPackager))
   )) as PublishConfiguration[]
@@ -1076,12 +1112,16 @@ function isSuitableWindowsTarget(target: Target) {
   return target.name === "nsis" || target.name.startsWith("nsis-")
 }
 
-function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null): void {
+function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null, fallbackPackager?: Packager): void {
+  // without a platform packager (the root `publish` of getGlobalPublishConfigurations), the Packager's AppInfo expands the macros, as in v26,
+  // except `${os}`: no platform defines it there, so it stays as written instead of failing the build (as v26 did). A build and the publish
+  // command set that AppInfo; a Packager that has neither built nor published has none, and the values stay as they are
+  const appInfo = fallbackPackager?._appInfo
   for (const name of Object.keys(options)) {
     const value = options[name]
     if (typeof value === "string") {
       const archValue = arch == null ? null : Arch[arch]
-      const expanded = platformPackager == null ? value : platformPackager.expandMacro(value, archValue)
+      const expanded = platformPackager != null ? platformPackager.expandMacro(value, archValue) : appInfo == null ? value : expandMacro(value, archValue, appInfo, { os: "${os}" })
       if (expanded !== value) {
         options[name] = expanded
       }
@@ -1140,7 +1180,7 @@ async function getResolvedPublishConfig(
   fallbackPackager?: Packager
 ): Promise<PublishConfiguration | GithubOptions | BitbucketOptions | GitlabOptions | null> {
   options = { ...options }
-  expandPublishConfig(options, platformPackager, arch)
+  expandPublishConfig(options, platformPackager, arch, fallbackPackager)
 
   const ctx = platformPackager ?? fallbackPackager!
   let channelFromAppVersion: string | null = null

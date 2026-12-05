@@ -43,6 +43,19 @@ export interface NonThrowableLogger extends Logger {
  */
 export type AutoInstallEvent = "manual" | "onQuit" | "onNextLaunch"
 
+export interface InstallPendingUpdateOptions {
+  /**
+   * *windows-only* Runs the installer in silent mode. Without it, the NSIS installer shows its progress window.
+   * @default true
+   */
+  isSilent?: boolean
+  /**
+   * Run the app after the install finishes. Not applicable for macOS.
+   * @default true
+   */
+  isForceRunAfter?: boolean
+}
+
 export interface QuitAndInstallOptions {
   /**
    * *windows-only* Runs the installer in silent mode.

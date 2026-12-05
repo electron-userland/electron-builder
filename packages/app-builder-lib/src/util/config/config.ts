@@ -243,6 +243,90 @@ function getDefaultConfig(): Configuration {
   }
 }
 
+/**
+ * Configuration fields that hold a credential but match none of the sensitive-name patterns of safeStringifyJson (password, token,
+ * secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a base64 value or a link to one, a
+ * PKCS#11 key URI, which can carry the token PIN (`pin-value=`), and the publish `requestHeaders`, whose names (such as `Cookie`) need not
+ * look sensitive (an object, so written as a whole as `<stripped sensitive data>`).
+ */
+const CONFIG_SECRET_FIELD_NAMES = ["cscLink", "cscInstallerLink", "pkcs11KeyUri", "requestHeaders"]
+
+/**
+ * The user info of a URL, in text that starts right after its `//` (or where user info without `//` starts): up to the last `@`, so that an
+ * unencoded `/`, `?`, `#` or `@` in the password is covered too. Linear: anchored, so it is tried at one position only.
+ */
+const URL_USER_INFO = /^.*@/
+
+/**
+ * In text without `//`: the `name=` prefix (or nothing) before user info that has a `:` before its first `@`, such as the proxy
+ * `--proxy=user:password@host:8080`, so that `user@host` and `git@host:owner/repo.git` do not match. Linear: anchored, and each part
+ * stops at the first `=`, `:` or `@`.
+ */
+const USER_INFO_PREFIX_WITHOUT_SLASHES = /^(?:[^=@]*=)?(?=[^:@]*:.*@)/
+
+/** A URL query, from a `?` up to the next `#`. Linear: a match cannot run past the next `#`. */
+const URL_QUERY = /\?[^#]*/g
+
+/**
+ * `data` (the configuration, a part of it, or an object that holds one, such as a publish configuration or a build event) as JSON for
+ * builder-effective-config.yaml, the debug log and builder-debug.yml, with the secrets it can recognize masked: the values of sensitive
+ * fields at any depth (see safeStringifyJson, plus every CONFIG_SECRET_FIELD_NAMES field), a string as a fingerprint and any other value
+ * as `<stripped sensitive data>`, and in every other string the user info and the query parameter values of URLs as `<redacted>`.
+ */
+export function safeStringifyConfig(data: unknown, skippedNames: Set<string> = new Set()): string {
+  // a configuration is not server data: every masked value is fingerprinted, so that equal values stay recognizable
+  const json = safeStringifyJson(data, new Set([...CONFIG_SECRET_FIELD_NAMES, ...skippedNames]), Number.POSITIVE_INFINITY)
+  return JSON.stringify(redactUrlCredentials(JSON.parse(json)), null, 2)
+}
+
+/** Redacts, in place, the URL credentials in every string of the parsed JSON. */
+function redactUrlCredentials(value: any): any {
+  if (typeof value === "string") {
+    return value.replace(/\S+/g, redactUrlCredentialsInWord)
+  }
+  if (value != null && typeof value === "object") {
+    for (const key of Object.keys(value)) {
+      value[key] = redactUrlCredentials(value[key])
+    }
+  }
+  return value
+}
+
+/** `parameters` (the text of a query after its `?`, up to a `#`) with every parameter value replaced by `<redacted>`: `name=value` as `name=<redacted>`, a parameter without `=` as `<redacted>`. */
+function redactQueryParameters(parameters: string): string {
+  return parameters
+    .split("&")
+    .map(parameter => (parameter === "" ? parameter : `${parameter.slice(0, parameter.indexOf("=") + 1)}<redacted>`))
+    .join("&")
+}
+
+/**
+ * `word` (text without whitespace, such as `https://user:password@host/path?token=value` or `--registry=//user:password@host`) with the
+ * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept. Text with `//` is a
+ * URL from its first `//`, and text without `//` only when it has user info with a `:` (see USER_INFO_PREFIX_WITHOUT_SLASHES), so
+ * `user@host` and `git@host:owner/repo.git` stay as they are. The user info is masked first, up to the last `@` (see URL_USER_INFO), so a
+ * `/`, `?`, `#` or `@` in a password does not leak; an `@` elsewhere, such as in a path (`/npm/@scope/pkg`) or a query
+ * (`?email=a@b.com&token=value`), masks the text before it too, and when that text has a `?` that no `#` follows, the text after the `@`
+ * up to the next `#` is masked as the rest of that query. Every `?` left after that starts a query, so a second URL in the same word is
+ * covered too.
+ */
+function redactUrlCredentialsInWord(word: string): string {
+  const slashes = word.indexOf("//")
+  const urlStart = slashes < 0 ? USER_INFO_PREFIX_WITHOUT_SLASHES.exec(word)?.[0].length : slashes + 2
+  if (urlStart == null) {
+    return word
+  }
+  const userInfo = URL_USER_INFO.exec(word.slice(urlStart))?.[0] ?? ""
+  let rest = word.slice(urlStart + userInfo.length)
+  // a `?` in the masked user info that no `#` follows starts a query (a URL parser ends the user info there), with an `@` in it, so the text
+  // after the `@` up to the next `#` is the rest of that query: `b.com&token=value` in `?email=a@b.com&token=value`
+  if (userInfo.lastIndexOf("?") > userInfo.lastIndexOf("#")) {
+    rest = rest.replace(/^[^#]*/, redactQueryParameters)
+  }
+  rest = rest.replace(URL_QUERY, query => `?${redactQueryParameters(query.slice(1))}`)
+  return `${word.slice(0, urlStart)}${userInfo === "" ? "" : "<redacted>@"}${rest}`
+}
+
 const schemeDataPromise = new Lazy(() => readJson(path.join(import.meta.dirname, "..", "..", "..", "scheme.json")))
 
 export async function validateConfiguration(config: Configuration, debugLogger: DebugLogger) {
@@ -254,7 +338,10 @@ export async function validateConfiguration(config: Configuration, debugLogger: 
     name: `electron-builder ${PACKAGE_VERSION}`,
     postFormatter: (formattedError, error): string => {
       if (debugLogger.isEnabled) {
-        debugLogger.add("invalidConfig", safeStringifyJson(error))
+        // the value that failed (`data`, with the verbose option) is not under its own name, so a secret in it, such as a requestHeaders value,
+        // would not be masked: the configuration is in the "effective config" debug line
+        const { data: _data, ...rest } = error
+        debugLogger.add("invalidConfig", safeStringifyConfig(rest))
       }
 
       const site = "https://www.electron.build"

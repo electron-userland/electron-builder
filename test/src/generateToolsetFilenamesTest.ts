@@ -23,10 +23,16 @@ function collectGeneratedFiles(dir: string): string[] {
   return results
 }
 
-describe("Generated toolset test filenames", () => {
-  beforeAll(() => {
+// The run generates the files before vitest starts (run-vitest.ts). Generating deletes the directory first, under other workers that are
+// importing test files from it.
+function generateTestsIfMissing() {
+  if (!fs.existsSync(GENERATED_TESTS_DIR)) {
     generateTests()
-  })
+  }
+}
+
+describe("Generated toolset test filenames", () => {
+  beforeAll(generateTestsIfMissing)
 
   it("files for ifWindows suites have .win. marker", () => {
     const files = collectGeneratedFiles(GENERATED_TESTS_DIR)
@@ -317,9 +323,7 @@ describe("Generated toolset test filenames", () => {
 })
 
 describe("TEST_MODE file discovery", () => {
-  beforeAll(() => {
-    generateTests()
-  })
+  beforeAll(generateTestsIfMissing)
 
   // Tests below stub TEST_FILES; the vitest config does not set `unstubEnvs`, so restore the real value explicitly.
   afterEach(() => {

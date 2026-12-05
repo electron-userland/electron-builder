@@ -383,7 +383,7 @@ electron-builder does not sign rpm packages, so with `false` sign them yourself 
 
 ### Linux update authenticity
 
-electron-updater installs what `latest-linux.yml` describes once the download matches its `sha512`, and checks the package against it again right before the install. When the app embeds an update manifest public key (`updateManifestPublicKey` in `app-update.yml`, or set at runtime), that key is the trust anchor: a manifest it does not verify is rejected. Without a key (an app built with `updateManifest: false`, or an older build), verification is skipped with a warning and the feed — the first provider in `app-update.yml`, or the URL passed to `setFeedURL` — is the trust anchor; the `sha512` comes from the same feed, so whoever can change the files on the feed can serve an update with a matching checksum. Signed update manifests are required by default at build time, and electron-updater enforces them whenever the app embeds a key. What makes a Linux update authentic is a [signed update manifest](./signed-update-manifests.md), not a package-manager flag:
+electron-updater installs what `latest-linux.yml` describes once the download matches its `sha512`, and checks the package against it again right before the install. When the app embeds an update manifest public key (`updateManifestPublicKey` in `app-update.yml`, or set at runtime), that key is the trust anchor: a manifest it does not verify is rejected. Without a key (an app built with `updateManifest: false`, or by a build that needed no signing key and had none, such as one without a publish policy or one whose publish providers all set `publishAutoUpdate: false`; see [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover)), verification is skipped with a warning and the feed — the first provider in `app-update.yml`, or the URL passed to `setFeedURL` — is the trust anchor; the `sha512` comes from the same feed, so whoever can change the files on the feed can serve an update with a matching checksum. Signed update manifests are required by default at build time, and electron-updater enforces them whenever the app embeds a key. What makes a Linux update authentic is a [signed update manifest](./signed-update-manifests.md), not a package-manager flag:
 
 - **AppImage** has no package signature check at all.
 - **deb** gets no package-level signature check, whatever `allowUnverifiedLinuxPackages` is set to (see above).
@@ -400,7 +400,7 @@ Don't pre-authorize the update install. deb, rpm and pacman updates are installe
 
 `autoUpdater.crossOriginHeaders` decides the request headers sent on each request and redirect to another origin than the update feed: a redirect to another origin (such as a feed that redirects to a CDN), a download or channel file (`latest*.yml`) on another origin, the blockmaps and differential range requests of such a download and their redirects, and a private GitHub release asset or GitLab release link on another origin. It is required: set it before the first check, and before the app is `ready` when an update can be installed at [the next launch](#install-on-next-launch-windowslinux).
 
-A build that writes `app-update.yml` for an app that ships `electron-updater` warns when no file of the app (in `app.asar` or the app directory, not in `node_modules`) contains the string `crossOriginHeaders`. An app that bundles `electron-updater` into its own JavaScript contains that string anyway, so the build stays quiet for it; the check only catches an app that never mentions the property. If a dependency sets it for the app, check for updates once from a packaged build to confirm.
+A build that writes `app-update.yml` for an app that ships `electron-updater` warns when no file of the app (in `app.asar` or the app directory, not in `node_modules`, and not a source map) contains the string `crossOriginHeaders`. In a file that bundles `electron-updater` or `builder-util-runtime` into the app's own JavaScript (also when the bundler writes each package to its own chunk), their own code contains that string, so there only an assignment such as `autoUpdater.crossOriginHeaders = () => []` counts. If a dependency sets it for the app, or the app sets it another way (such as with `Object.assign`), check for updates once from a packaged build to confirm.
 
 ```typescript
 crossOriginHeaders: CrossOriginHeadersCallback | null // null by default
@@ -450,7 +450,9 @@ Production updates can start failing with a 401 or 403, or a failed download, wh
 
 ### Linux installs with gksudo, kdesudo or beesu
 
-To install a deb, rpm or pacman update, electron-updater elevates the package manager with the first helper it finds: `pkexec`, then `gksudo`, `kdesudo` and `beesu`, else `sudo`. `pkexec` and `sudo` take the command as separate arguments, so any installer path works with them. `gksudo`, `kdesudo` and `beesu` take the install command as a single string that a shell and the helper parse again, so with one of them the path of the downloaded package (in the updater's cache directory, file name included) may only hold ASCII letters and digits, the characters `.` `_` `/` `+` `,` `:` `=` `@` `%` `-` (with `kdesudo`, a space too) and non-ASCII characters such as `é`, `中`, `™`, `–`, `’` or emoji. Non-ASCII control, format (such as bidi controls) and separator characters (such as a no-break space or U+2028) are not allowed. Any other path fails the install with `ERR_UPDATER_UNSAFE_INSTALLER_PATH` before the helper runs. Installing polkit, which provides `pkexec`, avoids this: electron-updater then elevates with `pkexec` whatever the path. See [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-refuse-unsafe-installer-paths).
+To install a deb, rpm or pacman update, electron-updater elevates the package manager with the first helper it finds in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`: `pkexec`, then `gksudo`, `kdesudo` and `beesu`, else `sudo`. `pkexec` and `sudo` take the command as separate arguments, so any installer path works with them. `gksudo`, `kdesudo` and `beesu` take the install command as a single string that a shell and the helper parse again, so with one of them the path of the downloaded package (in the updater's cache directory, file name included) may only hold ASCII letters and digits, the characters `.` `_` `/` `+` `,` `:` `=` `@` `%` `-` (with `kdesudo`, a space too) and non-ASCII characters such as `é`, `中`, `™`, `–`, `’` or emoji. Non-ASCII control, format (such as bidi controls) and separator characters (such as a no-break space or U+2028) are not allowed. Any other path fails the install with `ERR_UPDATER_UNSAFE_INSTALLER_PATH` before the helper runs. Installing polkit, which provides `pkexec`, avoids this: electron-updater then elevates with `pkexec` whatever the path. See [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-refuse-unsafe-installer-paths).
+
+The helper and the package manager are run by their absolute path in these directories, never a copy found elsewhere in the user's `PATH` (such as `~/.local/bin`): a helper found only elsewhere is skipped, and a package manager that is in none of these directories fails the install with `ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND`. With `gksudo`, `kdesudo` and `beesu`, the package manager runs through `/usr/bin/env -i` and `/bin/bash --norc --noprofile`, so none of the app's environment variables (such as `BASH_ENV`, `LD_PRELOAD` or proxy settings) reach it, and its `PATH` is `/usr/sbin:/usr/bin:/sbin:/bin`; set a proxy it needs in its own configuration. See [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation).
 
 ## Staged Rollouts
 
@@ -483,8 +485,10 @@ Where electron-builder cannot run, the script in [Re-signing without electron-bu
 
 Then upload the signed `latest.yml`. While the build output is still at hand, [`electron-builder verify`](../cli.md#verify) checks it against the key the packaged app embeds, and the files it lists against the artifacts.
 
+Pausing a rollout this way does not withdraw the earlier signed `latest.yml`: it has no expiry and cannot be revoked, so whoever can change the files on the feed can serve it again, with its earlier percentage, to every install still below that version (see [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
+
 If you want to pull a staged release because it hasn't gone well, you **must** increment the version number higher than your broken release.
-Because some of your users will be on the broken 1.0.1, releasing a new 1.0.1 would result in them staying on a broken version.
+Because some of your users will be on the broken 1.0.1, releasing a new 1.0.1 would result in them staying on a broken version. A higher version supersedes the broken release but does not revoke its signed `latest.yml`, which installs still below 1.0.1 accept if it is served again.
 
 ## File Generated and Uploaded in Addition
 
@@ -565,7 +569,7 @@ Emitted when there is an error while updating.
 
 #### Event: `login`
 
-* `authInfo` [AuthInfo](https://www.electronjs.org/docs/latest/api/structures/auth-info)
+* `authInfo` [AuthInfo](https://www.electronjs.org/docs/latest/api/client-request#event-login)
 * `callback` Function — `callback(username, password)`; called without arguments, it cancels the authentication
 * `url` String — the URL of the update request that got the challenge (after a redirect, the redirect's target)
 

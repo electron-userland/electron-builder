@@ -3,7 +3,7 @@ import { urlWithoutQuery } from "builder-util-runtime/internal"
 import * as path from "path"
 import { AppAdapter } from "./AppAdapter.js"
 import { DownloadUpdateOptions, UpdateInfoAndProvider } from "./AppUpdater.js"
-import { BaseUpdater, InstallOptions, WEB_INSTALLER_DISABLED_HINT } from "./BaseUpdater.js"
+import { BaseUpdater, InstallOptions, WEB_INSTALLER_DISABLED_HINT, WEB_INSTALLER_DOCS } from "./BaseUpdater.js"
 import { DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
 import { DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader.js"
 import { FileWithEmbeddedBlockMapDifferentialDownloader } from "./differentialDownloader/FileWithEmbeddedBlockMapDifferentialDownloader.js"
@@ -261,7 +261,11 @@ export class NsisUpdater extends BaseUpdater {
       }
       if (fileInfo.packageInfo.sha512 == null) {
         return Promise.reject(
-          newError(`Update info doesn't contain sha512 checksum for the web installer package: ${urlWithoutQuery(fileInfo.packageInfo.path)}`, "ERR_UPDATER_NO_CHECKSUM")
+          newError(
+            `Update info doesn't contain sha512 checksum for the web installer package: ${urlWithoutQuery(fileInfo.packageInfo.path)}. ` +
+              `A web-installer package is downloaded only when latest.yml lists its sha512; publish the latest.yml electron-builder writes for nsis-web. See ${WEB_INSTALLER_DOCS}`,
+            "ERR_UPDATER_NO_CHECKSUM"
+          )
         )
       }
     }
@@ -295,8 +299,9 @@ export class NsisUpdater extends BaseUpdater {
         const isWebInstaller = packageInfo != null && packageFile != null
         if (!isWebInstaller && !webInstallerDisabled) {
           if (webInstallerEnabledByApp) {
-            this.log.warn(
-              "disableWebInstaller is explicitly set to false, but a full installer (not a web installer) was downloaded. As of v27 web installers are opt-in (disabled by default); remove the override unless you intentionally publish NSIS web-installer packages."
+            this.limitedLogger("full-installer-with-web-installer-enabled").warn(
+              "disableWebInstaller is explicitly set to false, but a full installer (not a web installer) was downloaded. Web installers are opt-in (disabled by default); remove the override unless you intentionally publish NSIS web-installer packages. " +
+                `See ${WEB_INSTALLER_DOCS}`
             )
           } else {
             // the nsis-web default (package-type marker) needs no change by the app, but the full installer writes the `nsis` marker
@@ -559,15 +564,15 @@ export class NsisUpdater extends BaseUpdater {
     }
     const startUsingElevation = (): Promise<boolean> => this.spawnLog(path.join(process.resourcesPath, "elevate.exe"), [installerPath].concat(args)).then(() => true, fail)
 
+    // With isAdminRightsRequired, adminRightsRefusal is why elevate.exe may not start the installer (null when it may). It is found before
+    // the downloaded update is hashed again, and the EACCES / UNKNOWN retry of the direct start below reuses it.
+    const adminRightsRefusal = options.isAdminRightsRequired ? this.elevationRefusal() : null
     if (!this.verifyDownloadedUpdateBeforeInstall()) {
       return false
     }
 
-    // set when an update with isAdminRightsRequired found that elevate.exe may not run; an EACCES or UNKNOWN of the direct start below reuses it
-    let adminRightsRefusal: string | null = null
     if (options.isAdminRightsRequired) {
-      const refusal = this.elevationRefusal()
-      if (refusal == null) {
+      if (adminRightsRefusal == null) {
         this.log.info("isAdminRightsRequired is set to true, run installer using elevate.exe")
         return startUsingElevation()
       }
@@ -576,9 +581,8 @@ export class NsisUpdater extends BaseUpdater {
       // Windows refuses, with EACCES, to start a per-machine installer (RequestExecutionLevel admin) from an app that does not run elevated, and
       // that is refused below: a folder any process of the user can modify (e.g. an app installed per user) still gets no elevated installer
       this.log.info(
-        `isAdminRightsRequired is set to true, but elevate.exe is not used (${refusal}): the installer is started directly and gets the rights of the app, so it installs only if the app runs with administrator rights. See ${INSTALLER_START_DOCS}`
+        `isAdminRightsRequired is set to true, but elevate.exe is not used (${adminRightsRefusal}): the installer is started directly and gets the rights of the app, so it installs only if the app runs with administrator rights. See ${INSTALLER_START_DOCS}`
       )
-      adminRightsRefusal = refusal
     }
 
     return (

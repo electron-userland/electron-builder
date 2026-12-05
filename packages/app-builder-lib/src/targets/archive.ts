@@ -1,7 +1,7 @@
 import { assertNoSymlinkLeaves, debug7z, exec, Executables, exists, ExternalLinkPolicy, log, statOrNull, unlinkIfExists } from "builder-util"
 import * as path from "path"
 import { create } from "tar"
-import type { TarOptionsWithAliasesAsync } from "tar"
+import type { CreateOptions, FileOption } from "tar"
 import { TmpDir } from "temp-file"
 import { CompressionLevel, Platform } from "../core.js"
 import { getArchiveToolsetBinDir } from "../toolsets/archive.js"
@@ -35,7 +35,7 @@ type TarConfig = {
 /** @internal */
 export async function tar({ compression, format, outFile, dirToArchive, isMacApp, tempDirManager, archiveToolset, buildResourcesDir }: TarConfig): Promise<void> {
   const tarFile = await tempDirManager.getTempFile({ suffix: ".tar" })
-  const tarArgs: TarOptionsWithAliasesAsync = {
+  const tarArgs: CreateOptions & FileOption = {
     file: tarFile,
     portable: true,
     cwd: dirToArchive,
