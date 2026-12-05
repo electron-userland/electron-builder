@@ -150,6 +150,34 @@ describe("toolsets.nsis bundle selection by installerDebugLogging", { concurrent
   })
 })
 
+describe("toolsets.nsis Windows compiler", { concurrent: false }, () => {
+  const originalPlatform = process.platform
+  function setPlatform(platform: NodeJS.Platform) {
+    Object.defineProperty(process, "platform", { value: platform, configurable: true })
+  }
+
+  afterEach(() => {
+    setPlatform(originalPlatform)
+  })
+
+  test.for([
+    ["unset", undefined, false, ["makensis.exe"]],
+    ['"latest"', "latest", false, ["makensis.exe"]],
+    ['"2.0.4"', "2.0.4", false, ["makensis.exe"]],
+    ['"2.0.4" with debugLogging', "2.0.4", true, ["makensis.exe"]],
+    // 1.x bundles keep the official NSIS layout, where windows/makensis.exe is only a launcher stub
+    ['"1.2.1"', "1.2.1", false, ["Bin", "makensis.exe"]],
+  ] as const)("on Windows, %s launches the bundled compiler directly with NSISDIR set", async ([, nsis, debugLogging, compiler], { expect, tmpDir }) => {
+    vi.mocked(downloadBuilderToolset).mockResolvedValueOnce("/fake/nsis-bundle")
+    const resourcesDir = await tmpDir.getTempDir()
+    setPlatform("win32")
+    const makensis = await getMakeNsisPath(nsis, resourcesDir, { debugLogging })
+
+    const nsisDir = path.resolve("/fake/nsis-bundle", "windows")
+    expect(makensis).toEqual({ path: path.join(nsisDir, ...compiler), env: { NSISDIR: nsisDir } })
+  })
+})
+
 describe("isNsisLoggingSupported", () => {
   test.for([
     ["unset", true, undefined],
