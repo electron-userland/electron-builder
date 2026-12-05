@@ -56,6 +56,27 @@ export async function publish(args: { files: string[]; version: string | undefin
   return publishArtifactsWithOptions(uploadTasks, args.version, args.configurationFilePath, undefined, { publish: args.policy })
 }
 
+/**
+ * The `publish` command: exits with code 1 when publishing fails. publish() resolves `null` then, so that a library call leaves the
+ * exit code of its host process alone.
+ * @internal
+ */
+export async function publishCommand(args: Parameters<typeof publish>[0]): Promise<void> {
+  if ((await publish(args)) != null) {
+    return
+  }
+  process.exitCode = 1
+  // https://github.com/electron-userland/electron-builder/issues/2940
+  process.on("exit", () => (process.exitCode = 1))
+  log
+    .once("publish-command-exit-code")
+    .warn(
+      "Since electron-builder v27, `electron-builder publish` exits with code 1 when publishing fails (v26 logged the error and exited with code 0). " +
+        "If a pipeline relied on exit code 0, fix the failure logged above, or let that step fail without stopping the pipeline (e.g. `|| true`). " +
+        "See https://www.electron.build/docs/migration/v27-build-changes#publish-command-exits-with-code-1"
+    )
+}
+
 export async function publishArtifactsWithOptions(
   uploadOptions: { file: string; arch: string | null }[],
   buildVersion?: string,
@@ -166,7 +187,7 @@ export async function withPublishSigIntHandler<T>(handler: () => void, task: () 
 }
 
 function main() {
-  return publish(configurePublishCommand(createYargs()).argv as any)
+  return publishCommand(configurePublishCommand(createYargs()).argv as any)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

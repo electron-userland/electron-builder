@@ -1,9 +1,12 @@
 import { Packager, PublishManager } from "app-builder-lib"
 import { Arch } from "builder-util"
+import { spawnSync } from "child_process"
 import * as fsp from "fs/promises"
+import { createRequire } from "module"
 import * as path from "path"
+import { TmpDir } from "temp-file"
 import { afterEach, describe, vi } from "vitest"
-import { createUploadTasks, publishArtifactsWithOptions } from "../../packages/electron-builder/src/publish"
+import { createUploadTasks, publish, publishArtifactsWithOptions } from "../../packages/electron-builder/src/publish"
 
 test("deduplicates publish tasks by file and architecture", ({ expect }) => {
   const tasks = createUploadTasks([
@@ -105,6 +108,71 @@ describe("publish -f configuration", () => {
       { provider: "generic", url: "https://example.com/override", channel: "beta" }
     )
     expect(configs).toEqual([expect.objectContaining({ provider: "generic", url: "https://example.com/override", channel: "beta" })])
+  })
+})
+
+// `electron-builder publish` exited with code 0 when publishing failed, so a CI step passed although publishing had failed. publish() and
+// publishArtifactsWithOptions() still resolve null, so that a library call leaves the exit code of its host process alone
+describe("publish exit code", () => {
+  const CLI_JS = path.resolve(__dirname, "../../packages/electron-builder/cli.js")
+  // a custom provider without its build/electron-publisher-custom.js cannot be resolved; a generic one uploads nothing
+  const failingPublish = { provider: "custom" }
+  const succeedingPublish = { provider: "generic", url: "https://example.com/updates" }
+  const savedExitCode = process.exitCode
+
+  afterEach(() => {
+    process.exitCode = savedExitCode
+    vi.restoreAllMocks()
+  })
+
+  async function createProject(tmpDir: TmpDir, publish: Record<string, string>) {
+    const projectDir = await tmpDir.getTempDir({ prefix: "publish-cli" })
+    await fsp.mkdir(projectDir, { recursive: true })
+    await fsp.writeFile(path.join(projectDir, "package.json"), JSON.stringify({ name: "publish-test", version: "1.0.0", description: "test", author: "test" }))
+    await fsp.writeFile(path.join(projectDir, "electron-builder.json"), JSON.stringify({ publish: [publish] }))
+    await fsp.writeFile(path.join(projectDir, "notes.txt"), "release notes")
+    return projectDir
+  }
+
+  // the compiled CLI, as a CI step runs it; NO_UPDATE_NOTIFIER skips its npm registry query
+  function runPublishCommand(projectDir: string) {
+    return spawnSync(process.execPath, [CLI_JS, "publish", "-f", "notes.txt"], { cwd: projectDir, encoding: "utf8", env: { ...process.env, NO_UPDATE_NOTIFIER: "1" } })
+  }
+
+  test("electron-builder publish exits with code 1 when publishing fails", async ({ expect, tmpDir }) => {
+    const result = runPublishCommand(await createProject(tmpDir, failingPublish))
+    expect(result.status, result.stdout + result.stderr).toBe(1)
+  })
+
+  // temp-file registers async-exit-hook with its first temp file, and async-exit-hook calls process.exit(0) on beforeExit, which resets the
+  // exit code (#2940). Here the JS configuration registers it, as code in the CLI's process does when it creates a temp file
+  test("electron-builder publish exits with code 1 when publishing fails, also when async-exit-hook calls process.exit(0)", async ({ expect, tmpDir }) => {
+    const projectDir = await createProject(tmpDir, failingPublish)
+    const asyncExitHook = createRequire(require.resolve("temp-file")).resolve("async-exit-hook")
+    // electron-builder.json would be found before electron-builder.cjs
+    await fsp.rm(path.join(projectDir, "electron-builder.json"))
+    await fsp.writeFile(
+      path.join(projectDir, "electron-builder.cjs"),
+      `require(${JSON.stringify(asyncExitHook)})(() => {})\nmodule.exports = ${JSON.stringify({ publish: [failingPublish] })}\n`
+    )
+    const result = runPublishCommand(projectDir)
+    expect(result.status, result.stdout + result.stderr).toBe(1)
+  })
+
+  test("electron-builder publish exits with code 0 when publishing succeeds", async ({ expect, tmpDir }) => {
+    const result = runPublishCommand(await createProject(tmpDir, succeedingPublish))
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+  })
+
+  test("publish() and publishArtifactsWithOptions() resolve null when publishing fails and leave the exit code alone", async ({ expect, tmpDir }) => {
+    const projectDir = await createProject(tmpDir, failingPublish)
+    const upload = path.join(projectDir, "notes.txt")
+    vi.spyOn(process, "cwd").mockReturnValue(projectDir)
+    process.exitCode = undefined
+
+    expect(await publishArtifactsWithOptions([{ file: upload, arch: null }])).toBeNull()
+    expect(await publish({ files: [upload], version: undefined, configurationFilePath: undefined, policy: "always" })).toBeNull()
+    expect(process.exitCode).toBeUndefined()
   })
 })
 
