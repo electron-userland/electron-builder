@@ -391,6 +391,20 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     },
   ]),
 
+  // ── Toolsets: linuxToolsMac (v27 prereleases) replaced by archive ─────────
+  {
+    key: "linuxToolsMac",
+    parent: ["toolsets"],
+    replacement: "toolsets.archive",
+    autoMigrated: true,
+    severity: "error",
+    detail:
+      "The linux-tools-mac bundle was removed: `toolsets.archive` replaces it on macOS and Linux, with `xz`, `lzip`, GNU `tar`/`ar`, `bsdtar` and `rpmbuild`. " +
+      'Its versions and bundle layout differ, so this is not a rename: remove the key (unset, `toolsets.archive` resolves to "latest"), ' +
+      "or set `toolsets.archive` to pin a version, to a custom bundle with the archive bundle's `bin/` layout, or to \"system\" to use the host's tools.",
+    anchor: "toolsetslinuxtoolsmac-replaced-by-toolsetsarchive",
+  },
+
   // ── Programmatic PackagerOptions leaking into the config object ───────────
   {
     key: "devMetadata",
