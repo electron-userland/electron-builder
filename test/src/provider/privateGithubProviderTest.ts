@@ -1,9 +1,19 @@
-import { vi } from "vitest"
+import { afterEach, vi } from "vitest"
 import { GithubOptions, HttpError } from "builder-util-runtime"
 import { prereleaseChannelOf } from "electron-updater/src/providers/GitHubProvider"
 import { PrivateGitHubProvider } from "electron-updater/src/providers/PrivateGitHubProvider"
 import type { PrivateGitHubUpdateInfo } from "electron-updater/src/providers/PrivateGitHubProvider"
-import { assertDownloadNotTriggered, getProvider, mockAliasChainYaml, mockComplexKeyYaml, mockWebInstallerYaml, mockWebPackageName, mockYaml } from "../helpers/providerTestUtil.js"
+import { findFile } from "electron-updater/src/providers/Provider"
+import {
+  assertDownloadNotTriggered,
+  getProvider,
+  MOCK_SHA512,
+  mockAliasChainYaml,
+  mockComplexKeyYaml,
+  mockWebInstallerYaml,
+  mockWebPackageName,
+  mockYaml,
+} from "../helpers/providerTestUtil.js"
 import { createMockRequest, createNsisUpdater, trackEvents, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
 const MOCK_TOKEN = "ghp_test-token-12345"
@@ -503,6 +513,96 @@ describe("nsis-web package", () => {
     // rejected by the installer download, not before it with ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH
     await expect(updater.downloadUpdate()).rejects.toBe(stop)
     expect(downloadSpy.mock.calls[0][0].href).toBe(`https://api.github.com/repos/${MOCK_OWNER}/${MOCK_REPO}/releases/assets/1002`)
+  })
+})
+
+// The files of a private GitHub release are downloaded from the API URLs of their assets (`/repos/<owner>/<repo>/releases/assets/<id>`), which
+// do not end with the file name: as with the generic provider, the updaters pick their file by its name in the update manifest.
+describe("update file picked by its name, not by its API asset URL", () => {
+  const VERSION = "1.1.0"
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch")
+  afterEach(() => {
+    if (realArch != null) {
+      Object.defineProperty(process, "arch", realArch)
+    }
+  })
+
+  // the files of a release of `repo` whose latest*.yml lists `fileNames` in that order, at the API URLs of their assets (numeric ids, as on GitHub)
+  async function resolveReleaseFiles(fileNames: Array<string>, repo = MOCK_REPO) {
+    const updater = await createNsisUpdater()
+    const provider = new PrivateGitHubProvider({ provider: "github", owner: MOCK_OWNER, repo }, updater, MOCK_TOKEN, (updater as any).createProviderRuntimeOptions())
+    return provider.resolveFiles({
+      version: VERSION,
+      files: fileNames.map(url => ({ url, sha512: MOCK_SHA512, size: 12345678 })),
+      path: fileNames[0],
+      sha512: MOCK_SHA512,
+      releaseDate: "2024-01-01T00:00:00.000Z",
+      assets: fileNames.map((name, i) => ({ name, url: `https://api.github.com/repos/${MOCK_OWNER}/${repo}/releases/assets/${2001 + i}` })),
+    })
+  }
+
+  // as NsisUpdater looks for its installer: with nsis.buildUniversalInstaller: false, latest.yml lists one per arch, the default arch's without a suffix.
+  // A repository named for an arch puts it in the API URL of every asset, which does not make every installer one for that arch.
+  test.for([
+    { name: "x64 app, arm64 installer listed before the x64 one", arch: "x64", suffixes: ["-arm64", ""], expected: "" },
+    { name: "x64 app, ia32 installer listed before the x64 one", arch: "x64", suffixes: ["-ia32", ""], expected: "" },
+    { name: "arm64 app built with defaultArch arm64, x64 installer listed first", arch: "arm64", suffixes: ["-x64", ""], expected: "" },
+    { name: "arm64 app, arm64 installer listed after the x64 one", arch: "arm64", suffixes: ["", "-arm64"], expected: "-arm64" },
+    { name: "ia32 app, ia32 installer listed after the x64 one", arch: "ia32", suffixes: ["", "-ia32"], expected: "-ia32" },
+    { name: "x64 app in a repository named for x64, arm64 installer listed first", arch: "x64", suffixes: ["-arm64", ""], expected: "", repo: "desktop-x64" },
+    { name: "x64 app in a repository named for arm64, arm64 installer listed first", arch: "x64", suffixes: ["-arm64", ""], expected: "", repo: "desktop-arm64" },
+  ])("NSIS: $name", async ({ arch, suffixes, expected, repo = MOCK_REPO }, { expect }) => {
+    const files = await resolveReleaseFiles(
+      suffixes.map(suffix => `my-app-Setup-${VERSION}${suffix}.exe`),
+      repo
+    )
+    Object.defineProperty(process, "arch", { ...realArch, value: arch })
+
+    const file = findFile(files, "exe")
+    expect(file?.info.url).toBe(`my-app-Setup-${VERSION}${expected}.exe`)
+    expect(file?.url.href).toBe(`https://api.github.com/repos/${MOCK_OWNER}/${repo}/releases/assets/${2001 + suffixes.indexOf(expected)}`)
+  })
+
+  // as the Linux updaters and MacUpdater look for their file (the extension, then the first file of none of the other types):
+  // latest-linux.yml and latest-mac.yml list the files of every target
+  test.for([
+    {
+      name: "a deb app gets the deb listed after the AppImage and the rpm",
+      extension: "deb",
+      not: ["AppImage", "rpm", "pacman"],
+      fileNames: ["my-app-1.1.0.AppImage", "my-app-1.1.0.rpm", "my-app-1.1.0.deb"],
+      expected: "my-app-1.1.0.deb",
+    },
+    {
+      name: "an AppImage app gets its AppImage named without the extension, not the deb or the rpm listed before it",
+      extension: "AppImage",
+      not: ["rpm", "deb", "pacman"],
+      fileNames: ["my-app-1.1.0.deb", "my-app-1.1.0.rpm", "my-app-1.1.0"],
+      expected: "my-app-1.1.0",
+    },
+    {
+      name: "an AppImage app gets no file from a release with only a deb and an rpm",
+      extension: "AppImage",
+      not: ["rpm", "deb", "pacman"],
+      fileNames: ["my-app-1.1.0.deb", "my-app-1.1.0.rpm"],
+      expected: undefined,
+    },
+    {
+      name: "a mac app gets the zip listed after the dmg",
+      extension: "zip",
+      not: ["pkg", "dmg"],
+      fileNames: ["my-app-1.1.0.dmg", "my-app-1.1.0-mac.zip"],
+      expected: "my-app-1.1.0-mac.zip",
+    },
+    {
+      name: "a mac app gets no file from a release with only a dmg and a pkg",
+      extension: "zip",
+      not: ["pkg", "dmg"],
+      fileNames: ["my-app-1.1.0.dmg", "my-app-1.1.0.pkg"],
+      expected: undefined,
+    },
+  ])("$name", async ({ extension, not, fileNames, expected }, { expect }) => {
+    expect(findFile(await resolveReleaseFiles(fileNames), extension, not)?.info.url).toBe(expected)
   })
 })
 
