@@ -25,6 +25,10 @@
 !macro quitSuccess
   Quit
 !macroend
+# installSection.nsh turns logging on with ${LogSet}, which common.nsh defines. This fixture doesn't include common.nsh.
+!define LogSet "!insertmacro LogSetStub"
+!macro LogSetStub SETTING
+!macroend
 
 !macro recordBanner
   System::Call 'user32::IsWindow(p r2) i .r5'
