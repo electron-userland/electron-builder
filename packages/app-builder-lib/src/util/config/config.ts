@@ -292,17 +292,31 @@ function redactUrlCredentials(value: any): any {
   return value
 }
 
-/** `parameters` (the text of a query after its `?`, up to a `#`) with every parameter value replaced by `<redacted>`: `name=value` as `name=<redacted>`, a parameter without `=` as `<redacted>`. */
+// a parameter whose value is empty or only `=` padding (`YWI=`, `dGVzdA==`, or `dGVzdA=%3D` once URLSearchParams wrote it back) is a bare base64
+// token, not a name with a value. A name with an empty value (`token=`) cannot be told apart from it and is written the same way.
+const EMPTY_OR_PADDING_VALUE = /^(?:=|%3D)*$/i
+
+/**
+ * `parameters` (the text of a query after its `?`, up to a `#`) with every parameter value replaced by `<redacted>`: `name=value` as
+ * `name=<redacted>`, a parameter without `=`, or with nothing or only `=` padding after its first `=` (a bare token), as `<redacted>`.
+ */
 function redactQueryParameters(parameters: string): string {
   return parameters
     .split("&")
-    .map(parameter => (parameter === "" ? parameter : `${parameter.slice(0, parameter.indexOf("=") + 1)}<redacted>`))
+    .map(parameter => {
+      if (parameter === "") {
+        return parameter
+      }
+      const separator = parameter.indexOf("=")
+      return separator < 0 || EMPTY_OR_PADDING_VALUE.test(parameter.slice(separator + 1)) ? "<redacted>" : `${parameter.slice(0, separator + 1)}<redacted>`
+    })
     .join("&")
 }
 
 /**
  * `word` (text without whitespace, such as `https://user:password@host/path?token=value` or `--registry=//user:password@host`) with the
- * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept. Text with `//` is a
+ * user info and the query parameter values of the URLs in it replaced by `<redacted>`; the parameter names are kept, except where nothing
+ * or only `=` padding follows the first `=` (see redactQueryParameters). Text with `//` is a
  * URL from its first `//`, and text without `//` only when it has user info with a `:` (see USER_INFO_PREFIX_WITHOUT_SLASHES), so
  * `user@host` and `git@host:owner/repo.git` stay as they are. The user info is masked first, up to the last `@` (see URL_USER_INFO), so a
  * `/`, `?`, `#` or `@` in a password does not leak; an `@` elsewhere, such as in a path (`/npm/@scope/pkg`) or a query
