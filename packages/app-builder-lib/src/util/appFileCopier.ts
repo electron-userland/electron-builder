@@ -461,6 +461,7 @@ export async function collectNodeModulesWithLogging(platformPackager: PlatformPa
         packageName: platformPackager.nodePackageName,
         archFilter,
         ignoredDependencies,
+        devDependencyDirs: searchDirectories,
       }),
   })
 
