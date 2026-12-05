@@ -221,7 +221,7 @@ importers:
         specifier: ~7.7.3
         version: 7.7.3
       tar:
-        specifier: ^8.0.0
+        specifier: ^8.0.2
         version: 8.0.2
       temp-file:
         specifier: ^3.4.0
