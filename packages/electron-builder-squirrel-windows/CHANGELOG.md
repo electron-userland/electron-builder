@@ -1,5 +1,21 @@
 # electron-builder-squirrel-windows
 
+## 27.0.0-alpha.17
+### Patch Changes
+
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`a60ad40`](https://github.com/electron-userland/electron-builder/commit/a60ad40e5e5ff0648eac0da5f57667b5bc853826) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7) [`b25f1a7`](https://github.com/electron-userland/electron-builder/commit/b25f1a75de91395ae39f3acbca915034ff946a4c) [`302a9c9`](https://github.com/electron-userland/electron-builder/commit/302a9c94435b203e0fecd4d01e1a69dbd3d9c8fe)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.17`
+
+</details>
+
 ## 27.0.0-alpha.16
 ### Patch Changes
 
