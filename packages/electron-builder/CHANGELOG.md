@@ -1,5 +1,27 @@
 # electron-builder
 
+## 27.0.0-alpha.17
+### Major Changes
+
+- Fix(publish)!: `electron-builder publish` exits with code 1 when publishing fails, so a CI step no longer passes although publishing failed, while the `publish()` and `publishArtifactsWithOptions()` API functions still resolve `null` and leave the exit code of their host process alone. See https://www.electron.build/docs/migration/v27-build-changes#publish-command-exits-with-code-1 _[`#10695`](https://github.com/electron-userland/electron-builder/pull/10695) [`9983a2b`](https://github.com/electron-userland/electron-builder/commit/9983a2bb1ccb71ed3c3e34d60906b4eb6598feb0)_
+
+### Patch Changes
+
+- Fix(publish): `electron-builder publish -f` and the `publish()` / `publishArtifactsWithOptions()` API upload with a `custom` publish provider instead of failing with "Cannot read properties of null (reading 'type')" and uploading nothing for every entry of the `publish` list, and a custom publisher that reads the packager's app info gets the app's info, including the `-v` build version _[`#10694`](https://github.com/electron-userland/electron-builder/pull/10694) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7)_
+
+<details><summary>Updated 2 dependencies</summary>
+
+<small>
+
+[`a60ad40`](https://github.com/electron-userland/electron-builder/commit/a60ad40e5e5ff0648eac0da5f57667b5bc853826) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7) [`b25f1a7`](https://github.com/electron-userland/electron-builder/commit/b25f1a75de91395ae39f3acbca915034ff946a4c) [`302a9c9`](https://github.com/electron-userland/electron-builder/commit/302a9c94435b203e0fecd4d01e1a69dbd3d9c8fe)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.17`
+- `dmg-builder@27.0.0-alpha.17`
+
+</details>
+
 ## 27.0.0-alpha.16
 ### Patch Changes
 

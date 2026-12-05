@@ -1,5 +1,14 @@
 ## 7.0.0-alpha.13
 
+## 7.0.0-alpha.16
+### Minor Changes
+
+- Feat: `installPendingUpdateIfAvailable()` takes optional `InstallPendingUpdateOptions` (`isSilent`, `isForceRunAfter`, both default `true`), so an app installing a deferred update at launch can show the NSIS installer's progress window instead of installing silently _[`#10688`](https://github.com/electron-userland/electron-builder/pull/10688) [`0c04077`](https://github.com/electron-userland/electron-builder/commit/0c0407782d7b0f1dafb2b698357be25d0df1b2f5)_
+
+### Patch Changes
+
+- Fix(updater): an NSIS update with `isAdminRightsRequired` checks whether `elevate.exe` may run before the downloaded update is hashed again _[`#10685`](https://github.com/electron-userland/electron-builder/pull/10685) [`feb5129`](https://github.com/electron-userland/electron-builder/commit/feb51292e39732e87bbee1193ae226dc23d26409)_
+
 ## 7.0.0-alpha.15
 ### Major Changes
 
