@@ -1,6 +1,9 @@
+import { checkBuildRequestOptions } from "app-builder-lib"
 import { checkLegacyConfiguration, RESOLVED_LEGACY_CONFIG_OPTIONS, validateConfiguration, validateSchema } from "app-builder-lib/internal"
 import { DebugLogger, InvalidConfigurationError, log } from "builder-util"
+import { configureBuildCommand, createYargs, normalizeOptions } from "electron-builder/src/builder"
 import { readFileSync } from "fs"
+import { outputJson } from "fs-extra"
 import * as path from "path"
 import { describe, expect, test, vi } from "vitest"
 import { resolveExcludedExtensions } from "../../packages/app-builder-lib/src/fileMatcher"
@@ -313,6 +316,106 @@ describe("PackagerOptions — removed programmatic fields", () => {
   test("a valid v27 options object is accepted", async () => {
     const { Packager } = await import("app-builder-lib")
     expect(() => new Packager({ projectDir: process.cwd(), config: { extraMetadata: { foo: 1 } } } as any)).not.toThrow()
+  })
+})
+
+describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.directories (the old --em.* flags)", () => {
+  const logger = new DebugLogger(false)
+  const link = "https://www.electron.build/docs/migration/v27-build-changes#removed-flags-embuild-emdirectories"
+
+  test("extraMetadata.build fails the build, naming -c and the build-changes section", async () => {
+    const config = { extraMetadata: { build: { appId: "com.example.app" } } }
+    await expect(validateConfiguration(config as any, logger)).rejects.toThrow(InvalidConfigurationError)
+    const message = expectRejected(config)
+    expect(message).toContain("`extraMetadata.build` is not supported: it is stripped from the packaged app's package.json and does not configure the build")
+    expect(message).toContain("pass it with `-c`")
+    expect(message).toContain(link)
+  })
+
+  test("extraMetadata.directories fails the build, naming -c.directories and the build-changes section", async () => {
+    const config = { extraMetadata: { directories: { output: "dist" } } }
+    await expect(validateConfiguration(config as any, logger)).rejects.toThrow(InvalidConfigurationError)
+    const message = expectRejected(config)
+    expect(message).toContain("`extraMetadata.directories` is not supported: it is copied into the packaged app's package.json and does not configure the build")
+    expect(message).toContain("`-c.directories`")
+    expect(message).toContain(link)
+  })
+
+  test("both keys are reported in one throw", () => {
+    const message = expectRejected({ extraMetadata: { build: {}, directories: {} } })
+    expect(message).toContain("`extraMetadata.build`")
+    expect(message).toContain("`extraMetadata.directories`")
+    expect(message).not.toContain("removed in electron-builder v27")
+    expect(message).not.toContain("Full list of breaking changes")
+  })
+
+  test("with a removed v27 option too, the extraMetadata key is reported after, and outside, the removed-in-v27 list", () => {
+    const message = expectRejected({ nsis: { customNsisBinary: {} }, extraMetadata: { build: {} } })
+    expect(message).toMatch(/^Your configuration uses an option that was removed in electron-builder v27:\n/)
+    const [removedList, extraMetadataEntry] = message.split(/\n\n(?=`extraMetadata\.build`)/)
+    expect(removedList).toContain("customNsisBinary")
+    expect(removedList).toContain("Full list of breaking changes")
+    expect(removedList).not.toContain("extraMetadata")
+    expect(extraMetadataEntry).toMatch(/^`extraMetadata\.build` is not supported: /)
+  })
+
+  test("other extraMetadata keys, and directories at the root, are still accepted", async () => {
+    await expect(validateConfiguration({ extraMetadata: { commitHash: "abc1234", main: "dist/main.js" }, directories: { output: "dist" } } as any, logger)).resolves.toBeUndefined()
+  })
+
+  test("a null extraMetadata (e.g. -c.extraMetadata=null) passes the guard", () => {
+    expect(() => checkLegacyConfiguration({ extraMetadata: null } as any)).not.toThrow()
+  })
+
+  // covers an `em` option passed to the build API, as normalizeOptions produces it from a parsed --em.* flag: the build command's yargs
+  // options are parsed here without the CLI's strict mode, which rejects the flag before this check (next test)
+  test("an em option passed to the build API (from --em.build / --em.directories via normalizeOptions) names -c and the build-changes section", () => {
+    const yargs = createYargs()
+    configureBuildCommand(yargs)
+    for (const flag of ["--em.build.appId=com.example.app", "--em.directories.output=dist"]) {
+      const options = normalizeOptions(yargs.parse(flag) as any)
+      expect(() => checkBuildRequestOptions(options)).toThrow(InvalidConfigurationError)
+      expect(() => checkBuildRequestOptions(options)).toThrow(/`--em\.\*` flags .* are not supported\.\n[\s\S]*`-c`[\s\S]*removed-flags-embuild-emdirectories/)
+    }
+  })
+
+  // mirrors cli.ts (not imported: it parses process.argv on import), which registers configureBuildCommand, declaring no `em` option, as the
+  // default command in yargs strict mode: a literal flag fails as an unknown argument before the build handler (and checkBuildRequestOptions)
+  // runs, so the command line never gets the error above
+  test("on the command line, yargs strict mode rejects --em.build / --em.directories as an unknown argument before the build runs", async () => {
+    for (const flag of ["--em.build.appId=com.example.app", "--em.directories.output=dist"]) {
+      const buildHandler = vi.fn()
+      const cli = createYargs().command(["build", "*"], "Build", configureBuildCommand, buildHandler).strict()
+      const error = await new Promise<Error | undefined>(resolve => {
+        void cli.parse(flag, {}, parseError => resolve(parseError))
+      })
+      expect(error?.message).toBe("Unknown argument: em")
+      expect(buildHandler).not.toHaveBeenCalled()
+    }
+  })
+
+  // extraMetadata is merged into the package.json metadata before checkMetadata runs, whose package.json checks must not
+  // report these keys first (a root `directories` in a one-package project, `build` in the app package.json of a two-package one)
+  describe.each([
+    ["one package.json", false],
+    ["two package.json", true],
+  ])("Packager.validateConfig() in a %s project reports the targeted error", (_layout, isTwoPackageLayout) => {
+    test.for(["build", "directories"])("for extraMetadata.%s", async (key, { tmpDir }) => {
+      const projectDir = await tmpDir.getTempDir({ prefix: "eb-extra-metadata-guard" })
+      const metadata = { name: "test-app", version: "1.0.0", description: "test", author: "test" }
+      await outputJson(path.join(projectDir, "package.json"), isTwoPackageLayout ? { name: "test-app-dev", version: "1.0.0" } : metadata)
+      if (isTwoPackageLayout) {
+        await outputJson(path.join(projectDir, "app", "package.json"), metadata)
+      }
+      const { Packager } = await import("app-builder-lib")
+      const packager = new Packager({ projectDir, config: { extraMetadata: { [key]: { output: "out" } } } })
+      await expect(packager.validateConfig()).rejects.toThrow(`\`extraMetadata.${key}\` is not supported`)
+    })
+  })
+
+  test("the build-changes page has the linked section", () => {
+    const doc = readFileSync(path.join(import.meta.dirname, "../../website/docs/migration/v27-build-changes.md"), "utf8")
+    expect(doc).toContain("{#removed-flags-embuild-emdirectories}")
   })
 })
 

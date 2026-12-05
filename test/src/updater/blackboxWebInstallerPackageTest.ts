@@ -9,7 +9,7 @@ import { appExe, buildWebInstaller, packageFileName, resetNativeInstall, storedP
 import { readEmbeddedUpdateConfig, readUpdateManifest } from "./signedManifestTestUtil"
 
 // A file of its own, next to blackboxWebInstallerTest.ts: the CI sharder packs whole files and this test runs the web installer
-// nine times.
+// ten times.
 describe.heavy("web installer (nsis-web) blackbox", optionsForFlakyE2E, () => {
   // A web installer built without appPackageUrl downloads <publish url>/<package file name>, which names exactly the package it was
   // built with: that download, a package next to it and a --package-file (as electron-updater passes one) must match that package.
@@ -102,6 +102,11 @@ describe.heavy("web installer (nsis-web) blackbox", optionsForFlakyE2E, () => {
         expect(requests).toEqual([])
         expectNotInstalled()
         expect(await readFile(otherPackage, "utf8")).toBe("other package content")
+
+        // A --package-file that does not exist aborts the installation, and nothing is downloaded.
+        expect(await run(await webInstallerIn("explicit-missing"), packageFileArg(path.join(path.dirname(otherPackage), "missing.7z")))).toBe(2)
+        expect(requests).toEqual([])
+        expectNotInstalled()
 
         // The package downloaded from <url>/<package file name> matches.
         expect(await run(await webInstallerIn("download"))).toBe(0)

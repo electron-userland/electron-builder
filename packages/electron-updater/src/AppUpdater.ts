@@ -1,9 +1,14 @@
 import { createRequire } from "node:module"
-import { decodeBlockMapV3, isBlockMapV3, LogLimiter, toBlockMap } from "builder-util-runtime/internal"
+import { blockMapV2ToV3Keys, decodeBlockMapV3, filterHeaders, isBlockMapV3, LogLimiter, toBlockMap, urlWithoutQuery } from "builder-util-runtime/internal"
 import {
   AllPublishOptions,
   asArray,
   CancellationToken,
+  CrossOriginHeaderPolicy,
+  CrossOriginHop,
+  DEFAULT_MAX_UPDATE_INFO_SIZE,
+  isLoopbackHostname,
+  isValidMaxUpdateInfoSize,
   newError,
   PublishConfiguration,
   UpdateInfo,
@@ -19,7 +24,7 @@ import {
   verifyManifestSignatures,
   type LimitedLogger,
 } from "builder-util-runtime"
-import { randomBytes } from "crypto"
+import { createHash, randomBytes } from "crypto"
 import { release } from "os"
 import { EventEmitter } from "events"
 import fsExtra from "fs-extra"
@@ -34,18 +39,20 @@ import { ElectronAppAdapter } from "./ElectronAppAdapter.js"
 import { ElectronHttpExecutor, getNetSession, LoginCallback } from "./electronHttpExecutor.js"
 import { GenericProvider } from "./providers/GenericProvider.js"
 import { createClient, isUrlProbablySupportMultiRangeRequests } from "./providerFactory.js"
-import { Provider, ProviderPlatform } from "./providers/Provider.js"
+import { acceptHeaderOf, feedBaseUrlOf, Provider, ProviderPlatform, ProviderRuntimeOptions } from "./providers/Provider.js"
 import type { TypedEmitter } from "tiny-typed-emitter"
 type Session = Electron.Session
 import type { AuthInfo } from "electron"
 import { gunzipSync } from "zlib"
-import { DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader.js"
+import { blockMapSizeLimit, DifferentialDownloaderOptions, ERR_UPDATER_INVALID_BLOCKMAP } from "./differentialDownloader/DifferentialDownloader.js"
 import { GenericDifferentialDownloader } from "./differentialDownloader/GenericDifferentialDownloader.js"
 import { fetchBlockMapV3 } from "./differentialDownloader/blockMapV3Fetcher.js"
 import { nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
 import {
   AutoInstallEvent,
+  CrossOriginHeadersCallback,
   DOWNLOAD_PROGRESS,
+  InstallPendingUpdateOptions,
   Logger,
   QuitAndInstallOptions,
   ResolvedUpdateFileInfo,
@@ -59,14 +66,82 @@ import {
 } from "./types.js"
 import type { NonThrowableLogger, VerifyUpdateSupport } from "./index.js"
 
-const require = createRequire(import.meta.url)
+// import.meta is empty when a bundler inlines this module into a CommonJS bundle; Electron resolves "electron" from any base path
+const require = createRequire(import.meta.url ?? process.execPath)
 
 // shared rather than per-instance so that `updater.verifyUpdateFile === DEFAULT_VERIFY_UPDATE_FILE` identifies "no custom verifier"
 const DEFAULT_VERIFY_UPDATE_FILE: VerifyUpdateFile = _params => Promise.resolve({ response: "success" })
 
+// the v27 migration section for the login warnings, which links the login event docs
+const LOGIN_MIGRATION_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#update-credentials-stay-on-the-feeds-origin"
+
+const CROSS_ORIGIN_HEADERS_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#cross-origin-headers"
+
+const SIGNED_MANIFESTS_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
+
+/** `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, for `subject`: what needs `autoUpdater.crossOriginHeaders`. */
+function crossOriginHeadersNotConfiguredError(subject: string): Error {
+  return newError(
+    `${subject} requires autoUpdater.crossOriginHeaders, a function that gets the names of the request headers about to be sent to another origin than the update feed and returns the ones to send: ` +
+      `set \`autoUpdater.crossOriginHeaders = () => []\` to send none of them. ${CROSS_ORIGIN_HEADERS_DOCS}`,
+    "ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED"
+  )
+}
+
+// The headers the updater builds for each request itself: sent to another origin whatever the callback returns (see
+// HttpExecutor.crossOriginHeaders and configureRequestOptions), so leaving them out drops nothing
+const UPDATER_OWN_HEADER_NAMES: ReadonlySet<string> = new Set(["accept", "cache-control", "range", "user-agent"])
+
+/**
+ * The updater's {@link CrossOriginHeaderPolicy}: asks the app's callback, read from `getCallback` at each hop, which of the request headers to
+ * send, and fails the request with `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED` without a callback, or with
+ * `ERR_UPDATER_INVALID_CROSS_ORIGIN_HEADERS` when it throws or returns anything but an array of strings. The callback never sees a header
+ * value, and the errors hold neither a value nor what the callback returned. `onDropped` gets the lowercase names of the app's and the
+ * provider's headers the callback left out (never the updater's own), when there are any.
+ */
+export function createCrossOriginHeaderPolicy(
+  getCallback: () => CrossOriginHeadersCallback | null,
+  onDropped: (headerNames: ReadonlyArray<string>, hop: CrossOriginHop) => void = () => undefined
+): CrossOriginHeaderPolicy {
+  return (headers, hop) => {
+    const callback = getCallback()
+    // a plain-JavaScript app can set anything
+    if (typeof callback !== "function") {
+      throw crossOriginHeadersNotConfiguredError(`The request to ${hop.to.origin}, another origin than ${hop.from.origin},`)
+    }
+    const target = `the request from ${hop.from.origin} to ${hop.to.origin}`
+    const headerNames = [...new Set(Object.entries(headers).flatMap(([name, value]) => (value == null ? [] : [name.toLowerCase()])))]
+    let kept: unknown
+    try {
+      // copies: the hop's URLs are the updater's
+      kept = callback(headerNames, { from: new URL(hop.from.href), to: new URL(hop.to.href) })
+    } catch {
+      // never the error's message: it could hold a header value
+      throw newError(`autoUpdater.crossOriginHeaders threw for ${target}, which is not sent. ${CROSS_ORIGIN_HEADERS_DOCS}`, "ERR_UPDATER_INVALID_CROSS_ORIGIN_HEADERS")
+    }
+    if (!Array.isArray(kept) || !kept.every((it: unknown): it is string => typeof it === "string")) {
+      // never the value: a mistaken result could hold a header value
+      throw newError(
+        `autoUpdater.crossOriginHeaders must return an array of header names: got ${Array.isArray(kept) ? "an array with an entry that is not a string" : kept === null ? "null" : typeof kept} for ${target}, which is not sent. ${CROSS_ORIGIN_HEADERS_DOCS}`,
+        "ERR_UPDATER_INVALID_CROSS_ORIGIN_HEADERS"
+      )
+    }
+    const keptNames = new Set(kept.map(it => it.toLowerCase()))
+    const droppedNames = headerNames.filter(it => !keptNames.has(it) && !UPDATER_OWN_HEADER_NAMES.has(it))
+    if (droppedNames.length !== 0) {
+      onDropped(droppedNames, hop)
+    }
+    return filterHeaders(headers, name => keptNames.has(name.toLowerCase()))
+  }
+}
+
 export type AppUpdaterEvents = {
   error: (error: Error, message?: string) => void
-  login: (info: AuthInfo, callback: LoginCallback) => void
+  /**
+   * `url` is the URL of the update request that got the authentication challenge (after a redirect, the redirect's target). When no
+   * listener takes `url`, a server's challenge from another origin than the update feed logs a warning: electron-updater 8 will cancel it.
+   */
+  login: (info: AuthInfo, callback: LoginCallback, url: string) => void
   "checking-for-update": () => void
   "update-not-available": (info: UpdateInfo) => void
   "update-available": (info: UpdateInfo) => void
@@ -169,9 +244,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * On macOS this resolves to `false`: Squirrel.Mac already stages downloaded updates natively and applies them when
    * the app is relaunched after quit, so there is no pending-install state managed by electron-updater.
    *
+   * @param options See {@link InstallPendingUpdateOptions}. By default the installer runs silently and relaunches the app.
    * @returns `true` if a pending update was validated and its installation was initiated (the app will quit).
    */
-  installPendingUpdateIfAvailable(): Promise<boolean> {
+  installPendingUpdateIfAvailable(options?: InstallPendingUpdateOptions): Promise<boolean> {
     this.log.info("installPendingUpdateIfAvailable is not supported by this updater implementation, skipping")
     return Promise.resolve(false)
   }
@@ -185,7 +261,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * *GitHub provider only.* Whether to allow update to pre-release versions. Defaults to `true` if application version contains prerelease components (e.g. `0.12.1-alpha.1`, here `alpha` is a prerelease component), otherwise `false`.
    *
-   * If `true`, downgrade will be allowed (`allowDowngrade` will be set to `true`).
+   * It does not change `allowDowngrade`. Other providers ignore it.
+   * See https://www.electron.build/docs/tutorials/release-using-channels
    */
   allowPrerelease = false
 
@@ -198,23 +275,45 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * Whether to allow version downgrade (when a user from the beta channel wants to go back to the stable channel).
    *
-   * Taken in account only if channel differs (pre-release version component in terms of semantic versioning).
+   * When `true`, an update with a lower version than the running app is installed, from any channel; a signed update manifest does not prevent it.
+   * Setting `channel` turns this on.
+   * See https://www.electron.build/docs/features/signed-update-manifests#what-a-signed-manifest-does-not-cover
    *
    * @default false
    */
   allowDowngrade = false
 
   /**
-   * *Linux only.* Whether to allow installing unverified (unsigned / failing-GPG) `.deb` and `.rpm` packages during auto-update.
+   * Whether update requests may use plain `http`. Every request of the updater (the update feed, the update
+   * file downloads, blockmaps and every redirect they follow) must use `https`, except to a loopback host (`localhost`, `127.0.0.0/8`,
+   * `::1`): any other request, including an `https` request redirected to `http`, fails with `ERR_UPDATER_INSECURE_FEED`.
    *
-   * electron-builder does not sign Linux packages, so this defaults to `true` to preserve working auto-updates: the
-   * package manager's signature/GPG checks are bypassed where a bypass flag exists (`--allow-unauthenticated` for the
-   * apt fallback, `--allow-unsigned-rpm` for zypper, `--nogpgcheck` for dnf/yum), which is the historical behavior.
+   * Meant for development and local test servers: set it to `!app.isPackaged` so that it never ships enabled. A packaged app with it set
+   * logs a warning once, the first time it loads update info (an update check, or the validation of an update pending install). Set it to
+   * `true` in a packaged app only for a feed that cannot be served over `https`:
+   * anyone on the network path can then tamper with the update information and files, so only a
+   * [signed update manifest](https://www.electron.build/docs/features/signed-update-manifests) and the code signature of the update
+   * protect it. A server's authentication challenge on a request that is not `https` and not to a loopback
+   * host is then cancelled without emitting `login`, as its authenticity cannot be determined: serve the feed over `https` for the app's
+   * `login` handler to answer it.
+   *
+   * @default false
+   */
+  allowInsecureFeed = false
+
+  /**
+   * *Linux only.* Whether to bypass the package manager's signature/GPG check when installing an `.rpm` auto-update.
+   * It does not verify a `.deb`: apt and dpkg check no signature on a local `.deb` file whatever this is set to.
+   *
+   * electron-builder does not sign Linux packages, so this defaults to `true` to preserve working auto-updates:
+   * `--allow-unsigned-rpm` is passed to zypper and `--nogpgcheck` to dnf/yum, and the apt fallback gets
+   * `--allow-unauthenticated`, which only accepts dependencies from unauthenticated repositories.
    *
    * What `false` enforces depends on the package manager used on the target system:
    * - dpkg (the default for `.deb`): no effect — dpkg performs no signature verification (a warning is logged);
    *   enforcing `.deb` signatures requires a debsig-verify/debsigs policy on the target system.
-   * - apt (`.deb` fallback): `--allow-unauthenticated` is omitted.
+   * - apt (`.deb` fallback): `--allow-unauthenticated` is omitted, so dependencies from unauthenticated repositories
+   *   are refused; the local `.deb` itself is still not verified (a warning is logged).
    * - zypper: enforced — unsigned/untrusted packages fail to install.
    * - dnf/yum: enforced via `--setopt=localpkg_gpgcheck=1` (local package files are not GPG-checked by default).
    * - bare rpm (fallback): cannot be enforced via the CLI (a warning is logged); admins must configure
@@ -241,8 +340,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * `NsisUpdater` defaults it to `false` for installs made by an `nsis-web` installer built with electron-builder v27+ (`resources/package-type` marker).
    * Set it to `false` explicitly only if you intentionally publish and rely on NSIS web-installer packages and your installs lack that marker.
    *
-   * Set it before the app is `ready` (e.g. right after creating the updater): with `autoInstallEvent: "onNextLaunch"` a pending
-   * web-installer update is checked against it when the app is ready, and rejected (its pending-install marker cleared) while it is `true`.
+   * Set it before the app is `ready` (e.g. right after creating the updater) or synchronously in a `ready` handler: the automatic
+   * install at launch of an update marked for the next launch (by a quit with `autoInstallEvent: "onNextLaunch"`, or by
+   * `quitAndInstall({ waitUntilNextLaunch: true })`) runs right after the app's own `ready` handlers, unless `autoInstallEvent` is
+   * `"manual"`, and rejects a web-installer update (clearing its pending-install marker) while this is `true`.
    *
    * @default true
    */
@@ -306,7 +407,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * Set the update channel. Overrides `channel` in the update configuration.
    *
-   * `allowDowngrade` will be automatically set to `true`. If this behavior is not suitable for you, simple set `allowDowngrade` explicitly after.
+   * Also sets `allowDowngrade` to `true`; set `allowDowngrade = false` after it to refuse downgrades.
+   * See https://www.electron.build/docs/features/signed-update-manifests#what-a-signed-manifest-does-not-cover
    */
   set channel(value: string | null) {
     if (value != null) {
@@ -320,6 +422,32 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     this._channel = value
     this.allowDowngrade = true
+  }
+
+  private _maxUpdateInfoSize: number | null = null
+  // `maxUpdateInfoSize` of the publish configuration the provider was created from (app-update.yml or setFeedURL), checked when used
+  private publishConfigMaxUpdateInfoSize: unknown = undefined
+
+  /**
+   * The largest channel file (`latest*.yml`) read, in bytes. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`.
+   * Release feeds and provider API responses (release listings and lookups) are not limited. A positive integer, or `0` for no
+   * limit; anything else throws `ERR_UPDATER_INVALID_MAX_UPDATE_INFO_SIZE`.
+   *
+   * Overrides `maxUpdateInfoSize` of the publish configuration (`app-update.yml`, or the options given to `setFeedURL`), whose default
+   * is 10 MiB. `null` (the default) uses the publish configuration.
+   */
+  get maxUpdateInfoSize(): number | null {
+    return this._maxUpdateInfoSize
+  }
+
+  set maxUpdateInfoSize(value: number | null) {
+    if (value != null && !isValidMaxUpdateInfoSize(value)) {
+      throw newError(
+        `maxUpdateInfoSize must be a positive integer (bytes) or 0 for no limit, but got: ${typeof value === "number" ? value : typeof value}`,
+        "ERR_UPDATER_INVALID_MAX_UPDATE_INFO_SIZE"
+      )
+    }
+    this._maxUpdateInfoSize = value
   }
 
   /**
@@ -346,6 +474,51 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     this.requestHeaders = Object.assign({}, this.requestHeaders, {
       authorization: token,
     })
+  }
+
+  /**
+   * Required: chooses the request headers sent to another origin than the update feed (`Provider.feedBaseUrl`; for private GitHub, the
+   * GitHub API), on each request and redirect there. It gets the lowercase names of the request headers about to be sent (never their
+   * values) and the hop (`from`, the URL the headers are meant for, and `to`, the URL on the other origin), and returns the names of the ones
+   * to send. The feed's own origin gets every header without asking it. A header left out, such as `Authorization` from `addAuthHeader`, a
+   * custom header from `requestHeaders` or `x-user-staging-id`, stays on the original origin. The headers the updater builds for each request
+   * itself (the default `User-Agent`, `Cache-Control`, the `Accept` it sets and `Range`) are sent whatever it returns.
+   *
+   * Without a function, `checkForUpdates`, `checkForUpdatesAndNotify` and `downloadUpdate` reject (and emit `error`) with
+   * `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, also in an unpackaged run that would skip the check, and so does any request to another origin, such as those of the install at launch of an
+   * update marked for the next launch: set it before the app is `ready`. A throw, or a result that is not an array of strings, fails that
+   * request with `ERR_UPDATER_INVALID_CROSS_ORIGIN_HEADERS`.
+   *
+   * @example autoUpdater.crossOriginHeaders = () => [] // none of them
+   * @example autoUpdater.crossOriginHeaders = (headerNames, hop) => (hop.to.origin === "https://cdn.example.com" ? headerNames.filter(it => it === "x-tenant") : [])
+   */
+  crossOriginHeaders: CrossOriginHeadersCallback | null = null
+
+  // the update feed (Provider.feedBaseUrl) of the last update check, null before the first one
+  private feedBaseUrl: URL | null = null
+  // the update feed of the update being downloaded, null while none is: a check of another feed (after setFeedURL) can run meanwhile
+  private downloadFeedBaseUrl: URL | null = null
+
+  // the updater's executor, provider requests and downloads ask the app's crossOriginHeaders through it, at each hop
+  // Dropped headers are announced once per origin, names and origins only (never a value): a host or CDN that starts redirecting to a new
+  // origin shows up in the log
+  private readonly crossOriginHeaderPolicy: CrossOriginHeaderPolicy = createCrossOriginHeaderPolicy(
+    () => this.crossOriginHeaders,
+    (headerNames, hop) =>
+      this.limitedLogger(`cross-origin-headers-dropped ${hop.to.origin}`).warn(
+        `autoUpdater.crossOriginHeaders left out ${[...headerNames].sort().join(", ")} for the request from ${hop.from.origin} to ${hop.to.origin}, another origin than the update feed, so they are not sent there. ` +
+          `If that server needs one, keep it for that origin (hop.to.origin) in the callback, or serve the update files from the feed origin. ${CROSS_ORIGIN_HEADERS_DOCS}`
+      )
+  )
+
+  // Unset or not a function: what `subject` starts rejects before any request, and emits `error`
+  private checkCrossOriginHeadersConfigured(subject: string): Error | null {
+    if (typeof this.crossOriginHeaders === "function") {
+      return null
+    }
+    const error = crossOriginHeadersNotConfiguredError(subject)
+    this.dispatchError(error)
+    return error
   }
 
   // per updater instance, so several updaters (and tests) keep their own counts
@@ -521,7 +694,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     if (app == null) {
       this.app = new ElectronAppAdapter()
-      this.httpExecutor = new ElectronHttpExecutor((authInfo, callback) => this.emit("login", authInfo, callback))
+      this.httpExecutor = new ElectronHttpExecutor((authInfo, callback, requestUrl) => this.handleLoginChallenge(authInfo, callback, requestUrl), {
+        crossOriginHeaderPolicy: this.crossOriginHeaderPolicy,
+        isInsecureFeedAllowed: () => this.allowInsecureFeed,
+      })
     } else {
       this.app = app
       this.httpExecutor = null as any
@@ -565,14 +741,21 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     } else {
       provider = createClient(options, this, runtimeOptions)
     }
+    this.publishConfigMaxUpdateInfoSize = typeof options === "string" ? undefined : options.maxUpdateInfoSize
     this.clientPromise = Promise.resolve(provider)
   }
 
   /**
    * Asks the server whether there is an update.
-   * @returns null if the updater is disabled, otherwise info about the latest version
+   * @returns null if the updater is disabled, otherwise info about the latest version. Rejects with `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`
+   * without {@link crossOriginHeaders}, whether or not the updater is disabled.
    */
   checkForUpdates(): Promise<UpdateCheckResult | null> {
+    // before isUpdaterActive: an unpackaged run without the callback reports it too, so a missing one shows up in development
+    const notConfigured = this.checkCrossOriginHeadersConfigured("checkForUpdates")
+    if (notConfigured != null) {
+      return Promise.reject(notConfigured)
+    }
     if (!this.isUpdaterActive()) {
       return Promise.resolve(null)
     }
@@ -729,14 +912,51 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   protected async getUpdateInfoAndProvider(): Promise<UpdateInfoAndProvider> {
     await this.app.whenReady()
+    // allowInsecureFeed is meant for development: a packaged app that ships with it accepts tampered update information over plain http
+    if (this.allowInsecureFeed && this.app.isPackaged) {
+      this.limitedLogger("insecure-feed-packaged").warn(
+        "autoUpdater.allowInsecureFeed is true in a packaged app: its update requests and redirects may use plain http to any host, where anyone on the network path can tamper with them. " +
+          "It is meant for development only: set `autoUpdater.allowInsecureFeed = !app.isPackaged` and serve the production feed over https. " +
+          "https://www.electron.build/docs/migration/v27-runtime-changes#update-requests-require-https"
+      )
+    }
 
     if (this.clientPromise == null) {
-      this.clientPromise = this.configOnDisk.value.then(it => createClient(it, this, this.createProviderRuntimeOptions()))
+      this.clientPromise = this.configOnDisk.value.then(it => {
+        this.publishConfigMaxUpdateInfoSize = it?.maxUpdateInfoSize
+        return createClient(it, this, this.createProviderRuntimeOptions())
+      })
     }
 
     const client = await this.clientPromise
+    // before the request headers are handed over: only the feed's origin gets every one of them
+    this.feedBaseUrl = feedBaseUrlOf(client)
     const stagingUserId = await this.stagingUserIdPromise.value
     client.setRequestHeaders(this.computeFinalHeaders({ "x-user-staging-id": stagingUserId }))
+    // autoUpdater.maxUpdateInfoSize wins over the publish configuration, so an app can raise the limit even when its config is invalid
+    let maxUpdateInfoSize = this._maxUpdateInfoSize
+    if (maxUpdateInfoSize == null) {
+      const configured = this.publishConfigMaxUpdateInfoSize
+      if (configured == null) {
+        maxUpdateInfoSize = DEFAULT_MAX_UPDATE_INFO_SIZE
+      } else if (isValidMaxUpdateInfoSize(configured)) {
+        maxUpdateInfoSize = configured
+      } else {
+        throw newError(
+          `maxUpdateInfoSize in the publish configuration must be a positive integer (bytes) or 0 for no limit, but got: ${typeof configured === "number" ? configured : typeof configured}`,
+          "ERR_UPDATER_INVALID_MAX_UPDATE_INFO_SIZE"
+        )
+      }
+    }
+    // a custom updateProvider that is not built on this Provider (e.g. one from another copy of electron-updater) has no setMaxUpdateInfoSize
+    if (typeof Reflect.get(client, "setMaxUpdateInfoSize") === "function") {
+      client.setMaxUpdateInfoSize(maxUpdateInfoSize)
+    } else if (maxUpdateInfoSize !== DEFAULT_MAX_UPDATE_INFO_SIZE) {
+      this.limitedLogger("max-update-info-size-not-supported").warn(
+        `The custom update provider ${client.constructor.name} has no setMaxUpdateInfoSize, so maxUpdateInfoSize (${maxUpdateInfoSize} bytes) does not apply to its requests. ` +
+          `Extend Provider from electron-updater to use it.`
+      )
+    }
     const info = await client.getLatestVersion()
     // recorded on the new result object (never on the parsed manifest, which listeners of update-available also get), so the state
     // travels with exactly the update info it was established for
@@ -779,13 +999,16 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     if (trustedKeys.length === 0) {
       this.limitedLogger("manifest-verification-disabled").warn(
-        "update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it."
+        `update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it. See ${SIGNED_MANIFESTS_DOCS}`
       )
       return false
     }
 
     if (collectManifestSignatures(info).length === 0) {
-      throw newError(`Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update.`, "ERR_UPDATER_MANIFEST_NOT_SIGNED")
+      throw newError(
+        `Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update. Sign latest*.yml at build time with the private key that matches updateManifestPublicKey. See ${SIGNED_MANIFESTS_DOCS}`,
+        "ERR_UPDATER_MANIFEST_NOT_SIGNED"
+      )
     }
 
     const result = verifyManifestSignatures(info, trustedKeys)
@@ -799,8 +1022,14 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         ? " files[].blockMapUrl is covered by the signature, like files[].url, so it has to be in latest*.yml before the manifest is signed: " +
           "https://www.electron.build/docs/features/signed-update-manifests#what-is-signed"
         : ""
+      // as is a stagingPercentage set or changed by hand in a signed latest*.yml, which is how staged rollouts of unsigned manifests are run
+      const stagingPercentageHint =
+        info.stagingPercentage == null
+          ? ""
+          : " stagingPercentage is covered by the signature. If it was set or changed after latest*.yml was signed, sign latest*.yml again: " +
+            "https://www.electron.build/docs/features/auto-update#staged-rollouts"
       throw newError(
-        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}`,
+        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint} See ${SIGNED_MANIFESTS_DOCS}`,
         "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID"
       )
     }
@@ -810,11 +1039,99 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     return true
   }
 
-  private createProviderRuntimeOptions() {
+  /**
+   * Electron's `login` event of the update request to `requestUrl`: emitted as `login`, with the request's URL as its third argument
+   * (Electron's `AuthInfo` names only the challenger's host and port). A challenge on a request whose URL cannot be determined (`null`),
+   * or one emitted without a `login` listener (which logs a warning once), is cancelled: the callback is called once, without credentials, and
+   * so is one whose listener throws. When no listener takes `url`, a server's challenge from another origin than the feed (see
+   * {@link loginFeedUrls}) is still emitted, with a warning once: such a listener cannot tell the feed from another server, and
+   * electron-updater 8 will cancel that challenge.
+   * With `allowInsecureFeed`, a server's challenge on a request that is not `https` and not to a loopback host is cancelled too: nothing shows
+   * that it comes from the server the credentials are meant for.
+   * @internal
+   */
+  protected handleLoginChallenge(authInfo: AuthInfo, callback: LoginCallback, requestUrl: URL | null): void {
+    if (requestUrl != null && !authInfo.isProxy && requestUrl.protocol !== "https:" && !isLoopbackHostname(requestUrl.hostname) && this.allowInsecureFeed) {
+      // host and port only: the realm comes from the server
+      this.limitedLogger("login-challenge-insecure").warn(
+        `With allowInsecureFeed, electron-updater emits the login event for a server's authentication challenge only on an https or loopback request: ` +
+          `the challenge from ${authInfo.host}:${authInfo.port} on a request that is neither https nor loopback was cancelled, as its authenticity cannot be determined. ` +
+          `Serve the update feed and files over https to answer it. https://www.electron.build/docs/migration/v27-runtime-changes#update-requests-require-https`
+      )
+      callback()
+      return
+    }
+    // no credentials: Electron cancels the authentication
+    if (requestUrl == null) {
+      callback()
+      return
+    }
+    // host, port and proxy-or-server only: never the realm, which the challenger chooses
+    const challenger = `the ${authInfo.isProxy ? "proxy" : "server"} ${authInfo.host}:${authInfo.port}`
+    const listeners = this.listeners("login")
+    if (listeners.length === 0) {
+      this.limitedLogger("login-challenge-no-listener").warn(
+        `${challenger} asked for credentials on an update request, and the challenge was cancelled: autoUpdater has no login listener. ` +
+          `Add one that answers it, or serve the updates without authentication. ${LOGIN_MIGRATION_DOCS}`
+      )
+      callback()
+      return
+    }
+    // a handler without the url parameter cannot tell the feed from another server: it still gets a server's challenge from another origin
+    if (!authInfo.isProxy && listeners.every(it => it.length < 3)) {
+      const feedUrls = this.loginFeedUrls()
+      if (feedUrls.every(it => HttpExecutor.isCrossOrigin(it, requestUrl))) {
+        const feedOrigins = [...new Set(feedUrls.map(it => it.origin))]
+        this.limitedLogger("login-challenge-other-origin").warn(
+          `A login challenge from ${challenger} on ${requestUrl.origin}, ${feedOrigins.length === 0 ? "before any update check" : `outside the update feed (${feedOrigins.join(", ")})`}, ` +
+            `was passed to a login handler that does not take the url argument, so the handler cannot tell which origin it is answering. ` +
+            `electron-updater 8, the next major version, will cancel such a challenge when no login handler takes the url argument. ` +
+            `Take (authInfo, callback, url) in your login handler and call callback(username, password) only when new URL(url).origin is the origin your credentials are meant for. ${LOGIN_MIGRATION_DOCS}`
+        )
+      }
+    }
+    let isAnswered = false
+    // the arguments as given: Electron cancels on a call without any
+    const answer: LoginCallback = (...credentials) => {
+      if (!isAnswered) {
+        isAnswered = true
+        callback(...credentials)
+      }
+    }
+    try {
+      this.emit("login", authInfo, answer, requestUrl.href)
+    } catch {
+      // a throwing handler must not stall the request; never its error's message, which could hold the credentials
+      this.limitedLogger("login-listener-threw").warn(`A login listener threw for ${challenger}: the challenge was cancelled. ${LOGIN_MIGRATION_DOCS}`)
+      answer()
+    }
+  }
+
+  /**
+   * The URLs on whose origins a server's authentication challenge reaches a `login` listener that does not take `url` without a warning (compared like the
+   * request headers, see `HttpExecutor.isCrossOrigin`): the update feed (`Provider.feedBaseUrl`) of the last update check, the one of the
+   * update being downloaded, and `previousBlockmapBaseUrlOverride`, the origin the old blockmap is downloaded from with every request header.
+   * A channel file, download or redirect target on another origin is not on one of them.
+   */
+  private loginFeedUrls(): Array<URL> {
+    const urls = [this.feedBaseUrl, this.downloadFeedBaseUrl].filter((it): it is URL => it != null)
+    const override = this.previousBlockmapBaseUrlOverride
+    if (override != null) {
+      try {
+        urls.push(new URL(override))
+      } catch {
+        // not a URL: no blockmap is downloaded from it, and a login event listener must not throw
+      }
+    }
+    return urls
+  }
+
+  private createProviderRuntimeOptions(): ProviderRuntimeOptions {
     return {
       isUseMultipleRangeRequest: true,
       platform: this._testOnlyOptions == null ? (process.platform as ProviderPlatform) : this._testOnlyOptions.platform,
       executor: this.httpExecutor,
+      crossOriginHeaderPolicy: this.crossOriginHeaderPolicy,
     }
   }
 
@@ -854,7 +1171,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   protected onUpdateAvailable(updateInfo: UpdateInfo): void {
     this.log.info(
       `Found version ${updateInfo.version} (url: ${asArray(updateInfo.files)
-        .map(it => it.url)
+        .map(it => urlWithoutQuery(it.url))
         .join(", ")})`
     )
     this.emit("update-available", updateInfo)
@@ -866,6 +1183,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * `packageFile` is the path to the NSIS web installer package and is only set for web installers.
    */
   downloadUpdate(cancellationToken: CancellationToken = new CancellationToken()): Promise<DownloadExecutorResult> {
+    const notConfigured = this.checkCrossOriginHeadersConfigured("downloadUpdate")
+    if (notConfigured != null) {
+      return Promise.reject(notConfigured)
+    }
     const updateInfoAndProvider = this.updateInfoAndProvider
     if (updateInfoAndProvider == null) {
       const error = new Error("Please check update first")
@@ -880,7 +1201,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     this.log.info(
       `Downloading update from ${asArray(updateInfoAndProvider.info.files)
-        .map(it => it.url)
+        .map(it => urlWithoutQuery(it.url))
         .join(", ")}`
     )
     const errorHandler = (e: Error): Error => {
@@ -896,17 +1217,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       return e
     }
 
-    const requestHeaders = this.computeRequestHeaders(updateInfoAndProvider.provider)
-    try {
-      // fail before any download rather than in the middle of one
-      AppUpdater.checkFeedBaseUrlDeclared(updateInfoAndProvider.provider, requestHeaders)
-    } catch (e: any) {
-      return Promise.reject(errorHandler(e))
-    }
-
     this.downloadPromise = this.doDownloadUpdate({
       updateInfoAndProvider,
-      requestHeaders,
+      requestHeaders: this.computeRequestHeaders(updateInfoAndProvider.provider),
       cancellationToken,
       disableWebInstaller: this.disableWebInstaller,
       disableDifferentialDownload: this.disableDifferentialDownload,
@@ -916,7 +1229,19 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       })
       .finally(() => {
         this.downloadPromise = null
+        this.downloadFeedBaseUrl = null
       })
+    // the feed this download's requests are meant for, whichever feed a check made meanwhile uses (see loginFeedUrls), validated by the
+    // check that found the update. Once doDownloadUpdate has returned: one that throws (e.g. from resolveFiles) starts no download
+    // Read once and narrowed like feedBaseUrlOf: a plain-JavaScript provider's getter can throw or return no URL by now, and neither may
+    // throw from downloadUpdate or reach the login event listener (the download's own requests fail on it)
+    let downloadFeed: unknown = null
+    try {
+      downloadFeed = updateInfoAndProvider.provider.feedBaseUrl
+    } catch {
+      // no feed origin for this download's login challenges
+    }
+    this.downloadFeedBaseUrl = downloadFeed instanceof URL ? downloadFeed : null
 
     return this.downloadPromise
   }
@@ -989,59 +1314,40 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * Headers for a download from `url`: when the provider has a `feedBaseUrl`, the credential-bearing ones are dropped if `url` is on
-   * another origin than `originUrl` (the feed by default). `null` keeps them for every URL.
+   * Headers for a download from `url`: every one on the origin of `originUrl` (the feed, `Provider.feedBaseUrl`, by default); for another
+   * origin, the ones the app's `crossOriginHeaders` keeps and the download's own (see {@link downloadOwnHeaders}).
    */
   protected downloadRequestHeaders(url: URL, downloadUpdateOptions: DownloadUpdateOptions, originUrl?: URL): OutgoingHttpHeaders {
-    const provider = downloadUpdateOptions.updateInfoAndProvider.provider
-    const headers = downloadUpdateOptions.requestHeaders
-    AppUpdater.checkFeedBaseUrlDeclared(provider, headers)
-    const feedBaseUrl = provider.feedBaseUrl
-    if (feedBaseUrl == null) {
-      return headers
+    const feedBaseUrl = feedBaseUrlOf(downloadUpdateOptions.updateInfoAndProvider.provider)
+    if (originUrl == null && HttpExecutor.isCrossOrigin(feedBaseUrl, url)) {
+      this.announceCrossOriginDownload(url, feedBaseUrl)
     }
-    const credentialOrigin = originUrl ?? feedBaseUrl
-    if (HttpExecutor.isCrossOrigin(credentialOrigin, url)) {
-      this.announceCrossOriginDownload(url, credentialOrigin, headers, originUrl == null ? feedBaseUrl : null)
-    }
-    return HttpExecutor.removeCrossOriginSensitiveHeaders(headers, credentialOrigin, url)
+    return HttpExecutor.crossOriginHeaders(
+      downloadUpdateOptions.requestHeaders,
+      this.downloadOwnHeaders(downloadUpdateOptions),
+      { from: originUrl ?? feedBaseUrl, to: url },
+      this.crossOriginHeaderPolicy
+    )
   }
 
-  // Only names are logged (header names, query parameter names, origins), never values.
-  private announceCrossOriginDownload(url: URL, credentialOrigin: URL, headers: OutgoingHttpHeaders, feedBaseUrl: URL | null): void {
-    const docs = "https://www.electron.build/docs/migration/v27-runtime-changes#update-credentials-stay-on-the-feeds-origin"
-    const names = HttpExecutor.sensitiveHeaderNames(headers)
-    // v27 behaviour changes a plain-JavaScript app would otherwise not notice: each is announced once per updater
-    if (names.length !== 0) {
-      this.limitedLogger("cross-origin-headers").warn(
-        `electron-updater 7 (electron-builder v27) sends the credential headers from requestHeaders / addAuthHeader only to the update feed's origin (${credentialOrigin.origin}): ` +
-          `${names.join(", ")} not sent to ${url.origin}, which is another origin. ` +
-          `If that server needs them, serve the update files from the feed origin or use pre-signed URLs. ${docs}`
-      )
-    }
-    const feedQueryNames = feedBaseUrl == null ? [] : [...new Set(feedBaseUrl.searchParams.keys())]
+  /**
+   * The headers of a download the updater builds itself (see `ApiRequestOptions.ownHeaders`), sent to another origin whatever the app's
+   * `crossOriginHeaders` returns: the `Accept` that {@link computeRequestHeaders} sets: `*\/*`, or the provider's own.
+   */
+  protected downloadOwnHeaders(downloadUpdateOptions: DownloadUpdateOptions): OutgoingHttpHeaders {
+    const fileExtraDownloadHeaders = downloadUpdateOptions.updateInfoAndProvider.provider.fileExtraDownloadHeaders
+    return fileExtraDownloadHeaders == null ? { accept: "*/*" } : (acceptHeaderOf(fileExtraDownloadHeaders) ?? {})
+  }
+
+  // Only names are logged (query parameter names, origins), never values. The headers left off are announced by
+  // announceDroppedCrossOriginHeaders; the feed query has no option.
+  private announceCrossOriginDownload(url: URL, feedBaseUrl: URL): void {
+    const feedQueryNames = [...new Set(feedBaseUrl.searchParams.keys())]
     if (feedQueryNames.length !== 0) {
       this.limitedLogger("cross-origin-feed-query").warn(
-        `electron-updater 7 (electron-builder v27) adds the feed URL's query string (${feedQueryNames.join(", ")}) only to URLs on the update feed's origin (${feedBaseUrl!.origin}): ` +
+        `electron-updater adds the feed URL's query string (${feedQueryNames.join(", ")}) only to URLs on the update feed's origin (${feedBaseUrl.origin}): ` +
           `not added to the download from ${url.origin}, which keeps its own query string. ` +
-          `If that server needs it, serve the update files from the feed origin or use pre-signed URLs. ${docs}`
-      )
-    }
-  }
-
-  // Credential headers are only sent where the provider says (Provider.feedBaseUrl); a provider that does not say is a configuration error.
-  private static checkFeedBaseUrlDeclared(provider: Provider<any>, headers: OutgoingHttpHeaders): void {
-    if (provider.feedBaseUrl !== undefined) {
-      return
-    }
-    const names = HttpExecutor.sensitiveHeaderNames(headers)
-    if (names.length !== 0) {
-      throw newError(
-        `The custom update provider ${provider.constructor.name} does not declare feedBaseUrl, but its downloads would send the credential headers ${names.join(", ")} ` +
-          `(from requestHeaders, addAuthHeader or fileExtraDownloadHeaders). Override Provider.feedBaseUrl to return the feed URL ` +
-          `(the headers are then only sent to its origin), or null to send the request headers to every origin. ` +
-          `https://www.electron.build/docs/migration/v27-runtime-changes#update-credentials-stay-on-the-feeds-origin`,
-        "ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED"
+          `If that server needs it, serve the update files from the feed origin or use pre-signed URLs. https://www.electron.build/docs/migration/v27-runtime-changes#update-credentials-stay-on-the-feeds-origin`
       )
     }
   }
@@ -1112,16 +1418,30 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   protected async executeDownload(taskOptions: DownloadExecutorTask): Promise<DownloadExecutorResult> {
     const fileInfo = taskOptions.fileInfo
+    // the file is hashed again against this checksum right before it is installed, so without one it could never be installed. Checked
+    // here for every provider: the GitLab and private GitHub providers and custom ones resolve files without resolveFiles' check
+    const sha512: string | undefined = fileInfo.info.sha512
+    const sha2 = "sha2" in fileInfo.info ? fileInfo.info.sha2 : undefined
+    if (!(typeof sha512 === "string" && sha512.length !== 0) && !(typeof sha2 === "string" && sha2.length !== 0)) {
+      throw newError(
+        `Update info doesn't contain a sha512 or sha2 checksum for ${urlWithoutQuery(fileInfo.info.url)}, so the update is not downloaded. ` +
+          "A downloaded update is hashed again right before it is installed, against the checksum of its update info. " +
+          "See https://www.electron.build/docs/migration/v27-runtime-changes#downloaded-updates-are-checked-again-before-they-are-installed",
+        "ERR_UPDATER_NO_CHECKSUM"
+      )
+    }
     if (fileInfo.info.sha512 == null && (fileInfo.info as any).sha2 != null) {
       this.log.warn(
-        "Update artifact is validated with a SHA-256 (sha2) checksum only. SHA-256 update checksums are deprecated; electron-builder v28 will require SHA-512 and reject SHA-256-only update metadata (fail-closed). Regenerate latest*.yml with a current electron-builder and avoid pinning electronUpdaterCompatibility to a legacy (<2.15 / 1.x) range."
+        "Update artifact is validated with a SHA-256 (sha2) checksum only. sha2 is deprecated, and update metadata without sha512 will be rejected (fail-closed): publish sha512, which electron-builder generates by default, by regenerating latest*.yml with a current electron-builder and not pinning electronUpdaterCompatibility to a legacy (<2.15 / 1.x) range."
       )
     }
     const downloadOptions: DownloadOptions = {
       headers: this.downloadRequestHeaders(fileInfo.url, taskOptions.downloadUpdateOptions),
+      ownHeaders: this.downloadOwnHeaders(taskOptions.downloadUpdateOptions),
       cancellationToken: taskOptions.downloadUpdateOptions.cancellationToken,
       sha2: (fileInfo.info as any).sha2,
       sha512: fileInfo.info.sha512,
+      maxSize: fileInfo.info.size,
     }
 
     if (this.listenerCount(DOWNLOAD_PROGRESS) > 0) {
@@ -1137,12 +1457,14 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     await fsExtra.mkdir(cacheDir, { recursive: true })
     const updateFileName = getCacheUpdateFileName(taskOptions.fileInfo, taskOptions.fileExtension)
     let updateFile = path.join(cacheDir, updateFileName)
-    const packageFile = packageInfo == null ? null : path.join(cacheDir, `package-${version}${path.extname(packageInfo.path) || ".7z"}`)
+    let packageFile = packageInfo == null ? null : path.join(cacheDir, getCachePackageFileName(version, packageInfo.path))
 
     const pendingBlockMapFile = path.join(cacheDir, "current.blockmap")
     const cachedBlockMapFile = path.join(downloadedUpdateHelper.cacheDir, "current.blockmap")
-    const done = async (isSaveCache: boolean) => {
+    // `verifiedWith`: the update info and provider the file was verified against, which the install verifies it with again
+    const done = async (isSaveCache: boolean, verifiedWith: UpdateInfoAndProvider) => {
       await downloadedUpdateHelper.setDownloadedFile(updateFile, packageFile, updateInfo, fileInfo, updateFileName, isSaveCache)
+      downloadedUpdateHelper.setVerifiedUpdateInfoAndProvider(verifiedWith)
       // before `taskOptions.done`: it emits `update-downloaded`, and an app that calls quitAndInstall() from that listener exits
       // before anything after it runs, which would leave the next update without the blockmap of the installed version
       if (await fsExtra.pathExists(pendingBlockMapFile)) {
@@ -1193,16 +1515,23 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     const cachedUpdateFile = await downloadedUpdateHelper.validateDownloadedPath(updateFile, updateInfo, fileInfo)
     if (cachedUpdateFile != null) {
       updateFile = cachedUpdateFile
+      // the package validated together with the cached installer, under the name it was saved with
+      packageFile = downloadedUpdateHelper.packageFile
+      // set when the file is the one this session already downloaded or reused and verified (a later check found the same update),
+      // `null` for a file cached by an earlier launch. The file stays verified against what it was verified with: this check's update
+      // info is the same, but its provider settings may not be
+      const verifiedInSession = downloadedUpdateHelper.updateInfoAndProvider
       // an update downloaded by an earlier session is about to be announced as ready to install without being
       // downloaded again, so the custom verifier has to gate it here too — its only other gate is the sha512 taken
       // from the very update metadata a custom verifier exists to distrust
       try {
+        await taskOptions.verifyCachedFile?.(updateFile, verifiedInSession)
         await verifyUpdateFile(updateFile)
       } catch (e: any) {
         await removeFileIfAny()
         throw e
       }
-      return await done(false)
+      return await done(false, verifiedInSession ?? taskOptions.downloadUpdateOptions.updateInfoAndProvider)
     }
 
     // a fresh download starts — drop any blockmap left over from a previous update round, so that when this round
@@ -1253,7 +1582,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     }
 
     this.log.info(`New version ${version} has been downloaded to ${updateFile}`)
-    return await done(true)
+    return await done(true, taskOptions.downloadUpdateOptions.updateInfoAndProvider)
   }
   /**
    * Logs why a differential download failed, before the full download it falls back to. Never throws: neither a throwing
@@ -1262,7 +1591,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    */
   protected logDifferentialDownloadFallback(error: unknown): void {
     try {
-      this.log.error(`Cannot download differentially, fallback to full download: ${error instanceof Error ? error.stack || String(error) : String(error)}`)
+      // a rejected block map is fully described by its message: one line, without a stack trace
+      const isRejectedBlockMap = error instanceof Error && "code" in error && error.code === ERR_UPDATER_INVALID_BLOCKMAP
+      const details = error instanceof Error ? (isRejectedBlockMap ? error.message : error.stack || String(error)) : String(error)
+      this.log.error(`Cannot download differentially, fallback to full download: ${details}`)
     } catch (_ignored) {
       // a throwing logger must not stop the fallback
     }
@@ -1280,6 +1612,12 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       if (this._testOnlyOptions != null && !this._testOnlyOptions.isUseDifferentialDownload) {
         return true
       }
+      // a differential download is planned against the update's size, so without a positive one no block map is worth fetching
+      const newFileSize = fileInfo.info.size
+      if (newFileSize == null || !Number.isSafeInteger(newFileSize) || newFileSize <= 0) {
+        const size = newFileSize == null ? "unknown" : newFileSize === 0 ? "0 bytes" : `invalid (${newFileSize})`
+        throw newError(`The size of the update "${urlWithoutQuery(fileInfo.url)}" is ${size}, it cannot be downloaded differentially`, ERR_UPDATER_INVALID_BLOCKMAP)
+      }
       const provider = downloadUpdateOptions.updateInfoAndProvider.provider
       const override = this.previousBlockmapBaseUrlOverride
       const getBlockMapFiles = () => provider.getBlockMapFiles(fileInfo.url, this.app.version, downloadUpdateOptions.updateInfoAndProvider.info.version, override)
@@ -1293,18 +1631,43 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         newBlockMapUrl = fileInfo.blockMapUrl
         oldBlockMapUrl = override ? (await getBlockMapFiles())[0] : null
       }
-      this.log.info(`Download block maps (old: "${oldBlockMapUrl ?? "cache only"}", new: ${newBlockMapUrl})`)
+      this.log.info(`Download block maps (old: "${oldBlockMapUrl == null ? "cache only" : urlWithoutQuery(oldBlockMapUrl)}", new: ${urlWithoutQuery(newBlockMapUrl)})`)
 
-      const downloadBlockMap = async (url: URL, originUrl?: URL): Promise<LoadedBlockMap> => {
+      // a v2 map may inflate to, and a v3 map may be, at most this many bytes; the old map is held to the new file's limit too: it has
+      // ample headroom for a release of a different size
+      const blockMapLimit = blockMapSizeLimit(fileInfo.info.size)
+      const downloadBlockMap = async (url: URL, originUrl?: URL): Promise<Buffer> => {
+        // a block map as published (gzipped JSON or binary) is never larger than the limit, so the download stops once the bytes it
+        // delivers (after any Content-Encoding is decoded) pass the limit
         const data = await this.httpExecutor.downloadToBuffer(url, {
           headers: this.downloadRequestHeaders(url, downloadUpdateOptions, originUrl),
+          ownHeaders: this.downloadOwnHeaders(downloadUpdateOptions),
           cancellationToken: downloadUpdateOptions.cancellationToken,
+          maxSize: blockMapLimit,
         })
 
         if (data == null || data.length === 0) {
-          throw new Error(`Blockmap "${url.href}" is empty`)
+          throw newError(`Blockmap "${urlWithoutQuery(url)}" is empty`, ERR_UPDATER_INVALID_BLOCKMAP)
         }
-        return parseBlockMapData(data, url.href)
+        return data
+      }
+
+      // the new map must be the published one when the manifest names its sha512 (checked before it is decoded or cached for the
+      // next update), and its blocks must end at the update's size (a v3 map is rejected before its records are decoded when it
+      // describes a file of another size); an old map is held to the size limit and then matched to the cached installer by
+      // isBlockMapOfFile
+      const loadNewBlockMap = (data: Buffer): LoadedBlockMap => {
+        const source = urlWithoutQuery(newBlockMapUrl)
+        verifyBlockMapSha512(data, fileInfo.info.blockMapSha512, source)
+        const loaded = parseBlockMapData(data, source, blockMapLimit, newFileSize)
+        const end = getBlockMapEnd(loaded.map)
+        if (end == null || end !== newFileSize) {
+          throw newError(
+            `Blockmap "${source}" does not describe the ${newFileSize}-byte update (${end == null ? "malformed" : `its blocks end at ${end}`})`,
+            ERR_UPDATER_INVALID_BLOCKMAP
+          )
+        }
+        return loaded
       }
 
       const downloadOptions: DifferentialDownloaderOptions = {
@@ -1330,7 +1693,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         const blockMapFile = path.join(cacheDir, "current.blockmap")
         try {
           if (await fsExtra.pathExists(blockMapFile)) {
-            return parseBlockMapData(await fsExtra.readFile(blockMapFile), blockMapFile)
+            return parseBlockMapData(await fsExtra.readFile(blockMapFile), blockMapFile, blockMapLimit, null)
           }
         } catch (e: any) {
           this.log.warn(`Cannot parse blockmap "${blockMapFile}", error: ${e}`)
@@ -1357,21 +1720,23 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
             url: newBlockMapUrl,
             oldMap: oldBlockMapData.data,
             expectedFileSize: fileInfo.info.size,
+            maxBlockMapSize: blockMapLimit,
             httpExecutor: this.httpExecutor,
             requestHeaders: this.downloadRequestHeaders(newBlockMapUrl, downloadUpdateOptions),
             cancellationToken: downloadUpdateOptions.cancellationToken,
             isUseMultipleRangeRequest: provider.isUseMultipleRangeRequest,
             logger: this.log,
           })
-          newBlockMapData = parseBlockMapData(fetched.buffer, newBlockMapUrl.href)
+          // the assembled map is byte-identical to the published file, so blockMapSha512 covers it like a whole download
+          newBlockMapData = loadNewBlockMap(fetched.buffer)
         } catch (e: unknown) {
           // a host or CDN that mishandles Range requests, or a map that fails verification: a plain GET of the new map still
           // allows a differential update
           throwIfCancelled(e, downloadUpdateOptions.cancellationToken)
-          this.log.warn(`Cannot fetch the changed parts of the block map "${newBlockMapUrl.href}", downloading it whole: ${e instanceof Error ? e.message : String(e)}`)
+          this.log.warn(`Cannot fetch the changed parts of the block map "${urlWithoutQuery(newBlockMapUrl)}", downloading it whole: ${e instanceof Error ? e.message : String(e)}`)
         }
       }
-      newBlockMapData ??= await downloadBlockMap(newBlockMapUrl)
+      newBlockMapData ??= loadNewBlockMap(await downloadBlockMap(newBlockMapUrl))
       await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper!.cacheDirForPendingUpdate)
 
       if (oldBlockMapData == null) {
@@ -1389,33 +1754,48 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
           // download copies the installed installer unchanged and fails the sha512 check. The new blockmap downloaded above is cached
           // with the update, so the next update can be differential.
           this.log.info(
-            `No cached blockmap for the old installer, and the URL of the installed version's blockmap is the update's own ("${newBlockMapUrl}") because the ` +
+            `No cached blockmap for the old installer, and the URL of the installed version's blockmap is the update's own ("${urlWithoutQuery(newBlockMapUrl)}") because the ` +
               "artifact name has no version: downloading the full update (add ${version} to the artifact name, or set previousBlockmapBaseUrlOverride, " +
               "to make the first update after an install differential)"
           )
           return true
         }
-        this.log.info(`No cached blockmap for the old installer, downloading it from "${oldBlockMapUrl}"`)
+        this.log.info(`No cached blockmap for the old installer, downloading it from "${urlWithoutQuery(oldBlockMapUrl)}"`)
         // the old blockmap comes from previousBlockmapBaseUrlOverride when the app sets it, so that origin gets the credentials
-        oldBlockMapData = await downloadBlockMap(oldBlockMapUrl, override ? new URL(override) : undefined)
+        const oldData = await downloadBlockMap(oldBlockMapUrl, override ? new URL(override) : undefined)
+        oldBlockMapData = parseBlockMapData(oldData, urlWithoutQuery(oldBlockMapUrl), blockMapLimit, null)
         if (!(await isBlockMapOfFile(oldBlockMapData.map, downloadOptions.oldFile))) {
           // e.g. a server that serves another release's blockmap under the derived name: planned against it, the download fails the sha512 check
           this.log.info(
-            `The blockmap downloaded from "${oldBlockMapUrl}" does not describe the cached "${oldInstallerFileName}" (malformed, or its blocks do not end at the file size): downloading the full update`
+            `The blockmap downloaded from "${urlWithoutQuery(oldBlockMapUrl)}" does not describe the cached "${oldInstallerFileName}" (malformed, or its blocks do not end at the file size): downloading the full update`
           )
           return true
         }
       }
 
+      let oldBlockMap = oldBlockMapData.map
+      let newBlockMap = newBlockMapData.map
       if (oldBlockMapData.format !== newBlockMapData.format) {
-        // e.g. the first release built with a newer `blockmap` format: the new map is cached above, so the next update is differential again
-        throw newError(
-          `Block map format changed (old: ${oldBlockMapData.format}, new: ${newBlockMapData.format}), so the old and new files cannot be compared block by block`,
-          "ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED"
-        )
+        // e.g. the first release built with a newer `blockmap` format (the new map is cached above, so the next update compares
+        // maps of one format again): a v2 map carries the v3 block hashes, so the v2 side is compared by those
+        try {
+          if (oldBlockMapData.format === "v2") {
+            oldBlockMap = blockMapV2ToV3Keys(oldBlockMap)
+          } else {
+            newBlockMap = blockMapV2ToV3Keys(newBlockMap)
+          }
+        } catch (e: unknown) {
+          throw newError(
+            `Block map format changed (old: ${oldBlockMapData.format}, new: ${newBlockMapData.format}) and the ${
+              oldBlockMapData.format === "v2" ? "old" : "new"
+            } v2 map cannot be compared with a v3 map (${e instanceof Error ? e.message : String(e)})`,
+            "ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED"
+          )
+        }
+        this.log.info(`Block map format changed (old: ${oldBlockMapData.format}, new: ${newBlockMapData.format}): comparing the blocks by the v3 block hashes both maps carry`)
       }
 
-      await new GenericDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download(oldBlockMapData.map, newBlockMapData.map)
+      await new GenericDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download(oldBlockMap, newBlockMap)
       return false
     } catch (e: any) {
       // a user cancellation is not a differential failure: no fallback to a full download
@@ -1428,7 +1808,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         )
       }
       if (e?.code === "ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED") {
-        // expected once, for the first update after the format changed: not a failure
+        // a v2 map that cannot be compared with a v3 one, once, for the first update after the format changed: not a failure
         this.log.info(`${e.message}: downloading this update in full; the next one is differential again`)
       } else {
         this.logDifferentialDownloadFallback(e)
@@ -1449,15 +1829,36 @@ interface LoadedBlockMap {
   readonly map: BlockMap
 }
 
-/** Decodes a block map file in either format; the v3 map starts with its magic, anything else is read as gzipped JSON (v2). */
-function parseBlockMapData(data: Buffer, source: string): LoadedBlockMap {
+/**
+ * Decodes a block map file in either format; the v3 map starts with its magic, anything else is read as gzipped JSON (v2), which
+ * may inflate to at most `maxSize` bytes (see `blockMapSizeLimit`). A v3 map is checked (at most `maxSize` bytes, its exact length,
+ * and that it describes a file of `expectedFileSize` bytes when given) before its records are decoded.
+ */
+function parseBlockMapData(data: Buffer, source: string, maxSize: number, expectedFileSize: number | null): LoadedBlockMap {
   try {
     if (isBlockMapV3(data)) {
-      return { format: "v3", data, map: toBlockMap(decodeBlockMapV3(data)) }
+      return { format: "v3", data, map: toBlockMap(decodeBlockMapV3(data, expectedFileSize, maxSize)) }
     }
-    return { format: "v2", data, map: JSON.parse(gunzipSync(data).toString()) }
-  } catch (e: any) {
-    throw new Error(`Cannot parse blockmap "${source}", error: ${e}`)
+    return { format: "v2", data, map: JSON.parse(gunzipSync(data, { maxOutputLength: maxSize }).toString()) }
+  } catch (e: unknown) {
+    throw newError(`Cannot parse blockmap "${source}", error: ${e}`, ERR_UPDATER_INVALID_BLOCKMAP)
+  }
+}
+
+/**
+ * Checks `data` against the `blockMapSha512` of the update manifest, a base64 SHA-512 (the field is new, so unlike `sha512` it has no
+ * legacy hex form). Nothing is checked when the manifest has none (electron-builder does not write it yet).
+ */
+function verifyBlockMapSha512(data: Buffer, expected: string | null | undefined, source: string): void {
+  if (expected == null) {
+    return
+  }
+  const actual = createHash("sha512").update(data).digest("base64")
+  if (actual !== expected) {
+    throw newError(
+      `Blockmap "${source}" does not match the blockMapSha512 of the update manifest (expected ${JSON.stringify(expected)}, got ${actual})`,
+      ERR_UPDATER_INVALID_BLOCKMAP
+    )
   }
 }
 
@@ -1469,7 +1870,8 @@ function parseBlockMapData(data: Buffer, source: string): LoadedBlockMap {
  */
 export async function isBlockMapOfFile(blockMap: unknown, file: string): Promise<boolean> {
   const end = getBlockMapEnd(blockMap)
-  if (end == null) {
+  // a map without a single byte describes nothing, even a 0-byte file: there is no block to copy from it
+  if (end == null || end === 0) {
     return false
   }
   const stat = await fsExtra.stat(file).catch(() => null)
@@ -1517,6 +1919,20 @@ export function getCacheUpdateFileName(fileInfo: ResolvedUpdateFileInfo, fileExt
     throw newError(`Invalid update file name: ${JSON.stringify(fileName)}`, "ERR_UPDATER_INVALID_FILE_NAME")
   }
   return fileName
+}
+
+/** @internal */
+export function getCachePackageFileName(version: string, packageUrl: string): string {
+  // the extension is taken from the URL path only: a query (an auth token, a pre-signed URL, Keygen's `?product=`) must not reach the
+  // file name, and characters such as `?` and `:` are not allowed in a Windows file name
+  let pathname: string
+  try {
+    pathname = new URL(packageUrl).pathname
+  } catch {
+    pathname = packageUrl
+  }
+  const extension = path.posix.extname(pathname)
+  return `package-${version}${/^\.[a-z0-9]{1,8}$/i.test(extension) ? extension : ".7z"}`
 }
 
 export interface DownloadUpdateOptions {
@@ -1577,6 +1993,14 @@ export interface DownloadExecutorTask {
    * For anything that must not be done to a file that is still unverified — making it executable, in particular.
    */
   readonly afterVerification?: (destinationFile: string) => Promise<void>
+
+  /**
+   * Runs before an update file that is already in the cache (matched by its sha512) is reused for this update instead of being
+   * downloaded. Throws to reject it, like a check `task` makes on a downloaded file. `verifiedInSession` is the update info and
+   * provider the file was already verified against in this session (a later check found the same update), `null` for a file cached
+   * by an earlier launch.
+   */
+  readonly verifyCachedFile?: (cachedFile: string, verifiedInSession: UpdateInfoAndProvider | null) => Promise<void>
 
   readonly done?: (event: UpdateDownloadedEvent) => Promise<any>
 }

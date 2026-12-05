@@ -1,5 +1,5 @@
 name: 'Upload test artifacts'
-description: "Upload this job's Vitest smart-cache, plus its per-shard JSON + blob reports, for the merge job to consume"
+description: "Upload this job's Vitest smart-cache, plus its per-shard JSON + blob reports, for the merge job to consume, and save the test caches it grew"
 inputs:
   name:
     description: "Unique artifact label for this shard/job (e.g. linux-3, windows-0, updater, snap-core24, e2e-apt)"
@@ -13,7 +13,7 @@ runs:
     # pattern and merge script (which expects _vitest-smart-cache.json at the artifact root) are
     # unchanged. The relative path resolves on every platform (Windows writes the same file).
     - name: Upload smart cache artifact
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: vitest-smart-cache-${{ inputs.name }}
         path: test/vitest-scripts/vitest-config/_vitest-smart-cache.json
@@ -29,7 +29,7 @@ runs:
     # upload even if the cache upload above failed; if-no-files-found: ignore for jobs that produced none.
     - name: Upload test report
       if: always()
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: vitest-report-${{ inputs.name }}
         path: |
@@ -37,3 +37,9 @@ runs:
           vitest-blobs/
         retention-days: 1
         if-no-files-found: ignore
+
+    # Every test job ends here, so this is where a job that downloaded Electron zips or toolsets the restored caches lacked saves
+    # them (see the pretest action)
+    - name: Save test caches
+      if: "!cancelled()"
+      uses: $/.github/actions/save-test-caches

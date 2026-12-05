@@ -22,6 +22,10 @@ If `GITHUB_RELEASE_TOKEN` is defined, it will be used instead of (`GH_TOKEN` or 
 - you could make your `GITHUB_TOKEN` "Read-only" when creating a fine-grained personal access token, and "Read and write" for the `GITHUB_RELEASE_TOKEN`.
 - "Contents" fine-grained permission was sufficient. (at time of writing - Apr 2024)
 
+:::info[Custom `host`]
+`github.host`, `gitlab.host` and `keygen.host` must be an ASCII host name (punycode for an internationalized name), optionally with a port. `gitlab.host` may also have a path, for a GitLab instance under a relative URL root (e.g. `example.com/gitlab`). A value with user info, a query, a fragment, a backslash, `%` or an empty path segment, or a path in `github.host` / `keygen.host`, fails at publish with an `InvalidConfigurationError`. See [the breaking-change note](./migration/v27-build-changes.md#publish-host-must-be-a-host-name).
+:::
+
 :::warning[Implicit publishing was removed in v27]
 In v26 and earlier, electron-builder auto-detected when to publish based on CI environment conditions (npm lifecycle event, a git tag in CI, etc.). **As of v27 this implicit behavior is removed** — publishing never happens unless you request it. This closes a hole where unfinished work or secrets could be published unintentionally.
 
@@ -56,7 +60,7 @@ win:
 
 ### Which settings become the auto-update feed (`app-update.yml`) {#app-update-yml-feed}
 
-The auto-update feed an installed app polls is the **first** provider written to `app-update.yml` inside the packaged app. One packaged app (for example `win-unpacked`, `linux-unpacked` or the `.app` bundle) holds a single `app-update.yml`, shared by every target built from it. It is resolved like this:
+The auto-update feed an installed app polls is the **first** provider written to `app-update.yml` inside the packaged app. One packaged app (for example `win-unpacked`, `linux-unpacked` or the `.app` bundle) holds a single `app-update.yml`, shared by every target built from it. Every option of that provider except `awsCredentials` is written to it in plain text, so never put a token in the `publish` configuration: use `private: true` with a `GH_TOKEN` provided at runtime, or a per-user token passed to `setFeedURL` — a token hard-coded in the app's code is just as easy to extract (see [Private GitHub Update Repo](./features/auto-update.md#private-github-update-repo)). The feed is resolved like this:
 
 1. The targets of that app that write update info — NSIS/NSIS web installer, AppX with `electronUpdaterAware`, macOS dmg/zip, AppImage, deb/rpm/pacman — each resolve their own `publish`: the target-level value (e.g. `nsis.publish`) first, then the platform level (`win.publish`), then the top level.
 2. If one or more of them emit a manifest under those settings, their first provider that receives the manifest becomes the feed — a provider with `publishAutoUpdate: false` gets no `latest*.yml`, so it is skipped (with `publish: [{ provider: "s3", …, publishAutoUpdate: false }, "github"]` the feed is GitHub). They must agree: two such targets whose first providers differ (for example `nsis.publish` pointing at S3 while an AppX inherits `win.publish: github`, or `dmg.publish` differing from `zip.publish`) would leave some installs polling a feed that never receives their manifest. A publishing build then fails at build start with an `InvalidConfigurationError`; a build without a publish policy logs a warning that publishing will fail, and writes no `app-update.yml` for that app. Configure `publish` once at the platform level, or give the targets the same first provider (later providers may differ). Only what decides the feed is compared — the provider and options such as `url`, `bucket`, `region`, `path`, `owner`, `repo` or `channel`; options that only affect the upload (`publishAutoUpdate`, `timeout`, and for S3-compatible providers `acl`, `storageClass`, `encryption`) may differ.
@@ -78,9 +82,11 @@ You can also configure publishing using CLI arguments, for example, to force pub
 
 A [custom](#custom-publisher) publish provider can be used if needed.
 
-:::tip[Macros]
-In all publish options [File Macros](./file-patterns.md#file-macros) are supported.
-:::
+### Macros {#publish-macros}
+
+In all publish options [File Macros](./file-patterns.md#file-macros) are supported. The files that `afterAllArtifactBuild` returns and the files of `electron-builder publish` are uploaded with the root `publish` configuration and no target platform or arch: there the macros are expanded, except that `${os}` stays as written, with a warning, and `${arch}` is removed. To upload these files to a folder per OS, use `${platform}` (the `process.platform` of the machine that runs electron-builder) or an `${env.NAME}` macro in the root `publish` configuration; `mac.publish`, `win.publish` and `linux.publish` can keep `${os}` for the platform artifacts.
+
+When the build publishes and `afterAllArtifactBuild` is set, the macros of the root `publish` configuration are expanded at build start, so a macro that cannot be expanded (an unset `${env.NAME}`, `${author}` without an author, or an unknown macro) fails the build before anything is packed, also when the hook returns no files. `electron-builder publish` fails on such a macro too, before it uploads anything.
 
 ## How to Publish
 
@@ -276,7 +282,7 @@ class CustomPublisher {
 module.exports = CustomPublisher
 ```
 
-electron-updater can only read a `custom` feed when the app passes a provider class itself, for example `autoUpdater.setFeedURL({ provider: "custom", updateProvider: MyProvider })`. To serve updates from your own server without writing a provider, use the [generic](#byo-generic-create-your-own) provider.
+electron-updater can only read a `custom` feed when the app passes a provider class itself, for example `autoUpdater.setFeedURL({ provider: "custom", updateProvider: MyProvider })`. The provider class returns its feed URL from `Provider.feedBaseUrl` (see [Auto Update](./features/auto-update.md#custom-options-instantiating-updater-directly)). To serve updates from your own server without writing a provider, use the [generic](#byo-generic-create-your-own) provider.
 
 ## BYO Generic (create-your-own)
 (And maybe submit it upstream in a PR!)

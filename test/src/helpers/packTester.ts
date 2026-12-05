@@ -1,6 +1,6 @@
 import { PublishManager } from "app-builder-lib"
 import { verifyAsarFileTree as _verifyAsarFileTree } from "./asarVerifier"
-import { computeArchToTargetNamesMap, getLinuxToolsMacToolset, parsePlistFile, PlistObject } from "app-builder-lib/internal"
+import { computeArchToTargetNamesMap, getArchiveToolsetBinDir, parsePlistFile, PlistObject } from "app-builder-lib/internal"
 import { addValue, copyDir, deepAssign, exec, executeFinally, exists, FileCopier, isEmptyOrSpaces, log, retry, USE_HARD_LINKS, walk } from "builder-util"
 import { CancellationToken, UpdateFileInfo } from "builder-util-runtime"
 import {
@@ -30,14 +30,15 @@ import { TmpDir } from "temp-file"
 import { getCollectorByPackageManager, PM } from "app-builder-lib/internal"
 import { promisify } from "util"
 import { macSigningCredentialsInfo, WIN_SIGNING_PUBLISHER_NAME, winSigningCredentialsInfo } from "./codeSignData"
+import { withCrossProcessLock, withMacKeychainLock } from "./crossProcessLock"
 import { assertThat } from "./fileAssert"
 import AdmZip from "adm-zip"
 // @ts-ignore
 import sanitizeFileName from "sanitize-filename"
-import type { ExpectStatic } from "vitest"
+import { inject, type ExpectStatic } from "vitest"
 import { computeDefaultAppDirectory, installDependencies } from "app-builder-lib/internal"
 import { ELECTRON_VERSION } from "./testConfig"
-import { execSync } from "child_process"
+import { execSync, spawnSync } from "child_process"
 import { detectPackageManager } from "app-builder-lib/src/node-module-collector/packageManager"
 import { SelfSignedIdentity } from "./selfSignedIdentity"
 
@@ -312,6 +313,23 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
   if (configuration.updateManifest === undefined) {
     ;(configuration as any).updateManifest = false
   }
+  // Fixture builds use the fastest compression unless the test sets its own, so only the tests about compression pay for it.
+  // The fixtures' package.json already says "store", but fpm ignores it and packs deb/rpm/pacman with xz, so those default
+  // to gzip here.
+  if (configuration.compression === undefined) {
+    ;(configuration as any).compression = "store"
+  }
+  if (packagerOptions.targets?.has(Platform.LINUX) === true) {
+    for (const [target, fastest] of [
+      ["deb", "gz"],
+      ["rpm", "gzip"],
+      ["pacman", "gz"],
+    ] as const) {
+      if (configuration[target]?.compression === undefined) {
+        ;(configuration as any)[target] = { ...configuration[target], compression: fastest }
+      }
+    }
+  }
   // The same for Windows update signature verification: fixture builds are unsigned unless the test signs them (signedWin), and since
   // v27 a build that writes app-update.yml without a publisherName fails. Opt them out explicitly - app-update.yml then carries
   // `verifyUpdateCodeSignature: false`, as the snapshots show - unless the test configures win.sign or the verification itself
@@ -383,23 +401,34 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
         }
       })
 
-      const tmpCache = await tmpDir.createTempDir({ prefix: "cache-" })
       const tmpHome = await tmpDir.createTempDir({ prefix: "home-" })
+      // Every test still installs its fixture for real, in its own HOME, but the package-manager downloads are shared across the
+      // run (see vitest-package-manager-caches.ts), so a test no longer downloads npm/pnpm/yarn through corepack and every package
+      // anew. Corepack (renames each download into place and tolerates a torn lastKnownGood.json), the npm cache and the pnpm store
+      // are safe for concurrent processes and shared by all workers; the yarn caches are not proven so and belong to one worker,
+      // whose test files run one after another.
+      const cacheDir = inject("packageManagerCacheDir")
+      const workerCacheDir = path.join(cacheDir, `worker-${process.env.VITEST_POOL_ID}`)
       const runtimeEnv = {
         ...process.env,
-        // corepack
-        // COREPACK_HOME,
-        // COREPACK_ENABLE_DOWNLOADS: "1",
+        COREPACK_HOME: path.join(cacheDir, "corepack"),
         // yarn
         HOME: tmpHome,
         USERPROFILE: tmpHome, // for Windows compatibility
-        YARN_CACHE_FOLDER: tmpCache, // this doesn't seem to always work in concurrent tests? So we must set manually
+        YARN_CACHE_FOLDER: path.join(workerCacheDir, "yarn"), // yarn 1 (yarn berry uses its global folder's cache instead)
+        YARN_GLOBAL_FOLDER: path.join(workerCacheDir, "yarn-berry"),
         // YARN_DISABLE_TELEMETRY: "1",
         // YARN_ENABLE_TELEMETRY: "false",
         YARN_IGNORE_PATH: "1", // ignore globally installed yarn binaries
         YARN_ENABLE_IMMUTABLE_INSTALLS: "false", // to be sure that --frozen-lockfile is not used
         // YARN_NODE_LINKER: "node-modules", // force to not use pnp (as there's no way to access virtual packages within the paths returned by pnpm)
-        npm_config_cache: tmpCache, // prevent npm fallback caching
+        npm_config_cache: path.join(cacheDir, "npm"),
+        // pnpm 11 reads `pnpm_config_*` only, so a test pinning an older pnpm keeps a store in its own HOME. The store's files are
+        // copied (or cloned) into node_modules rather than hard-linked, so a test that edits an installed file can't change it for
+        // the other tests.
+        pnpm_config_store_dir: path.join(cacheDir, "pnpm-store"),
+        pnpm_config_cache_dir: path.join(cacheDir, "pnpm-cache"),
+        pnpm_config_package_import_method: "clone-or-copy",
       }
       const postNodeModulesInstallHook = checkOptions.projectDirCreated ? await checkOptions.projectDirCreated(projectDir, tmpDir, runtimeEnv) : null
 
@@ -412,7 +441,17 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
       } else {
         log.info({ pm, version: version, projectDir }, "activating corepack")
         try {
-          execSync(`corepack enable ${cli}`, { env: runtimeEnv, cwd: projectDir, stdio: ["ignore", "ignore", "ignore"] })
+          // Once per run: on Windows every `corepack enable` deletes and rewrites the shims next to node, and a test running in another
+          // worker then fails to start them ("npm.CMD is not recognized").
+          const marker = path.join(cacheDir, `corepack-enabled-${cli}`)
+          if (!(await exists(marker))) {
+            await withCrossProcessLock(`corepack-enable-${cli}-${path.basename(cacheDir)}`, async () => {
+              if (!(await exists(marker))) {
+                execSync(`corepack enable ${cli}`, { env: runtimeEnv, cwd: projectDir, stdio: ["ignore", "ignore", "ignore"] })
+                await fs.writeFile(marker, "")
+              }
+            })
+          }
         } catch (err: any) {
           log.warn({ message: err.message }, "⚠️ corepack enable failed (possibly already enabled)")
         }
@@ -493,16 +532,22 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
         packagerOptions.projectDir = path.resolve(projectDir, packagerOptions.projectDir)
       }
 
-      const { packager, outDir } = await packAndCheck(
-        expect,
-        {
-          projectDir,
-          ...packagerOptions,
-        },
-        checkOptions,
-        runtimeEnv,
-        { projectDir, tmpDir }
-      )
+      const pack = () =>
+        packAndCheck(
+          expect,
+          {
+            projectDir,
+            ...packagerOptions,
+          },
+          checkOptions,
+          runtimeEnv,
+          { projectDir, tmpDir }
+        )
+      // Signing on macOS adds a temporary keychain to the user's keychain search list by reading the list and writing it back
+      // (createKeychain in macCodeSign.ts), so two signed builds in parallel test workers can drop each other's keychain and fail to
+      // find their identity. Take turns for the build; everything else in the test still runs in parallel.
+      const signsOnMac = process.platform === "darwin" && ((packagerOptions.config as Configuration | null | undefined)?.cscLink != null || process.env.CSC_LINK != null)
+      const { packager, outDir } = signsOnMac ? await withMacKeychainLock(pack) : await pack()
 
       if (checkOptions.packed != null) {
         await checkOptions.packed(createPackedContext(outDir, packager, projectDir, tmpDir))
@@ -510,6 +555,35 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
     })(),
     (): any => (tmpDir === checkOptions.tmpDir ? null : tmpDir.cleanup())
   )
+}
+
+/**
+ * `app` for the tests of what a Linux target computes (its `effectiveOptionComputed` options, warnings and errors) rather than what it
+ * packages: the app is assembled from the real Electron distribution, but the fixture has no dependencies to install and the tests stop
+ * the target before it runs the external tool (snapcraft, flatpak-builder) through `effectiveOptionComputed`. The artifacts are
+ * snapshotted as `assertPack` does.
+ */
+export async function assertLinuxTargetConfig(
+  expect: ExpectStatic,
+  tmpDir: TmpDir,
+  packagerOptions: PackagerOptions,
+  checkOptions: { readonly projectDirCreated?: (projectDir: string) => Promise<any> } = {}
+): Promise<void> {
+  const projectDir = await tmpDir.getTempDir({ prefix: "test_project" })
+  await copyDir(path.join(getFixtureDir(), "test-app-one"), projectDir)
+  await checkOptions.projectDirCreated?.(projectDir)
+
+  const packager = new Packager({
+    projectDir,
+    ...packagerOptions,
+    // unsigned update manifests, as assertPack sets them
+    config: { updateManifest: false, ...(packagerOptions.config as Configuration | undefined) },
+  })
+  const publishManager = new PublishManager(packager, { publish: "never" })
+  const artifacts = collectArtifacts(expect, packager)
+  await packager.build()
+  await publishManager.awaitTasks()
+  expect(await toArtifactSnapshot(packagerOptions.targets!, artifacts)).toMatchSnapshot()
 }
 
 function createPackedContext(outDir: string, packager: Packager, projectDir: string, tmpDir: TmpDir): PackedContext {
@@ -702,6 +776,46 @@ async function packAndCheck(
   ;(packager as any).runtimeEnvironmentVariables = runtimeEnv
   const publishManager = new PublishManager(packager, { publish: "publish" in checkOptions ? checkOptions.publish : "never" })
 
+  const artifacts = collectArtifacts(expect, packager)
+
+  const { outDir, platformToTargets } = await packager.build()
+  await publishManager.awaitTasks()
+
+  if (packagerOptions.platformPackagerFactory != null) {
+    return { packager, outDir }
+  }
+
+  expect(await toArtifactSnapshot(packagerOptions.targets!, artifacts)).toMatchSnapshot()
+
+  c: for (const [platform, archToType] of packagerOptions.targets!) {
+    // the archs the build resolved: the requested ones, or the ones the platform's `target` option names (the build leaves `targets` as requested)
+    const key = platform.buildConfigurationKey
+    const platformOptions = (key === "mac" || key === "win" || key === "linux" ? packager.config[key] : null) ?? {}
+    for (const [arch, targets] of computeArchToTargetNamesMap(archToType, { platformOptions, defaultTarget: [] }, platform)) {
+      if (targets.length === 1 && targets[0] === DIR_TARGET) {
+        continue c
+      }
+
+      const nameToTarget = platformToTargets.get(platform)!
+      if (platform === Platform.MAC) {
+        const subDir = nameToTarget.has("mas-dev") ? "mas-dev" : nameToTarget.has("mas") ? "mas" : "mac"
+        const packedAppDir = path.join(outDir, `${subDir}${getArchSuffix(arch)}`, `${packager.appInfo.productFilename}.app`)
+        await checkMacResult(expect, packager, packagerOptions, checkOptions, packedAppDir)
+      } else if (earlyExited.has(`${platform.buildConfigurationKey}:${arch}`)) {
+        // afterPackTestHook skipped the target builds for this arch — nothing to check beyond the artifact snapshot
+        continue
+      } else if (platform === Platform.LINUX) {
+        await checkLinuxResult(expect, outDir, packager, arch, nameToTarget)
+      } else if (platform === Platform.WINDOWS) {
+        await checkWindowsResult(expect, packager, checkOptions, artifacts.get(platform)!, nameToTarget)
+      }
+    }
+  }
+
+  return { packager, outDir }
+}
+
+function collectArtifacts(expect: ExpectStatic, packager: Packager): Map<Platform, Array<ArtifactCreated>> {
   const artifacts: Map<Platform, Array<ArtifactCreated>> = new Map()
   packager.onArtifactCreated(event => {
     if (event.file == null) {
@@ -711,16 +825,13 @@ async function packAndCheck(
     assertThat(expect, event.file).isAbsolute()
     addValue(artifacts, event.packager.platform, event)
   })
+  return artifacts
+}
 
-  const { outDir, platformToTargets } = await packager.build()
-  await publishManager.awaitTasks()
-
-  if (packagerOptions.platformPackagerFactory != null) {
-    return { packager, outDir }
-  }
-
+/** The artifacts of a build, by platform, without the properties that vary from run to run or only add noise */
+async function toArtifactSnapshot(targets: ReadonlyMap<Platform, unknown>, artifacts: ReadonlyMap<Platform, Array<ArtifactCreated>>): Promise<any> {
   const objectToCompare: any = {}
-  for (const platform of packagerOptions.targets!.keys()) {
+  for (const platform of targets.keys()) {
     objectToCompare[platform.buildConfigurationKey] = await Promise.all(
       (artifacts.get(platform) || []).sort(sortArtifacts).map(async it => {
         const result: any = { ...it }
@@ -766,34 +877,7 @@ async function packAndCheck(
     )
   }
 
-  expect(objectToCompare).toMatchSnapshot()
-
-  c: for (const [platform, archToType] of packagerOptions.targets!) {
-    // the archs the build resolved: the requested ones, or the ones the platform's `target` option names (the build leaves `targets` as requested)
-    const key = platform.buildConfigurationKey
-    const platformOptions = (key === "mac" || key === "win" || key === "linux" ? packager.config[key] : null) ?? {}
-    for (const [arch, targets] of computeArchToTargetNamesMap(archToType, { platformOptions, defaultTarget: [] }, platform)) {
-      if (targets.length === 1 && targets[0] === DIR_TARGET) {
-        continue c
-      }
-
-      const nameToTarget = platformToTargets.get(platform)!
-      if (platform === Platform.MAC) {
-        const subDir = nameToTarget.has("mas-dev") ? "mas-dev" : nameToTarget.has("mas") ? "mas" : "mac"
-        const packedAppDir = path.join(outDir, `${subDir}${getArchSuffix(arch)}`, `${packager.appInfo.productFilename}.app`)
-        await checkMacResult(expect, packager, packagerOptions, checkOptions, packedAppDir)
-      } else if (earlyExited.has(`${platform.buildConfigurationKey}:${arch}`)) {
-        // afterPackTestHook skipped the target builds for this arch — nothing to check beyond the artifact snapshot
-        continue
-      } else if (platform === Platform.LINUX) {
-        await checkLinuxResult(expect, outDir, packager, arch, nameToTarget)
-      } else if (platform === Platform.WINDOWS) {
-        await checkWindowsResult(expect, packager, checkOptions, artifacts.get(platform)!, nameToTarget)
-      }
-    }
-  }
-
-  return { packager, outDir }
+  return objectToCompare
 }
 
 async function checkLinuxResult(expect: ExpectStatic, outDir: string, packager: Packager, arch: Arch, nameToTarget: Map<string, Target>) {
@@ -811,13 +895,7 @@ async function checkLinuxResult(expect: ExpectStatic, outDir: string, packager: 
   }
 
   const { member: controlMember, tarArgs: controlArgs } = await resolveDebMember(packagePath, "control.tar.")
-  const control = parseDebControl(
-    (
-      await execShell(`'${await getArExecutable()}' p '${packagePath}' ${controlMember} | '${await getTarExecutable()}' -x ${controlArgs} --to-stdout ./control`, {
-        maxBuffer: 10 * 1024 * 1024,
-      })
-    ).stdout
-  )
+  const control = parseDebControl(await extractDebMember(packagePath, controlMember, ["-x", ...controlArgs, "--to-stdout", "./control"]))
 
   delete control.Version
   delete control.Size
@@ -1003,22 +1081,39 @@ const checkResult = (expect: ExpectStatic, artifacts: Array<ArtifactCreated>, ex
   return { packageFile, zip, allFiles }
 }
 
-export const execShell: any = promisify(require("child_process").exec)
+// runs a program without a shell; throws when it fails to start or exits non-zero
+function run(file: string, args: Array<string>, input?: Buffer): { stdout: Buffer; stderr: string } {
+  const result = spawnSync(file, args, { input, maxBuffer: 1024 * 1024 * 1024 })
+  if (result.error != null) {
+    throw result.error
+  }
+  if (result.status !== 0) {
+    throw new Error(`${file} ${args.join(" ")} exited with ${result.status}: ${result.stderr}`)
+  }
+  return { stdout: result.stdout, stderr: result.stderr.toString() }
+}
+
+/** `ar p <debFile> <member> | tar <tarArgs>`, returning tar's stdout */
+export async function extractDebMember(debFile: string, member: string, tarArgs: Array<string>): Promise<string> {
+  const { stdout: data } = run(await getArExecutable(), ["p", debFile, member])
+  return run(await getTarExecutable(), tarArgs, data).stdout.toString()
+}
 
 export async function getTarExecutable() {
-  return process.platform === "darwin" ? (await getLinuxToolsMacToolset()).gtar : "tar"
+  return process.platform === "darwin" ? path.join((await getArchiveToolsetBinDir(undefined, "")) ?? "", "gtar") : "tar"
 }
 
 export async function getArExecutable() {
   if (process.platform === "darwin") {
-    return (await getLinuxToolsMacToolset()).ar
+    return path.join((await getArchiveToolsetBinDir(undefined, "")) ?? "", "ar")
   }
   return "ar"
 }
 
-export async function resolveDebMember(debFile: string, memberPrefix: "data.tar." | "control.tar."): Promise<{ member: string; tarArgs: string }> {
+export async function resolveDebMember(debFile: string, memberPrefix: "data.tar." | "control.tar."): Promise<{ member: string; tarArgs: Array<string> }> {
   const arExecutable = await getArExecutable()
-  const { stdout: memberList, stderr } = await execShell(`'${arExecutable}' t '${debFile}'`, { maxBuffer: 1024 * 1024 })
+  const { stdout, stderr } = run(arExecutable, ["t", debFile])
+  const memberList = stdout.toString()
   if (stderr.length > 0) {
     throw new Error(`Failed to list members of ${debFile}: ${stderr}`)
   }
@@ -1029,7 +1124,7 @@ export async function resolveDebMember(debFile: string, memberPrefix: "data.tar.
   if (member == null) throw new Error(`No ${memberPrefix}* member found in ${debFile}`)
   const ext = member.slice(memberPrefix.length)
   // Short flags (-J, -z, -j) are safe to concatenate; zstd requires a standalone long option
-  const tarArgs = ext === "xz" ? "-J" : ext === "gz" ? "-z" : ext === "bz2" ? "-j" : ext === "zst" || ext === "zstd" ? "--zstd" : "-J"
+  const tarArgs = [ext === "xz" ? "-J" : ext === "gz" ? "-z" : ext === "bz2" ? "-j" : ext === "zst" || ext === "zstd" ? "--zstd" : "-J"]
   return { member, tarArgs }
 }
 
@@ -1040,15 +1135,7 @@ export async function readDebCompression(debFile: string): Promise<string> {
 
 async function getContents(packageFile: string) {
   const { member, tarArgs } = await resolveDebMember(packageFile, "data.tar.")
-  const arExecutable = await getArExecutable()
-  const result = await execShell(`'${arExecutable}' p '${packageFile}' ${member} | '${await getTarExecutable()}' -t ${tarArgs}`, {
-    maxBuffer: 10 * 1024 * 1024,
-    env: {
-      ...process.env,
-    },
-  })
-
-  const contents = parseFileList(result.stdout, true)
+  const contents = parseFileList(await extractDebMember(packageFile, member, ["-t", ...tarArgs]), true)
   return pathSorter(contents.filter(it => !(it.includes(`/locales/`) || it.includes(`/libgcrypt`) || it.includes("/inspector/"))))
 }
 

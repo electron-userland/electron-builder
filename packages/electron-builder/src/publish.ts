@@ -1,8 +1,8 @@
 #! /usr/bin/env node
 
 import { fileURLToPath } from "node:url"
-import { AppInfo, CancellationToken, Packager, PackagerOptions, PublishManager, PublishOptions, UploadTask, checkBuildRequestOptions } from "app-builder-lib"
-import { Publish, checkUpdateManifestBeforeUpload, computeSafeArtifactNameIfNeeded, getConfig } from "app-builder-lib/internal"
+import { AppInfo, CancellationToken, Configuration, Packager, PackagerOptions, PublishManager, PublishOptions, UploadTask, checkBuildRequestOptions } from "app-builder-lib"
+import { Publish, checkUpdateManifestBeforeUpload, computeSafeArtifactNameIfNeeded, warnAboutUpdateFilesBeforeUpload } from "app-builder-lib/internal"
 import { Executables, InvalidConfigurationError, archFromString, log, printErrorAndExit } from "builder-util"
 import type { PublishPolicy } from "electron-publish"
 import chalk from "chalk"
@@ -63,8 +63,17 @@ export async function publishArtifactsWithOptions(
   publishConfiguration?: Publish,
   publishOptions?: PublishOptions
 ) {
-  const projectDir = process.cwd()
-  const config = await getConfig(projectDir, configurationFilePath || null, { publish: publishConfiguration, detectUpdateChannel: false })
+  // the overrides only, a config file path in `extends`: the Packager loads the configuration itself. Given the configuration getConfig
+  // had loaded, it merged the file into itself, so a `publish` list failed validation (JSON, YAML) or contained itself (a JS config, the
+  // same required object both times). The path is absolute so that the Packager reads it as the config file even without a dot
+  // (`-c ci/ebconfig`), instead of a parent of the default configuration
+  const config: Configuration = { detectUpdateChannel: false }
+  if (publishConfiguration !== undefined) {
+    config.publish = publishConfiguration
+  }
+  if (configurationFilePath) {
+    config.extends = path.resolve(configurationFilePath)
+  }
 
   const buildOptions: BuildOptions = normalizeOptions({ config, publish: publishOptions?.publish })
   checkBuildRequestOptions(buildOptions)
@@ -101,12 +110,16 @@ export async function publishPackageWithTasks(
   packager: Packager = new Packager(options, cancellationToken)
 ) {
   await packager.validateConfig()
+  // only warns, before the checks that can fail the command, so that its warnings are shown either way
+  await warnAboutUpdateFilesBeforeUpload(uploadTasks)
   // every update manifest is checked before anything is uploaded, as a build checks it before writing it; outside the upload's
   // error handling, so that a manifest that fails the check fails the command
   for (const { file } of uploadTasks) {
     await checkUpdateManifestBeforeUpload(file, packager.config)
   }
+  // a Packager that does not build has no AppInfo of its own; custom publishers read it as `context.packager.appInfo`
   const appInfo = new AppInfo(packager, buildVersion)
+  packager._appInfo = appInfo
   const publishManager = new PublishManager(packager, options, cancellationToken)
 
   const sigIntHandler = () => {

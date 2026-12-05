@@ -1,18 +1,26 @@
-import { decodeCscLinkBase64, InvalidConfigurationError, resolveCscLinkPath, statOrNull } from "builder-util"
+import { decodeCscLinkBase64, InvalidConfigurationError, resolveCscLinkPath } from "builder-util"
 
 import { TmpDir } from "temp-file"
 import { download } from "../util/electronGet.js"
 import _fsExtra from "fs-extra"
-const { outputFile } = _fsExtra
+const { outputFile, stat } = _fsExtra
 
 /** @private */
 export async function importCertificate(cscLink: string, tmpDir: TmpDir, currentDir: string): Promise<string> {
   cscLink = cscLink.trim()
 
   if (cscLink.startsWith("https://")) {
+    // the TypeError of new URL would hold the whole link, user info and query included, in its input property
+    // (not URL.canParse: the TypeScript of the schema generation, typescript-json-schema, does not know it)
+    try {
+      new URL(cscLink)
+    } catch {
+      throw new InvalidConfigurationError(
+        "A certificate link (cscLink, cscInstallerLink, CSC_LINK, WIN_CSC_LINK or CSC_INSTALLER_LINK) is an https link that is not a valid URL (the link is not shown)"
+      )
+    }
     const tempFile = await tmpDir.getTempFile({ suffix: ".p12" })
-    // CSC_LINK is the caller's own certificate — no pre-known hash is possible.
-    await download(cscLink, tempFile, null)
+    await download(cscLink, tempFile)
     return tempFile
   }
 
@@ -24,12 +32,16 @@ export async function importCertificate(cscLink: string, tmpDir: TmpDir, current
   }
 
   const file = resolveCscLinkPath(cscLink, currentDir)
-  const stat = await statOrNull(file)
-  if (stat == null) {
-    throw new InvalidConfigurationError(`${file} doesn't exist`)
-  } else if (!stat.isFile()) {
-    throw new InvalidConfigurationError(`${file} not a file`)
-  } else {
+  // any other link is read as a path, and can be a mistyped URL with user info or a pre-signed query, or a truncated base64 value: no error
+  // shows it, not even an error of stat (ENAMETOOLONG for a long query, EACCES), which names the path, only that error's code
+  const reason = await stat(file).then(
+    it => (it.isFile() ? null : "not a file"),
+    (e: any) => (typeof e?.code === "string" ? e.code : "cannot read it")
+  )
+  if (reason == null) {
     return file
   }
+  throw new InvalidConfigurationError(
+    `A certificate link (cscLink, cscInstallerLink, CSC_LINK, WIN_CSC_LINK or CSC_INSTALLER_LINK) is not an https:// link, a base64 value or a path to a file (${reason}; the link is not shown)`
+  )
 }

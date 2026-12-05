@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import { createRequire } from "node:module"
 import * as path from "node:path"
 import { TmpDir } from "temp-file"
-import { vi } from "vitest"
+import { afterEach, vi } from "vitest"
 
 // scripts/aggregate-changesets.mjs on throwaway git repos versioned by the real changesets CLI (and its pnpm patches),
 // with an offline changelog generator instead of changesets-changelog-clean (which looks up PRs on GitHub)
@@ -433,6 +433,87 @@ describe("aggregate-changesets", () => {
     expect(rootChangelog(dir)).toBe(released)
   })
 
+  test("backfills the releases of a release/v* branch that the changelog doesn't have yet", async ({ expect, tmpDir }) => {
+    const { dir } = await createRepo(tmpDir)
+    // HEAD contains it, and no release has an electron-updater@1.0.0 sub-section
+    git(dir, "tag", "electron-updater@1.0.0", "electron-builder@1.0.0")
+    // without its own changesets, master releases electron-updater as a patch prerelease, which sorts below the
+    // electron-updater releases of release/v1
+    fs.rmSync(path.join(dir, ".changeset/b-updater-minor.md"))
+    fs.rmSync(path.join(dir, ".changeset/e-updater-runtime.md"))
+    commit(dir, "chore: no updater changes (#2)")
+
+    // release/v1, branched before pre mode, released like release/v26: conventional-changelog dates a release of
+    // electron-builder in CHANGELOG.md, and the release is tagged electron-builder@ and electron-updater@
+    git(dir, "checkout", "-q", "-b", "release/v1", "electron-builder@1.0.0")
+    const backport = (pr: number, releases: Record<string, string>, summary: string, tags: Array<string>, date = "") => {
+      writeChangeset(dir, `backport-${pr}`, releases, summary)
+      const sha = commit(dir, `${summary} (#${pr})`)
+      changeset(dir, "version")
+      const builderVersion = tags.find(tag => tag.startsWith("electron-builder@"))?.slice("electron-builder@".length)
+      if (builderVersion !== undefined) {
+        write(dir, "CHANGELOG.md", `## ${builderVersion} (${date})\n\n\n### Bug Fixes\n\n* ${summary}\n\n\n\n${rootChangelog(dir)}`)
+      }
+      commit(dir, `chore(deploy): Release (#${pr + 1})`)
+      tags.forEach(tag => git(dir, "tag", tag))
+      return sha
+    }
+    const both = backport(
+      3,
+      { "app-builder-lib": "patch", "electron-updater": "patch" },
+      "fix: a backport of both",
+      ["electron-builder@1.0.1", "electron-updater@1.0.1"],
+      "2020-03-03"
+    )
+    const builder = backport(5, { "app-builder-lib": "patch" }, "fix: a builder backport", ["electron-builder@1.0.2"], "2020-04-04")
+    // follows an electron-builder release: placed above it
+    const updater = backport(7, { "electron-updater": "patch" }, "fix: an updater backport", ["electron-updater@1.0.2"])
+    // follows a release of electron-updater alone: its range starts there, not at electron-builder@1.0.2
+    const builderAfter = backport(9, { "app-builder-lib": "patch" }, "fix: a later builder backport", ["electron-builder@1.0.3"], "2020-05-05")
+
+    // the release run on master: its own release, then release/v1's releases below it, in the order of release/v1
+    git(dir, "checkout", "-q", "master")
+    version(dir)
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "packages/electron-updater/package.json"), "utf8")).version).toBe("1.0.1-alpha.0")
+    aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md")
+    const sections = rootChangelog(dir).split("\n\n\n\n")
+    expect(sections[0]).toMatch(/^# \[2\.0\.0-alpha\.0\]/)
+    expect(sections.slice(1)).toEqual([
+      `# [1.0.3](${COMPARE}/electron-builder@1.0.2...electron-builder@1.0.3) (2020-05-05)\n\n## electron-builder@1.0.3\n\n### Patch Changes\n\n- fix: a later builder backport (${builderAfter}) — \`app-builder-lib\``,
+      `# [electron-updater@1.0.2](${COMPARE}/electron-updater@1.0.1...electron-updater@1.0.2) (${dateOf(dir, "electron-updater@1.0.2")})\n\n## electron-updater@1.0.2\n\n### Patch Changes\n\n- fix: an updater backport (${updater})`,
+      `# [1.0.2](${COMPARE}/electron-builder@1.0.1...electron-builder@1.0.2) (2020-04-04)\n\n## electron-builder@1.0.2\n\n### Patch Changes\n\n- fix: a builder backport (${builder}) — \`app-builder-lib\``,
+      `# [1.0.1](${COMPARE}/electron-builder@1.0.0...electron-builder@1.0.1) (2020-03-03)\n\n## electron-builder@1.0.1\n\n### Patch Changes\n\n- fix: a backport of both (${both}) — \`app-builder-lib\`\n\n## electron-updater@1.0.1\n\n### Patch Changes\n\n- fix: a backport of both (${both})`,
+      LEGACY,
+    ])
+
+    // a release the file has is left as it is, also one that has electron-updater as a sub-section
+    const edited = rootChangelog(dir).replace("- fix: a backport of both (", "- fix: a backport of both, reworded (")
+    fs.writeFileSync(path.join(dir, "CHANGELOG.md"), edited)
+    expect(aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md").stderr).toBe("aggregate-changesets: backfill: CHANGELOG.md has every release of older release lines\n")
+    expect(rootChangelog(dir)).toBe(edited)
+
+    // on release/v1, master's newer releases are not backfilled, although its electron-updater sorts below release/v1's
+    commit(dir, "chore(deploy): Release (#11)")
+    git(dir, "tag", "electron-builder@2.0.0-alpha.0")
+    git(dir, "tag", "electron-updater@1.0.1-alpha.0")
+    // nor a release of electron-updater alone made after the cut while electron-builder was still 1.x, as master can
+    // make one before its own electron-builder leaves the major the branch was cut at
+    git(dir, "checkout", "-q", "-b", "updater-before-next-major", "electron-builder@1.0.0")
+    writeChangeset(dir, "updater-feature", { "electron-updater": "minor" }, "feat: an updater feature")
+    commit(dir, "feat: an updater feature (#12)")
+    changeset(dir, "version")
+    commit(dir, "chore(deploy): Release (#13)")
+    git(dir, "tag", "electron-updater@1.1.0")
+    git(dir, "checkout", "-q", "release/v1")
+    const branch = rootChangelog(dir)
+    aggregate(dir, "--mode", "backfill", "--insert", "CHANGELOG.md")
+    expect(rootChangelog(dir)).toBe(branch)
+
+    const withoutInsert = spawnSync(process.execPath, [SCRIPT, "--mode", "backfill"], { cwd: dir, encoding: "utf8" })
+    expect(withoutInsert.status).toBe(1)
+    expect(withoutInsert.stderr).toBe("aggregate-changesets: --mode backfill needs --insert <file>\n")
+  })
+
   test("the changelog generator links an entry to its PR and commit, without its author", async ({ expect }) => {
     // .changeset/changelog.cjs, with the GitHub lookup of changesets-changelog-clean (this very module instance) stubbed
     const requireGenerator = createRequire(path.join(REPO_ROOT, ".changeset/changelog.cjs"))
@@ -457,5 +538,99 @@ describe("aggregate-changesets", () => {
     } finally {
       getInfo.mockRestore()
     }
+  })
+
+  describe("the changelog generator retries a GitHub lookup that failed transiently", () => {
+    const requireGenerator = createRequire(path.join(REPO_ROOT, ".changeset/changelog.cjs"))
+    const requireChangelogClean = createRequire(fs.realpathSync(requireGenerator.resolve("changesets-changelog-clean")))
+    const requireGithubInfo = createRequire(fs.realpathSync(requireChangelogClean.resolve("@changesets/get-github-info")))
+    const generator = requireGenerator("./changelog.cjs")
+    const githubInfo = requireChangelogClean("@changesets/get-github-info")
+    // what get-github-info throws when api.github.com/graphql answers with an HTML error page
+    const { FetchError } = requireGithubInfo("node-fetch")
+    const htmlResponse = () =>
+      new FetchError(`invalid json response body at https://api.github.com/graphql reason: Unexpected token '<', "<!DOCTYPE "... is not valid JSON`, "invalid-json")
+
+    const commit = "abcdef0123456789abcdef0123456789abcdef01"
+    const info = { user: "alice", pull: 11, links: { commit: "", pull: "[#11](https://github.com/owner/repo/pull/11)", user: "[@alice](https://github.com/alice)" } }
+    const line = `- Fix: a fix _[\`#11\`](https://github.com/owner/repo/pull/11) [\`abcdef0\`](https://github.com/owner/repo/commit/${commit})_`
+    const releaseLine = (id: string): Promise<string> => generator.getReleaseLine({ id, summary: "fix: a fix", releases: [], commit }, "patch", { repo: "owner/repo" })
+
+    const setup = () => {
+      vi.useFakeTimers()
+      vi.spyOn(console, "warn").mockImplementation(() => undefined)
+      return vi.spyOn(githubInfo, "getInfo")
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    test("recovers when a retry succeeds", async ({ expect }) => {
+      const getInfo = setup()
+      getInfo.mockRejectedValueOnce(htmlResponse()).mockResolvedValueOnce(info)
+      const result = releaseLine("a")
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(getInfo).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(result).resolves.toBe(line)
+      expect(getInfo).toHaveBeenCalledTimes(2)
+    })
+
+    test("recovers when GitHub answered with a transient GraphQL error", async ({ expect }) => {
+      const getInfo = setup()
+      // what get-github-info throws when the GraphQL JSON has `errors`
+      const errors = [{ message: "Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug." }]
+      getInfo.mockRejectedValueOnce(new Error(`An error occurred when fetching data from GitHub\n${JSON.stringify(errors, null, 2)}`)).mockResolvedValueOnce(info)
+      const result = releaseLine("f")
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expect(result).resolves.toBe(line)
+      expect(getInfo).toHaveBeenCalledTimes(2)
+    })
+
+    test("rethrows any other error at once", async ({ expect }) => {
+      const getInfo = setup()
+      // what get-github-info throws when the GraphQL JSON has no `data`
+      getInfo.mockRejectedValueOnce(
+        new Error(`An error occurred when fetching data from GitHub\n${JSON.stringify({ message: "Bad credentials", documentation_url: "https://docs.github.com/graphql" })}`)
+      )
+      await expect(releaseLine("b")).rejects.toThrow("Bad credentials")
+      expect(getInfo).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    test("rethrows a transient-sounding error that get-github-info did not throw for a GraphQL reply", async ({ expect }) => {
+      const getInfo = setup()
+      getInfo.mockRejectedValueOnce(new Error("request timed out"))
+      const result = expect(releaseLine("g")).rejects.toThrow("request timed out")
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getInfo).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+      await result
+    })
+
+    test("gives up after 3 retries", async ({ expect }) => {
+      const getInfo = setup()
+      getInfo.mockRejectedValue(htmlResponse())
+      const result = expect(releaseLine("c")).rejects.toThrow("invalid json response body")
+      // backoffs of 10, 20 and 30 seconds
+      await vi.advanceTimersByTimeAsync(60_000)
+      await result
+      expect(getInfo).toHaveBeenCalledTimes(4)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    test("concurrent failures wait on one backoff and retry together", async ({ expect }) => {
+      const getInfo = setup()
+      getInfo.mockRejectedValueOnce(htmlResponse()).mockRejectedValueOnce(htmlResponse()).mockResolvedValue(info)
+      const results = Promise.all([releaseLine("d"), releaseLine("e")])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getInfo).toHaveBeenCalledTimes(2)
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(getInfo).toHaveBeenCalledTimes(4)
+      await expect(results).resolves.toEqual([line, line])
+    })
   })
 })

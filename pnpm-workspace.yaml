@@ -25,11 +25,13 @@ minimumReleaseAgeExclude:
   - undici@7.29.0 || 7.29.1 || 7.30.1
   # Renovate security update: form-data@4.0.6
   - form-data@4.0.6
-  - '@electron/asar@4.3.1'
+  - '@electron/asar@4.3.2' # GHSA-g3hv-75wg-m249: first asar release on minimatch ^11.0.1 / glob ^14 (published <7d ago)
   # Renovate security update: markdown-it@14.3.3
   - markdown-it@14.3.3
   # Renovate security update: electron@42.11.16
   - electron@42.11.16
+  # Renovate security update: tar@8.0.0
+  - tar@8.0.0
 patchedDependencies:
   '@changesets/cli@2.29.7': patches/@changesets__cli@2.29.7.patch
   '@changesets/assemble-release-plan@6.0.9': patches/@changesets__assemble-release-plan@6.0.9.patch
@@ -61,7 +63,7 @@ overrides:
   linkify-it: '>=5.0.2 <6' # GHSA-v245-v573-v5vm (high)
   launch-editor: '>=2.14.2 <3' # GHSA-587h-7wmj-h5pm (high)
   follow-redirects: '>=1.16.1 <2' # GHSA-q3jh-wrc6-jgq8, GHSA-8r9p-f939-6h3c (high)
-  'ws@>=7 <7.5.11': '^7.5.11' # GHSA-96hv-2xvq-fx4p (high)
+  'ws@>=7 <7.5.14': '7.5.14' # GHSA-96hv-2xvq-fx4p (high), GHSA-37g9-w4hg-h9qr; pinned so webpack-bundle-analyzer (ws ^7) stays on 7.x
   'ws@>=8 <8.21.0': '^8.21.0' # GHSA-96hv-2xvq-fx4p (high), GHSA-58qx-3vcg-4xpx (med)
   websocket-driver: '>=0.7.5 <0.8' # GHSA-xv26-6w52-cph6 (critical), GHSA-mp7j-qc5w-4988 (med)
   proxy-addr: '>=2.0.8 <3' # GHSA-jqcg-44mw-7w3h (critical)

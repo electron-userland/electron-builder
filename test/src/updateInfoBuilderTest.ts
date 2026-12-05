@@ -129,6 +129,20 @@ test("zip file appears before non-zip when zip arrives after exe", async ({ expe
   })
 })
 
+test("each channel file lists every artifact once when the tasks of an artifact share its update info", async ({ expect, tmpDir }) => {
+  const dir = await tmpDir.getTempDir({ prefix: "eb-updateinfo" })
+  // createUpdateInfoTasks gives the tasks of every channel of an artifact the same info object
+  const zip = makeTask(dir, "App-1.0.0-mac.zip", "sha-zip", null)
+  const dmg = makeTask(dir, "App-1.0.0.dmg", "sha-dmg", null)
+  const channels = ["latest-mac.yml", "beta-mac.yml", "alpha-mac.yml"]
+  const tasks = [zip, dmg].flatMap(artifact => channels.map(file => ({ ...artifact, file: path.join(dir, file) })))
+  await writeUpdateInfoFiles(tasks, makePackager() as any)
+  for (const file of channels) {
+    expect({ file, urls: (await readYml(path.join(dir, file))).files.map((it: any) => it.url) }).toEqual({ file, urls: ["App-1.0.0-mac.zip", "App-1.0.0.dmg"] })
+  }
+  expect(zip.info.files.map(it => it.url)).toEqual(["App-1.0.0-mac.zip"])
+})
+
 test("zip file remains first when it already arrives before non-zip", async ({ expect }) => {
   await withTmpDir(async dir => {
     const tasks = [makeTask(dir, "App-1.0.0-mac.zip", "sha-zip", null), makeTask(dir, "App-1.0.0.dmg", "sha-dmg", Arch.x64)]
@@ -240,6 +254,19 @@ test("emitArtifactCreated is called once per unique yml file", async ({ expect }
     // latest.yml (universal + x64 merged) + beta.yml = 2 writes
     expect(mockPackager.emitArtifactCreated).toHaveBeenCalledTimes(2)
   })
+})
+
+test("tasks whose publish configs differ only in a sensitive value after many others are not merged", async ({ expect, tmpDir }) => {
+  const dir = await tmpDir.getTempDir({ prefix: "updateinfo-cache-key" })
+  const config = (last: string) => ({ ...basePublishConfig, ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`token${i}`, "same"])), lastSecret: last })
+  const mockPackager = makePackager()
+  const tasks = [
+    { ...makeTask(dir, "App-1.0.0.exe", "sha-a", null), publishConfiguration: config("a") as any },
+    { ...makeTask(dir, "App-1.0.0.exe", "sha-b", null), publishConfiguration: config("b") as any },
+  ]
+  await writeUpdateInfoFiles(tasks, mockPackager as any)
+  expect(mockPackager.emitArtifactCreated).toHaveBeenCalledTimes(2)
+  expect(tasks.map(it => it.info.files.length)).toEqual([1, 1])
 })
 
 // ── A1: update manifest signing ──────────────────────────────────────────────
@@ -424,6 +451,9 @@ test("requireUpdateSigningKeys throws when publishing and no key resolves", asyn
   expect(error!.message).toContain("electron-builder create-update-key")
   expect(error!.message).toContain("ELECTRON_BUILDER_UPDATE_SIGN_KEY (base64-encoded PEM file)")
   expect(error!.message).toContain("`updateManifest: false`")
+  // the error states the requirement and links its migration section
+  expect(error!.message).toMatch(/^auto-update manifests must be signed when publishing, /)
+  expect(error!.message).toContain("`updateManifest: false`. See https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required")
 })
 
 test("requireUpdateSigningKeys only warns when the build is not publishing", async ({ expect }) => {
@@ -434,6 +464,10 @@ test("requireUpdateSigningKeys only warns when the build is not publishing", asy
     expect(warn).toHaveBeenCalledTimes(1)
     // the advisory must say that publishing WILL fail, so it works as a fail-fast preview
     expect(warn.mock.calls[0][1]).toContain("Publishing this configuration will fail")
+    // it names the opt-out and links the migration section, not the features page the opted-out warning links
+    expect(warn.mock.calls[0][1]).toContain("opt out explicitly with `updateManifest: false`.")
+    expect(warn.mock.calls[0][1]).toContain("See https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required")
+    expect(warn.mock.calls[0][1]).not.toContain("https://www.electron.build/docs/features/signed-update-manifests")
   } finally {
     warn.mockRestore()
   }
@@ -449,6 +483,10 @@ test("requireUpdateSigningKeys warns once per packager for updateManifest: false
     }
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0][1]).toContain("auto-update manifests will be unsigned")
+    // an explicit opt-out is not a migration step: it links the features page, not the migration section
+    expect(warn.mock.calls[0][1]).toContain("Remove `updateManifest: false`")
+    expect(warn.mock.calls[0][1]).toContain("See https://www.electron.build/docs/features/signed-update-manifests")
+    expect(warn.mock.calls[0][1]).not.toContain("v27-build-changes")
     // one-shot is per packager, not per process: a second platform warns on its own line
     expect(await new TestPackager({ updateManifest: false }).requireUpdateSigningKeys(true)).toEqual([])
     expect(warn).toHaveBeenCalledTimes(2)
