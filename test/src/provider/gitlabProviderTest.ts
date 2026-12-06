@@ -1,7 +1,8 @@
 import { type CrossOriginHop, GitlabOptions, GitlabReleaseInfo, HttpError } from "builder-util-runtime"
 import { vi } from "vitest"
 import { GitLabProvider } from "electron-updater/internal"
-import { assertDownloadNotTriggered, getProvider, mockWebInstallerYaml, mockWebPackageName, mockYaml } from "../helpers/providerTestUtil.js"
+import { findFile } from "electron-updater/src/providers/Provider"
+import { assertDownloadNotTriggered, getProvider, MOCK_SHA512, mockWebInstallerYaml, mockWebPackageName, mockYaml } from "../helpers/providerTestUtil.js"
 import { createMockRequest, createNsisUpdater, trackEvents, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
 const MOCK_PROJECT_ID = 99999999
@@ -347,6 +348,32 @@ test("resolveFiles - normalizes underscores in asset names to match YAML filenam
 
   const resolvedFiles = provider.resolveFiles(result?.updateInfo as any)
   expect(resolvedFiles).toHaveLength(1)
+})
+
+// A release link need not end with the file name (e.g. a package download at `.../-/package_files/<id>/download`): as with the generic
+// provider, NsisUpdater gets the installer for the app's arch by its name in latest.yml, not the first one listed
+test("findFile - picks the installer for the app's arch by its name when the release links do not end with it", async ({ expect }) => {
+  const names = [`my-app-Setup-${STABLE_VERSION}-arm64.exe`, `my-app-Setup-${STABLE_VERSION}.exe`]
+  const updater = await createNsisUpdater()
+  const provider = new GitLabProvider({ provider: "gitlab", projectId: MOCK_PROJECT_ID }, updater, (updater as any).createProviderRuntimeOptions())
+  const files = provider.resolveFiles({
+    version: STABLE_VERSION,
+    files: names.map(url => ({ url, sha512: MOCK_SHA512, size: 12345678 })),
+    path: names[0],
+    sha512: MOCK_SHA512,
+    releaseDate: "2024-01-01T00:00:00.000Z",
+    tag: STABLE_TAG,
+    assets: new Map(names.map((name, i) => [name, `https://gitlab.com/acme/my-app/-/package_files/${2001 + i}/download`] as const)),
+  })
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch")
+  Object.defineProperty(process, "arch", { ...realArch, value: "x64" })
+  try {
+    expect(findFile(files, "exe")?.url.href).toBe("https://gitlab.com/acme/my-app/-/package_files/2002/download")
+  } finally {
+    if (realArch != null) {
+      Object.defineProperty(process, "arch", realArch)
+    }
+  }
 })
 
 describe("nsis-web package", () => {

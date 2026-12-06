@@ -206,13 +206,49 @@ export function acceptHeaderOf(headers: OutgoingHttpHeaders | null | undefined):
 // arch suffixes of per-arch artifacts; a universal build runs on every arch, so it is not one of them
 const FILE_NAME_ARCHS = ["ia32", "x64", "armv7l", "arm64"]
 
+// the number of leading directories (every `/`-separated segment but the last) that all of `paths` have
+function sharedDirectoryCount(paths: Array<string>): number {
+  const segments = paths.map(path => path.split("/"))
+  const first = segments[0]
+  if (first == null) {
+    return 0
+  }
+  let count = 0
+  while (segments.every(it => count < it.length - 1 && it[count] === first[count])) {
+    count++
+  }
+  return count
+}
+
+/**
+ * Tells whether a file of `files` names an arch: by its URL path and by its own name in the update info (`info.url`), each read after the directories
+ * that every file's has. A directory that every file is in (a repository or a feed's base path named for an arch, a release tag) names the arch of none
+ * of them; one that differs between files (`arm64/App.zip` next to `x64/App.zip`) names theirs. The own name tells a file apart when its URL does not:
+ * a private GitHub release asset is downloaded from an API URL (`/repos/<owner>/<repo>/releases/assets/<id>`). The update info is parsed without a
+ * schema, and a custom provider may leave out a file's url, so a url that is not a string is not read.
+ */
+export function namesArchOf(files: Array<ResolvedUpdateFileInfo>): (file: ResolvedUpdateFileInfo, arch: string) => boolean {
+  const ownUrl = (file: ResolvedUpdateFileInfo): string | null => (typeof file.info.url === "string" ? file.info.url : null)
+  const pathDirectories = sharedDirectoryCount(files.map(it => it.url.pathname))
+  const ownUrlDirectories = sharedDirectoryCount(files.map(ownUrl).filter((it): it is string => it != null))
+  const afterDirectories = (path: string, count: number) => path.split("/").slice(count).join("/")
+  return (file, arch) => {
+    const url = ownUrl(file)
+    return afterDirectories(file.url.pathname, pathDirectories).includes(arch) || (url != null && afterDirectories(url, ownUrlDirectories).includes(arch))
+  }
+}
+
 export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string, not?: Array<string>): ResolvedUpdateFileInfo | null | undefined {
   if (files.length === 0) {
     throw newError("No files provided", "ERR_UPDATER_NO_FILES_PROVIDED")
   }
 
-  const filteredFiles = files.filter(it => it.url.pathname.toLowerCase().endsWith(`.${extension.toLowerCase()}`))
-  const namesArch = (it: ResolvedUpdateFileInfo, arch: string) => [it.url.pathname, it.info.url].some(n => n.includes(arch))
+  // A file is told by its own name (`info.url`) and by its URL path, as in namesArchOf: a private GitHub release asset is downloaded from an API URL
+  // without the file name. The update info is parsed without a schema, and a custom provider may leave out a file's url, so a url that is not a string is not read.
+  const hasExtension = (it: ResolvedUpdateFileInfo, ext: string) =>
+    [it.url.pathname, it.info.url].some(n => typeof n === "string" && n.toLowerCase().endsWith(`.${ext.toLowerCase()}`))
+  const filteredFiles = files.filter(it => hasExtension(it, extension))
+  const namesArch = namesArchOf(files)
   // Picked by name, not by position: the order of files is not covered by the update manifest signature.
   // The default arch's file has no arch suffix (e.g. `App Setup 1.0.0.exe` next to `App Setup 1.0.0-arm64.exe`), so without a file named for this arch,
   // one that names no other arch is preferred.
@@ -223,7 +259,7 @@ export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string
   } else if (not == null) {
     return files[0]
   } else {
-    return files.find(fileInfo => !not.some(ext => fileInfo.url.pathname.toLowerCase().endsWith(`.${ext.toLowerCase()}`)))
+    return files.find(fileInfo => !not.some(ext => hasExtension(fileInfo, ext)))
   }
 }
 
