@@ -120,49 +120,20 @@ function isTrustedExecutable(candidate: string): boolean {
 }
 
 /**
- * How an install runs a privileged command, resolved once per install so that the installer path
- * escaping and the way the command is spawned cannot disagree.
+ * How an install runs a privileged command, resolved once per install for every command of its plan.
  * - `root`: no elevation needed; the command is spawned directly, as argv.
  * - `argv`: the helper (pkexec, sudo) takes the command as an argv array, so no shell and no escaping are involved.
- * - `wrapped`: the helper (gksudo, kdesudo, beesu) takes a single command string: `/bin/bash --norc --noprofile -c '…'` and an escaped path.
  *
  * `package` is the package the install took when it started (see {@link CheckedPackage}); without it, as for a subclass that
  * runs its own commands, the download helper's current file is the package.
  */
-export type Elevation =
-  | { readonly kind: "root"; readonly package?: CheckedPackage }
-  | { readonly kind: "argv"; readonly helper: string[]; readonly package?: CheckedPackage }
-  | { readonly kind: "wrapped"; readonly helper: string[] }
+export type Elevation = { readonly kind: "root"; readonly package?: CheckedPackage } | { readonly kind: "argv"; readonly helper: string[]; readonly package?: CheckedPackage }
 
-/**
- * The installer paths that can be passed to a `wrapped` helper: characters that none of the parsers of its command string
- * treats specially. These are ASCII letters, digits and `._/+,:=@%-`, and every non-ASCII character except the controls,
- * format characters (bidi and zero-width ones among them), surrogates, private-use and unassigned code points (`\p{C}`)
- * and the separators (`\p{Z}`: Unicode spaces, U+2028 and U+2029). The UTF-8 bytes of a non-ASCII character are all 0x80
- * or above, which no shell treats specially; a separator is refused as a tokenizer that splits on Unicode whitespace
- * would split the path there.
- */
-const WRAPPED_SAFE_PATH = /^(?:[A-Za-z0-9._/+,:=@%-]|[^\p{C}\p{Z}\p{ASCII}])+$/u
-/** {@link WRAPPED_SAFE_PATH} and a space, which kdesudo's `sh -c` keeps in one word once it is backslash-escaped. */
-const KDESUDO_SAFE_PATH = /^(?:[A-Za-z0-9._/+,:=@% -]|[^\p{C}\p{Z}\p{ASCII}])+$/u
-const UNSAFE_INSTALLER_PATH_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#linux-gksudo-kdesudo-and-beesu-refuse-unsafe-installer-paths"
+/** Elevation helpers that take the install command as a single string: electron-updater does not use them, see {@link LinuxUpdater.determineSudoCommand}. */
+const SINGLE_STRING_HELPERS: readonly string[] = ["gksudo", "kdesudo", "beesu"]
 
-/**
- * Throws when `rawPath` cannot be passed to `helper`, a `wrapped` elevation helper. The install command reaches it as one
- * string that is parsed several times: by the `/bin/sh -c` of `shell: true`, inside the double-quoted wrapper (where `\$`
- * and `` \` `` lose their backslash), then by gksu's own tokenizer (which drops every backslash and splits on spaces) or
- * kdesudo's `sh -c`, then by the root `/bin/bash`. No escaping is right for all of them, so the path may only hold characters
- * that none of them treats specially. How beesu parses the string is not known, so it gets no space either.
- */
-function checkWrappedInstallerPath(helper: string, rawPath: string): void {
-  const safePath = /kdesudo/i.test(helper) ? KDESUDO_SAFE_PATH : WRAPPED_SAFE_PATH
-  if (!safePath.test(rawPath)) {
-    throw newError(
-      `${helper} takes the install command as a single string, and the installer path ${JSON.stringify(rawPath)} contains characters that cannot be passed through it safely, so electron-updater does not install it. To install this update, install polkit (pkexec). See ${UNSAFE_INSTALLER_PATH_DOCS}`,
-      "ERR_UPDATER_UNSAFE_INSTALLER_PATH"
-    )
-  }
-}
+/** Ends the message about {@link SINGLE_STRING_HELPERS}: the v27 migration section. */
+const SINGLE_STRING_HELPERS_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#linux-gksudo-kdesudo-and-beesu-are-not-used"
 
 /**
  * The commands that install a package, declared once per package manager so that the synchronous on-quit install
@@ -212,8 +183,7 @@ export class ElevationDeniedError extends Error {
  * sudo exits with 1 when it does not run the command (a failed authentication, sudoers rules, no terminal to ask for the
  * password on), a code a package manager it runs directly can exit with too, so this returns null for sudo: in the checked
  * install, where a failing package manager ends with 70, {@link checkedInstallFailure} ends the install at sudo's 1 without
- * the recovery chain. gksudo, kdesudo and beesu run the command through `/bin/bash`, where 126 and 127 are the shell's:
- * they do not tell a refusal apart from a failed command, so their failures keep running the recovery chain.
+ * the recovery chain.
  */
 function elevationDenial(error: unknown, elevation: Elevation): ElevationDeniedError | null {
   if (elevation.kind !== "argv" || !(error instanceof CommandExitError)) {
@@ -379,9 +349,6 @@ export abstract class LinuxUpdater extends BaseUpdater {
   /**
    * Sanitizes the installer path for use with shell:true spawn calls.
    * Backslash-escapes metacharacters that have special meaning in POSIX shell.
-   * Note: this is not enough for the command string of a wrapped helper (gksudo, kdesudo, beesu), so an install with one
-   * of those refuses a path with an ASCII character other than letters, digits, `._/+,:=@%-` and, for kdesudo, a space,
-   * or with a non-ASCII control, format or separator character (see {@link WRAPPED_SAFE_PATH}).
    */
   protected get installerPath(): string | null {
     const raw = super.installerPath
@@ -410,9 +377,9 @@ export abstract class LinuxUpdater extends BaseUpdater {
   protected runCommandWithSudoIfNeeded(commandWithArgs: string[], elevation: Elevation): void {
     const packageInput = this.openPackageInput(commandWithArgs, elevation)
     try {
-      const { cmd, args, useShell } = this.elevatedCommand(commandWithArgs, elevation, packageInput)
+      const { cmd, args } = this.elevatedCommand(commandWithArgs, elevation, packageInput)
       try {
-        this.spawnSyncLog(cmd, args, {}, useShell, packageInput?.fd)
+        this.spawnSyncLog(cmd, args, {}, false, packageInput?.fd)
       } catch (error: unknown) {
         throw elevationDenial(error, elevation) ?? (packageInput == null ? error : checkedInstallFailure(error))
       }
@@ -435,13 +402,10 @@ export abstract class LinuxUpdater extends BaseUpdater {
 
   /**
    * Opens the downloaded package for a checked install of `commandWithArgs`, the command that installs it (its last argument is
-   * the package's path), when pkexec, sudo or an app that runs as root runs it; `null` for any other command or elevation. See
+   * the package's path), when pkexec, sudo or an app that runs as root runs it; `null` for any other command. See
    * {@link CHECKED_INSTALL_SCRIPT}. The caller closes the descriptor.
    */
   private openPackageInput(commandWithArgs: string[], elevation: Elevation): PackageInput | null {
-    if (elevation.kind === "wrapped") {
-      return null
-    }
     const checkedPackage = elevation.package ?? this.currentPackage()
     if (checkedPackage == null || commandWithArgs[commandWithArgs.length - 1] !== checkedPackage.path) {
       return null
@@ -466,32 +430,15 @@ export abstract class LinuxUpdater extends BaseUpdater {
     }
   }
 
-  private installComment(): string {
-    // Strip characters that could break shell quoting in the sudo dialog comment string
-    const safeName = this.app.name.replace(/["`$\\!\n\r;|&<>(){}*?[\]#~]/g, "")
-    return `"${safeName} would like to update"`
-  }
-
-  private commandWrapperFor(sudo: string[]): string {
-    // some sudo commands dont want the command to be wrapped in " quotes
-    return this.takesArgv(sudo[0]) ? "" : `"`
-  }
-
-  /** Whether the elevation helper runs an argv array rather than a single command string. */
-  private takesArgv(sudo: string): boolean {
-    // the helper is the absolute path determineSudoCommand found, such as /usr/bin/sudo
-    return /pkexec/i.test(sudo) || path.basename(sudo) === "sudo"
-  }
-
   /** Determines once per install how {@link runCommandWithSudoIfNeeded} and {@link runCommandWithSudoIfNeededAsync} run privileged commands. */
   protected resolveElevation(): Elevation {
     if (this.isRunningAsRoot()) {
       this.log.info("Running as root, no need to use sudo")
       return { kind: "root" }
     }
-    const helper = this.sudoWithArgs(this.installComment())
+    const helper = this.sudoWithArgs()
     this.log.info(`Running as non-root user, using sudo to install: ${helper}`)
-    return { kind: this.takesArgv(helper[0]) ? "argv" : "wrapped", helper }
+    return { kind: "argv", helper }
   }
 
   /** Where {@link resolveTrustedCommand} looks up a command name: {@link TRUSTED_COMMAND_DIRS}. Overridden by tests only. */
@@ -540,8 +487,8 @@ export abstract class LinuxUpdater extends BaseUpdater {
   }
 
   /**
-   * The program, arguments and shell use that run `commandWithArgs` with `elevation`. The synchronous (on-quit) and the
-   * asynchronous install both spawn what this returns, so the authentication dialog shows the same command for both.
+   * The program and arguments that run `commandWithArgs` with `elevation`, spawned without a shell. The synchronous (on-quit)
+   * and the asynchronous install both spawn what this returns, so the authentication dialog shows the same command for both.
    *
    * The helper is spawned by the absolute path {@link determineSudoCommand} found in the system directories, and every command
    * of the plan by the absolute path {@link resolveTrustedCommand} finds, also in an app that runs as root.
@@ -550,16 +497,9 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * command that installs the downloaded package runs {@link CHECKED_INSTALL_SCRIPT} with `/bin/sh -c` and gets the package on
    * stdin (`packageInput`), not its path; the other commands of the plan run as they are, without a shell, so pkexec's dialog
    * shows them (`/usr/bin/apt-get install -f -y`). An app that runs as root runs the same commands without a helper, the
-   * downloaded package through the same script. gksudo, kdesudo and beesu take the command as a single string, so
-   * those keep the wrapped form, which goes through a shell. Its root command runs the package manager by the absolute path
-   * {@link resolveTrustedCommand} found, and `env -i` starts `/bin/bash` with an empty environment but for a PATH of
-   * {@link TRUSTED_COMMAND_DIRS}: whatever of the app's environment the helper passes on to root (`BASH_ENV`, which
-   * `bash -c` sources, `ENV`, `LD_PRELOAD`, `PYTHONPATH` …) reaches neither the shell nor the package manager.
-   * `--norc --noprofile` keep it that way: with SHLVL unset and stdin a socket, as it is under `spawnSync`, bash takes
-   * itself for a shell started by a remote shell daemon and sources `~/.bashrc` and, where it is built with one, the
-   * system bashrc (`/etc/bash.bashrc`, `/etc/bashrc`), which may set PATH and other variables again.
+   * downloaded package through the same script.
    */
-  protected elevatedCommand(commandWithArgs: string[], elevation: Elevation, packageInput: PackageInput | null = null): { cmd: string; args: string[]; useShell: boolean } {
+  protected elevatedCommand(commandWithArgs: string[], elevation: Elevation, packageInput: PackageInput | null = null): { cmd: string; args: string[] } {
     const [command, ...args] = commandWithArgs
     // root installs its checked copy, whose path the script appends in place of the package's path (the last argument)
     const rootArgv = (input: PackageInput | null): string[] => {
@@ -583,27 +523,20 @@ export abstract class LinuxUpdater extends BaseUpdater {
     }
     if (elevation.kind === "root") {
       const [cmd, ...rootArgs] = rootArgv(packageInput)
-      return { cmd, args: rootArgs, useShell: false }
+      return { cmd, args: rootArgs }
     }
 
     const [sudo, ...sudoArgs] = elevation.helper
-    if (elevation.kind === "argv") {
-      return { cmd: sudo, args: [...sudoArgs, ...rootArgv(packageInput)], useShell: false }
-    }
-
-    const wrapper = this.commandWrapperFor(elevation.helper)
-    const rootCommand = [this.resolveTrustedCommand(command), ...args].join(" ")
-    const cleanEnv = ["-i", `PATH=${TRUSTED_COMMAND_DIRS.join(":")}`]
-    return { cmd: sudo, args: [...sudoArgs, `${wrapper}/usr/bin/env`, ...cleanEnv, "/bin/bash", "--norc", "--noprofile", "-c", `'${rootCommand}'${wrapper}`], useShell: true }
+    return { cmd: sudo, args: [...sudoArgs, ...rootArgv(packageInput)] }
   }
 
   /** {@link runCommandWithSudoIfNeeded} without blocking the main process while the elevation dialog is open. */
   protected async runCommandWithSudoIfNeededAsync(commandWithArgs: string[], elevation: Elevation): Promise<void> {
     const packageInput = this.openPackageInput(commandWithArgs, elevation)
     try {
-      const { cmd, args, useShell } = this.elevatedCommand(commandWithArgs, elevation, packageInput)
+      const { cmd, args } = this.elevatedCommand(commandWithArgs, elevation, packageInput)
       try {
-        await this.spawnAsyncLog(cmd, args, {}, useShell, packageInput?.fd)
+        await this.spawnAsyncLog(cmd, args, {}, false, packageInput?.fd)
       } catch (error: unknown) {
         throw elevationDenial(error, elevation) ?? (packageInput == null ? error : checkedInstallFailure(error))
       }
@@ -621,30 +554,22 @@ export abstract class LinuxUpdater extends BaseUpdater {
   protected abstract resolveInstallPlan(installerPath: string): InstallPlan
 
   /**
-   * Resolves once per install how its commands are elevated, and the plan they run. The installer path is only escaped
-   * when the commands go through the `/bin/bash` wrapper; as an argv element the escapes would reach the package
-   * manager literally. Throws when the package cannot be installed, or when its path cannot be passed safely to a wrapped
-   * helper.
+   * Resolves once per install how its commands are elevated, and the plan they run. The plan gets the installer path
+   * unescaped: as an argv element, the escapes of {@link installerPath} would reach the package manager literally. Throws when
+   * the package cannot be installed.
    */
   private prepareInstall(): { elevation: Elevation; plan: InstallPlan } {
     const resolved = this.resolveElevation()
     // the package is taken here, in the same synchronous run as the check before the install, for every command of the plan
     const checkedPackage = this.currentPackage()
-    const elevation: Elevation = resolved.kind === "wrapped" || checkedPackage == null ? resolved : { ...resolved, package: checkedPackage }
-    const rawInstallerPath = this.rawInstallerPath
-    const installerPath = elevation.kind === "wrapped" ? this.installerPath : rawInstallerPath
-    if (installerPath == null || rawInstallerPath == null) {
+    const elevation: Elevation = checkedPackage == null ? resolved : { ...resolved, package: checkedPackage }
+    const installerPath = this.rawInstallerPath
+    if (installerPath == null) {
       throw new Error("No update filepath provided, can't quit and install")
     }
     if (elevation.kind === "argv") {
       this.limitedLogger("checked-install").info(
         `A deb, rpm or pacman update is installed with ${path.basename(elevation.helper[0])} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`
-      )
-    }
-    if (elevation.kind === "wrapped") {
-      checkWrappedInstallerPath(elevation.helper[0], rawInstallerPath)
-      this.limitedLogger("wrapped-helper-clean-environment").warn(
-        `electron-updater runs the package manager under ${path.basename(elevation.helper[0])} by its absolute path in a clean environment (env -i, PATH=${TRUSTED_COMMAND_DIRS.join(":")}), so the app's environment variables, proxy settings included, do not reach it; configure a proxy the package manager needs in its system configuration. See ${UPDATE_ELEVATION_DOCS}`
       )
     }
     return { elevation, plan: this.resolveInstallPlan(installerPath) }
@@ -706,15 +631,10 @@ export abstract class LinuxUpdater extends BaseUpdater {
     }
   }
 
-  protected sudoWithArgs(installComment: string): string[] {
+  protected sudoWithArgs(): string[] {
     const sudo = this.determineSudoCommand()
     const command = [sudo]
-    if (/kdesudo/i.test(sudo)) {
-      command.push("--comment", installComment)
-      command.push("-c")
-    } else if (/gksudo/i.test(sudo)) {
-      command.push("--message", installComment)
-    } else if (/pkexec/i.test(sudo)) {
+    if (/pkexec/i.test(sudo)) {
       command.push("--disable-internal-agent")
     }
     return command
@@ -731,45 +651,48 @@ export abstract class LinuxUpdater extends BaseUpdater {
 
   /**
    * The absolute path of the elevation helper, found in {@link trustedCommandDirs} like the package manager: spawned by a
-   * bare name, it would be looked up in the user's PATH, where a planted helper would get the user's password. Throws when
-   * not even sudo is there.
+   * bare name, it would be looked up in the user's PATH, where a planted helper would get the user's password. pkexec, the
+   * maintained, polkit-based mechanism, else sudo: both take an argv array, so the install runs the checked copy. Throws when
+   * neither is there.
    */
   protected determineSudoCommand(): string {
-    // pkexec first: it is the maintained, polkit-based mechanism, it is the only helper here that takes an
-    // argv array (so the install runs the checked copy and the path needs no escaping), and it works under
-    // Wayland. gksudo and kdesudo are unmaintained and were removed from Debian and Ubuntu; they stay as
-    // fallbacks for systems without polkit.
-    const sudos = ["pkexec", "gksudo", "kdesudo", "beesu"]
-    for (const sudo of sudos) {
-      const helper = this.findTrustedCommand(sudo)
-      if (helper != null) {
-        if (sudo === "pkexec") {
-          this.announceSkippedLegacyHelpers()
-        }
-        return helper
-      }
-      // a helper found only outside the trusted directories is skipped, with a warning
-      if (this.hasCommand(sudo)) {
-        this.limitedLogger(`elevation-helper-outside-system-directories ${sudo}`).warn(
-          `${sudo} found in PATH is not used: electron-updater runs an elevation helper only from ${this.trustedCommandDirs.join(":")}. See ${UPDATE_ELEVATION_DOCS}`
-        )
-      }
+    const pkexec = this.findTrustedCommand("pkexec")
+    if (pkexec != null) {
+      this.announceSkippedSingleStringHelpers(true)
+      return pkexec
     }
-    return this.resolveTrustedCommand("sudo")
+    // a pkexec found only outside the trusted directories is skipped, with a warning
+    if (this.hasCommand("pkexec")) {
+      this.limitedLogger("elevation-helper-outside-system-directories pkexec").warn(
+        `pkexec found in PATH is not used: electron-updater runs an elevation helper only from ${this.trustedCommandDirs.join(":")}. See ${UPDATE_ELEVATION_DOCS}`
+      )
+    }
+    const sudo = this.resolveTrustedCommand("sudo")
+    this.announceSkippedSingleStringHelpers(false)
+    return sudo
   }
 
-  private legacyHelpersChecked = false
+  private singleStringHelpersChecked = false
 
-  // once per updater: on a system that also has gksudo or kdesudo, the authentication prompt comes from polkit
-  private announceSkippedLegacyHelpers(): void {
-    if (this.legacyHelpersChecked) {
+  // once per updater: gksudo, kdesudo and beesu take the install command as a single string, which cannot give root the
+  // package on stdin, so the install does not use them
+  private announceSkippedSingleStringHelpers(pkexecFound: boolean): void {
+    if (this.singleStringHelpersChecked) {
       return
     }
-    this.legacyHelpersChecked = true
-    const installed = ["gksudo", "kdesudo"].filter(helper => this.findTrustedCommand(helper) != null)
-    if (installed.length !== 0) {
+    this.singleStringHelpersChecked = true
+    const installed = SINGLE_STRING_HELPERS.filter(helper => this.findTrustedCommand(helper) != null)
+    if (installed.length === 0) {
+      return
+    }
+    const names = installed.length === 1 ? `${installed[0]} is` : `${installed.slice(0, -1).join(", ")} and ${installed[installed.length - 1]} are`
+    if (pkexecFound) {
+      this.log.info(
+        `${names} not used to install the update: electron-updater elevates the install with pkexec, so the authentication prompt comes from polkit. See ${SINGLE_STRING_HELPERS_DOCS}`
+      )
+    } else {
       this.log.warn(
-        `electron-updater elevates the install with pkexec (polkit), which it tries first, so the authentication prompt comes from polkit; ${installed.join(" and ")} ${installed.length === 1 ? "is" : "are"} only used on systems without polkit. See ${UPDATE_ELEVATION_DOCS}`
+        `${names} not used to install the update, and pkexec is not installed: electron-updater elevates the install with sudo, which asks for the password on the app's terminal or, with classic sudo, through an askpass helper. For a graphical authentication prompt, install pkexec (polkit) and run a polkit authentication agent. See ${SINGLE_STRING_HELPERS_DOCS}`
       )
     }
   }
