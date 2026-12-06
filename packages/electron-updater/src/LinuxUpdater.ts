@@ -39,13 +39,19 @@ const CHECKED_INSTALL_EXIT = {
 } as const
 
 /**
- * Run by pkexec or sudo with `/bin/sh -c` to install a deb, rpm or pacman update. The package comes on stdin, from a descriptor
- * the app opened before the authentication prompt. Root copies at most `size + 1` bytes of it into a new directory that only
- * root can write, hashes the copy, and installs the copy only when it has the checksum the update was verified with, so the
- * package manager installs the bytes root checked. Arguments: the hash algorithm (`sha512`, or `sha256` for update info that
- * only has the legacy `sha2`), the expected hex digest, the size, the copy's file name (with the extension the package managers
- * look at), then the package manager command, to which the path of the copy is appended. The package manager gets `/dev/null`
- * as stdin, not the package's descriptor, which reads whatever is appended to the downloaded package after the copy.
+ * Run as root with `/bin/sh -c` to install a deb, rpm or pacman update: by pkexec or sudo, or directly by an app that runs as
+ * root. The package comes on stdin, from a descriptor the app opened before the authentication prompt. Root copies at most
+ * `size + 1` bytes of it into a new directory that only root can write, hashes the copy, and installs the copy only when it has
+ * the checksum the update was verified with, so the package manager installs the bytes root checked. Arguments: the hash
+ * algorithm (`sha512`, or `sha256` for update info that only has the legacy `sha2`), the expected hex digest, the size (the
+ * verified one where the update info has it), the copy's file name (with the extension the package managers look at), then the
+ * package manager command, to which the path of the copy is appended. The package manager runs with umask 022 and gets
+ * `/dev/null` as stdin, not the package's descriptor, which reads whatever is appended to the downloaded package after the copy.
+ *
+ * A signal that sudo relays (HUP, INT, QUIT, TERM, USR1, USR2) ends the script with 74 before the package manager runs, and is
+ * ignored while it runs. The directory is removed when the package manager has returned, not by the EXIT trap: a shell that a
+ * signal ends while the package manager runs (bash runs its EXIT trap then) leaves the copy to the package manager, still in its
+ * directory, which only root can write.
  *
  * The exit code tells the outcomes apart, see {@link CHECKED_INSTALL_EXIT}. A failing package manager always ends it with 70,
  * so a 126 or 127 means only that pkexec did not run the script (see {@link elevationDenial}).
@@ -53,19 +59,37 @@ const CHECKED_INSTALL_EXIT = {
 export const CHECKED_INSTALL_SCRIPT = `# electron-updater: install the checked copy of the update
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+umask 022
 alg=$1 sum=$2 size=$3 name=$4
 shift 4
 dir=
 trap 'test -z "$dir" || rm -rf -- "$dir"' EXIT
-trap 'exit ${CHECKED_INSTALL_EXIT.interrupted}' HUP INT PIPE TERM
+trap 'exit ${CHECKED_INSTALL_EXIT.interrupted}' HUP INT QUIT PIPE TERM USR1 USR2
 command -v "\${alg}sum" > /dev/null || exit ${CHECKED_INSTALL_EXIT.noHashCommand}
 dir=$(mktemp -d /var/tmp/electron-updater.XXXXXXXXXX) || exit ${CHECKED_INSTALL_EXIT.noCopy}
 head -c "$((size + 1))" > "$dir/$name" || exit ${CHECKED_INSTALL_EXIT.noCopy}
 actual=$("\${alg}sum" < "$dir/$name") || exit ${CHECKED_INSTALL_EXIT.noCopy}
 test "\${actual%% *}" = "$sum" || exit ${CHECKED_INSTALL_EXIT.packageChanged}
-trap : HUP INT PIPE TERM
-"$@" "$dir/$name" < /dev/null || { echo "\${1##*/} exited with code $?" >&2; exit ${CHECKED_INSTALL_EXIT.packageManagerFailed}; }
+trap : HUP INT QUIT PIPE TERM USR1 USR2
+trap - EXIT
+"$@" "$dir/$name" < /dev/null
+code=$?
+rm -rf -- "$dir"
+test "$code" -eq 0 || { echo "\${1##*/} exited with code $code" >&2; exit ${CHECKED_INSTALL_EXIT.packageManagerFailed}; }
 `
+
+/**
+ * The downloaded package of an install and what root checks it with: taken once, when the install starts, so that a download
+ * that moves the download helper while the install runs (a newer update, a failed download that clears it) cannot change which
+ * file a command of the plan gets as the package, or the checksum root compares the copy with.
+ */
+export interface CheckedPackage {
+  readonly path: string
+  /** `null` when the update info has no checksum: the install then ends before any command runs as root. */
+  readonly checksum: { readonly algorithm: "sha512" | "sha256"; readonly digest: string } | null
+  /** The verified size, `null` when the update info has none. */
+  readonly size: number | null
+}
 
 /** The downloaded package, opened for a checked install: see {@link CHECKED_INSTALL_SCRIPT}. */
 interface PackageInput {
@@ -101,8 +125,14 @@ function isTrustedExecutable(candidate: string): boolean {
  * - `root`: no elevation needed; the command is spawned directly, as argv.
  * - `argv`: the helper (pkexec, sudo) takes the command as an argv array, so no shell and no escaping are involved.
  * - `wrapped`: the helper (gksudo, kdesudo, beesu) takes a single command string: `/bin/bash --norc --noprofile -c '…'` and an escaped path.
+ *
+ * `package` is the package the install took when it started (see {@link CheckedPackage}); without it, as for a subclass that
+ * runs its own commands, the download helper's current file is the package.
  */
-export type Elevation = { readonly kind: "root" } | { readonly kind: "argv" | "wrapped"; readonly helper: string[] }
+export type Elevation =
+  | { readonly kind: "root"; readonly package?: CheckedPackage }
+  | { readonly kind: "argv"; readonly helper: string[]; readonly package?: CheckedPackage }
+  | { readonly kind: "wrapped"; readonly helper: string[] }
 
 /**
  * The installer paths that can be passed to a `wrapped` helper: characters that none of the parsers of its command string
@@ -229,7 +259,7 @@ function checkedInstallFailure(error: unknown): unknown {
     return error
   }
   if (error.exitCode == null) {
-    // the script traps no KILL or QUIT: a package manager it started can still finish the install after the helper was killed
+    // KILL cannot be trapped: a package manager the script started can still finish the install after the helper was killed
     return new CheckedInstallError(
       `${error.message}: the elevation helper was stopped by a signal, so it is not known whether the update was installed. See ${CHECKED_INSTALL_DOCS}`,
       null
@@ -257,7 +287,7 @@ function checkedInstallFailure(error: unknown): unknown {
       // sudo's own failures end with 1: a failed authentication, sudoers rules, or no terminal (and no askpass helper) to ask for the password on
       return notInstalled(
         path.basename(error.command) === "sudo" && error.exitCode === 1
-          ? "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs uses one only with -A, which electron-updater does not pass); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt"
+          ? "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper, named by SUDO_ASKPASS in the app's environment or by /etc/sudo.conf (sudo-rs uses one only with -A, which electron-updater does not pass); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt"
           : "the elevation helper did not run the install"
       )
   }
@@ -394,29 +424,43 @@ export abstract class LinuxUpdater extends BaseUpdater {
   }
 
   /**
+   * The download helper's current package, with the checksum and size it was verified with; `null` when there is none.
+   * {@link prepareInstall} takes it once per install (see {@link CheckedPackage}).
+   */
+  private currentPackage(): CheckedPackage | null {
+    const packagePath = this.rawInstallerPath
+    const helper = this.downloadedUpdateHelper
+    return packagePath == null ? null : { path: packagePath, checksum: helper?.verifiedChecksum ?? null, size: helper?.verifiedSize ?? null }
+  }
+
+  /**
    * Opens the downloaded package for a checked install of `commandWithArgs`, the command that installs it (its last argument is
-   * the package's path), when pkexec or sudo runs it; `null` for any other command or elevation. See {@link CHECKED_INSTALL_SCRIPT}.
-   * The caller closes the descriptor.
+   * the package's path), when pkexec, sudo or an app that runs as root runs it; `null` for any other command or elevation. See
+   * {@link CHECKED_INSTALL_SCRIPT}. The caller closes the descriptor.
    */
   private openPackageInput(commandWithArgs: string[], elevation: Elevation): PackageInput | null {
-    const rawInstallerPath = this.rawInstallerPath
-    if (elevation.kind !== "argv" || rawInstallerPath == null || commandWithArgs[commandWithArgs.length - 1] !== rawInstallerPath) {
+    if (elevation.kind === "wrapped") {
       return null
     }
-    const checksum = this.downloadedUpdateHelper?.verifiedChecksum
+    const checkedPackage = elevation.package ?? this.currentPackage()
+    if (checkedPackage == null || commandWithArgs[commandWithArgs.length - 1] !== checkedPackage.path) {
+      return null
+    }
+    const { checksum } = checkedPackage
     if (checksum == null) {
       throw new CheckedInstallError(`The downloaded update is not installed: it has no verified checksum for root to check it with. See ${CHECKED_INSTALL_DOCS}`, null)
     }
     let fd: number | null = null
     try {
-      fd = openSync(rawInstallerPath, "r")
-      return { fd, size: fstatSync(fd).size, checksum }
+      fd = openSync(checkedPackage.path, "r")
+      // the verified size, where the update info has one, bounds root's copy: the file at the path may have been replaced by a larger one
+      return { fd, size: checkedPackage.size ?? fstatSync(fd).size, checksum }
     } catch (e: unknown) {
       if (fd != null) {
         closeSync(fd)
       }
       throw new CheckedInstallError(
-        `The downloaded update is not installed: ${rawInstallerPath} cannot be opened for the install (${errorMessage(e)}). See ${CHECKED_INSTALL_DOCS}`,
+        `The downloaded update is not installed: ${checkedPackage.path} cannot be opened for the install (${errorMessage(e)}). See ${CHECKED_INSTALL_DOCS}`,
         null
       )
     }
@@ -499,12 +543,14 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * The program, arguments and shell use that run `commandWithArgs` with `elevation`. The synchronous (on-quit) and the
    * asynchronous install both spawn what this returns, so the authentication dialog shows the same command for both.
    *
-   * The helper is spawned by the absolute path {@link determineSudoCommand} found in the system directories.
+   * The helper is spawned by the absolute path {@link determineSudoCommand} found in the system directories, and every command
+   * of the plan by the absolute path {@link resolveTrustedCommand} finds, also in an app that runs as root.
    *
    * pkexec and sudo take an argv array, so the installer path needs no escaping and no `shell: true` deprecation applies. The
    * command that installs the downloaded package runs {@link CHECKED_INSTALL_SCRIPT} with `/bin/sh -c` and gets the package on
    * stdin (`packageInput`), not its path; the other commands of the plan run as they are, without a shell, so pkexec's dialog
-   * shows them (`/usr/bin/apt-get install -f -y`). gksudo, kdesudo and beesu take the command as a single string, so
+   * shows them (`/usr/bin/apt-get install -f -y`). An app that runs as root runs the same commands without a helper, the
+   * downloaded package through the same script. gksudo, kdesudo and beesu take the command as a single string, so
    * those keep the wrapped form, which goes through a shell. Its root command runs the package manager by the absolute path
    * {@link resolveTrustedCommand} found, and `env -i` starts `/bin/bash` with an empty environment but for a PATH of
    * {@link TRUSTED_COMMAND_DIRS}: whatever of the app's environment the helper passes on to root (`BASH_ENV`, which
@@ -515,24 +561,34 @@ export abstract class LinuxUpdater extends BaseUpdater {
    */
   protected elevatedCommand(commandWithArgs: string[], elevation: Elevation, packageInput: PackageInput | null = null): { cmd: string; args: string[]; useShell: boolean } {
     const [command, ...args] = commandWithArgs
+    // root installs its checked copy, whose path the script appends in place of the package's path (the last argument)
+    const rootArgv = (input: PackageInput | null): string[] => {
+      if (input == null) {
+        return [this.resolveTrustedCommand(command), ...args]
+      }
+      const { checksum, size } = input
+      const name = `update${path.extname(args[args.length - 1] ?? "")}`
+      return [
+        "/bin/sh",
+        "-c",
+        CHECKED_INSTALL_SCRIPT,
+        "electron-updater",
+        checksum.algorithm,
+        checksum.digest,
+        String(size),
+        name,
+        this.resolveTrustedCommand(command),
+        ...args.slice(0, -1),
+      ]
+    }
     if (elevation.kind === "root") {
-      return { cmd: command, args, useShell: false }
+      const [cmd, ...rootArgs] = rootArgv(packageInput)
+      return { cmd, args: rootArgs, useShell: false }
     }
 
     const [sudo, ...sudoArgs] = elevation.helper
     if (elevation.kind === "argv") {
-      if (packageInput != null) {
-        // root installs its checked copy, whose path the script appends in place of the package's path (the last argument)
-        const { checksum, size } = packageInput
-        const name = `update${path.extname(args[args.length - 1] ?? "")}`
-        const scriptArgs = ["electron-updater", checksum.algorithm, checksum.digest, String(size), name]
-        return {
-          cmd: sudo,
-          args: [...sudoArgs, "/bin/sh", "-c", CHECKED_INSTALL_SCRIPT, ...scriptArgs, this.resolveTrustedCommand(command), ...args.slice(0, -1)],
-          useShell: false,
-        }
-      }
-      return { cmd: sudo, args: [...sudoArgs, this.resolveTrustedCommand(command), ...args], useShell: false }
+      return { cmd: sudo, args: [...sudoArgs, ...rootArgv(packageInput)], useShell: false }
     }
 
     const wrapper = this.commandWrapperFor(elevation.helper)
@@ -571,7 +627,10 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * helper.
    */
   private prepareInstall(): { elevation: Elevation; plan: InstallPlan } {
-    const elevation = this.resolveElevation()
+    const resolved = this.resolveElevation()
+    // the package is taken here, in the same synchronous run as the check before the install, for every command of the plan
+    const checkedPackage = this.currentPackage()
+    const elevation: Elevation = resolved.kind === "wrapped" || checkedPackage == null ? resolved : { ...resolved, package: checkedPackage }
     const rawInstallerPath = this.rawInstallerPath
     const installerPath = elevation.kind === "wrapped" ? this.installerPath : rawInstallerPath
     if (installerPath == null || rawInstallerPath == null) {

@@ -565,6 +565,19 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       expect(helper.verifiedChecksum).toBeNull()
     })
 
+    test("verifiedSize is the size of the update info, null before a download and once the update is cleared", async () => {
+      expect(helper.verifiedSize).toBeNull()
+      const { fileInfo } = await seed()
+      expect(helper.verifiedSize).toBe(9)
+      // the update info is parsed without a schema: a size that is not a whole number of bytes is no size
+      for (const size of [undefined, -1, 1.5, "9"]) {
+        ;(fileInfo.info as { size?: unknown }).size = size
+        expect(helper.verifiedSize).toBeNull()
+      }
+      helper.clearSync()
+      expect(helper.verifiedSize).toBeNull()
+    })
+
     test("checks a pending update validated on launch against the update info it was validated with", async () => {
       const { installerPath, fileInfo } = await seed()
       const nextLaunch = new DownloadedUpdateHelper(cacheDir, makeLogger())

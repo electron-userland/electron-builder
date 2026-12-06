@@ -117,6 +117,15 @@ export class DownloadedUpdateHelper {
   }
 
   /**
+   * The size of {@link file} in its update info, which bounds the download (see {@link verifiedChecksum}); `null` when there is no
+   * verified file, or its update info has no size that is a whole number of bytes.
+   */
+  get verifiedSize(): number | null {
+    const size: unknown = this._file == null ? null : this.fileInfo?.info.size
+    return typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : null
+  }
+
+  /**
    * The update info and provider that {@link file} was verified against in this session, `null` when there is none. A later
    * update check does not change it: the install verifies the file under the settings of the update it was downloaded for.
    */

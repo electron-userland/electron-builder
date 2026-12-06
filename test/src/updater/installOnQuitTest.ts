@@ -127,22 +127,14 @@ describe("install on quit", { concurrent: false }, () => {
     return updateInfoAndProvider
   }
 
-  /** The arguments pkexec gets to install `file` with `command`: the checked install, which appends the path of root's copy of `file`. */
+  /**
+   * The arguments pkexec gets to install `file` with `command`: the checked install, which appends the path of root's copy of `file`.
+   * Root's copy is bounded by the verified size, 1024 in every update info here.
+   */
   async function checkedInstall(file: string, ...command: string[]): Promise<string[]> {
     const content = await readFile(file)
     const digest = createHash("sha512").update(content).digest("hex")
-    return [
-      "--disable-internal-agent",
-      "/bin/sh",
-      "-c",
-      CHECKED_INSTALL_SCRIPT,
-      "electron-updater",
-      "sha512",
-      digest,
-      String(content.length),
-      `update${path.extname(file)}`,
-      ...command,
-    ]
+    return ["--disable-internal-agent", "/bin/sh", "-c", CHECKED_INSTALL_SCRIPT, "electron-updater", "sha512", digest, "1024", `update${path.extname(file)}`, ...command]
   }
 
   /** The update install failure that the updater's own "error" listener logged, once per failure. */

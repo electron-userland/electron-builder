@@ -1,6 +1,6 @@
 import { createHash } from "crypto"
 import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "fs"
-import { mkdir, readdir, readFile, symlink, writeFile } from "fs/promises"
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { spawn, spawnSync } from "child_process"
@@ -696,24 +696,71 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(dispatchError).toHaveBeenCalledWith(expect.objectContaining({ message: "Package manager zypper not supported" }))
     })
 
-    it("refreshes the pacman database and retries, like the synchronous path", async () => {
+    it("refreshes the pacman database and retries, like the synchronous path", async ({ tmpDir }) => {
       const pacman = new PacmanUpdater(null, stubApp)
       pacman.logger = new NoOpLogger()
-      ;(pacman as any).downloadedUpdateHelper = { verifyDownloadedFilesSync: () => null, file: "/tmp/update-1.0.2.pacman" }
+      ;(pacman as any).downloadedUpdateHelper = await downloadedPackage(path.join(await tmpDir.getTempDir({ prefix: "pending" }), "update-1.0.2.pacman"))
       vi.spyOn(pacman as any, "isRunningAsRoot").mockReturnValue(true)
+      vi.spyOn(pacman as any, "resolveTrustedCommand").mockImplementation((...args: unknown[]) => `/usr/bin/${String(args[0])}`)
       const spawnAsyncLog = vi
         .spyOn(pacman as any, "spawnAsyncLog")
-        .mockRejectedValueOnce(new Error("Command pacman exited with code 1"))
+        .mockRejectedValueOnce(exitError("/bin/sh", 70))
         .mockResolvedValue(undefined)
 
       const installed = await (pacman as any).doInstallAsync({ isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false })
 
       expect(installed).toBe(true)
-      // running as root: argv, no shell, no escaping, no checked install
+      // running as root: no helper, argv without a shell, and the package through the checked install
+      const [sh, ...checkedArgs] = checkedInstallArgs("package", "pacman", "/usr/bin/pacman", "-U", "--noconfirm")
       expect(spawnAsyncLog.mock.calls).toEqual([
-        ["pacman", ["-U", "--noconfirm", "/tmp/update-1.0.2.pacman"], {}, false, undefined],
-        ["pacman", ["-Sy", "--noconfirm"], {}, false, undefined],
-        ["pacman", ["-U", "--noconfirm", "/tmp/update-1.0.2.pacman"], {}, false, undefined],
+        [sh, checkedArgs, {}, false, expect.any(Number)],
+        ["/usr/bin/pacman", ["-Sy", "--noconfirm"], {}, false, undefined],
+        [sh, checkedArgs, {}, false, expect.any(Number)],
+      ])
+    })
+
+    // the plan's commands get the package the install took when it started, so a download that moves the download helper
+    // while the -Sy prompt is open (a newer update, or a failed download that clears it) cannot make the retry install another file
+    it.for([
+      {
+        title: "a newer update",
+        change: (helper: any, newer: string) => {
+          helper.file = newer
+          helper.verifiedChecksum = { algorithm: "sha512", digest: sha512Hex("newer") }
+        },
+      },
+      {
+        title: "a download that clears the helper",
+        change: (helper: any, _newer: string) => {
+          helper.file = null
+          helper.verifiedChecksum = null
+        },
+      },
+    ])("keeps the pacman retry checked when $title moves the download helper during the retry", async ({ change }, { tmpDir }) => {
+      const pacman = new PacmanUpdater(null, stubApp)
+      pacman.logger = new NoOpLogger()
+      const pending = await tmpDir.getTempDir({ prefix: "pending" })
+      const helper = await downloadedPackage(path.join(pending, "update-1.0.2.pacman"))
+      ;(pacman as any).downloadedUpdateHelper = helper
+      vi.spyOn(pacman as any, "isRunningAsRoot").mockReturnValue(false)
+      pkexecOnly(pacman)
+      vi.spyOn(pacman as any, "resolveTrustedCommand").mockImplementation((...args: unknown[]) => `/usr/bin/${String(args[0])}`)
+      const spawnAsyncLog = vi
+        .spyOn(pacman as unknown as AsyncSpawn, "spawnAsyncLog")
+        .mockRejectedValueOnce(exitError("/usr/bin/pkexec", 70))
+        .mockImplementationOnce(() => {
+          change(helper, path.join(pending, "update-1.0.3.pacman"))
+          return Promise.resolve()
+        })
+        .mockResolvedValue(undefined)
+
+      expect(await (pacman as any).doInstallAsync({ isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false })).toBe(true)
+
+      const checked = ["--disable-internal-agent", ...checkedInstallArgs("package", "pacman", "/usr/bin/pacman", "-U", "--noconfirm")]
+      expect(spawnAsyncLog.mock.calls).toEqual([
+        ["/usr/bin/pkexec", checked, {}, false, expect.any(Number)],
+        ["/usr/bin/pkexec", ["--disable-internal-agent", "/usr/bin/pacman", "-Sy", "--noconfirm"], {}, false, undefined],
+        ["/usr/bin/pkexec", checked, {}, false, expect.any(Number)],
       ])
     })
   })
@@ -871,14 +918,30 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       ])
     })
 
-    it("runs the command as argv, without a shell, when running as root", () => {
-      prepareDownloadedUpdate("/tmp/a b/update-1.0.2.deb")
+    it("bounds root's copy by the verified size, not by the size of the file at the package's path", async ({ tmpDir }) => {
+      await prepareDownloadedPackage(tmpDir)
+      const helper = (updater as any).downloadedUpdateHelper
+      helper.verifiedSize = Buffer.byteLength("package")
+      // a larger file in the package's place: root reads at most one byte more than the verified size
+      await writeFile(helper.file, "package, and a lot more")
+      const spawnSyncLog = vi.spyOn(updater as any, "spawnSyncLog").mockReturnValue("")
+
+      expect((updater as any).doInstall(options)).toBe(true)
+
+      expect(spawnSyncLog.mock.calls.filter(([cmd]) => cmd !== "command").map(([, args]) => args)).toEqual([
+        ["--disable-internal-agent", ...checkedInstallArgs("package", "deb", "/usr/bin/dpkg", "-i")],
+      ])
+    })
+
+    it("runs the checked install with /bin/sh as argv, without a helper, when running as root, and gives it the package on stdin", async ({ tmpDir }) => {
+      await prepareDownloadedPackage(tmpDir)
       vi.spyOn(updater as any, "isRunningAsRoot").mockReturnValue(true)
       const spawnSyncLog = vi.spyOn(updater as any, "spawnSyncLog").mockReturnValue("")
 
       expect((updater as any).doInstall(options)).toBe(true)
 
-      expect(spawnSyncLog.mock.calls.filter(([cmd]) => cmd !== "command")).toEqual([["dpkg", ["-i", "/tmp/a b/update-1.0.2.deb"], {}, false, undefined]])
+      const [sh, ...shArgs] = checkedInstallArgs("package", "deb", "/usr/bin/dpkg", "-i")
+      expect(spawnSyncLog.mock.calls.filter(([cmd]) => cmd !== "command")).toEqual([[sh, shArgs, {}, false, expect.any(Number)]])
     })
 
     it("does not run a command that is not in the system directories", async ({ tmpDir }) => {
@@ -973,9 +1036,9 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(dispatchError.mock.calls[0][0]).not.toBeInstanceOf(ElevationDeniedError)
       })
 
-      it("keeps the apt-get repair when running as root, where 126 is dpkg's own exit code", async ({ tmpDir }) => {
+      it("keeps the apt-get repair when running as root, where the checked install ends a failing dpkg with 70", async ({ tmpDir }) => {
         vi.spyOn(updater as any, "isRunningAsRoot").mockReturnValue(true)
-        const { privileged, dispatchError } = await install(tmpDir, mode, 126)
+        const { privileged, dispatchError } = await install(tmpDir, mode, 70)
 
         expect(privileged).toHaveLength(2)
         expect(dispatchError.mock.calls[0][0]).not.toBeInstanceOf(ElevationDeniedError)
@@ -1058,7 +1121,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         [
           "sudo",
           1,
-          "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper configured in /etc/sudo.conf (sudo-rs uses one only with -A, which electron-updater does not pass); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt",
+          "sudo did not run the install: the authentication failed, or sudoers does not let the user run /bin/sh. Without a terminal, sudo can ask for the password only through an askpass helper, named by SUDO_ASKPASS in the app's environment or by /etc/sudo.conf (sudo-rs uses one only with -A, which electron-updater does not pass); with pkexec and a polkit authentication agent, the update gets a graphical authentication prompt",
         ],
         // a code that is neither pkexec's refusal nor the script's, and one sudo does not end with itself
         ["pkexec", 1, "the elevation helper did not run the install"],
@@ -1507,6 +1570,91 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       }
     })
 
+    // sudo relays these to the script's shell (pkexec does not), and a process running as the user can send them to sudo
+    it.for(["/bin/sh", "/bin/bash"].flatMap(shell => ["HUP", "INT", "QUIT", "PIPE", "TERM", "USR1", "USR2"].map(signal => ({ shell, signal }))))(
+      "lets the package manager finish when $shell gets SIG$signal while it runs",
+      async ({ shell, signal }, { tmpDir }) => {
+        const dir = await tmpDir.getTempDir({ prefix: "relayed-signal" })
+        await mkdir(dir, { recursive: true })
+        const packageFile = path.join(dir, "update-1.0.2.deb")
+        await writeFile(packageFile, "deb package")
+        const installed = path.join(dir, "installed")
+        // the package manager has the script's shell signalled, then installs the copy it was given
+        const packageManager = ["/bin/sh", "-c", `kill -${signal} "$PPID"; sleep 0.2; cat "$1" > "$0"`, installed]
+        const fd = openSync(packageFile, "r")
+        try {
+          const result = spawnSync(shell, scriptArgs("deb package", ...packageManager), { stdio: [fd, "pipe", "pipe"] })
+
+          expect(result.signal).toBeNull()
+          expect(result.status).toBe(0)
+          expect(await readFile(installed, "utf8")).toBe("deb package")
+        } finally {
+          closeSync(fd)
+        }
+      }
+    )
+
+    it("keeps the copy for the package manager when a signal the script does not trap ends bash while the package manager runs", async ({ tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "untrapped-signal" })
+      await mkdir(dir, { recursive: true })
+      const packageFile = path.join(dir, "update-1.0.2.deb")
+      await writeFile(packageFile, "deb package")
+      const seen = path.join(dir, "seen")
+      // ALRM ends bash, which runs its EXIT trap when it is set. The package manager waits until its shell has ended (it then gets
+      // another parent), then notes its copy's path and whether the copy is still there.
+      const packageManager = [
+        "/bin/sh",
+        "-c",
+        `parent=$PPID; kill -ALRM "$parent"; i=0; while [ "$(ps -o ppid= -p $$ | tr -d ' ')" = "$parent" ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i + 1)); done; printf '%s\\n' "$1" > "$0"; if test -f "$1"; then echo present >> "$0"; fi`,
+        seen,
+      ]
+      const fd = openSync(packageFile, "r")
+      try {
+        const result = spawnSync("/bin/bash", scriptArgs("deb package", ...packageManager), { stdio: [fd, "pipe", "pipe"] })
+        const [copy, present] = (await readFile(seen, "utf8")).split("\n")
+
+        expect(result.signal).toBe("SIGALRM")
+        expect(present).toBe("present")
+        // the shell ended before it could remove the directory, which only its owner can use
+        await rm(path.dirname(copy), { recursive: true, force: true })
+      } finally {
+        closeSync(fd)
+      }
+    })
+
+    it("runs the package manager with umask 022, whatever the caller's", async ({ tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "umask" })
+      await mkdir(dir, { recursive: true })
+      const packageFile = path.join(dir, "update-1.0.2.deb")
+      await writeFile(packageFile, "deb package")
+      const umask = path.join(dir, "umask")
+      const fd = openSync(packageFile, "r")
+      try {
+        // the caller's umask 000 reaches the script, as the app's reaches it under pkexec
+        const result = spawnSync("/bin/sh", ["-c", 'umask 000; exec /bin/sh "$@"', "sh", ...scriptArgs("deb package", "/bin/sh", "-c", 'umask > "$0"', umask)], {
+          stdio: [fd, "pipe", "pipe"],
+        })
+
+        expect(result.status).toBe(0)
+        expect((await readFile(umask, "utf8")).trim()).toBe("0022")
+      } finally {
+        closeSync(fd)
+      }
+    })
+
+    it("does not remove a directory that a dir variable in its environment names", async ({ tmpDir }) => {
+      const inherited = await tmpDir.getTempDir({ prefix: "inherited-dir" })
+      await mkdir(inherited, { recursive: true })
+      // the hash command is missing (69), so the script ends before it creates its own directory
+      const result = spawnSync("/bin/sh", ["-c", CHECKED_INSTALL_SCRIPT, "electron-updater", "no-such-hash", "0", "0", "update.deb", "/bin/sh", "-c", "exit 0"], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, dir: inherited },
+      })
+
+      expect(result.status).toBe(69)
+      expect(existsSync(inherited)).toBe(true)
+    })
+
     it("hashes with the sha512sum of the system directories, not one in the caller's PATH", async ({ tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "user-bin" })
       await mkdir(dir, { recursive: true })
@@ -1561,12 +1709,12 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(result.status).toBe(73)
     })
 
-    it("ends with 74 when it is stopped before the package manager ran", async () => {
+    it.for(["SIGHUP", "SIGINT", "SIGPIPE", "SIGTERM", "SIGUSR1", "SIGUSR2"] as const)("ends with 74 when %s stops it before the package manager ran", async signal => {
       // stdin is a pipe that stays open and empty, so the copy waits; a logout or a kill stops the whole process group
       const child = spawn("/bin/sh", scriptArgs("deb package", "/bin/sh", "-c", "exit 0"), { stdio: ["pipe", "ignore", "ignore"], detached: true })
       const closed = new Promise<number | null>(resolve => child.on("close", code => resolve(code)))
       await new Promise(resolve => setTimeout(resolve, 500))
-      process.kill(-child.pid!, "SIGTERM")
+      process.kill(-child.pid!, signal)
       const status = await closed
       child.stdin.destroy()
 
