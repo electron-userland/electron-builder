@@ -1112,6 +1112,30 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     })
   })
 
+  describe("the name of root's copy", () => {
+    it.for([
+      { extension: "deb", packageManager: "dpkg", create: () => new DebUpdater(null, stubApp) },
+      { extension: "rpm", packageManager: "dnf", create: () => new RpmUpdater(null, stubApp) },
+      { extension: "pacman", packageManager: "pacman", create: () => new PacmanUpdater(null, stubApp) },
+    ])("ends with .$extension, the updater's package type, whatever the downloaded file is named", async ({ extension, packageManager, create }, { tmpDir }) => {
+      const target = create()
+      target.logger = new NoOpLogger()
+      // an update that an earlier launch downloaded is installed from the file that the cached update info names
+      ;(target as any).downloadedUpdateHelper = await downloadedPackage(path.join(await tmpDir.getTempDir({ prefix: "pending" }), "update-1.0.2.download"))
+      vi.spyOn(target as any, "isRunningAsRoot").mockReturnValue(false)
+      vi.spyOn(target as any, "hasCommand").mockImplementation((...args: unknown[]) => args[0] === packageManager)
+      pkexecOnly(target)
+      vi.spyOn(target as any, "resolveTrustedCommand").mockImplementation((...args: unknown[]) => `/usr/bin/${String(args[0])}`)
+      const spawnSyncLog = vi.spyOn(target as any, "spawnSyncLog").mockReturnValue("")
+
+      expect((target as any).doInstall({ isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false })).toBe(true)
+
+      // the script's arguments: the algorithm, the digest, the size, then the name of the copy
+      const [args] = spawnSyncLog.mock.calls.filter(([cmd]) => cmd !== "command").map(([, argv]) => argv as string[])
+      expect(args[args.indexOf("electron-updater") + 4]).toBe(`update.${extension}`)
+    })
+  })
+
   describe("an installer path with quotes and other shell metacharacters", () => {
     const options = { isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false }
 

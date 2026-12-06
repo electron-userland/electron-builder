@@ -10,6 +10,10 @@ export class PacmanUpdater extends LinuxUpdater {
     super(options, app)
   }
 
+  protected get packageFileExtension(): string {
+    return "pacman"
+  }
+
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
     return findFile(files, "pacman", ["AppImage", "deb", "rpm"])
   }

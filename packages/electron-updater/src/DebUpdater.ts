@@ -12,6 +12,10 @@ export class DebUpdater extends LinuxUpdater {
     super(options, app)
   }
 
+  protected get packageFileExtension(): string {
+    return "deb"
+  }
+
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
     return findFile(files, "deb", ["AppImage", "rpm", "pacman"])
   }
