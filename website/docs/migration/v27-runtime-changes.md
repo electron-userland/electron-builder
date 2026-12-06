@@ -282,22 +282,22 @@ To install a deb, rpm or pacman update, electron-updater runs the package manage
 
 **How you'll find out:** **Silent** at build time. On users' machines electron-updater logs an info message (with a link here) the first time an updater installs a deb, rpm or pacman update with `pkexec` or `sudo`. An install that root cannot check, or that `sudo` does not run, fails with an error that links here.
 
-With `pkexec` or `sudo`, electron-updater runs `/bin/sh` as root with a short script and gives it the downloaded package on stdin, opened before the authentication prompt. The script, as root:
+With `pkexec` or `sudo`, electron-updater runs `/bin/sh` as root with a short script and gives it the downloaded package on stdin, opened before the authentication prompt; an app that runs as root runs the same script itself. The script, as root:
 
-1. copies the package into a new directory under `/var/tmp` that only root can use;
+1. copies the package, up to its verified size, into a new directory under `/var/tmp` that only root can use;
 2. hashes the copy with `sha512sum` (or `sha256sum`, for update info that only has the legacy `sha2` checksum) and compares it with the checksum the update was verified with;
-3. runs the package manager on the copy, and removes the directory.
+3. runs the package manager on the copy, with umask `022` and no input, and removes the directory once the package manager has returned. A script that is stopped while the package manager runs leaves the directory to the system's cleanup of `/var/tmp`.
 
 The update is also checked before the prompt (see [Downloaded updates are checked again before they are installed](#downloaded-updates-are-checked-again-before-they-are-installed)).
 
 - **A copy with another checksum** is not installed: the update fails with `ERR_UPDATER_UPDATE_FILE_CHANGED`, and the downloaded update is removed and downloaded again on the next update check.
 - **No `sha512sum` / `sha256sum`** in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin` fails the update with `ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND`; no room for the copy in `/var/tmp` fails it as well.
 - **Rules for the package manager do not apply to `/bin/sh`.** A polkit rule or a sudoers entry that lets the package manager run as root without a password does not apply to the install. polkit shows its authentication prompt, which asks a user who is not an administrator for an administrator's password. `sudo` asks an administrator for the password, and refuses `/bin/sh` to a user whose sudoers entries name only the package manager (sudo-rs without asking for a password, classic sudo after asking).
-- **`sudo` asks for the password on the app's terminal.** `sudo` elevates the install only where `pkexec`, `gksudo`, `kdesudo` and `beesu` are missing. An app started from the desktop has no terminal: classic sudo then asks only through an askpass helper configured in `/etc/sudo.conf` (`Path askpass`) while `DISPLAY` is set, and sudo-rs (the default `sudo` on Ubuntu since 25.10) does not ask, as electron-updater does not pass `-A`. A `sudo` that does not run the install fails the update with an error that links here (sudo's exit code `1`).
+- **`sudo` asks for the password on the app's terminal.** `sudo` elevates the install only where `pkexec`, `gksudo`, `kdesudo` and `beesu` are missing. An app started from the desktop has no terminal: classic sudo then asks only through an askpass helper, named by `SUDO_ASKPASS` in the app's environment or by `Path askpass` in `/etc/sudo.conf`, while `DISPLAY` is set, and sudo-rs (the default `sudo` on Ubuntu since 25.10) does not ask, as electron-updater does not pass `-A`. A `sudo` that does not run the install fails the update with an error that links here (sudo's exit code `1`).
 - **`pkexec` needs a polkit authentication agent.** electron-updater runs `pkexec` with `--disable-internal-agent`, so the prompt comes from the polkit authentication agent of the desktop session, which desktop environments such as GNOME and KDE Plasma start. Without an agent, `pkexec` exits with `127` ("No authentication agent found") and the update fails with an `ElevationDeniedError`.
 - **The repair runs only after the package manager failed.** The `apt-get install -f -y` that repairs a failed `dpkg -i`, and the `pacman -Sy` and second `pacman -U` after a failed `pacman -U`, run only when the package manager ran and failed. A refused authentication (a dismissed polkit dialog, a wrong `sudo` password, sudoers rules that do not allow `/bin/sh`) ends the install without them.
 
-`gksudo`, `kdesudo` and `beesu` take the install command as a single string and run the package manager directly, as does an app that runs as root, which needs no prompt.
+`gksudo`, `kdesudo` and `beesu` take the install command as a single string and run the package manager directly.
 
 **What users see:** with polkit 122 and older (such as Ubuntu 22.04 and Debian 12), the polkit dialog says ``Authentication is needed to run `/bin/sh' as the super user``. polkit 123 and newer (such as Ubuntu 24.04, Fedora 43 and Ubuntu 26.04) show the start and the end of the command line instead, such as `/bin/sh -c # electron-updater: install ... 104857600 update.deb /usr/bin/dpkg -i` for a dpkg install.
 
