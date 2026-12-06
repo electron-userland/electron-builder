@@ -1489,6 +1489,24 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(result.status).toBe(65)
     })
 
+    it("gives the package manager no stdin, so what is appended to the downloaded package after the copy does not reach it", async ({ tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "package-manager-stdin" })
+      await mkdir(dir, { recursive: true })
+      const packageFile = path.join(dir, "update-1.0.2.deb")
+      await writeFile(packageFile, "deb package")
+      // the package manager appends to the downloaded package, which stays writable by the app's user, then reads its stdin
+      const packageManager = ["/bin/sh", "-c", `printf 'y\\n' >> "$0"; cat > "$0.stdin"`, packageFile]
+      const fd = openSync(packageFile, "r")
+      try {
+        const result = spawnSync("/bin/sh", scriptArgs("deb package", ...packageManager), { stdio: [fd, "pipe", "pipe"] })
+
+        expect(result.status).toBe(0)
+        expect(await readFile(`${packageFile}.stdin`, "utf8")).toBe("")
+      } finally {
+        closeSync(fd)
+      }
+    })
+
     it("hashes with the sha512sum of the system directories, not one in the caller's PATH", async ({ tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "user-bin" })
       await mkdir(dir, { recursive: true })

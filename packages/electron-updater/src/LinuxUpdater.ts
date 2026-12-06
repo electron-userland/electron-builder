@@ -44,7 +44,8 @@ const CHECKED_INSTALL_EXIT = {
  * root can write, hashes the copy, and installs the copy only when it has the checksum the update was verified with, so the
  * package manager installs the bytes root checked. Arguments: the hash algorithm (`sha512`, or `sha256` for update info that
  * only has the legacy `sha2`), the expected hex digest, the size, the copy's file name (with the extension the package managers
- * look at), then the package manager command, to which the path of the copy is appended.
+ * look at), then the package manager command, to which the path of the copy is appended. The package manager gets `/dev/null`
+ * as stdin, not the package's descriptor, which reads whatever is appended to the downloaded package after the copy.
  *
  * The exit code tells the outcomes apart, see {@link CHECKED_INSTALL_EXIT}. A failing package manager always ends it with 70,
  * so a 126 or 127 means only that pkexec did not run the script (see {@link elevationDenial}).
@@ -63,7 +64,7 @@ head -c "$((size + 1))" > "$dir/$name" || exit ${CHECKED_INSTALL_EXIT.noCopy}
 actual=$("\${alg}sum" < "$dir/$name") || exit ${CHECKED_INSTALL_EXIT.noCopy}
 test "\${actual%% *}" = "$sum" || exit ${CHECKED_INSTALL_EXIT.packageChanged}
 trap : HUP INT PIPE TERM
- "$@" "$dir/$name" || { echo "\${1##*/} exited with code $?" >&2; exit ${CHECKED_INSTALL_EXIT.packageManagerFailed}; }
+"$@" "$dir/$name" < /dev/null || { echo "\${1##*/} exited with code $?" >&2; exit ${CHECKED_INSTALL_EXIT.packageManagerFailed}; }
 `
 
 /** The downloaded package, opened for a checked install: see {@link CHECKED_INSTALL_SCRIPT}. */
