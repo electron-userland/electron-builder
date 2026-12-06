@@ -3,7 +3,7 @@
 import { getElectronVersion, nodeGypRebuild } from "app-builder-lib/internal"
 import chalk from "chalk"
 import { build, configureBuildCommand, createYargs } from "../builder.js"
-import { configurePublishCommand, publish } from "../publish.js"
+import { configurePublishCommand, publishCommand } from "../publish.js"
 import { clearCache } from "./clear-cache.js"
 import { wrap } from "./cli-util.js"
 import { createSelfSignedCert } from "./create-self-signed-cert.js"
@@ -19,7 +19,7 @@ void createYargs()
   .command(["build", "*"], "Build", configureBuildCommand, wrap(build))
   .command("install-app-deps", "Install app deps", configureInstallAppDepsCommand, wrap(installAppDeps))
   .command("node-gyp-rebuild", "Rebuild own native code", configureInstallAppDepsCommand /* yes, args the same as for install app deps */, wrap(rebuildAppNativeCode))
-  .command("publish", "Publish a list of artifacts", configurePublishCommand, wrap(publish))
+  .command("publish", "Publish a list of artifacts", configurePublishCommand, wrap(publishCommand))
   .command(
     "create-self-signed-cert",
     "Create self-signed code signing cert for Windows apps",

@@ -1,5 +1,43 @@
 # builder-util
 
+## 27.0.0-alpha.17
+### Patch Changes
+
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.16`
+
+</details>
+
+## 27.0.0-alpha.16
+### Major Changes
+
+- Feat(runtime)!: an `HttpExecutor` without a cross-origin header policy of its own, such as builder-util's `httpExecutor`, sends a redirect to another origin only the headers that carry no credential (`Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Type`, `If-Match`, `If-Modified-Since`, `If-None-Match`, `If-Range`, `If-Unmodified-Since`, `Pragma`, `Range`, `User-Agent`); every other header, a custom credential header such as `X-Api-Token` too, stays on its origin. builder-util's `NodeHttpExecutor` warns once per process, at the first redirect that leaves out headers other than the well-known credential headers (`Authorization`, `Cookie`, `PRIVATE-TOKEN`, `X-Api-Key` and the like), naming them and both origins (never a value). electron-updater keeps its own policy (`autoUpdater.crossOriginHeaders`). https://www.electron.build/docs/migration/v27-developer-changes#builder-util-runtime-default-cross-origin-headers _[`#10665`](https://github.com/electron-userland/electron-builder/pull/10665) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8)_
+
+### Patch Changes
+
+- Fix: mask every `cscLink`, `cscInstallerLink` and `pkcs11KeyUri` (only the root `cscLink` was masked), the publish `requestHeaders` and the user info (up to the last `@`, also `user:password@host` without `//`) and query parameter values of URLs anywhere in a value, in `builder-effective-config.yaml`, the debug log and the publish debug log, and leave the value that failed out of the invalid configuration entry of `builder-debug.yml`; name a downloaded certificate link without its user info or query in its warning and in the error of a failed download; download an `https` certificate link directly to a temporary file, not into the download cache, sending its user info as HTTP Basic authentication; and never show a certificate link or a `snapcraft.cscLink` / `SNAP_CSC_LINK` value read as a path in the error for a missing or unreadable file, which now names only the reason (such as `ENOENT`) _[`#10673`](https://github.com/electron-userland/electron-builder/pull/10673) [`d0741a6`](https://github.com/electron-userland/electron-builder/commit/d0741a6b18648ef65ddc579bbb0271621b840a6a)_
+- Fix: decode child process output as UTF-8 across chunks. Before, a multi-byte character split between two pipe reads became `�` in `spawn` and `spawnAndWriteWithOutput` output and in `ExecError` messages, which could corrupt workspace paths, DMG mount paths and `makensis` output. After, split characters are decoded correctly. _[`#10625`](https://github.com/electron-userland/electron-builder/pull/10625) [`100cf40`](https://github.com/electron-userland/electron-builder/commit/100cf40d45310bff0fc6bf1d52be8136093eb22c)_
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`d0d4046`](https://github.com/electron-userland/electron-builder/commit/d0d4046bd2a30f57150ecfa2ef615315dcb96619) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.15`
+
+</details>
+
 ## 27.0.0-alpha.15
 ### Minor Changes
 

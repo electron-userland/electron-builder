@@ -1,5 +1,14 @@
 import { createRequire } from "node:module"
-import { blockMapV2ToV3Keys, decodeBlockMapV3, filterHeaders, isBlockMapV3, LogLimiter, toBlockMap, urlWithoutQuery } from "builder-util-runtime/internal"
+import {
+  blockMapV2ToV3Keys,
+  decodeBlockMapV3,
+  filterHeaders,
+  isBlockMapV3,
+  LogLimiter,
+  queryParameterNamesForLog,
+  toBlockMap,
+  urlWithoutQuery,
+} from "builder-util-runtime/internal"
 import {
   AllPublishOptions,
   asArray,
@@ -52,6 +61,7 @@ import {
   AutoInstallEvent,
   CrossOriginHeadersCallback,
   DOWNLOAD_PROGRESS,
+  InstallPendingUpdateOptions,
   Logger,
   QuitAndInstallOptions,
   ResolvedUpdateFileInfo,
@@ -243,9 +253,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * On macOS this resolves to `false`: Squirrel.Mac already stages downloaded updates natively and applies them when
    * the app is relaunched after quit, so there is no pending-install state managed by electron-updater.
    *
+   * @param options See {@link InstallPendingUpdateOptions}. By default the installer runs silently and relaunches the app.
    * @returns `true` if a pending update was validated and its installation was initiated (the app will quit).
    */
-  installPendingUpdateIfAvailable(): Promise<boolean> {
+  installPendingUpdateIfAvailable(options?: InstallPendingUpdateOptions): Promise<boolean> {
     this.log.info("installPendingUpdateIfAvailable is not supported by this updater implementation, skipping")
     return Promise.resolve(false)
   }
@@ -1340,7 +1351,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   // Only names are logged (query parameter names, origins), never values. The headers left off are announced by
   // announceDroppedCrossOriginHeaders; the feed query has no option.
   private announceCrossOriginDownload(url: URL, feedBaseUrl: URL): void {
-    const feedQueryNames = [...new Set(feedBaseUrl.searchParams.keys())]
+    const feedQueryNames = queryParameterNamesForLog(feedBaseUrl.search.slice(1))
     if (feedQueryNames.length !== 0) {
       this.limitedLogger("cross-origin-feed-query").warn(
         `electron-updater adds the feed URL's query string (${feedQueryNames.join(", ")}) only to URLs on the update feed's origin (${feedBaseUrl.origin}): ` +
