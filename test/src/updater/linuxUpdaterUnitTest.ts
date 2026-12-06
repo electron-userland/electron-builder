@@ -1545,8 +1545,11 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     ]
 
     it("reads at most one byte more than the verified package from stdin", async () => {
-      // `yes` never ends: an unbounded copy would not either
-      const result = spawnSync("/bin/sh", ["-c", 'yes | /bin/sh "$@"', "sh", ...scriptArgs("deb package", "/bin/sh", "-c", "exit 0")], { encoding: "utf8", timeout: 20_000 })
+      // `yes` never ends: an unbounded copy would not either, and the file size limit stops it before it fills /var/tmp
+      const result = spawnSync("/bin/sh", ["-c", 'ulimit -f 4096; yes | /bin/sh "$@"', "sh", ...scriptArgs("deb package", "/bin/sh", "-c", "exit 0")], {
+        encoding: "utf8",
+        timeout: 20_000,
+      })
 
       expect(result.signal).toBeNull()
       expect(result.status).toBe(65)
