@@ -1,6 +1,7 @@
 import { createRequire } from "node:module"
 import { AllPublishOptions, newError } from "builder-util-runtime"
 import { spawn, SpawnOptions, spawnSync, StdioOptions } from "child_process"
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "fs"
 import { mkdtemp, open, rm } from "fs/promises"
 import type { FileHandle } from "fs/promises"
 import { tmpdir } from "os"
@@ -66,6 +67,19 @@ export class CommandExitError extends Error {
   }
 }
 
+/** What a command wrote to stderr, from its last bytes, `buffer`'s first `bytesRead`, trimmed; `truncated` when it wrote more than those. */
+function stderrTail(buffer: Buffer, bytesRead: number, truncated: boolean): string {
+  let start = 0
+  if (truncated) {
+    // the cut can fall inside a multi-byte character: skip its continuation bytes
+    while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
+      start++
+    }
+  }
+  const text = buffer.toString("utf8", start, bytesRead).trim()
+  return truncated && text.length !== 0 ? `…${text}` : text
+}
+
 async function removeQuietly(file: string): Promise<void> {
   try {
     await rm(file, { recursive: true, force: true })
@@ -92,8 +106,11 @@ class StderrCapture {
     return this.handle.fd
   }
 
-  /** Never throws: resolves to `null` when no temp file can be created, and the command's stderr is then discarded. */
-  static async open(parentDir: string, logger: Logger): Promise<StderrCapture | null> {
+  /**
+   * Never throws: resolves to `null` when no temp file can be created, and the command's stderr is then discarded. `logger`
+   * reports that, unless it is `null`.
+   */
+  static async open(parentDir: string, logger: Logger | null): Promise<StderrCapture | null> {
     let dir: string | null = null
     try {
       dir = await mkdtemp(path.join(parentDir, "electron-updater-stderr-"))
@@ -105,7 +122,7 @@ class StderrCapture {
       if (dir != null) {
         await removeQuietly(dir)
       }
-      logger.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      logger?.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
       return null
     }
   }
@@ -117,15 +134,7 @@ class StderrCapture {
       const length = Math.min(size, STDERR_MESSAGE_BYTES)
       const buffer = Buffer.alloc(length)
       const { bytesRead } = await this.handle.read(buffer, 0, length, size - length)
-      let start = 0
-      if (length < size) {
-        // the cut can fall inside a multi-byte character: skip its continuation bytes
-        while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
-          start++
-        }
-      }
-      const text = buffer.toString("utf8", start, bytesRead).trim()
-      return length < size && text.length !== 0 ? `…${text}` : text
+      return stderrTail(buffer, bytesRead, length < size)
     } catch (_ignored) {
       return ""
     }
@@ -139,6 +148,63 @@ class StderrCapture {
       // already closed, nothing else to release
     }
     await removeQuietly(this.dir)
+  }
+}
+
+function removeQuietlySync(file: string): void {
+  try {
+    rmSync(file, { recursive: true, force: true })
+  } catch (_ignored) {
+    // a temp file left behind must not change how the install ends
+  }
+}
+
+/** {@link StderrCapture} for {@link BaseUpdater.spawnSyncLog}: the same temp file, created, read and removed synchronously. */
+class SyncStderrCapture {
+  private constructor(
+    private readonly dir: string,
+    readonly fd: number
+  ) {}
+
+  /** Never throws: returns `null` when no temp file can be created, and the command's stderr is then discarded. `logger` reports that, unless it is `null`. */
+  static open(parentDir: string, logger: Logger | null): SyncStderrCapture | null {
+    let dir: string | null = null
+    try {
+      dir = mkdtempSync(path.join(parentDir, "electron-updater-stderr-"))
+      const fd = openSync(path.join(dir, "stderr.log"), "w+", 0o600)
+      // on Windows an open file may not be removable yet; dispose() tries again
+      removeQuietlySync(dir)
+      return new SyncStderrCapture(dir, fd)
+    } catch (error: unknown) {
+      if (dir != null) {
+        removeQuietlySync(dir)
+      }
+      logger?.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /** The last {@link STDERR_MESSAGE_BYTES} the command wrote, trimmed. Never throws: returns "" when it cannot be read. */
+  read(): string {
+    try {
+      const { size } = fstatSync(this.fd)
+      const length = Math.min(size, STDERR_MESSAGE_BYTES)
+      const buffer = Buffer.alloc(length)
+      const bytesRead = readSync(this.fd, buffer, 0, length, size - length)
+      return stderrTail(buffer, bytesRead, length < size)
+    } catch (_ignored) {
+      return ""
+    }
+  }
+
+  /** Never throws. */
+  dispose(): void {
+    try {
+      closeSync(this.fd)
+    } catch (_ignored) {
+      // already closed, nothing else to release
+    }
+    removeQuietlySync(this.dir)
   }
 }
 
@@ -192,6 +258,9 @@ export abstract class BaseUpdater extends AppUpdater {
   private isDownloadInProgress = false
   /** The install of an update marked for install on next launch that runs, if any: they run one at a time, see {@link runPendingInstall}. */
   private pendingInstall: Promise<unknown> = Promise.resolve()
+
+  /** Set once a command's stderr could not be captured: that is reported once per updater, not for every command. */
+  private isStderrCaptureFailureReported = false
 
   /**
    * Whether an install started in this session: it runs, or it handed the update off (installed it, started its
@@ -944,35 +1013,41 @@ export abstract class BaseUpdater extends AppUpdater {
   }
 
   /**
-   * Runs a command and returns its trimmed stdout; throws when it cannot be spawned, or a {@link CommandExitError} when it
-   * exits with a non-zero code or is killed by a signal.
+   * Runs a command; throws when it cannot be spawned, or a {@link CommandExitError} when it exits with a non-zero code or is
+   * killed by a signal.
    *
    * With `useShell` (the default), the shell gets the command line Node would have joined from `cmd` and `args` (see
    * {@link shellCommandLine}), so the caller escapes them. Without it, the arguments are passed as an argv array and
    * nothing has to be escaped. `stdin`, a file descriptor, becomes the command's stdin; without it stdin is a pipe that is
    * closed at once.
+   *
+   * Neither stdout nor stderr is a pipe, so a command still running when the app is killed is not killed by SIGPIPE on its
+   * next write: stdout is not read (nothing uses it) and is discarded, stderr goes to a temp file (see
+   * {@link SyncStderrCapture}) that is read once the command exited.
    */
-  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): string {
+  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): void {
     this.log.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const response = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
-      env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
-      encoding: "utf-8",
-      shell: useShell,
-      stdio: [stdin ?? "pipe", "pipe", "pipe"],
-    })
+    const stderr = SyncStderrCapture.open(this.commandStderrDir(), this.isStderrCaptureFailureReported ? null : this.log)
+    this.isStderrCaptureFailureReported ||= stderr == null
+    try {
+      const { error, status, signal } = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
+        env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
+        shell: useShell,
+        stdio: [stdin ?? "pipe", "ignore", stderr == null ? "ignore" : stderr.fd],
+      })
 
-    const { error, status, signal, stdout, stderr } = response
-    if (error != null) {
-      this.log.error(stderr)
-      throw error
-    } else if (status !== 0) {
-      // a command killed by a signal has no exit code, and did not succeed either
-      this.log.error(stderr)
-      throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      if (error != null) {
+        this.log.error(stderr?.read() ?? "")
+        throw error
+      } else if (status !== 0) {
+        // a command killed by a signal has no exit code, and did not succeed either
+        this.log.error(stderr?.read() ?? "")
+        throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      }
+    } finally {
+      stderr?.dispose()
     }
-
-    return stdout.trim()
   }
 
   /**
@@ -1019,7 +1094,8 @@ export abstract class BaseUpdater extends AppUpdater {
     const logger = this.log
     logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const stderr = await StderrCapture.open(this.commandStderrDir(), logger)
+    const stderr = await StderrCapture.open(this.commandStderrDir(), this.isStderrCaptureFailureReported ? null : logger)
+    this.isStderrCaptureFailureReported ||= stderr == null
     try {
       const { status, signal } = await new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
         const child = spawn(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
@@ -1045,7 +1121,7 @@ export abstract class BaseUpdater extends AppUpdater {
     }
   }
 
-  /** Where {@link spawnAsyncLog} creates the temp file that captures a command's stderr. */
+  /** Where {@link spawnSyncLog} and {@link spawnAsyncLog} create the temp file that captures a command's stderr. */
   protected commandStderrDir(): string {
     return tmpdir()
   }
