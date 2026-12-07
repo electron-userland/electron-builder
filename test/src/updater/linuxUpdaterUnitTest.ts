@@ -1025,7 +1025,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(error).toMatchObject({ message: `Command /usr/bin/${helper} exited with code ${exitCode}: the update is not installed, ${reason}. See ${CHECKED_INSTALL_DOCS}` })
       })
 
-      // the script traps no KILL or QUIT, and a user can kill sudo: the package manager it started can still finish the install
+      // KILL cannot be trapped, and a user can kill sudo: the package manager it started can still finish the install
       it.for(["pkexec", "sudo"])(
         "stops at %s killed by a signal without the apt-get repair, keeps the downloaded update, and says the outcome is not known",
         async (helper, { tmpDir }) => {
@@ -1408,7 +1408,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(result.status).toBe(73)
     })
 
-    it.for(["SIGHUP", "SIGINT", "SIGPIPE", "SIGTERM", "SIGUSR1", "SIGUSR2"] as const)("ends with 74 when %s stops it before the package manager ran", async signal => {
+    it.for(["SIGHUP", "SIGINT", "SIGQUIT", "SIGPIPE", "SIGTERM", "SIGUSR1", "SIGUSR2"] as const)("ends with 74 when %s stops it before the package manager ran", async signal => {
       // stdin is a pipe that stays open and empty, so the copy waits; a logout or a kill stops the whole process group
       const child = spawn("/bin/sh", scriptArgs("deb package", "/bin/sh", "-c", "exit 0"), { stdio: ["pipe", "ignore", "ignore"], detached: true })
       const closed = new Promise<number | null>(resolve => child.on("close", code => resolve(code)))
