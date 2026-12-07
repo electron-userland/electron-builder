@@ -3,17 +3,18 @@
 exports[`allowOnlyOneInstallerInstance.nsh > snapshot of FIND_PROCESS macro 1`] = `
 "!macro FIND_PROCESS _FILE _RETURN
   \${if} $IsPowerShellAvailable == 0
-    nsExec::Exec \`"$PowerShellPath" -NoProfile -NonInteractive -C "if ((Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 }"\`
+    nsExec::Exec \`"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\\Modules'; if ((Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 }"\`
     Pop \${_RETURN}
   \${else}
     !ifdef INSTALL_MODE_PER_ALL_USERS
       # exact match via findstr anchored to the start of each CSV line. tasklist by absolute path: cmd.exe would look for a bare name in
-      # the current directory first. /S: cmd.exe removes only the outer quotes, so the quoted program paths stay intact
-      nsExec::Exec \`"$CmdPath" /S /C ""$SYSDIR\\tasklist.exe" /FI "IMAGENAME eq \${_FILE}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"\${_FILE}\\"""\`
+      # the current directory first. /S: cmd.exe removes only the outer quotes, so the quoted program paths stay intact. /D: cmd.exe
+      # skips the AutoRun commands of the Command Processor registry key (here and in KILL_PROCESS)
+      nsExec::Exec \`"$CmdPath" /D /S /C ""$SYSDIR\\tasklist.exe" /FI "IMAGENAME eq \${_FILE}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"\${_FILE}\\"""\`
       Pop \${_RETURN}
     !else
       # find process owned by current user — anchored exact match
-      nsExec::Exec \`"$CmdPath" /S /C ""$SYSDIR\\tasklist.exe" /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq \${_FILE}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"\${_FILE}\\"""\`
+      nsExec::Exec \`"$CmdPath" /D /S /C ""$SYSDIR\\tasklist.exe" /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq \${_FILE}" /FO CSV /NH | "$SYSDIR\\findstr.exe" /B /I /C:"\\"\${_FILE}\\"""\`
       Pop \${_RETURN}
     !endif
   \${endIf}

@@ -132,9 +132,11 @@ If you want to include additional resources for use during installation, such as
 ```nsis
 !macro customInstall
   File /oname=$PLUGINSDIR\extramsi.msi "${BUILD_RESOURCES_DIR}\extramsi.msi"
-  ExecWait '"msiexec" /i "$PLUGINSDIR\extramsi.msi" /passive'
+  ExecWait '"$SYSDIR\msiexec.exe" /i "$PLUGINSDIR\extramsi.msi" /passive'
 !macroend
 ```
+
+Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above: Windows looks up a bare program name in the installer's directory and the current directory first.
 
 :::tip[Is there a way to call just when the app is installed (or uninstalled) manually and not on update?]
 Use `${isUpdated}`.
