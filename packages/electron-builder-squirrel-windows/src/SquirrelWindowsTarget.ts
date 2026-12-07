@@ -314,7 +314,8 @@ export default class SquirrelWindowsTarget extends Target {
         log.info({ remoteReleases }, `remoteReleases is set`)
       }
     } else if (typeof this.options.remoteReleases === "string" && !isEmptyOrSpaces(this.options.remoteReleases)) {
-      remoteReleases = this.options.remoteReleases
+      // trimmed once, so the token choice, its warning and the SyncReleases -u argument read the same URL
+      remoteReleases = this.options.remoteReleases.trim()
     }
 
     let loadingGif: string

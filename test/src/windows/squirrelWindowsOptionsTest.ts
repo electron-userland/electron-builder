@@ -304,6 +304,16 @@ describe("SquirrelWindowsTarget.computeEffectiveDistOptions", () => {
       expect(await computeToken({ remoteReleases, remoteToken: "explicit-token" })).toBe("explicit-token")
     })
 
+    test.each([
+      ["github.com", "https://github.com/some-user/some-project", "env-gh"],
+      ["another host", "https://github.example.com/some-user/some-project", undefined],
+    ])("remoteReleases on %s is trimmed before the token is chosen", async (_label, url, token) => {
+      vi.stubEnv("GH_TOKEN", "env-gh")
+      const { result } = await compute({ squirrelWindows: { remoteReleases: `  ${url}\n` } })
+      expect(result.remoteToken).toBe(token)
+      expect(result.remoteReleases).toBe(url)
+    })
+
     test("a blank GH_TOKEN is treated as unset, and the environment token is trimmed", async () => {
       vi.stubEnv("GH_TOKEN", " ")
       vi.stubEnv("GITHUB_TOKEN", " env-github \n")
