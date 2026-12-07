@@ -7,6 +7,7 @@ import {
   FileTransformer,
   InvalidConfigurationError,
   isEmptyOrSpaces,
+  isPathWithin,
   Link,
   log,
   MAX_FILE_REQUESTS,
@@ -217,11 +218,19 @@ export async function computeNodeModuleFileSets(
   const result = new Array<ResolvedFileSet>()
   let index = 0
   const NODE_MODULES = "node_modules"
+  const nodeModulesDir = path.join(mainMatcher.to, NODE_MODULES)
 
   const collectNodeModules = async (dep: NodeModuleInfo, destination: string) => {
     // Ignore excluded dependencies.
     if (dep.excluded) {
       return
+    }
+
+    if (!isPathWithin(nodeModulesDir, destination) || path.relative(nodeModulesDir, destination) === "") {
+      throw new InvalidConfigurationError(
+        `refusing to copy the dependency ${JSON.stringify(dep.name)} from "${log.filePath(dep.dir)}" to "${log.filePath(destination)}": ` +
+          `a dependency is copied to a folder inside "${log.filePath(nodeModulesDir)}"`
+      )
     }
 
     const source = dep.dir

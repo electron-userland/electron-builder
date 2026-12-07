@@ -1,4 +1,4 @@
-import { exists, isEmptyOrSpaces, log, LogLevel } from "builder-util"
+import { exists, InvalidConfigurationError, isEmptyOrSpaces, log, LogLevel } from "builder-util"
 import { PackageJson } from "./types.js"
 import fs from "fs-extra"
 import * as path from "path"
@@ -9,6 +9,28 @@ import * as semver from "semver"
 // whose failures are not ENOENT). Distinct from builder-util's orNullIfFileNotExist, which rethrows non-ENOENT.
 export function readJsonOrNull<T = any>(file: string): Promise<T | null> {
   return fs.readJson(file).catch(() => null)
+}
+
+/**
+ * A dependency name is the folder of the package below `node_modules`, where it is looked up and where it is copied to, so it is one
+ * folder name or `@scope/name`. Any other name fails the build.
+ *
+ * @param parent where the name was found (a package name or directory), for the error message
+ */
+export function assertValidDependencyName(name: string, parent: string): void {
+  const segments = name.split("/")
+  const isValid =
+    segments.length === (name.startsWith("@") ? 2 : 1) &&
+    !segments.some(it => it === "" || it === "." || it === "..") &&
+    // the only "@" is the one that starts a scope: a graph id is `${name}@${version}`, and its name ends at the next "@"
+    !name.includes("@", 1) &&
+    !["\\", ":", "\0"].some(it => name.includes(it))
+  if (!isValid) {
+    throw new InvalidConfigurationError(
+      `Dependency name ${JSON.stringify(name)} of ${parent} is not a valid package name: a dependency name is one folder name or "@scope/name", ` +
+        `with no empty, "." or ".." segment, no "@" other than the one that starts the scope, and no backslash, colon or NUL character`
+    )
+  }
 }
 
 export enum LogMessageByKey {
@@ -195,6 +217,8 @@ export class ModuleManager {
     if (!parentDir || !pkgName) {
       return null
     }
+    // before the first lookup: the name is part of every path searched
+    assertValidDependencyName(pkgName, parentDir)
 
     const found = await this.searchForPackage(parentDir, pkgName, requiredRange, skipDownwardSearch)
     if (found) {

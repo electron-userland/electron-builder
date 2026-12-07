@@ -7,6 +7,7 @@ import * as path from "path"
 import { AsarOptions } from "../options/PlatformSpecificBuildOptions.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { ResolvedFileSet, getDestinationPath } from "../util/appFileCopier.js"
+import { isOutsidePath } from "../util/AppFileWalker.js"
 import { detectUnpackedDirs } from "./unpackDetector.js"
 import { alignAsarContent } from "./asarAlign.js"
 import { applyStableLayoutOption } from "./asarStableLayout.js"
@@ -230,6 +231,12 @@ export class AsarPackager {
         const transformedData = fileSet.transformedFiles?.get(index)
         const stat = fileSet.metadata.get(file)!
         const destination = path.relative(this.config.defaultDestination, getDestinationPath(file, fileSet))
+        // a file is packed only at a path inside the archive: one that leads outside, or is absolute (between Windows drives), is refused before anything is written
+        if (isOutsidePath(destination)) {
+          throw new InvalidConfigurationError(
+            `refusing to pack "${log.filePath(file)}" into app.asar: its path in the archive, ${JSON.stringify(destination)}, leads outside the archive`
+          )
+        }
 
         // Ensure parent directories exist before processing file
         this.ensureParentDirectories(destination, resultsMap, streamOrdering)
