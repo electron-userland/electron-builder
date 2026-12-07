@@ -339,6 +339,9 @@ export abstract class LinuxUpdater extends BaseUpdater {
     return true
   }
 
+  /** The extension of the packages this updater installs (`deb`, `rpm` or `pacman`): the name of root's checked copy ends with it. */
+  protected abstract get packageFileExtension(): string
+
   /**
    * Returns true if the current process is running as root.
    */
@@ -483,7 +486,8 @@ export abstract class LinuxUpdater extends BaseUpdater {
         return [this.resolveTrustedCommand(command), ...args]
       }
       const { checksum, size } = input
-      const name = `update${path.extname(args[args.length - 1] ?? "")}`
+      // apt, dnf, yum and zypper take a local package by its extension: the updater's package type, whatever the downloaded file is named
+      const name = `update.${this.packageFileExtension}`
       return [
         "/bin/sh",
         "-c",
