@@ -44,6 +44,9 @@ function ignoreErrors(log: () => void): void {
   }
 }
 
+// the logger that each logger made by nonThrowingLogger wraps
+const wrappedLoggers = new WeakMap<Logger, Logger>()
+
 /**
  * `logger` with every call made safe: a call that throws is ignored, so logging can never change how a download ends (a throw
  * would otherwise escape from a stream callback, or stop the fallback to a full download). `debug` is always present, and does
@@ -55,7 +58,18 @@ export function nonThrowingLogger(logger: Logger): NonThrowableLogger {
     ...nonThrowingAppLogger(logger),
     debug: message => ignoreErrors(() => logger.debug?.(message)),
   }
+  wrappedLoggers.set(result, logger)
   return result
+}
+
+/**
+ * Whether a message passed to `logger.debug` reaches a `debug()` method: for a logger made by {@link nonThrowingLogger}, whether the
+ * logger it wraps has one. A debug message that is costly to build is built only then.
+ * @internal
+ */
+export function isDebugLogged(logger: Logger): boolean {
+  const wrapped = wrappedLoggers.get(logger)
+  return wrapped == null ? hasDebug(logger) : isDebugLogged(wrapped)
 }
 
 /**

@@ -1,6 +1,7 @@
 import type { UpdateInfo } from "builder-util-runtime"
 import { DebUpdater, NoOpLogger, type Logger } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
+import { isDebugLogged, nonThrowingLogger } from "electron-updater/src/util"
 import { describe, test, vi } from "vitest"
 
 // isPackaged: false and no forceDevUpdateConfig, so checkForUpdates() logs why it skips and resolves to null (crossOriginHeaders set: it is
@@ -103,5 +104,34 @@ describe("AppUpdater logger", () => {
 
     expect(updater.logger).toBeInstanceOf(NoOpLogger)
     await expect(updater.checkForUpdatesAndNotify()).resolves.toBeNull()
+  })
+})
+
+describe("isDebugLogged", () => {
+  const withoutDebug = { info() {}, warn() {}, error() {} }
+  const withDebug = { ...withoutDebug, debug() {} }
+
+  test("follows the loggers made by nonThrowingLogger to the logger they wrap", ({ expect }) => {
+    expect(isDebugLogged(withoutDebug)).toBe(false)
+    expect(isDebugLogged(withDebug)).toBe(true)
+    expect(isDebugLogged(nonThrowingLogger(nonThrowingLogger(withoutDebug)))).toBe(false)
+    expect(isDebugLogged(nonThrowingLogger(nonThrowingLogger(withDebug)))).toBe(true)
+  })
+
+  test("an updater's log is debug-logged only when the app's logger has debug()", ({ expect }) => {
+    expect(isDebugLogged(newUpdater(withoutDebug).log)).toBe(false)
+    expect(isDebugLogged(newUpdater(withDebug).log)).toBe(true)
+  })
+
+  test("an updater whose logger is set to null is not debug-logged", ({ expect }) => {
+    expect(isDebugLogged(newUpdater(null).log)).toBe(false)
+  })
+
+  test("an updater whose logger is set to a NoOpLogger is not debug-logged", ({ expect }) => {
+    expect(isDebugLogged(newUpdater(new NoOpLogger()).log)).toBe(false)
+  })
+
+  test("an updater whose logger subclasses NoOpLogger keeps that logger", ({ expect }) => {
+    expect(isDebugLogged(newUpdater(new (class extends NoOpLogger {})()).log)).toBe(true)
   })
 })

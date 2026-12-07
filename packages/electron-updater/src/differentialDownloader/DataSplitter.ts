@@ -1,5 +1,4 @@
 import { newError } from "builder-util-runtime"
-import { Logger } from "../types.js"
 import fs from "fs"
 import { Readable, Writable } from "stream"
 import { Operation, OperationKind } from "./downloadPlanBuilder.js"
@@ -13,6 +12,8 @@ const HEADER_LIST_END_CARRY = CRLF_HEADER_LIST_END.length - 1
 // Parts are separated by "<EOL>--boundary"; these are the sizes of the "<EOL>--" prefix.
 const CRLF_DELIMITER_PREFIX_LENGTH = "\r\n--".length
 const LF_DELIMITER_PREFIX_LENGTH = "\n--".length
+// The header list of a part is a couple of short lines (Content-Type, Content-Range): one longer than this fails the download.
+const MAX_HEADER_LIST_LENGTH = 8 * 1024
 
 interface HeaderListEnd {
   // offset just past the terminator
@@ -156,6 +157,8 @@ export class DataSplitter extends Writable {
   // Trailing bytes (at most HEADER_LIST_END_CARRY) of a header list that is not complete yet. Header lists are ignored,
   // so nothing more needs to be kept — only enough to find a terminator that straddles two chunks.
   private headerListTail: Buffer | null = null
+  // bytes of the current part's header list read so far
+  private headerListLength = 0
   private readState = ReadState.INIT
   private ignoreByteCount = 0
   private remainingPartDataCount = 0
@@ -173,7 +176,8 @@ export class DataSplitter extends Writable {
     private readonly finishHandler: () => any,
     private readonly grandTotalBytes: number,
     private readonly onProgress?: (info: ProgressInfo) => any,
-    private readonly logger?: Logger
+    // stops the response: what follows the last part is not read
+    private readonly stopResponse?: () => void
   ) {
     super()
 
@@ -190,7 +194,8 @@ export class DataSplitter extends Writable {
   // noinspection JSUnusedGlobalSymbols
   _write(data: Buffer, encoding: string, callback: (error?: Error) => void): void {
     if (this.isFinished) {
-      this.logger?.error?.(`Trailing ignored data: ${data.length} bytes`)
+      // every part is written: the rest of the answer (its closing delimiter at most) is not needed
+      this.stopResponse?.()
       callback()
       return
     }
@@ -331,8 +336,13 @@ export class DataSplitter extends Writable {
     const carried = tail == null ? 0 : tail.length
     const data = tail == null ? chunk.subarray(readOffset) : Buffer.concat([tail, chunk.subarray(readOffset)])
     const found = findHeaderListEnd(data)
+    this.headerListLength += (found == null ? data.length : found.end) - carried
+    if (this.headerListLength > MAX_HEADER_LIST_LENGTH) {
+      throw newError(`The header list of part ${this.partIndex} of the multipart answer is longer than ${MAX_HEADER_LIST_LENGTH} bytes`, "ERR_UPDATER_MULTIPART_HEADER_TOO_LARGE")
+    }
     if (found != null) {
       this.headerListTail = null
+      this.headerListLength = 0
       // the separator size follows the line ending the server actually uses
       this.boundaryLength = this.boundaryTextLength + (found.lineFeedOnly ? LF_DELIMITER_PREFIX_LENGTH : CRLF_DELIMITER_PREFIX_LENGTH)
       // the carried bytes were already searched, so the terminator always ends inside the current chunk
