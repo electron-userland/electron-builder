@@ -1635,24 +1635,28 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     it("passes the shell one command line, as Node would have joined it, so that DEP0190 does not apply", () => {
       const realUpdater = createRealUpdater()
       const node = `"${process.execPath}"`
-      expect((realUpdater as any).spawnSyncLog(node, ["-e", `"process.stdout.write('a  b')"`])).toBe("a  b")
-      expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(`${node} -e "process.stdout.write('a  b')"`, [], expect.objectContaining({ shell: true }))
+      ;(realUpdater as any).spawnSyncLog(node, ["-e", `"process.exit(0)"`])
+      expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(`${node} -e "process.exit(0)"`, [], expect.objectContaining({ shell: true }))
     })
 
-    it("passes the arguments as argv without a shell, so nothing in them is interpreted", () => {
+    it("passes the arguments as argv without a shell, so nothing in them is interpreted", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const script = "process.stdout.write(process.argv.slice(1).join('|'))"
-      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", script, "a b", "$HOME", "'q'"], {}, false)).toBe("a b|$HOME|'q'")
-      expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(process.execPath, ["-e", script, "a b", "$HOME", "'q'"], expect.objectContaining({ shell: false }))
+      const out = path.join(await tmpDir.createTempDir({ prefix: "argv" }), "out")
+      const script = "require('fs').writeFileSync(process.argv[1], process.argv.slice(2).join('|'))"
+      ;(realUpdater as any).spawnSyncLog(process.execPath, ["-e", script, out, "a b", "$HOME", "'q'"], {}, false)
+      expect(await readFile(out, "utf8")).toBe("a b|$HOME|'q'")
+      expect(vi.mocked(spawnSync)).toHaveBeenCalledWith(process.execPath, ["-e", script, out, "a b", "$HOME", "'q'"], expect.objectContaining({ shell: false }))
     })
 
     it("gives the command the file descriptor as stdin", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const file = path.join(await tmpDir.createTempDir({ prefix: "stdin" }), "input")
-      await writeFile(file, "package bytes")
-      const fd = openSync(file, "r")
+      const dir = await tmpDir.createTempDir({ prefix: "stdin" })
+      await writeFile(path.join(dir, "input"), "package bytes")
+      const fd = openSync(path.join(dir, "input"), "r")
       try {
-        expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stdout.write(require('fs').readFileSync(0))"], {}, false, fd)).toBe("package bytes")
+        const out = path.join(dir, "out")
+        ;(realUpdater as any).spawnSyncLog(process.execPath, ["-e", "require('fs').writeFileSync(process.argv[1], require('fs').readFileSync(0))", out], {}, false, fd)
+        expect(await readFile(out, "utf8")).toBe("package bytes")
       } finally {
         closeSync(fd)
       }
@@ -1691,32 +1695,34 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(vi.mocked(spawnSync)).toHaveBeenCalledTimes(1)
     })
 
-    // the directory the output temp files are created in, so that the tests can check they are removed
-    async function captureOutputIn(realUpdater: DebUpdater, tmpDir: TmpDir): Promise<string> {
-      const dir = await tmpDir.createTempDir({ prefix: "output-capture" })
+    // the directory the stderr temp file is created in, so that the tests can check it is removed
+    async function captureStderrIn(realUpdater: DebUpdater, tmpDir: TmpDir): Promise<string> {
+      const dir = await tmpDir.createTempDir({ prefix: "stderr-capture" })
       vi.spyOn(realUpdater as any, "commandStderrDir").mockReturnValue(dir)
       return dir
     }
 
-    it("returns the command's stdout, trimmed, and removes the temp files", async ({ tmpDir }) => {
+    it("removes the stderr temp file when the command succeeds", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const dir = await captureOutputIn(realUpdater, tmpDir)
-      const script = "process.stdout.write(' out\\n');process.stderr.write('warning')"
-      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", script], {}, false)).toBe("out")
+      const dir = await captureStderrIn(realUpdater, tmpDir)
+      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stdout.write('out');process.stderr.write('warning')"], {}, false)).toBeUndefined()
       expect(await readdir(dir)).toEqual([])
     })
 
-    it.skipIf(process.platform === "win32")("gives the command files as stdout and stderr, already removed while the command runs", async ({ tmpDir }) => {
+    it.skipIf(process.platform === "win32")("gives the command a file as stderr, already removed while the command runs, and the null device as stdout", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const dir = await captureOutputIn(realUpdater, tmpDir)
+      const dir = await captureStderrIn(realUpdater, tmpDir)
+      const out = path.join(await tmpDir.createTempDir({ prefix: "probe" }), "out")
       // pipes would tie the command to the app: SIGPIPE on its next write once the app was killed, half way through an install
-      const script = `const fs=require('fs');process.stdout.write(fs.fstatSync(1).isFile()+' '+fs.fstatSync(2).isFile()+' '+fs.readdirSync(${JSON.stringify(dir)}).length)`
-      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", script], {}, false)).toBe("true true 0")
+      const script = `const fs=require('fs');fs.writeFileSync(process.argv[1], fs.fstatSync(2).isFile()+' '+fs.fstatSync(1).isCharacterDevice()+' '+fs.readdirSync(${JSON.stringify(dir)}).length)`
+      ;(realUpdater as any).spawnSyncLog(process.execPath, ["-e", script, out], {}, false)
+      // stdout is the null device
+      expect(await readFile(out, "utf8")).toBe("true true 0")
     })
 
-    it("removes the temp files when the command fails or cannot be spawned", async ({ tmpDir }) => {
+    it("removes the stderr temp file when the command fails or cannot be spawned", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const dir = await captureOutputIn(realUpdater, tmpDir)
+      const dir = await captureStderrIn(realUpdater, tmpDir)
       expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stderr.write('boom');process.exit(3)"], {}, false)).toThrow(
         expect.objectContaining({ exitCode: 3 })
       )
@@ -1724,44 +1730,45 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(await readdir(dir)).toEqual([])
     })
 
-    it("closes both temp files when the command succeeds, fails or cannot be spawned", async ({ tmpDir }) => {
+    it("closes the stderr temp file when the command succeeds, fails or cannot be spawned", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const dir = await captureOutputIn(realUpdater, tmpDir)
+      const dir = await captureStderrIn(realUpdater, tmpDir)
       const runAndCheckClosed = (cmd: string, args: string[]) => {
         vi.mocked(openSync).mockClear()
         vi.mocked(closeSync).mockClear()
         try {
           ;(realUpdater as any).spawnSyncLog(cmd, args, {}, false)
         } catch (_ignored) {
-          // the command's own failure: the files are what is checked
+          // the command's own failure: the file is what is checked
         }
         const { calls, results } = vi.mocked(openSync).mock
-        const fds = calls.flatMap((call, i) => (String(call[0]).endsWith("output.log") ? [results[i].value as number] : []))
-        expect(fds).toHaveLength(2)
-        for (const fd of fds) {
-          expect(vi.mocked(closeSync)).toHaveBeenCalledWith(fd)
-        }
+        const fds = calls.flatMap((call, i) => (String(call[0]).endsWith("stderr.log") ? [results[i].value as number] : []))
+        expect(fds).toHaveLength(1)
+        expect(vi.mocked(closeSync)).toHaveBeenCalledWith(fds[0])
       }
       runAndCheckClosed(process.execPath, ["-e", "process.stdout.write('out')"])
       runAndCheckClosed(process.execPath, ["-e", "process.exit(3)"])
       runAndCheckClosed(path.join(dir, "missing"), [])
     })
 
-    it("removes the temp directory when the file cannot be created in it, and discards that output", async ({ tmpDir }) => {
+    it("removes the temp directory when the file cannot be created in it, and still runs the command", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      const dir = await captureOutputIn(realUpdater, tmpDir)
-      // the stdout capture's file, once its directory exists
+      const dir = await captureStderrIn(realUpdater, tmpDir)
+      // the stderr capture's file, once its directory exists
       vi.mocked(openSync).mockImplementationOnce(() => {
         throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })
       })
-      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stdout.write('out')"], {}, false)).toBe("")
+      expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.exit(3)"], {}, false)).toThrow(expect.objectContaining({ exitCode: 3 }))
       expect(await readdir(dir)).toEqual([])
     })
 
-    it("still runs the command when the temp files cannot be created, and discards its output", async ({ tmpDir }) => {
+    it("still runs the command when the stderr temp file cannot be created", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
-      vi.spyOn(realUpdater as any, "commandStderrDir").mockReturnValue(path.join(await tmpDir.createTempDir({ prefix: "output-capture" }), "missing"))
-      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stdout.write('out')"], {}, false)).toBe("")
+      const dir = await tmpDir.createTempDir({ prefix: "stderr-capture" })
+      vi.spyOn(realUpdater as any, "commandStderrDir").mockReturnValue(path.join(dir, "missing"))
+      const out = path.join(dir, "out")
+      ;(realUpdater as any).spawnSyncLog(process.execPath, ["-e", "require('fs').writeFileSync(process.argv[1], 'ran')", out], {}, false)
+      expect(await readFile(out, "utf8")).toBe("ran")
       expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.exit(3)"], {}, false)).toThrow(expect.objectContaining({ exitCode: 3 }))
     })
   })
