@@ -49,7 +49,7 @@ import { ElectronAppAdapter } from "./ElectronAppAdapter.js"
 import { ElectronHttpExecutor, getNetSession, LoginCallback } from "./electronHttpExecutor.js"
 import { GenericProvider } from "./providers/GenericProvider.js"
 import { createClient, isUrlProbablySupportMultiRangeRequests } from "./providerFactory.js"
-import { acceptHeaderOf, feedBaseUrlOf, Provider, ProviderPlatform, ProviderRuntimeOptions } from "./providers/Provider.js"
+import { acceptHeaderOf, feedBaseUrlOf, Provider, ProviderPlatform, ProviderRuntimeOptions, UPDATE_FILE_TYPE_HINT } from "./providers/Provider.js"
 import type { TypedEmitter } from "tiny-typed-emitter"
 type Session = Electron.Session
 import type { AuthInfo } from "electron"
@@ -1998,6 +1998,11 @@ export function getCacheUpdateFileName(fileInfo: ResolvedUpdateFileInfo, fileExt
   // along with values that cannot be represented as a single portable filename.
   if (fileName.length === 0 || fileName === "." || fileName === ".." || fileName.includes("\0") || fileName.includes("/") || fileName.includes("\\")) {
     throw newError(`Invalid update file name: ${JSON.stringify(fileName)}`, "ERR_UPDATER_INVALID_FILE_NAME")
+  }
+  // the extension of the updater's type, so that the file is never named like a file of another type or one of the cache's own files
+  // (update-info.json, current.blockmap)
+  if (!fileName.toLowerCase().endsWith(`.${fileExtension.toLowerCase()}`)) {
+    throw newError(`Invalid update file name: ${JSON.stringify(fileName)} does not end with .${fileExtension}. ${UPDATE_FILE_TYPE_HINT}`, "ERR_UPDATER_INVALID_FILE_NAME")
   }
   return fileName
 }

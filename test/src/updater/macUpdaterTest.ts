@@ -2,7 +2,7 @@ import { serializeToYaml, type TmpDir } from "builder-util"
 import { GenericServerOptions } from "builder-util-runtime"
 import { createHash } from "crypto"
 import { MacUpdater } from "electron-updater"
-import { ProviderPlatform } from "electron-updater/src/providers/Provider"
+import { ProviderPlatform, UPDATE_FILE_TYPE_HINT } from "electron-updater/src/providers/Provider"
 import { EventEmitter } from "events"
 import fsExtra from "fs-extra"
 import * as http from "http"
@@ -367,7 +367,7 @@ test.ifMac("a mac update without a zip names the files without their query", asy
       (e: Error & { code?: string }) => e
     )
     expect(error?.code).toBe("ERR_UPDATER_ZIP_FILE_NOT_FOUND")
-    expect(error?.message).toBe("ZIP file not provided: https://cdn.example.com/TestApp-1.1.0.dmg")
+    expect(error?.message).toBe(`ZIP file not provided: https://cdn.example.com/TestApp-1.1.0.dmg. ${UPDATE_FILE_TYPE_HINT}`)
   } finally {
     server.close()
   }
