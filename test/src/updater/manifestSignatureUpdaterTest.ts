@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { createPrivateKey, sign as cryptoSign } from "crypto"
+import { createPrivateKey, createPublicKey, sign as cryptoSign } from "crypto"
+import { ensureDir, outputFile } from "fs-extra"
 import { dump, load } from "js-yaml"
+import * as path from "path"
+import type { TmpDir } from "temp-file"
 import { DebUpdater } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
 import type { UpdateInfo, WindowsUpdateInfo } from "builder-util-runtime"
@@ -438,5 +441,180 @@ describe("AppUpdater.getUpdateInfoAndProvider: manifestSignatureVerified", () =>
       code: "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID",
       message: expect.stringContaining("allowCatalogSignature must be a boolean"),
     })
+  })
+})
+
+// The trust list the build embeds in app-update.yml, read through updateConfigPath, while the provider comes from elsewhere (setFeedURL)
+describe("AppUpdater: updateManifestPublicKey in app-update.yml", () => {
+  const { publicKeyPem, privateKeyPem } = generateUpdateSigningKeypair()
+  const link = "https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key"
+
+  function makeUpdater(configPath: string, info: UpdateInfo, runtimeKey: string | Array<string> | null = null) {
+    const updater = new DebUpdater(null, stubApp)
+    updater.updateConfigPath = configPath
+    updater.updateManifestPublicKey = runtimeKey
+    updater.logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
+    // set after updateConfigPath, which drops the provider
+    ;(updater as any).clientPromise = Promise.resolve({
+      feedBaseUrl: new URL("https://feed.example.com/"),
+      setRequestHeaders: vi.fn(),
+      getLatestVersion: () => Promise.resolve(info),
+    })
+    ;(updater as any).stagingUserIdPromise = { value: Promise.resolve("staging-id") }
+    return updater
+  }
+  const check = (updater: DebUpdater): Promise<{ manifestSignatureVerified: boolean }> => (updater as any).getUpdateInfoAndProvider()
+
+  async function writeConfig(tmpDir: TmpDir, fields: Record<string, unknown>): Promise<string> {
+    const file = path.join(await tmpDir.getTempDir({ prefix: "app-update-config" }), "app-update.yml")
+    await outputFile(file, dump({ provider: "generic", url: "https://feed.example.com/", ...fields }, { lineWidth: -1 }))
+    return file
+  }
+
+  it("verifies the manifest with the key embedded in app-update.yml", async ({ expect, tmpDir }) => {
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: publicKeyPem })
+    await expect(check(makeUpdater(file, makeInfo()))).rejects.toMatchObject({ code: "ERR_UPDATER_MANIFEST_NOT_SIGNED" })
+    await expect(check(makeUpdater(file, signed(makeInfo(), privateKeyPem)))).resolves.toMatchObject({ manifestSignatureVerified: true })
+    await expect(check(makeUpdater(file, signed(makeInfo(), generateUpdateSigningKeypair().privateKeyPem)))).rejects.toMatchObject({
+      code: "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID",
+    })
+    // a list of keys
+    const list = await writeConfig(tmpDir, { updateManifestPublicKey: [generateUpdateSigningKeypair().publicKeyPem, publicKeyPem] })
+    await expect(check(makeUpdater(list, signed(makeInfo(), privateKeyPem)))).resolves.toMatchObject({ manifestSignatureVerified: true })
+  })
+
+  it("undefined, or an empty or blank string or list, in autoUpdater.updateManifestPublicKey is not set: the key in app-update.yml applies", async ({ expect, tmpDir }) => {
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: publicKeyPem })
+    for (const runtimeKey of ["", " \n", [], ["", " "]]) {
+      await expect(check(makeUpdater(file, makeInfo(), runtimeKey))).rejects.toMatchObject({ code: "ERR_UPDATER_MANIFEST_NOT_SIGNED" })
+    }
+    // such as process.env.KEY when the variable is not set
+    const updater = makeUpdater(file, makeInfo())
+    updater.updateManifestPublicKey = undefined as unknown as null
+    await expect(check(updater)).rejects.toMatchObject({ code: "ERR_UPDATER_MANIFEST_NOT_SIGNED" })
+  })
+
+  it.for<[string, unknown]>([
+    ["a Buffer", Buffer.from(publicKeyPem)],
+    ["a KeyObject", createPublicKey(publicKeyPem)],
+    ["a number", 123],
+    ["a list with an entry that is not a string", [123]],
+  ])("fails the check for an autoUpdater.updateManifestPublicKey that is %s", async ([, value], { expect, tmpDir }) => {
+    // whether or not app-update.yml holds a key
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: publicKeyPem })
+    const missing = path.join(await tmpDir.getTempDir({ prefix: "no-app-update-config" }), "app-update.yml")
+    for (const configPath of [file, missing]) {
+      for (const info of [signed(makeInfo(), privateKeyPem), makeInfo()]) {
+        const error = await check(makeUpdater(configPath, info, value as string)).catch((e: Error) => e)
+        expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+        expect((error as Error).message.endsWith(` See ${link}`)).toBe(true)
+      }
+    }
+  })
+
+  it("no app-update.yml, or one without updateManifestPublicKey, means no key", async ({ expect, tmpDir }) => {
+    const missing = path.join(await tmpDir.getTempDir({ prefix: "no-app-update-config" }), "app-update.yml")
+    const withoutKey = await writeConfig(tmpDir, {})
+    const withNull = await writeConfig(tmpDir, { updateManifestPublicKey: null })
+    for (const file of [missing, withoutKey, withNull]) {
+      await expect(check(makeUpdater(file, makeInfo()))).resolves.toMatchObject({ manifestSignatureVerified: false })
+    }
+  })
+
+  it.for<[string, unknown]>([
+    ["an empty string", ""],
+    ["a blank string", "  \n"],
+    ["an empty list", []],
+    ["a list of blank strings", ["", " "]],
+    ["a number", 123],
+    ["a boolean", true],
+    ["a mapping", { key: "value" }],
+    // next to the key: no entry is skipped
+    ["a list with an entry that is not a string", [publicKeyPem, 5]],
+  ])("fails the check for an updateManifestPublicKey in app-update.yml that is %s", async ([, value], { expect, tmpDir }) => {
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: value })
+    for (const info of [signed(makeInfo(), privateKeyPem), makeInfo()]) {
+      const error = await check(makeUpdater(file, info)).catch((e: Error) => e)
+      expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+      expect((error as Error).message.endsWith(` See ${link}`)).toBe(true)
+    }
+  })
+
+  it("fails the check when app-update.yml cannot be read for a reason other than ENOENT, or is not valid YAML", async ({ expect, tmpDir }) => {
+    // a directory where the file belongs (EISDIR), and a file that is not YAML
+    const directory = await tmpDir.getTempDir({ prefix: "app-update-config-directory" })
+    await ensureDir(directory)
+    const notYaml = path.join(await tmpDir.getTempDir({ prefix: "app-update-config" }), "app-update.yml")
+    await outputFile(notYaml, `provider: generic\nupdateManifestPublicKey: [${JSON.stringify(publicKeyPem)}\n`)
+    for (const file of [directory, notYaml]) {
+      const error = await check(makeUpdater(file, signed(makeInfo(), privateKeyPem))).catch((e: Error) => e)
+      expect(error).toMatchObject({ code: "ERR_UPDATER_UPDATE_CONFIG_UNREADABLE" })
+      expect((error as Error).message.endsWith(` See ${link}`)).toBe(true)
+    }
+    // with a key set at runtime, app-update.yml is not read for it
+    await expect(check(makeUpdater(directory, signed(makeInfo(), privateKeyPem), publicKeyPem))).resolves.toMatchObject({ manifestSignatureVerified: true })
+  })
+
+  it.for<[string, string]>([
+    ["empty", ""],
+    ["null", "~\n"],
+    ["a scalar", "generic\n"],
+    ["a list", "- provider: generic\n  url: https://feed.example.com/\n"],
+  ])("fails the check when app-update.yml is %s, not a mapping", async ([, content], { expect, tmpDir }) => {
+    const file = path.join(await tmpDir.getTempDir({ prefix: "app-update-config" }), "app-update.yml")
+    await outputFile(file, content)
+    for (const info of [signed(makeInfo(), privateKeyPem), makeInfo()]) {
+      const error = await check(makeUpdater(file, info)).catch((e: Error) => e)
+      expect(error).toMatchObject({ code: "ERR_UPDATER_UPDATE_CONFIG_UNREADABLE" })
+      expect((error as Error).message.endsWith(` See ${link}`)).toBe(true)
+    }
+  })
+
+  // every entry of the trust list is parsed before the manifest is looked at
+  it("fails the check for a trust list with an entry that is not a key, also next to the key that signed the manifest", async ({ expect, tmpDir }) => {
+    const info = signed(makeInfo(), privateKeyPem)
+    const missing = path.join(await tmpDir.getTempDir({ prefix: "no-app-update-config" }), "app-update.yml")
+    const trustList = [publicKeyPem, "not a key"]
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: trustList })
+    const cases: Array<[DebUpdater, string]> = [
+      [makeUpdater(missing, info, trustList), "autoUpdater.updateManifestPublicKey"],
+      [makeUpdater(file, info), "updateManifestPublicKey in the update config (app-update.yml)"],
+    ]
+    for (const [updater, where] of cases) {
+      const error = await check(updater).catch((e: Error) => e)
+      expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+      const { message } = error as Error
+      expect(message).toContain(`${where} holds an entry that is not an Ed25519 public key (PEM or base64 SPKI): entry #2 of 2 (the value is not shown)`)
+      expect(message).not.toContain("not a key")
+      expect(message.endsWith(` See ${link}`)).toBe(true)
+    }
+    // the first entry alone verifies the manifest
+    await expect(check(makeUpdater(missing, info, [publicKeyPem]))).resolves.toMatchObject({ manifestSignatureVerified: true })
+  })
+
+  it("fails the check for a trust list with a private key, also next to the key that signed the manifest", async ({ expect, tmpDir }) => {
+    const info = signed(makeInfo(), privateKeyPem)
+    const missing = path.join(await tmpDir.getTempDir({ prefix: "no-app-update-config" }), "app-update.yml")
+    const otherPrivateKeyPem = generateUpdateSigningKeypair().privateKeyPem
+    const trustList = [publicKeyPem, otherPrivateKeyPem]
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: trustList })
+    for (const updater of [makeUpdater(missing, info, trustList), makeUpdater(file, info)]) {
+      const error = await check(updater).catch((e: Error) => e)
+      // the error of its own, which says what the entry is
+      expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY", message: expect.stringContaining("is a private key (the value is not shown)") })
+      expect((error as Error).message).not.toContain(otherPrivateKeyPem.split("\n")[1])
+    }
+  })
+
+  it("a private key is refused as a trusted key, at runtime and in app-update.yml, also for an unsigned manifest", async ({ expect, tmpDir }) => {
+    const file = await writeConfig(tmpDir, { updateManifestPublicKey: privateKeyPem })
+    const missing = path.join(await tmpDir.getTempDir({ prefix: "no-app-update-config" }), "app-update.yml")
+    for (const info of [signed(makeInfo(), privateKeyPem), makeInfo()]) {
+      for (const updater of [makeUpdater(file, info), makeUpdater(missing, info, privateKeyPem)]) {
+        const error = await check(updater).catch((e: Error) => e)
+        expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+        expect((error as Error).message).not.toContain(privateKeyPem.split("\n")[1])
+      }
+    }
   })
 })

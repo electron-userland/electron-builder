@@ -1,5 +1,5 @@
 import { isPathWithin } from "builder-util"
-import { asArray, matchPublisherName, normalizePublicKeyList, UpdateInfo } from "builder-util-runtime"
+import { asArray, matchPublisherName, normalizePublicKeyList, parsePublicKey, UpdateInfo } from "builder-util-runtime"
 import { readdir, readFile, realpath, stat } from "fs/promises"
 import { load } from "js-yaml"
 import * as path from "path"
@@ -66,8 +66,11 @@ interface PackagedApp {
   /** The configuration blocks of a macOS app, in the order they cascade (`mac`, then `mas`, then `masDev`); empty for other platforms. */
   readonly macConfigKeys: ReadonlyArray<MacConfigKey>
   readonly updateConfigFile: string
-  /** The parsed `app-update.yml`, or null when the app has none (it does not auto-update) or it cannot be read. */
-  readonly updateConfig: { readonly trustedKeys: Array<string>; readonly publisherNames: Array<string> | null } | null
+  /**
+   * The parsed `app-update.yml`, or null when the app has none (it does not auto-update) or it cannot be read. `trustListProblem` says
+   * what makes electron-updater refuse its `updateManifestPublicKey`, never the value, or is null.
+   */
+  readonly updateConfig: { readonly trustedKeys: Array<string>; readonly trustListProblem: string | null; readonly publisherNames: Array<string> | null } | null
   /** Why `app-update.yml` cannot be read, or null. */
   readonly updateConfigProblem: string | null
 }
@@ -254,9 +257,27 @@ async function readApp(platform: PlatformKey, appPath: string, isMas: boolean, m
     updateConfig.verifyUpdateCodeSignature === false || updateConfig.publisherName == null
       ? null
       : asArray(updateConfig.publisherName).filter((it): it is string => typeof it === "string")
+  // electron-updater (AppUpdater.verifyManifestSignature) fails every update check for an updateManifestPublicKey that is set but is not a
+  // string or a list of strings, holds no key, or holds an entry that is not an Ed25519 public key
+  const embeddedKey = updateConfig.updateManifestPublicKey
+  const isKeyText = typeof embeddedKey === "string" || (Array.isArray(embeddedKey) && embeddedKey.every((it: unknown) => typeof it === "string"))
+  const trustedKeys = isKeyText ? normalizePublicKeyList(embeddedKey) : []
+  let trustListProblem: string | null = null
+  if (embeddedKey != null && trustedKeys.length === 0) {
+    trustListProblem = isKeyText ? "it is empty" : Array.isArray(embeddedKey) ? "it is a list with an entry that is not a string" : `it is of type ${typeof embeddedKey}`
+  }
+  for (const [index, key] of trustedKeys.entries()) {
+    try {
+      parsePublicKey(key)
+    } catch (e: any) {
+      // the errors of parsePublicKey never contain the value; the position is the one electron-updater names
+      trustListProblem = `entry #${index + 1} of ${trustedKeys.length} is not an Ed25519 public key (${e.message || e})`
+      break
+    }
+  }
   return {
     ...app,
-    updateConfig: { trustedKeys: normalizePublicKeyList(updateConfig.updateManifestPublicKey as Parameters<typeof normalizePublicKeyList>[0]), publisherNames },
+    updateConfig: { trustedKeys, trustListProblem, publisherNames },
     updateConfigProblem: null,
   }
 }
@@ -282,10 +303,10 @@ function verifyManifestSignature(manifest: Manifest, apps: Array<PackagedApp>, o
   const cutover = (reason: string): VerificationResult =>
     result("skipped", `${reason}, which updateManifest.allowSigningKeyOutsideTrustList allows for a cutover release signed with a key outside the trust list`)
 
-  const trustingApps: Array<{ app: PackagedApp; trustedKeys: Array<string> }> = []
+  const trustingApps: Array<{ app: PackagedApp; trustedKeys: Array<string>; trustListProblem: string | null }> = []
   for (const app of apps) {
     if (app.platform === manifest.platform && !app.isMas && app.updateConfig != null) {
-      trustingApps.push({ app, trustedKeys: app.updateConfig.trustedKeys })
+      trustingApps.push({ app, trustedKeys: app.updateConfig.trustedKeys, trustListProblem: app.updateConfig.trustListProblem })
     }
   }
   if (trustingApps.length === 0) {
@@ -309,7 +330,14 @@ function verifyManifestSignature(manifest: Manifest, apps: Array<PackagedApp>, o
     ]
   }
 
-  return trustingApps.map(({ app, trustedKeys }) => {
+  return trustingApps.map(({ app, trustedKeys, trustListProblem }) => {
+    // whatever allowSigningKeyOutsideTrustList says: no signing key makes such a trust list usable
+    if (trustListProblem != null) {
+      return result(
+        "failed",
+        `${path.relative(options.outDir, app.updateConfigFile)} embeds an updateManifestPublicKey that electron-updater refuses, so installs of this build fail every update check (ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY): ${trustListProblem}`
+      )
+    }
     if (trustedKeys.length === 0) {
       return result("failed", `${path.relative(options.outDir, app.updateConfigFile)} embeds no updateManifestPublicKey, so installs of this build accept any update manifest`)
     }

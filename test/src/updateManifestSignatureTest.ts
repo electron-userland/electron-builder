@@ -1,9 +1,11 @@
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import {
   canonicalizeForSigning,
   collectManifestSignatures,
   computeUpdateManifestKeyId,
+  MAX_MANIFEST_SIGNATURES,
   normalizePublicKeyList,
+  parsePublicKey,
   splitPemBlocks,
   UpdateFileInfo,
   UpdateInfo,
@@ -14,7 +16,8 @@ import {
   WindowsUpdateInfo,
 } from "builder-util-runtime"
 import { createUpdateManifestSignatures, derivePublicKeyPem, generateUpdateSigningKeypair, parsePrivateKey, signUpdateManifest } from "builder-util"
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "crypto"
+import nodeCrypto, { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign as cryptoSign, verify as cryptoVerify } from "crypto"
+import { syncBuiltinESMExports } from "module"
 
 function makeInfo(overrides: Partial<UpdateInfo> = {}): UpdateInfo {
   return {
@@ -158,6 +161,37 @@ describe("computeUpdateManifestKeyId", () => {
   })
 })
 
+describe("a private key is never a trusted key", () => {
+  const { publicKeyPem, privateKeyPem } = generateUpdateSigningKeypair()
+  const body = privateKeyPem.split("\n")[1]
+  const errorOf = (action: () => unknown): any => {
+    try {
+      action()
+    } catch (e: unknown) {
+      return e
+    }
+    return null
+  }
+
+  test("parsePublicKey refuses a private key PEM, also next to a public key or encrypted, without showing it", () => {
+    const encrypted = createPrivateKey(privateKeyPem).export({ type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase: "passphrase" }).toString()
+    for (const value of [privateKeyPem, `${publicKeyPem}\n${privateKeyPem}`, encrypted]) {
+      const error = errorOf(() => parsePublicKey(value))
+      expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+      expect(error.message).not.toContain(body)
+    }
+    expect(parsePublicKey(publicKeyPem).type).toBe("public")
+  })
+
+  test("verifyManifestSignatures and computeUpdateManifestKeyId refuse it as a public key", () => {
+    const info = signed(makeInfo(), privateKeyPem)
+    expect(errorOf(() => verifyManifestSignatures(info, [privateKeyPem]))).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+    expect(errorOf(() => computeUpdateManifestKeyId(privateKeyPem))).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
+    // the public key of the pair verifies, and a private KeyObject names its key
+    expect(verifyManifestSignatures(info, [publicKeyPem])).toEqual({ ok: true, keyId: computeUpdateManifestKeyId(parsePrivateKey(privateKeyPem)) })
+  })
+})
+
 describe("splitPemBlocks / normalizePublicKeyList", () => {
   const a = generateUpdateSigningKeypair().publicKeyPem
   const b = generateUpdateSigningKeypair().publicKeyPem
@@ -255,12 +289,20 @@ describe("verifyManifestSignatures (trust list, multi-signature)", () => {
     expect(verifyManifestSignatures(info, [oldKey.publicKeyPem])).toEqual({ ok: true, keyId: computeUpdateManifestKeyId(oldKey.publicKeyPem) })
   })
 
-  test("a signature tagged with an unknown keyId is still tried by no trusted key unless untagged", () => {
+  test("a valid signature tagged with another key's id verifies: the tag is not signed", () => {
     const base = makeInfo()
-    // valid signature by old, but mislabeled with a stranger id and no legacy field: tagged entries are only
-    // tried for the key they name, so this is rejected (the tag is authoritative for tagged entries)
+    // valid signature by old, labeled with a stranger's id, and no legacy field
     const info: UpdateInfo = { ...base, signatures: [{ keyId: computeUpdateManifestKeyId(strangerKey.publicKeyPem), signature: signUpdateManifest(base, oldKey.privateKeyPem) }] }
-    expect(verifyManifestSignatures(info, [oldKey.publicKeyPem]).ok).toBe(false)
+    expect(verifyManifestSignatures(info, [oldKey.publicKeyPem])).toEqual({ ok: true, keyId: computeUpdateManifestKeyId(oldKey.publicKeyPem) })
+  })
+
+  test("a legacy signature repeated by an entry with a foreign keyId verifies", () => {
+    const base = makeInfo()
+    const valid = signUpdateManifest(base, oldKey.privateKeyPem)
+    const keyId = computeUpdateManifestKeyId(oldKey.publicKeyPem)
+    // a signer that writes the id in upper case: the legacy field repeats the entry's signature, as electron-builder writes it
+    const info: UpdateInfo = { ...base, signature: valid, signatures: [{ keyId: keyId.toUpperCase(), signature: valid }] }
+    expect(verifyManifestSignatures(info, [oldKey.publicKeyPem])).toEqual({ ok: true, keyId })
   })
 
   test("tampered payload fails for every trusted key even when dual-signed", () => {
@@ -312,6 +354,90 @@ describe("collectManifestSignatures", () => {
   test("is empty for an unsigned manifest", () => {
     expect(collectManifestSignatures(makeInfo())).toEqual([])
     expect(collectManifestSignatures(makeInfo({ signature: "", signatures: [] }))).toEqual([])
+  })
+
+  test("reads `signatures` only when it is a list, without throwing", () => {
+    const legacy = signUpdateManifest(makeInfo(), privateKeyPem)
+    for (const signatures of [1, {}, "signature", true]) {
+      const info = { ...makeInfo(), signature: legacy, signatures } as unknown as UpdateInfo
+      expect(collectManifestSignatures(info)).toEqual([{ signature: legacy }])
+      expect(verifyManifestSignatures(info, [publicKeyPem]).ok).toBe(true)
+      const { signature: _dropped, ...unsigned } = info
+      expect(collectManifestSignatures(unsigned)).toEqual([])
+      expect(verifyManifestSignatures(unsigned, [publicKeyPem])).toEqual({ ok: false })
+    }
+  })
+
+  test("lists an entry repeated with the same keyId once", () => {
+    const keyId = computeUpdateManifestKeyId(publicKeyPem)
+    const entry = { keyId, signature: Buffer.alloc(64, 1).toString("base64") }
+    const legacy = signUpdateManifest(makeInfo(), privateKeyPem)
+    const info: UpdateInfo = { ...makeInfo(), signature: legacy, signatures: Array.from({ length: 1000 }, () => entry) }
+    expect(collectManifestSignatures(info)).toEqual([entry, { signature: legacy }])
+  })
+})
+
+describe("verifyManifestSignatures: the number of signatures", () => {
+  const key = generateUpdateSigningKeypair()
+  const keyId = computeUpdateManifestKeyId(key.publicKeyPem)
+  // 64 bytes, the length of an Ed25519 signature, that no key made
+  const bogus = (i: number) => Buffer.alloc(64, i + 1).toString("base64")
+  const foreignId = (i: number) => createHash("sha256").update(String(i)).digest("hex")
+  const signedWith = (signatures: Array<{ keyId: string; signature: string }>): UpdateInfo => ({
+    ...makeInfo(),
+    signature: signUpdateManifest(makeInfo(), key.privateKeyPem),
+    signatures,
+  })
+
+  test(`a manifest carries at most ${MAX_MANIFEST_SIGNATURES} distinct signatures, checked before any key is parsed`, () => {
+    expect(MAX_MANIFEST_SIGNATURES).toBe(16)
+    const entries = Array.from({ length: MAX_MANIFEST_SIGNATURES }, (_, i) => ({ keyId: foreignId(i), signature: bogus(i) }))
+    // 16 bogus signatures and the valid legacy one
+    expect(verifyManifestSignatures(signedWith(entries), [key.publicKeyPem])).toEqual({ ok: false, reason: "17 distinct signatures, more than the 16 a manifest may carry" })
+    // no key is parsed: a malformed one would throw
+    expect(verifyManifestSignatures(signedWith(entries), ["not a key"]).reason).toBe("17 distinct signatures, more than the 16 a manifest may carry")
+    // 15 bogus signatures and the valid one
+    expect(verifyManifestSignatures(signedWith(entries.slice(1)), [key.publicKeyPem])).toEqual({ ok: true, keyId })
+  })
+
+  test("a signature repeated under other keyIds counts once", () => {
+    const entries = Array.from({ length: 2 * MAX_MANIFEST_SIGNATURES }, (_, i) => ({ keyId: foreignId(i), signature: bogus(0) }))
+    expect(collectManifestSignatures(signedWith(entries))).toHaveLength(2 * MAX_MANIFEST_SIGNATURES + 1)
+    expect(verifyManifestSignatures(signedWith(entries), [key.publicKeyPem])).toEqual({ ok: true, keyId })
+  })
+
+  test("each trusted key verifies a signature once, however many keyIds repeat it", () => {
+    const trusted = [generateUpdateSigningKeypair().publicKeyPem, generateUpdateSigningKeypair().publicKeyPem]
+    // two distinct values that neither key made: one under 1000 foreign keyIds and under each trusted key's id, and the legacy signature
+    const info = signedWith([
+      ...Array.from({ length: 1000 }, (_, i) => ({ keyId: foreignId(i), signature: bogus(0) })),
+      ...trusted.map(it => ({ keyId: computeUpdateManifestKeyId(it), signature: bogus(0) })),
+    ])
+    // the verifier imports verify from "crypto": syncBuiltinESMExports hands it the spy, and the original once restored
+    const verify = vi.spyOn(nodeCrypto, "verify")
+    syncBuiltinESMExports()
+    try {
+      expect(verifyManifestSignatures(info, trusted)).toEqual({ ok: false })
+      expect(verify).toHaveBeenCalledTimes(2 * trusted.length)
+    } finally {
+      verify.mockRestore()
+      syncBuiltinESMExports()
+    }
+  })
+
+  test("a value that does not decode to 64 bytes is not a signature: it is skipped and not counted", () => {
+    // 1 to 32 bytes, 65 bytes, and text that is not base64 (6 bytes)
+    const malformed = [
+      ...Array.from({ length: 2 * MAX_MANIFEST_SIGNATURES }, (_, i) => Buffer.alloc(i + 1, 1).toString("base64")),
+      Buffer.alloc(65, 1).toString("base64"),
+      "!!not base64!!",
+    ]
+    const entries = [
+      ...Array.from({ length: MAX_MANIFEST_SIGNATURES - 1 }, (_, i) => ({ keyId: foreignId(i), signature: bogus(i) })),
+      // tagged with the trusted key's id, which would put them first
+      ...malformed.map(signature => ({ keyId, signature })),
+    ]
+    expect(verifyManifestSignatures(signedWith(entries), [key.publicKeyPem])).toEqual({ ok: true, keyId })
   })
 })
 
@@ -534,9 +660,12 @@ describe("validateSignedManifestShape", () => {
     ["empty files", { files: [] }, /files must be a non-empty array/],
     ["missing files", { files: undefined as any }, /files must be a non-empty array/],
     ["file without sha512", { files: [{ url: "a.exe" } as any] }, /files\[0\] must have a non-empty string url and sha512/],
-    ["file with a non-numeric size", { files: [{ url: "a.exe", sha512: "h", size: "1" as any }] }, /files\[0\]\.size must be a number/],
+    ["file with a non-numeric size", { files: [{ url: "a.exe", sha512: "h", size: "1" as any }] }, /files\[0\]\.size must be a finite number/],
+    ["file with an infinite size", { files: [{ url: "a.exe", sha512: "h", size: Infinity }] }, /files\[0\]\.size must be a finite number/],
     ["non-string version", { version: 1.2 as any }, /version must be a non-empty string/],
-    ["non-numeric stagingPercentage", { stagingPercentage: "25" as any }, /stagingPercentage must be a number/],
+    ["non-numeric stagingPercentage", { stagingPercentage: "25" as any }, /stagingPercentage must be a finite number/],
+    ["NaN stagingPercentage", { stagingPercentage: NaN }, /stagingPercentage must be a finite number/],
+    ["infinite stagingPercentage", { stagingPercentage: -Infinity }, /stagingPercentage must be a finite number/],
     ["non-string minimumSystemVersion", { minimumSystemVersion: 10 as any }, /minimumSystemVersion must be a string/],
     ["newline in minimumSystemVersion", { minimumSystemVersion: "\nfile:x" }, /minimumSystemVersion contains a control character/],
     ["tab in a file url", { files: [{ url: "a\tb.exe", sha512: "h", size: 1 }] }, /files\[0\]\.url contains a control character/],
@@ -544,7 +673,9 @@ describe("validateSignedManifestShape", () => {
     ["DEL in a file sha512", { files: [{ url: "a.exe", sha512: `h${String.fromCharCode(127)}`, size: 1 }] }, /files\[0\]\.sha512 contains a control character/],
     ["null package entry", { packages: { x64: null as any } }, /packages\.x64 must have a non-empty string path and sha512/],
     ["package without sha512", { packages: { x64: { path: "p" } as any } }, /packages\.x64 must have a non-empty string path and sha512/],
-    ["package with a non-numeric size", { packages: { x64: { path: "p", sha512: "h", size: "1" as any } } }, /packages\.x64 size and blockMapSize must be numbers/],
+    ["package with a non-numeric size", { packages: { x64: { path: "p", sha512: "h", size: "1" as any } } }, /packages\.x64 size and blockMapSize must be finite numbers/],
+    ["package with an infinite size", { packages: { x64: { path: "p", sha512: "h", size: Infinity } } }, /packages\.x64 size and blockMapSize must be finite numbers/],
+    ["package with a NaN blockMapSize", { packages: { x64: { path: "p", sha512: "h", blockMapSize: NaN } } }, /packages\.x64 size and blockMapSize must be finite numbers/],
     [
       "package with a non-boolean isAdminRightsRequired",
       { packages: { x64: { path: "p", sha512: "h", isAdminRightsRequired: "yes" as any } } },
@@ -572,6 +703,16 @@ describe("validateSignedManifestShape", () => {
   test("a well-formed but wrongly signed manifest reports no shape reason", () => {
     const info = signed(makeInfo(), generateUpdateSigningKeypair().privateKeyPem)
     expect(verifyManifestSignatures(info, [publicKeyPem])).toEqual({ ok: false })
+  })
+
+  test("NaN and Infinity, which the signed payload writes alike, are refused by the verifier and the signer", () => {
+    const withNaN = makeInfo({ stagingPercentage: NaN })
+    const withInfinity = makeInfo({ stagingPercentage: Infinity })
+    // one payload for both: the signed form is the EBUM1 wire format every electron-updater verifies
+    expect(canonicalizeForSigning(withInfinity)).toBe(canonicalizeForSigning(withNaN))
+    const signature = cryptoSign(null, Buffer.from(canonicalizeForSigning(withNaN), "utf8"), createPrivateKey(privateKeyPem)).toString("base64")
+    expect(verifyManifestSignatures({ ...withInfinity, signature }, [publicKeyPem])).toEqual({ ok: false, reason: "stagingPercentage must be a finite number" })
+    expect(() => signUpdateManifest(withNaN, privateKeyPem)).toThrow(/stagingPercentage must be a finite number/)
   })
 })
 

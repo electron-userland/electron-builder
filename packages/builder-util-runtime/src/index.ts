@@ -69,6 +69,7 @@ export {
   collectManifestSignatures,
   computeUpdateManifestKeyId,
   createManifestSignatureEntry,
+  MAX_MANIFEST_SIGNATURES,
   normalizePublicKeyList,
   parsePublicKey,
   splitPemBlocks,

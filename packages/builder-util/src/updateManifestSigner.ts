@@ -6,6 +6,7 @@ import {
   canonicalizeForSigning,
   computeUpdateManifestKeyId,
   createManifestSignatureEntry,
+  MAX_MANIFEST_SIGNATURES,
   splitPemBlocks,
   UpdateInfo,
   UpdateManifestSignature,
@@ -126,8 +127,8 @@ function decodeSigningKeyEnv(value: string): Array<string> {
  *      `path.delimiter`, i.e. `:` on POSIX and `;` on Windows)
  * The first source that is set wins, but that source may yield several keys: a PEM value (config, file contents,
  * or the decoded env value) may contain several concatenated `-----BEGIN PRIVATE KEY-----` blocks, and the array/list
- * forms hold one key each. Every key is validated (Ed25519, no duplicates) and returned in configured order —
- * the first key is the one written to the legacy single `signature` field.
+ * forms hold one key each. Every key is validated (Ed25519, no duplicates, at most `MAX_MANIFEST_SIGNATURES` keys) and returned in
+ * configured order — the first key is the one written to the legacy single `signature` field.
  * Returns an empty array when nothing is set, meaning manifest signing is disabled.
  * `baseDir` only affects config `signingKeyFile` entries; an `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` path
  * keeps the usual environment-variable semantics and is resolved against the current working directory.
@@ -181,6 +182,12 @@ function readKeyFile(file: string, source: string, index: number, count: number)
 }
 
 function validateSigningKeys(pems: Array<string>, source: string): Array<string> {
+  if (pems.length > MAX_MANIFEST_SIGNATURES) {
+    throw new InvalidConfigurationError(
+      `${pems.length} update manifest signing keys from ${source}: a manifest carries at most ${MAX_MANIFEST_SIGNATURES} signatures, and electron-updater rejects one with more. ` +
+        `Sign with at most ${MAX_MANIFEST_SIGNATURES} keys.`
+    )
+  }
   const seen = new Map<string, number>()
   pems.forEach((pem, index) => {
     let key: KeyObject
