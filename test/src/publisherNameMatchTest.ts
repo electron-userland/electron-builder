@@ -1,4 +1,4 @@
-import { isValidPublisherNameDn, matchPublisherName } from "builder-util-runtime"
+import { isValidPublisherNameDn, matchPublisherName, parseDn } from "builder-util-runtime"
 
 // The matcher electron-updater verifies downloaded updates with, shared with electron-builder's build-time check of the
 // signed installer. It takes the parsed Get-AuthenticodeSignature output; subjects are in the format Windows reports them.
@@ -82,6 +82,17 @@ describe("matchPublisherName", () => {
     expect(match(["Acme Corp"], subject)).toBe(false)
   })
 
+  test("a quote in a subject value, doubled inside the quoted value as Windows writes it, is compared", ({ expect }) => {
+    const subject = 'CN="Acme ""Corp""", O=Acme Corporation, C=US'
+    expect(match(["CN=Acme Corp, O=Acme Corporation, C=US"], subject)).toBe(false)
+    expect(match(['CN="Acme ""Corp""", O=Acme Corporation, C=US'], subject)).toBe(true)
+  })
+
+  test("a backslash at the end of a configured DN is part of its last value", ({ expect }) => {
+    expect(match(["CN=Acme Corp, O=Acme Corporation\\"])).toBe(false)
+    expect(match(["CN=Acme Corp, O=Acme Corporation\\"], "CN=Acme Corp, O=Acme Corporation\\")).toBe(true)
+  })
+
   test("passes when any configured name matches (certificate rotation); invalid entries are skipped", ({ expect }) => {
     expect(match(["Old Corp", "CN=Acme Corp, O=Acme Corporation, C=US"])).toBe(true)
     expect(match(["CN=Old Corp, O=Old Org", "Acme Corp", "CN=Acme Corp, O="])).toBe(false)
@@ -105,5 +116,60 @@ describe("matchPublisherName", () => {
     expect(() => matchPublisherName({ SignerCertificate: null }, ["CN=Acme Corp, O=Acme Corporation"])).toThrow(TypeError)
     expect(() => matchPublisherName({}, ["CN=Acme Corp, O=Acme Corporation"])).toThrow(TypeError)
     expect(() => matchPublisherName({ SignerCertificate: { Subject: 42 } }, ["CN=Acme Corp, O=Acme Corporation"])).toThrow(TypeError)
+  })
+})
+
+describe("parseDn", () => {
+  // Windows writes a value that holds a quote in quotes, with each quote of the value doubled (X509Certificate2.Subject)
+  test("inside a quoted value, two adjacent quotes are one quote and the value stays quoted", ({ expect }) => {
+    expect(parseDn('CN="Acme ""Corp""", O=Acme Corporation')).toEqual(
+      new Map([
+        ["CN", 'Acme "Corp"'],
+        ["O", "Acme Corporation"],
+      ])
+    )
+    expect(parseDn('CN="""", O=Acme')).toEqual(
+      new Map([
+        ["CN", '"'],
+        ["O", "Acme"],
+      ])
+    )
+    expect(parseDn('CN="A""", O=Acme')).toEqual(
+      new Map([
+        ["CN", 'A"'],
+        ["O", "Acme"],
+      ])
+    )
+    expect(parseDn('CN="""A", O=Acme')).toEqual(
+      new Map([
+        ["CN", '"A'],
+        ["O", "Acme"],
+      ])
+    )
+    expect(parseDn('CN="A"", O=B", C=US')).toEqual(
+      new Map([
+        ["CN", 'A", O=B'],
+        ["C", "US"],
+      ])
+    )
+  })
+
+  test("an empty quoted value is empty", ({ expect }) => {
+    expect(parseDn('CN="", O=Acme')).toEqual(
+      new Map([
+        ["CN", ""],
+        ["O", "Acme"],
+      ])
+    )
+  })
+
+  test("a backslash as the last character is a backslash of the last value", ({ expect }) => {
+    expect(parseDn("CN=Acme Corp, O=Acme\\")).toEqual(
+      new Map([
+        ["CN", "Acme Corp"],
+        ["O", "Acme\\"],
+      ])
+    )
+    expect(parseDn("CN=\\")).toEqual(new Map([["CN", "\\"]]))
   })
 })

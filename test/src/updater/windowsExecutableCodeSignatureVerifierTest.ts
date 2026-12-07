@@ -441,6 +441,15 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       expectVerificationSuccess(await verifySignature(["CN=Acme\\+Bolt Caf\\C3\\A9, O=Acme, C=FR"], defaultFile, logger))
     })
 
+    test("a quote in the subject's CN, doubled inside its quoted value, is compared: a publisherName without it fails", async ({ tmpDir }) => {
+      const { defaultFile, logger, makeJson } = await setup(tmpDir)
+      const subject = 'CN="Acme ""Corp""", O=Acme Corporation, C=US'
+      mockPsSuccess(makeJson({ subject }))
+      expectVerificationFailure(await verifySignature(["CN=Acme Corp, O=Acme Corporation, C=US"], defaultFile, logger))
+      mockPsSuccess(makeJson({ subject }))
+      expectVerificationSuccess(await verifySignature([subject], defaultFile, logger))
+    })
+
     test("single-byte hex escapes that are not UTF-8 in a publisherName DN are decoded as Latin-1", async ({ tmpDir }) => {
       const { defaultFile, logger, makeJson } = await setup(tmpDir)
       mockPsSuccess(makeJson({ subject: "CN=Müller Café, O=Acme, C=DE" }))

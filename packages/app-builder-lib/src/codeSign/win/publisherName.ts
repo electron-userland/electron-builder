@@ -47,7 +47,7 @@ export function validatePublisherNameFormat(publisherName: string | ReadonlyArra
 /**
  * The publisher name written to `app-update.yml` when none is configured: `CN=<common name>` of the signing certificate,
  * with the value quoted the way Windows quotes it in the subject it reports (`X509Certificate2.Subject`, which electron-updater
- * matches against), so a common name containing e.g. `,`, `+` or `"` matches the signer's CN. Only the CN is pinned, so a
+ * matches against): a common name containing e.g. `,`, `+` or `"` (doubled inside the quotes) parses back to itself and matches the signer's CN. Only the CN is pinned, so a
  * renewed certificate whose other subject attributes change still matches; a stricter pin is an explicit publisherName.
  * Throws an {@link InvalidConfigurationError} when the certificate has no common name (empty).
  */
