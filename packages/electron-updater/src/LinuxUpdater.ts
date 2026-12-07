@@ -568,8 +568,9 @@ export abstract class LinuxUpdater extends BaseUpdater {
       throw new Error("No update filepath provided, can't quit and install")
     }
     if (elevation.kind === "argv") {
+      const helper = path.basename(elevation.helper[0])
       this.limitedLogger("checked-install").info(
-        `A deb, rpm or pacman update is installed with ${path.basename(elevation.helper[0])} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place. See ${CHECKED_INSTALL_DOCS}`
+        `A deb, rpm or pacman update is installed with ${helper} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place.${helper === "sudo" ? " sudo runs with -k: it ignores the credentials it has cached and caches none, so where sudoers requires a password, it asks for it for every command of the install." : ""} See ${CHECKED_INSTALL_DOCS}`
       )
     }
     return { elevation, plan: this.resolveInstallPlan(installerPath) }
@@ -636,6 +637,9 @@ export abstract class LinuxUpdater extends BaseUpdater {
     const command = [sudo]
     if (/pkexec/i.test(sudo)) {
       command.push("--disable-internal-agent")
+    } else if (path.basename(sudo) === "sudo") {
+      // ignores the credentials sudo has cached and caches none: where sudoers requires a password, sudo asks for it for every command of the install, like pkexec's default polkit action
+      command.push("-k")
     }
     return command
   }

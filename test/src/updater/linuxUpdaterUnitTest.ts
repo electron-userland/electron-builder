@@ -311,6 +311,19 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     })
   })
 
+  describe("sudoWithArgs", () => {
+    it.for([
+      ["/usr/bin/pkexec", ["/usr/bin/pkexec", "--disable-internal-agent"]],
+      // -k: sudo ignores the credentials it has cached and caches none
+      ["/usr/bin/sudo", ["/usr/bin/sudo", "-k"]],
+      // a helper that a subclass's determineSudoCommand returns gets neither option
+      ["/usr/local/bin/doas", ["/usr/local/bin/doas"]],
+    ] as const)("gives %s its options", ([helper, expected]) => {
+      vi.spyOn(updater as any, "determineSudoCommand").mockReturnValue(helper)
+      expect((updater as any).sudoWithArgs()).toEqual(expected)
+    })
+  })
+
   describe("resolveTrustedCommand", () => {
     it("keeps an absolute path", () => {
       expect((updater as any).resolveTrustedCommand("/opt/bin/dpkg")).toBe("/opt/bin/dpkg")
@@ -455,7 +468,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(stdin).toEqual(["deb package"])
     })
 
-    it("runs the checked install with the sudo of the system directories as argv, without a shell", async ({ tmpDir }) => {
+    it("runs the checked install with the sudo of the system directories as argv, with -k, without a shell", async ({ tmpDir }) => {
       await setDownloadedPackage(tmpDir)
       // no graphical helper: sudo, which resolveTrustedCommand finds as /usr/bin/sudo
       vi.spyOn(updater as any, "findTrustedCommand").mockReturnValue(null)
@@ -463,7 +476,8 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
 
       expect(await (updater as any).doInstallAsync(options)).toBe(true)
 
-      expect(spawnAsyncLog.mock.calls).toEqual([["/usr/bin/sudo", checkedInstallArgs("package", "deb", "/usr/bin/dpkg", "-i"), {}, false, expect.any(Number)]])
+      // -k: sudo ignores the credentials it has cached and caches none
+      expect(spawnAsyncLog.mock.calls).toEqual([["/usr/bin/sudo", ["-k", ...checkedInstallArgs("package", "deb", "/usr/bin/dpkg", "-i")], {}, false, expect.any(Number)]])
     })
 
     it("closes the package once the install ended", async ({ tmpDir }) => {
@@ -899,10 +913,13 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(dispatchError.mock.calls[0][0]).not.toBeInstanceOf(ElevationDeniedError)
       })
 
-      it("repairs with apt-get when dpkg itself fails under sudo", async ({ tmpDir }) => {
+      it("repairs with apt-get when dpkg itself fails under sudo, and runs sudo with -k for both commands", async ({ tmpDir }) => {
         const { privileged, dispatchError } = await install(tmpDir, mode, 70, "sudo")
 
-        expect(privileged).toHaveLength(2)
+        expect(privileged.map(argv => argv.slice(0, 2))).toEqual([
+          ["-k", "/bin/sh"],
+          ["-k", "/usr/bin/apt-get"],
+        ])
         expect(dispatchError.mock.calls[0][0]).not.toBeInstanceOf(CheckedInstallError)
       })
 
@@ -1132,7 +1149,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
           expect(installed).toBe(true)
           const privileged = [...spawnSyncLog.mock.calls.filter(([cmd]) => cmd !== "command"), ...spawnAsyncLog.mock.calls]
           expect(privileged).toEqual([
-            [helper, [...(helper === "pkexec" ? ["--disable-internal-agent"] : []), ...checkedInstallArgs(content, "deb", "/usr/bin/dpkg", "-i")], {}, false, expect.any(Number)],
+            [helper, [helper === "pkexec" ? "--disable-internal-agent" : "-k", ...checkedInstallArgs(content, "deb", "/usr/bin/dpkg", "-i")], {}, false, expect.any(Number)],
           ])
           expect(stdin).toEqual([content])
         }
