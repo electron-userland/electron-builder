@@ -635,45 +635,43 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * neither is there.
    */
   protected determineSudoCommand(): string {
-    const pkexec = this.findTrustedCommand("pkexec")
-    if (pkexec != null) {
-      this.announceSkippedSingleStringHelpers(true)
-      return pkexec
-    }
-    // a pkexec found only outside the trusted directories is skipped, with a warning
-    if (this.hasCommand("pkexec")) {
-      this.limitedLogger("elevation-helper-outside-system-directories pkexec").warn(
-        `pkexec found in PATH is not used: electron-updater runs an elevation helper only from ${this.trustedCommandDirs.join(":")}. See ${UPDATE_ELEVATION_DOCS}`
-      )
-    }
-    const sudo = this.resolveTrustedCommand("sudo")
-    this.announceSkippedSingleStringHelpers(false)
-    return sudo
+    return this.chooseElevationHelper().helper
   }
 
   private singleStringHelpersChecked = false
 
-  // once per updater: gksudo, kdesudo and beesu take the install command as a single string, which cannot give root the
-  // package on stdin, so the install does not use them
-  private announceSkippedSingleStringHelpers(pkexecFound: boolean): void {
-    if (this.singleStringHelpersChecked) {
-      return
+  /**
+   * {@link determineSudoCommand}'s choice, with `skippedHelpers`: the gksudo, kdesudo and beesu in {@link trustedCommandDirs},
+   * which take the install command as a single string and so cannot give root the package on stdin. They are reported (and
+   * logged) on the first choice of this updater only, and empty after it.
+   */
+  private chooseElevationHelper(): { helper: string; skippedHelpers: readonly string[] } {
+    let helper = this.findTrustedCommand("pkexec")
+    const pkexecFound = helper != null
+    if (helper == null) {
+      // a pkexec found only outside the trusted directories is skipped, with a warning
+      if (this.hasCommand("pkexec")) {
+        this.limitedLogger("elevation-helper-outside-system-directories pkexec").warn(
+          `pkexec found in PATH is not used: electron-updater runs an elevation helper only from ${this.trustedCommandDirs.join(":")}. See ${UPDATE_ELEVATION_DOCS}`
+        )
+      }
+      helper = this.resolveTrustedCommand("sudo")
     }
+    const skippedHelpers = this.singleStringHelpersChecked ? [] : SINGLE_STRING_HELPERS.filter(name => this.findTrustedCommand(name) != null)
     this.singleStringHelpersChecked = true
-    const installed = SINGLE_STRING_HELPERS.filter(helper => this.findTrustedCommand(helper) != null)
-    if (installed.length === 0) {
-      return
+    if (skippedHelpers.length > 0) {
+      const names = skippedHelpers.length === 1 ? `${skippedHelpers[0]} is` : `${skippedHelpers.slice(0, -1).join(", ")} and ${skippedHelpers[skippedHelpers.length - 1]} are`
+      if (pkexecFound) {
+        this.log.info(
+          `${names} not used to install the update: electron-updater elevates the install with pkexec, so the authentication prompt comes from polkit. See ${SINGLE_STRING_HELPERS_DOCS}`
+        )
+      } else {
+        this.log.warn(
+          `${names} not used to install the update, and pkexec is not installed: electron-updater elevates the install with sudo, which asks for the password on the app's terminal or, with classic sudo, through an askpass helper. For a graphical authentication prompt, install pkexec (polkit) and run a polkit authentication agent. See ${SINGLE_STRING_HELPERS_DOCS}`
+        )
+      }
     }
-    const names = installed.length === 1 ? `${installed[0]} is` : `${installed.slice(0, -1).join(", ")} and ${installed[installed.length - 1]} are`
-    if (pkexecFound) {
-      this.log.info(
-        `${names} not used to install the update: electron-updater elevates the install with pkexec, so the authentication prompt comes from polkit. See ${SINGLE_STRING_HELPERS_DOCS}`
-      )
-    } else {
-      this.log.warn(
-        `${names} not used to install the update, and pkexec is not installed: electron-updater elevates the install with sudo, which asks for the password on the app's terminal or, with classic sudo, through an askpass helper. For a graphical authentication prompt, install pkexec (polkit) and run a polkit authentication agent. See ${SINGLE_STRING_HELPERS_DOCS}`
-      )
-    }
+    return { helper, skippedHelpers }
   }
 
   /**

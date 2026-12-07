@@ -193,6 +193,18 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(determineSudoCommand()).toBe(path.join(systemDir, "sudo"))
     })
 
+    it.for([
+      { installed: ["pkexec", "gksudo", "sudo"], helper: "pkexec", skippedHelpers: ["gksudo"] },
+      { installed: ["gksudo", "kdesudo", "beesu", "sudo"], helper: "sudo", skippedHelpers: ["gksudo", "kdesudo", "beesu"] },
+      { installed: ["pkexec", "sudo"], helper: "pkexec", skippedHelpers: [] },
+    ])("with $installed, picks $helper and reports the skipped single-string helpers once per updater", async ({ installed, helper, skippedHelpers }) => {
+      await installHelpers(systemDir, ...installed)
+      const chooseElevationHelper = (): { helper: string; skippedHelpers: readonly string[] } => (updater as any).chooseElevationHelper()
+
+      expect(chooseElevationHelper()).toEqual({ helper: path.join(systemDir, helper), skippedHelpers })
+      expect(chooseElevationHelper()).toEqual({ helper: path.join(systemDir, helper), skippedHelpers: [] })
+    })
+
     it("falls back to sudo when no graphical helper is installed", async () => {
       await installHelpers(systemDir, "sudo")
 
