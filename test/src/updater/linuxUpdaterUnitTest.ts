@@ -157,66 +157,6 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     })
   })
 
-  describe("installerPath escaping", () => {
-    const setRawPath = (rawPath: string) => {
-      ;(updater as any).downloadedUpdateHelper = { file: rawPath }
-    }
-
-    it("returns null when no download helper is set", () => {
-      expect((updater as any).installerPath).toBeNull()
-    })
-
-    it("leaves clean paths unchanged", () => {
-      setRawPath("/tmp/update-1.0.2.deb")
-      expect((updater as any).installerPath).toBe("/tmp/update-1.0.2.deb")
-    })
-
-    it("escapes spaces with backslash", () => {
-      setRawPath("/tmp/my app/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/my\\ app/update.deb")
-    })
-
-    it("escapes backslashes before other metacharacters", () => {
-      setRawPath("/tmp/path\\with/file.deb")
-      expect((updater as any).installerPath).toBe("/tmp/path\\\\with/file.deb")
-    })
-
-    it("escapes dollar signs to prevent variable expansion", () => {
-      setRawPath("/tmp/$HOME/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/\\$HOME/update.deb")
-    })
-
-    it("escapes backticks to prevent command substitution", () => {
-      setRawPath("/tmp/`whoami`/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/\\`whoami\\`/update.deb")
-    })
-
-    it("escapes semicolons to prevent command chaining", () => {
-      setRawPath("/tmp/path;rm/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/path\\;rm/update.deb")
-    })
-
-    it("escapes pipe characters to prevent command piping", () => {
-      setRawPath("/tmp/path|bash/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/path\\|bash/update.deb")
-    })
-
-    it("escapes double-quotes", () => {
-      setRawPath('/tmp/path"quoted"/update.deb')
-      expect((updater as any).installerPath).toBe('/tmp/path\\"quoted\\"/update.deb')
-    })
-
-    it("strips newline characters", () => {
-      setRawPath("/tmp/update\ndeb")
-      expect((updater as any).installerPath).toBe("/tmp/updatedeb")
-    })
-
-    it("strips carriage return characters", () => {
-      setRawPath("/tmp/update\rdeb")
-      expect((updater as any).installerPath).toBe("/tmp/updatedeb")
-    })
-  })
-
   describe("determineSudoCommand", () => {
     let systemDir: string
     let outsideDir: string

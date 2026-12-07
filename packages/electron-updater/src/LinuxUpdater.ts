@@ -347,30 +347,6 @@ export abstract class LinuxUpdater extends BaseUpdater {
   }
 
   /**
-   * Sanitizes the installer path for use with shell:true spawn calls.
-   * Backslash-escapes metacharacters that have special meaning in POSIX shell.
-   */
-  protected get installerPath(): string | null {
-    const raw = super.installerPath
-    if (raw == null) {
-      return null
-    }
-    return raw
-      .replace(/\\/g, "\\\\") // must come first
-      .replace(/([`$!" ;|&()<>])/g, "\\$1")
-      .replace(/[\n\r]/g, "")
-  }
-
-  /**
-   * The installer path as downloaded. {@link installerPath} escapes shell metacharacters, which is only
-   * correct when the command goes through a shell — passed as an argv element, the escapes would reach the
-   * package manager literally.
-   */
-  protected get rawInstallerPath(): string | null {
-    return super.installerPath
-  }
-
-  /**
    * Runs a privileged command synchronously, for the on-quit install: the app exits as soon as the quit handler returns,
    * so the command has to have finished by then. Spawned exactly as {@link runCommandWithSudoIfNeededAsync} spawns it.
    */
@@ -395,7 +371,7 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * {@link prepareInstall} takes it once per install (see {@link CheckedPackage}).
    */
   private currentPackage(): CheckedPackage | null {
-    const packagePath = this.rawInstallerPath
+    const packagePath = this.installerPath
     const helper = this.downloadedUpdateHelper
     return packagePath == null ? null : { path: packagePath, checksum: helper?.verifiedChecksum ?? null, size: helper?.verifiedSize ?? null }
   }
@@ -554,16 +530,15 @@ export abstract class LinuxUpdater extends BaseUpdater {
   protected abstract resolveInstallPlan(installerPath: string): InstallPlan
 
   /**
-   * Resolves once per install how its commands are elevated, and the plan they run. The plan gets the installer path
-   * unescaped: as an argv element, the escapes of {@link installerPath} would reach the package manager literally. Throws when
-   * the package cannot be installed.
+   * Resolves once per install how its commands are elevated, and the plan they run. Throws when the package cannot be
+   * installed.
    */
   private prepareInstall(): { elevation: Elevation; plan: InstallPlan } {
     const resolved = this.resolveElevation()
     // the package is taken here, in the same synchronous run as the check before the install, for every command of the plan
     const checkedPackage = this.currentPackage()
     const elevation: Elevation = checkedPackage == null ? resolved : { ...resolved, package: checkedPackage }
-    const installerPath = this.rawInstallerPath
+    const installerPath = this.installerPath
     if (installerPath == null) {
       throw new Error("No update filepath provided, can't quit and install")
     }
