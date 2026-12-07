@@ -1751,6 +1751,40 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       runAndCheckClosed(path.join(dir, "missing"), [])
     })
 
+    it("still reports the exit code when the command's stderr cannot be read", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureStderrIn(realUpdater, tmpDir)
+      vi.mocked(fstatSync).mockClear()
+      // spawnSyncLog stats only the stderr temp file, to read it
+      vi.mocked(fstatSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error("EIO: i/o error, fstat"), { code: "EIO" })
+      })
+      expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stderr.write('boom');process.exit(3)"], {}, false)).toThrow(
+        expect.objectContaining({ exitCode: 3 })
+      )
+      expect(vi.mocked(fstatSync)).toHaveBeenCalledTimes(1)
+      expect(await readdir(dir)).toEqual([])
+    })
+
+    it("still ends as the command did when the stderr temp file cannot be closed", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureStderrIn(realUpdater, tmpDir)
+      const actual = await vi.importActual<typeof import("fs")>("fs")
+      // spawnSyncLog closes only the stderr temp file (it is given no stdin): close it, then fail as if it could not be
+      const failClose = () =>
+        vi.mocked(closeSync).mockImplementationOnce(fd => {
+          actual.closeSync(fd)
+          throw Object.assign(new Error("EIO: i/o error, close"), { code: "EIO" })
+        })
+      vi.mocked(closeSync).mockClear()
+      failClose()
+      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.exit(0)"], {}, false)).toBeUndefined()
+      failClose()
+      expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.exit(3)"], {}, false)).toThrow(expect.objectContaining({ exitCode: 3 }))
+      expect(vi.mocked(closeSync)).toHaveBeenCalledTimes(2)
+      expect(await readdir(dir)).toEqual([])
+    })
+
     it("removes the temp directory when the file cannot be created in it, and still runs the command", async ({ tmpDir }) => {
       const realUpdater = createRealUpdater()
       const dir = await captureStderrIn(realUpdater, tmpDir)
