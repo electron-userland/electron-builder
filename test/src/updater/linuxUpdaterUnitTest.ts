@@ -157,66 +157,6 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     })
   })
 
-  describe("installerPath escaping", () => {
-    const setRawPath = (rawPath: string) => {
-      ;(updater as any).downloadedUpdateHelper = { file: rawPath }
-    }
-
-    it("returns null when no download helper is set", () => {
-      expect((updater as any).installerPath).toBeNull()
-    })
-
-    it("leaves clean paths unchanged", () => {
-      setRawPath("/tmp/update-1.0.2.deb")
-      expect((updater as any).installerPath).toBe("/tmp/update-1.0.2.deb")
-    })
-
-    it("escapes spaces with backslash", () => {
-      setRawPath("/tmp/my app/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/my\\ app/update.deb")
-    })
-
-    it("escapes backslashes before other metacharacters", () => {
-      setRawPath("/tmp/path\\with/file.deb")
-      expect((updater as any).installerPath).toBe("/tmp/path\\\\with/file.deb")
-    })
-
-    it("escapes dollar signs to prevent variable expansion", () => {
-      setRawPath("/tmp/$HOME/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/\\$HOME/update.deb")
-    })
-
-    it("escapes backticks to prevent command substitution", () => {
-      setRawPath("/tmp/`whoami`/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/\\`whoami\\`/update.deb")
-    })
-
-    it("escapes semicolons to prevent command chaining", () => {
-      setRawPath("/tmp/path;rm/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/path\\;rm/update.deb")
-    })
-
-    it("escapes pipe characters to prevent command piping", () => {
-      setRawPath("/tmp/path|bash/update.deb")
-      expect((updater as any).installerPath).toBe("/tmp/path\\|bash/update.deb")
-    })
-
-    it("escapes double-quotes", () => {
-      setRawPath('/tmp/path"quoted"/update.deb')
-      expect((updater as any).installerPath).toBe('/tmp/path\\"quoted\\"/update.deb')
-    })
-
-    it("strips newline characters", () => {
-      setRawPath("/tmp/update\ndeb")
-      expect((updater as any).installerPath).toBe("/tmp/updatedeb")
-    })
-
-    it("strips carriage return characters", () => {
-      setRawPath("/tmp/update\rdeb")
-      expect((updater as any).installerPath).toBe("/tmp/updatedeb")
-    })
-  })
-
   describe("determineSudoCommand", () => {
     let systemDir: string
     let outsideDir: string
@@ -251,6 +191,18 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       await installHelpers(systemDir, "gksudo", "kdesudo", "beesu", "sudo")
 
       expect(determineSudoCommand()).toBe(path.join(systemDir, "sudo"))
+    })
+
+    it.for([
+      { installed: ["pkexec", "gksudo", "sudo"], helper: "pkexec", skippedHelpers: ["gksudo"] },
+      { installed: ["gksudo", "kdesudo", "beesu", "sudo"], helper: "sudo", skippedHelpers: ["gksudo", "kdesudo", "beesu"] },
+      { installed: ["pkexec", "sudo"], helper: "pkexec", skippedHelpers: [] },
+    ])("with $installed, picks $helper and reports the skipped single-string helpers once per updater", async ({ installed, helper, skippedHelpers }) => {
+      await installHelpers(systemDir, ...installed)
+      const chooseElevationHelper = (): { helper: string; skippedHelpers: readonly string[] } => (updater as any).chooseElevationHelper()
+
+      expect(chooseElevationHelper()).toEqual({ helper: path.join(systemDir, helper), skippedHelpers })
+      expect(chooseElevationHelper()).toEqual({ helper: path.join(systemDir, helper), skippedHelpers: [] })
     })
 
     it("falls back to sudo when no graphical helper is installed", async () => {
@@ -1025,7 +977,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
         expect(error).toMatchObject({ message: `Command /usr/bin/${helper} exited with code ${exitCode}: the update is not installed, ${reason}. See ${CHECKED_INSTALL_DOCS}` })
       })
 
-      // the script traps no KILL or QUIT, and a user can kill sudo: the package manager it started can still finish the install
+      // KILL cannot be trapped, and a user can kill sudo: the package manager it started can still finish the install
       it.for(["pkexec", "sudo"])(
         "stops at %s killed by a signal without the apt-get repair, keeps the downloaded update, and says the outcome is not known",
         async (helper, { tmpDir }) => {
@@ -1432,7 +1384,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(result.status).toBe(73)
     })
 
-    it.for(["SIGHUP", "SIGINT", "SIGPIPE", "SIGTERM", "SIGUSR1", "SIGUSR2"] as const)("ends with 74 when %s stops it before the package manager ran", async signal => {
+    it.for(["SIGHUP", "SIGINT", "SIGQUIT", "SIGPIPE", "SIGTERM", "SIGUSR1", "SIGUSR2"] as const)("ends with 74 when %s stops it before the package manager ran", async signal => {
       // stdin is a pipe that stays open and empty, so the copy waits; a logout or a kill stops the whole process group
       const child = spawn("/bin/sh", scriptArgs("deb package", "/bin/sh", "-c", "exit 0"), { stdio: ["pipe", "ignore", "ignore"], detached: true })
       const closed = new Promise<number | null>(resolve => child.on("close", code => resolve(code)))

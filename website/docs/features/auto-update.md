@@ -482,9 +482,9 @@ Where sudo cannot ask for the password, the password is wrong, or sudoers does n
 
 Where neither `pkexec` nor `sudo` is installed in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, the update is not installed: it fails with `ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND` (`sudo not found in /usr/sbin:/usr/bin:/sbin:/bin`). Install the distribution's `pkexec`, with a polkit authentication agent, for a graphical prompt, or its `sudo`. A `pkexec` or `sudo` in another directory, such as `/usr/local/bin`, is not used (electron-updater logs a warning for such a `pkexec`). A package manager that is in none of these directories fails the update with the same error; install it from the distribution's packages.
 
-#### Moving from electron-updater 6 (electron-builder v26) {#linux-elevation-from-v26}
+#### What to check on your users' machines {#linux-elevation-checklist}
 
-The release of your app that brings electron-updater 7 is installed by the electron-updater 6 of the release it replaces. The updates after it are elevated as described above. Machines with `pkexec`, `sha512sum` and the package manager in the system directories, room for one copy of the package in `/var/tmp`, and a polkit authentication agent in the session need nothing more. Before you ship that release, check your users' machines for the following:
+Updates of deb, rpm and pacman packages are elevated as described above. Machines with `pkexec`, `sha512sum` and the package manager in the system directories, room for one copy of the package in `/var/tmp`, and a polkit authentication agent in the session need nothing more. Before you ship an update, check your users' machines for the following:
 
 - **`gksudo`, `kdesudo` or `beesu`, and no `pkexec`:** these helpers are not used, so `sudo` elevates the update. In an app started from the desktop, classic sudo can ask for the password only through an askpass helper, and sudo-rs cannot ask at all. Have your users install `pkexec` and run a polkit authentication agent (see [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-are-not-used)).
 - **`gksudo` or `kdesudo`, and `pkexec`:** `pkexec` elevates the update, and polkit's authentication dialog needs a polkit authentication agent running in the session.

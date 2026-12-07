@@ -350,30 +350,6 @@ export abstract class LinuxUpdater extends BaseUpdater {
   }
 
   /**
-   * Sanitizes the installer path for use with shell:true spawn calls.
-   * Backslash-escapes metacharacters that have special meaning in POSIX shell.
-   */
-  protected get installerPath(): string | null {
-    const raw = super.installerPath
-    if (raw == null) {
-      return null
-    }
-    return raw
-      .replace(/\\/g, "\\\\") // must come first
-      .replace(/([`$!" ;|&()<>])/g, "\\$1")
-      .replace(/[\n\r]/g, "")
-  }
-
-  /**
-   * The installer path as downloaded. {@link installerPath} escapes shell metacharacters, which is only
-   * correct when the command goes through a shell — passed as an argv element, the escapes would reach the
-   * package manager literally.
-   */
-  protected get rawInstallerPath(): string | null {
-    return super.installerPath
-  }
-
-  /**
    * Runs a privileged command synchronously, for the on-quit install: the app exits as soon as the quit handler returns,
    * so the command has to have finished by then. Spawned exactly as {@link runCommandWithSudoIfNeededAsync} spawns it.
    */
@@ -398,7 +374,7 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * {@link prepareInstall} takes it once per install (see {@link CheckedPackage}).
    */
   private currentPackage(): CheckedPackage | null {
-    const packagePath = this.rawInstallerPath
+    const packagePath = this.installerPath
     const helper = this.downloadedUpdateHelper
     return packagePath == null ? null : { path: packagePath, checksum: helper?.verifiedChecksum ?? null, size: helper?.verifiedSize ?? null }
   }
@@ -558,22 +534,21 @@ export abstract class LinuxUpdater extends BaseUpdater {
   protected abstract resolveInstallPlan(installerPath: string): InstallPlan
 
   /**
-   * Resolves once per install how its commands are elevated, and the plan they run. The plan gets the installer path
-   * unescaped: as an argv element, the escapes of {@link installerPath} would reach the package manager literally. Throws when
-   * the package cannot be installed.
+   * Resolves once per install how its commands are elevated, and the plan they run. Throws when the package cannot be
+   * installed.
    */
   private prepareInstall(): { elevation: Elevation; plan: InstallPlan } {
     const resolved = this.resolveElevation()
     // the package is taken here, in the same synchronous run as the check before the install, for every command of the plan
     const checkedPackage = this.currentPackage()
     const elevation: Elevation = checkedPackage == null ? resolved : { ...resolved, package: checkedPackage }
-    const installerPath = this.rawInstallerPath
+    const installerPath = this.installerPath
     if (installerPath == null) {
       throw new Error("No update filepath provided, can't quit and install")
     }
     if (elevation.kind === "argv") {
       const helper = path.basename(elevation.helper[0])
-      this.limitedLogger("checked-install").info(
+      this.limitedLogger("checked-install").warn(
         `A deb, rpm or pacman update is installed with ${helper} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place.${helper === "sudo" ? " sudo runs with -k: it ignores the credentials it has cached and caches none, so where sudoers requires a password, it asks for it for every command of the install." : ""} See ${CHECKED_INSTALL_DOCS}`
       )
     }
@@ -664,45 +639,43 @@ export abstract class LinuxUpdater extends BaseUpdater {
    * neither is there.
    */
   protected determineSudoCommand(): string {
-    const pkexec = this.findTrustedCommand("pkexec")
-    if (pkexec != null) {
-      this.announceSkippedSingleStringHelpers(true)
-      return pkexec
-    }
-    // a pkexec found only outside the trusted directories is skipped, with a warning
-    if (this.hasCommand("pkexec")) {
-      this.limitedLogger("elevation-helper-outside-system-directories pkexec").warn(
-        `pkexec found in PATH is not used: electron-updater runs an elevation helper only from ${this.trustedCommandDirs.join(":")}. See ${UPDATE_ELEVATION_DOCS}`
-      )
-    }
-    const sudo = this.resolveTrustedCommand("sudo")
-    this.announceSkippedSingleStringHelpers(false)
-    return sudo
+    return this.chooseElevationHelper().helper
   }
 
   private singleStringHelpersChecked = false
 
-  // once per updater: gksudo, kdesudo and beesu take the install command as a single string, which cannot give root the
-  // package on stdin, so the install does not use them
-  private announceSkippedSingleStringHelpers(pkexecFound: boolean): void {
-    if (this.singleStringHelpersChecked) {
-      return
+  /**
+   * {@link determineSudoCommand}'s choice, with `skippedHelpers`: the gksudo, kdesudo and beesu in {@link trustedCommandDirs},
+   * which take the install command as a single string and so cannot give root the package on stdin. They are reported (and
+   * logged) on the first choice of this updater only, and empty after it.
+   */
+  private chooseElevationHelper(): { helper: string; skippedHelpers: readonly string[] } {
+    let helper = this.findTrustedCommand("pkexec")
+    const pkexecFound = helper != null
+    if (helper == null) {
+      // a pkexec found only outside the trusted directories is skipped, with a warning
+      if (this.hasCommand("pkexec")) {
+        this.limitedLogger("elevation-helper-outside-system-directories pkexec").warn(
+          `pkexec found in PATH is not used: electron-updater runs an elevation helper only from ${this.trustedCommandDirs.join(":")}. See ${UPDATE_ELEVATION_DOCS}`
+        )
+      }
+      helper = this.resolveTrustedCommand("sudo")
     }
+    const skippedHelpers = this.singleStringHelpersChecked ? [] : SINGLE_STRING_HELPERS.filter(name => this.findTrustedCommand(name) != null)
     this.singleStringHelpersChecked = true
-    const installed = SINGLE_STRING_HELPERS.filter(helper => this.findTrustedCommand(helper) != null)
-    if (installed.length === 0) {
-      return
+    if (skippedHelpers.length > 0) {
+      const names = skippedHelpers.length === 1 ? `${skippedHelpers[0]} is` : `${skippedHelpers.slice(0, -1).join(", ")} and ${skippedHelpers[skippedHelpers.length - 1]} are`
+      if (pkexecFound) {
+        this.log.info(
+          `${names} not used to install the update: electron-updater elevates the install with pkexec, so the authentication prompt comes from polkit. See ${SINGLE_STRING_HELPERS_DOCS}`
+        )
+      } else {
+        this.log.warn(
+          `${names} not used to install the update, and pkexec is not installed: electron-updater elevates the install with sudo, which asks for the password on the app's terminal or, with classic sudo, through an askpass helper. For a graphical authentication prompt, install pkexec (polkit) and run a polkit authentication agent. See ${SINGLE_STRING_HELPERS_DOCS}`
+        )
+      }
     }
-    const names = installed.length === 1 ? `${installed[0]} is` : `${installed.slice(0, -1).join(", ")} and ${installed[installed.length - 1]} are`
-    if (pkexecFound) {
-      this.log.info(
-        `${names} not used to install the update: electron-updater elevates the install with pkexec, so the authentication prompt comes from polkit. See ${SINGLE_STRING_HELPERS_DOCS}`
-      )
-    } else {
-      this.log.warn(
-        `${names} not used to install the update, and pkexec is not installed: electron-updater elevates the install with sudo, which asks for the password on the app's terminal or, with classic sudo, through an askpass helper. For a graphical authentication prompt, install pkexec (polkit) and run a polkit authentication agent. See ${SINGLE_STRING_HELPERS_DOCS}`
-      )
-    }
+    return { helper, skippedHelpers }
   }
 
   /**
