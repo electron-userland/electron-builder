@@ -544,7 +544,7 @@ export abstract class LinuxUpdater extends BaseUpdater {
     }
     if (elevation.kind === "argv") {
       const helper = path.basename(elevation.helper[0])
-      this.limitedLogger("checked-install").info(
+      this.limitedLogger("checked-install").warn(
         `A deb, rpm or pacman update is installed with ${helper} through /bin/sh: root copies the package into a new directory only root can write, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog therefore names /bin/sh, and polkit or sudoers rules that name the package manager do not apply to the install; a rule for /bin/sh must not take their place.${helper === "sudo" ? " sudo runs with -k: it ignores the credentials it has cached and caches none, so where sudoers requires a password, it asks for it for every command of the install." : ""} See ${CHECKED_INSTALL_DOCS}`
       )
     }
