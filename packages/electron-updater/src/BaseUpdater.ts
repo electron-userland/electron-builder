@@ -1,6 +1,7 @@
 import { createRequire } from "node:module"
 import { AllPublishOptions, newError } from "builder-util-runtime"
 import { spawn, SpawnOptions, spawnSync, StdioOptions } from "child_process"
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "fs"
 import { mkdtemp, open, rm } from "fs/promises"
 import type { FileHandle } from "fs/promises"
 import { tmpdir } from "os"
@@ -139,6 +140,67 @@ class StderrCapture {
       // already closed, nothing else to release
     }
     await removeQuietly(this.dir)
+  }
+}
+
+function removeQuietlySync(file: string): void {
+  try {
+    rmSync(file, { recursive: true, force: true })
+  } catch (_ignored) {
+    // a temp file left behind must not change how the install ends
+  }
+}
+
+/**
+ * A temp file that {@link BaseUpdater.spawnSyncLog} gives a command as its stdout or stderr, rather than a pipe, for the reason
+ * {@link StderrCapture} gives: the install on quit blocks the app until the command exits, and a command still running when the
+ * app is killed would be killed by SIGPIPE on its next write, half way through an install. Like that one, the file is removed
+ * as soon as it is open.
+ */
+class SyncOutputCapture {
+  private constructor(
+    private readonly dir: string,
+    readonly fd: number
+  ) {}
+
+  /** Never throws: returns `null` when no temp file can be created, and the command's output is then discarded. */
+  static open(parentDir: string, logger: Logger): SyncOutputCapture | null {
+    let dir: string | null = null
+    try {
+      dir = mkdtempSync(path.join(parentDir, "electron-updater-output-"))
+      const fd = openSync(path.join(dir, "output.log"), "w+", 0o600)
+      // on Windows an open file may not be removable yet; dispose() tries again
+      removeQuietlySync(dir)
+      return new SyncOutputCapture(dir, fd)
+    } catch (error: unknown) {
+      if (dir != null) {
+        removeQuietlySync(dir)
+      }
+      logger.warn(`Cannot capture the command's output, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /** What the command wrote, trimmed. Never throws: returns "" when it cannot be read. */
+  read(): string {
+    try {
+      const buffer = Buffer.alloc(fstatSync(this.fd).size)
+      // from the start: the descriptor shares its offset with the command's, which its writes moved to the end
+      const bytesRead = readSync(this.fd, buffer, 0, buffer.length, 0)
+      return buffer.toString("utf8", 0, bytesRead).trim()
+    } catch (_ignored) {
+      return ""
+    }
+  }
+
+  /** Never throws. */
+  dispose(): void {
+    try {
+      closeSync(this.fd)
+    } catch (_ignored) {
+      // already closed, nothing else to release
+    }
+    removeQuietlySync(this.dir)
   }
 }
 
@@ -951,28 +1013,36 @@ export abstract class BaseUpdater extends AppUpdater {
    * {@link shellCommandLine}), so the caller escapes them. Without it, the arguments are passed as an argv array and
    * nothing has to be escaped. `stdin`, a file descriptor, becomes the command's stdin; without it stdin is a pipe that is
    * closed at once.
+   *
+   * Neither stdout nor stderr is a pipe, so a command still running when the app is killed is not killed by SIGPIPE on its
+   * next write: both go to temp files (see {@link SyncOutputCapture}) that are read once the command exited.
    */
   protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): string {
     this.log.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const response = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
-      env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
-      encoding: "utf-8",
-      shell: useShell,
-      stdio: [stdin ?? "pipe", "pipe", "pipe"],
-    })
+    const stdout = SyncOutputCapture.open(this.commandStderrDir(), this.log)
+    const stderr = SyncOutputCapture.open(this.commandStderrDir(), this.log)
+    try {
+      const { error, status, signal } = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
+        env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
+        shell: useShell,
+        stdio: [stdin ?? "pipe", stdout == null ? "ignore" : stdout.fd, stderr == null ? "ignore" : stderr.fd],
+      })
 
-    const { error, status, signal, stdout, stderr } = response
-    if (error != null) {
-      this.log.error(stderr)
-      throw error
-    } else if (status !== 0) {
-      // a command killed by a signal has no exit code, and did not succeed either
-      this.log.error(stderr)
-      throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      if (error != null) {
+        this.log.error(stderr?.read() ?? "")
+        throw error
+      } else if (status !== 0) {
+        // a command killed by a signal has no exit code, and did not succeed either
+        this.log.error(stderr?.read() ?? "")
+        throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      }
+
+      return stdout?.read() ?? ""
+    } finally {
+      stdout?.dispose()
+      stderr?.dispose()
     }
-
-    return stdout.trim()
   }
 
   /**
@@ -1045,7 +1115,7 @@ export abstract class BaseUpdater extends AppUpdater {
     }
   }
 
-  /** Where {@link spawnAsyncLog} creates the temp file that captures a command's stderr. */
+  /** Where {@link spawnAsyncLog} creates the temp file that captures a command's stderr, and {@link spawnSyncLog} the ones for its stdout and stderr. */
   protected commandStderrDir(): string {
     return tmpdir()
   }

@@ -16,10 +16,10 @@ vi.mock("child_process", async importOriginal => {
   return { ...actual, spawn: vi.fn(actual.spawn), spawnSync: vi.fn(actual.spawnSync) }
 })
 
-// pass-through as well: lets a test make fstatSync fail once the package is open
+// pass-through as well: lets a test make openSync or fstatSync fail, and see which descriptors are closed
 vi.mock("fs", async importOriginal => {
   const actual = await importOriginal<typeof import("fs")>()
-  return { ...actual, openSync: vi.fn(actual.openSync), fstatSync: vi.fn(actual.fstatSync) }
+  return { ...actual, openSync: vi.fn(actual.openSync), closeSync: vi.fn(actual.closeSync), fstatSync: vi.fn(actual.fstatSync) }
 })
 
 const UPDATE_ELEVATION_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#linux-update-elevation"
@@ -1665,6 +1665,80 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(error).toBeInstanceOf(CommandExitError)
       expect(error).toMatchObject({ message: "Command pkexec exited with code null, signal SIGTERM", command: "pkexec", exitCode: null, signal: "SIGTERM" })
       expect(vi.mocked(spawnSync)).toHaveBeenCalledTimes(1)
+    })
+
+    // the directory the output temp files are created in, so that the tests can check they are removed
+    async function captureOutputIn(realUpdater: DebUpdater, tmpDir: TmpDir): Promise<string> {
+      const dir = await tmpDir.createTempDir({ prefix: "output-capture" })
+      vi.spyOn(realUpdater as any, "commandStderrDir").mockReturnValue(dir)
+      return dir
+    }
+
+    it("returns the command's stdout, trimmed, and removes the temp files", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureOutputIn(realUpdater, tmpDir)
+      const script = "process.stdout.write(' out\\n');process.stderr.write('warning')"
+      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", script], {}, false)).toBe("out")
+      expect(await readdir(dir)).toEqual([])
+    })
+
+    it.skipIf(process.platform === "win32")("gives the command files as stdout and stderr, already removed while the command runs", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureOutputIn(realUpdater, tmpDir)
+      // pipes would tie the command to the app: SIGPIPE on its next write once the app was killed, half way through an install
+      const script = `const fs=require('fs');process.stdout.write(fs.fstatSync(1).isFile()+' '+fs.fstatSync(2).isFile()+' '+fs.readdirSync(${JSON.stringify(dir)}).length)`
+      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", script], {}, false)).toBe("true true 0")
+    })
+
+    it("removes the temp files when the command fails or cannot be spawned", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureOutputIn(realUpdater, tmpDir)
+      expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stderr.write('boom');process.exit(3)"], {}, false)).toThrow(
+        expect.objectContaining({ exitCode: 3 })
+      )
+      expect(() => (realUpdater as any).spawnSyncLog(path.join(dir, "missing"), [], {}, false)).toThrow(expect.objectContaining({ code: "ENOENT" }))
+      expect(await readdir(dir)).toEqual([])
+    })
+
+    it("closes both temp files when the command succeeds, fails or cannot be spawned", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureOutputIn(realUpdater, tmpDir)
+      const runAndCheckClosed = (cmd: string, args: string[]) => {
+        vi.mocked(openSync).mockClear()
+        vi.mocked(closeSync).mockClear()
+        try {
+          ;(realUpdater as any).spawnSyncLog(cmd, args, {}, false)
+        } catch (_ignored) {
+          // the command's own failure: the files are what is checked
+        }
+        const { calls, results } = vi.mocked(openSync).mock
+        const fds = calls.flatMap((call, i) => (String(call[0]).endsWith("output.log") ? [results[i].value as number] : []))
+        expect(fds).toHaveLength(2)
+        for (const fd of fds) {
+          expect(vi.mocked(closeSync)).toHaveBeenCalledWith(fd)
+        }
+      }
+      runAndCheckClosed(process.execPath, ["-e", "process.stdout.write('out')"])
+      runAndCheckClosed(process.execPath, ["-e", "process.exit(3)"])
+      runAndCheckClosed(path.join(dir, "missing"), [])
+    })
+
+    it("removes the temp directory when the file cannot be created in it, and discards that output", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      const dir = await captureOutputIn(realUpdater, tmpDir)
+      // the stdout capture's file, once its directory exists
+      vi.mocked(openSync).mockImplementationOnce(() => {
+        throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" })
+      })
+      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stdout.write('out')"], {}, false)).toBe("")
+      expect(await readdir(dir)).toEqual([])
+    })
+
+    it("still runs the command when the temp files cannot be created, and discards its output", async ({ tmpDir }) => {
+      const realUpdater = createRealUpdater()
+      vi.spyOn(realUpdater as any, "commandStderrDir").mockReturnValue(path.join(await tmpDir.createTempDir({ prefix: "output-capture" }), "missing"))
+      expect((realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.stdout.write('out')"], {}, false)).toBe("")
+      expect(() => (realUpdater as any).spawnSyncLog(process.execPath, ["-e", "process.exit(3)"], {}, false)).toThrow(expect.objectContaining({ exitCode: 3 }))
     })
   })
 
