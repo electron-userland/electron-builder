@@ -83,14 +83,14 @@ These publish credentials and the update-manifest signing key are not passed to 
 
 | Variable | Description |
 |---|---|
-| `GH_TOKEN` / `GITHUB_TOKEN` | GitHub token. If either is defined, publishing defaults to `[{ provider: "github" }]`. Also used for `squirrelWindows.remoteReleases` on github.com when [`squirrelWindows.remoteToken`](./squirrel-windows.md#remotetoken) is not set. |
-| `GITHUB_RELEASE_TOKEN` | If defined, used **instead of** `GH_TOKEN`/`GITHUB_TOKEN` to publish the release (so you can keep a read-only token for update checks and a read-write token for releasing). |
+| `GH_TOKEN` / `GITHUB_TOKEN` | GitHub token. If either is defined, publishing defaults to `[{ provider: "github" }]`. When `github.host` is set, publishing sends the token to that host. Also used for `squirrelWindows.remoteReleases` on github.com when [`squirrelWindows.remoteToken`](./squirrel-windows.md#remotetoken) is not set. |
+| `GITHUB_RELEASE_TOKEN` | If defined, used **instead of** `GH_TOKEN`/`GITHUB_TOKEN` to publish the release (so you can keep a read-only token for update checks and a read-write token for releasing). When `github.host` is set, publishing sends it to that host. |
 
 ### GitLab
 
 | Variable | Description |
 |---|---|
-| `GITLAB_TOKEN` | GitLab token. Required to publish to the `gitlab` provider. |
+| `GITLAB_TOKEN` | GitLab token. Required to publish to the `gitlab` provider. When `gitlab.host` is set, publishing sends the token to that host. |
 
 ### Bitbucket
 
@@ -112,7 +112,7 @@ If `BITBUCKET_TOKEN` holds an app password or API token, you **must** also set `
 
 | Variable | Description |
 |---|---|
-| `KEYGEN_TOKEN` | Keygen token. If defined (and no GitHub token is), publishing defaults to `[{ provider: "keygen" }]`. |
+| `KEYGEN_TOKEN` | Keygen token. If defined (and no GitHub token is), publishing defaults to `[{ provider: "keygen" }]`. When `keygen.host` is set, publishing sends the token to that host. |
 
 ### Cloudflare R2
 
