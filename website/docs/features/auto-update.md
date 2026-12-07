@@ -450,9 +450,47 @@ Production updates can start failing with a 401 or 403, or a failed download, wh
 
 ### Linux elevation helpers
 
-To install a deb, rpm or pacman update, electron-updater elevates the package manager with `pkexec` when it is in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, else with `sudo` from these directories. Both take the command as separate arguments, so any installer path works with them, and both install a copy of the package that root checks ([details](../migration/v27-runtime-changes.md#linux-update-checked-copy)). `gksudo`, `kdesudo` and `beesu` take the install command as a single string and are not used: where one of them is installed and `pkexec` is not, `sudo` elevates the install and asks for the password on the app's terminal or through an askpass helper. Installing polkit, which provides `pkexec`, with a polkit authentication agent running in the session, gives the update a graphical authentication prompt. See [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-are-not-used).
+deb, rpm and pacman updates are installed as root by the system's package manager (`dpkg`, `apt`, `apt-get`, `dnf`, `yum`, `zypper`, `rpm` or `pacman`). electron-updater gets root in the first of these ways that applies. AppImage updates replace the AppImage file and are not elevated.
 
-The helper and the package manager are run by their absolute path in these directories, never a copy found elsewhere in the user's `PATH` (such as `~/.local/bin`): a `pkexec` found only elsewhere is skipped, and a package manager that is in none of these directories fails the install with `ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND`. `pkexec` runs the package manager in a minimal environment, so set a proxy it needs in its own configuration. See [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation).
+| Method | Used when | What the user sees | What the machine needs |
+| --- | --- | --- | --- |
+| None | the app runs as root | no prompt | nothing more |
+| [`pkexec`](#linux-elevation-pkexec) (polkit) | `pkexec` is installed in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin` | polkit's authentication dialog, for each command of the install | a polkit authentication agent running in the user's session |
+| [`sudo`](#linux-elevation-sudo) (classic sudo or sudo-rs) | `pkexec` is not installed there, and `sudo` is | sudo's password prompt where sudoers requires a password, for each command of the install: on the terminal the app was started from, or through an askpass helper (classic sudo only) | a sudoers rule that lets the user run any command as root, as an administrator's does, and a terminal or an askpass helper |
+
+No other helper is used. `gksudo`, `kdesudo` and `beesu` take the install command as a single string and are not used (see [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-are-not-used)), and helpers such as `doas` or `run0` are not looked for. The helper and the package manager are run by their absolute path in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, never a copy found elsewhere in the user's `PATH` (such as `/usr/local/bin`, `/opt` or `~/.local/bin`; see [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation)). With `pkexec` and `sudo`, and in an app that runs as root, root installs a copy of the package that it checks first ([details](../migration/v27-runtime-changes.md#linux-update-checked-copy)). `pkexec` and `sudo` run the package manager without the app's environment (`pkexec` sets a minimal one, and sudo's default `env_reset` keeps only a few variables), so set a proxy that the package manager needs in its own configuration, such as `Acquire::http::Proxy` in `/etc/apt/apt.conf.d/` or `proxy=` in `/etc/dnf/dnf.conf`.
+
+#### pkexec (polkit) {#linux-elevation-pkexec}
+
+electron-updater runs each command of the install with `pkexec --disable-internal-agent`: `/bin/sh -c …` for the install of the checked copy, and the package manager itself for a repair that takes no package (`apt-get install -f -y`, `pacman -Sy`). To use it:
+
+1. **Install `pkexec`:** the `pkexec` package on Debian and Ubuntu, the `polkit` package on Fedora, RHEL and Arch Linux.
+2. **Run a polkit authentication agent in the session.** The agent shows the authentication dialog. Desktop environments such as GNOME and KDE Plasma start one; with a plain window manager, start one with the session, such as polkit-gnome, lxpolkit or mate-polkit. Without an agent, `pkexec` exits with `127` ("No authentication agent found"), and the update fails with an `ElevationDeniedError`.
+
+With polkit's default policy, the dialog asks for authentication for each command of the install, and asks a user who is not an administrator for an administrator's password. For the install of the package, the dialog names `/bin/sh` (see [what users see](../migration/v27-runtime-changes.md#linux-update-checked-copy)).
+
+#### sudo {#linux-elevation-sudo}
+
+electron-updater runs each command of the install with `sudo -k`, in the same way, with classic sudo and with sudo-rs (the default `sudo` on Ubuntu since 25.10). `-k` makes sudo ignore the credentials it has cached and cache none, so where sudoers requires a password, sudo asks for it every time: a `dpkg -i` that `apt-get install -f` repairs asks twice, and a `pacman -U` retried after `pacman -Sy` asks three times. To use it:
+
+1. **The user is an administrator in sudoers.** sudo runs `/bin/sh` for the install of the package and the package manager itself for a repair, so the user needs a rule that allows every command, such as the default `%sudo ALL=(ALL:ALL) ALL` on Debian and Ubuntu or `%wheel ALL=(ALL) ALL` on Fedora. sudoers entries that name only the package manager do not allow the install, and a rule for `/bin/sh` must not take their place (see [Linux update authenticity](#linux-update-authenticity)).
+2. **Give sudo a way to ask for the password.** In an app started from a terminal, sudo asks on that terminal. An app started from the desktop has no terminal: classic sudo then asks through an askpass helper, a program that shows a password dialog and prints the password, named by `SUDO_ASKPASS` in the app's environment or by a `Path askpass /path/to/program` line in `/etc/sudo.conf`, while `DISPLAY` is set. sudo-rs uses an askpass helper only with `-A`, which electron-updater does not pass.
+
+Where sudo cannot ask for the password, the password is wrong, or sudoers does not let the user run `/bin/sh`, sudo exits with `1`. For the install of the package, the update is not installed and fails with an error that names these requirements; a repair (`apt-get install -f -y`, `pacman -Sy`), for which sudo asks again, fails with sudo's own message. For a graphical prompt, install `pkexec` and run a polkit authentication agent.
+
+#### Without pkexec or sudo {#linux-elevation-missing}
+
+Where neither `pkexec` nor `sudo` is installed in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, the update is not installed: it fails with `ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND` (`sudo not found in /usr/sbin:/usr/bin:/sbin:/bin`). Install the distribution's `pkexec`, with a polkit authentication agent, for a graphical prompt, or its `sudo`. A `pkexec` or `sudo` in another directory, such as `/usr/local/bin`, is not used (electron-updater logs a warning for such a `pkexec`). A package manager that is in none of these directories fails the update with the same error; install it from the distribution's packages.
+
+#### Moving from electron-updater 6 (electron-builder v26) {#linux-elevation-from-v26}
+
+The release of your app that brings electron-updater 7 is installed by the electron-updater 6 of the release it replaces. The updates after it are elevated as described above. Machines with `pkexec`, `sha512sum` and the package manager in the system directories, room for one copy of the package in `/var/tmp`, and a polkit authentication agent in the session need nothing more. Before you ship that release, check your users' machines for the following:
+
+- **`gksudo`, `kdesudo` or `beesu`, and no `pkexec`:** these helpers are not used, so `sudo` elevates the update. In an app started from the desktop, classic sudo can ask for the password only through an askpass helper, and sudo-rs cannot ask at all. Have your users install `pkexec` and run a polkit authentication agent (see [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-are-not-used)).
+- **`gksudo` or `kdesudo`, and `pkexec`:** `pkexec` elevates the update, and polkit's authentication dialog needs a polkit authentication agent running in the session.
+- **A helper or package manager outside the system directories**, such as in `/usr/local/bin`, `/opt` or the home directory: it is not used. Install the distribution's package (see [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation)).
+- **No `sha512sum`, or no room for one copy of the package in `/var/tmp`:** root cannot check its copy, and the update is not installed (see [the migration note](../migration/v27-runtime-changes.md#linux-update-checked-copy)).
+- **Users who update with `sudo`** enter their password for each command of the install where sudoers requires one, as described [above](#linux-elevation-sudo).
 
 ## Staged Rollouts
 
