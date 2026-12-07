@@ -17,7 +17,7 @@ export class DebUpdater extends LinuxUpdater {
   }
 
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
-    return findFile(files, "deb", ["AppImage", "rpm", "pacman"])
+    return findFile(files, this.packageFileExtension, ["AppImage", "rpm", "pacman"])
   }
 
   /*** @private */
