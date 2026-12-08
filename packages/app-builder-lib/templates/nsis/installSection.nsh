@@ -78,6 +78,10 @@ ${endif}
   !endif
 !endif
 
+# the running-app check is done: the processes started below (the uninstaller of the installed version, the app) do not inherit its
+# environment variables
+!insertmacro CLEAR_PROCESS_PATH_FILTER
+
 !insertmacro uninstallOldVersion SHELL_CONTEXT
 !insertmacro handleUninstallResult SHELL_CONTEXT
 

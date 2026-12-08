@@ -40,8 +40,8 @@ async function makensis(dir: string, script: Array<string>, nsis?: ToolsetConfig
   await spawnAndWriteWithOutput(tool.path, ["-WX", "-V2", "-"], script.join("\n"), { env: { ...process.env, ...tool.env } })
 }
 
-// CHECK_APP_RUNNING with the template's own process check, and CHECK_APP_RUNNING_AGAIN in the installer, as the installer or the
-// uninstaller inserts them, per user or per machine. Compiled only, never run.
+// CHECK_APP_RUNNING with the template's own process check, CHECK_APP_RUNNING_AGAIN in the installer, then CLEAR_PROCESS_PATH_FILTER, as
+// the installer or the uninstaller inserts them, per user or per machine. Compiled only, never run.
 async function compileCheckAppRunning(dir: string, name: string, isUninstaller: boolean, isPerMachine: boolean, nsis?: ToolsetConfig["nsis"]): Promise<void> {
   const plugins = await getNsisPluginsPath(nsis, dir)
   await makensis(
@@ -72,6 +72,7 @@ async function compileCheckAppRunning(dir: string, name: string, isUninstaller: 
             "FunctionEnd",
             "Function un.checkAppRunning",
             "  !insertmacro CHECK_APP_RUNNING",
+            "  !insertmacro CLEAR_PROCESS_PATH_FILTER",
             "FunctionEnd",
             "Function un.onInit",
             "  Call un.checkAppRunning",
@@ -81,7 +82,8 @@ async function compileCheckAppRunning(dir: string, name: string, isUninstaller: 
             "Section Uninstall",
             "SectionEnd",
           ]
-        : ["Section", "  !insertmacro CHECK_APP_RUNNING", "  !insertmacro CHECK_APP_RUNNING_AGAIN", "SectionEnd"]),
+        : // as installSection.nsh inserts them
+          ["Section", "  !insertmacro CHECK_APP_RUNNING", "  !insertmacro CHECK_APP_RUNNING_AGAIN", "  !insertmacro CLEAR_PROCESS_PATH_FILTER", "SectionEnd"]),
     ],
     nsis
   )
@@ -91,10 +93,15 @@ async function compileCheckAppRunning(dir: string, name: string, isUninstaller: 
 const RUNNING = 0
 const NOT_RUNNING = 1
 const POWERSHELL_NOT_AVAILABLE = 99
+const VARIABLES_SET_AFTER_CHECK = 20
+const FOUND_AFTER_CHECK = 21
 
 // Runs the installer's CHECK_APP_RUNNING with $INSTDIR and the InstallLocation in HKCU read from the environment (PROBE_INSTDIR and
 // PROBE_INSTALL_LOCATION, so the script holds neither directory) and exits with the result of FIND_PROCESS with PowerShell: RUNNING when a
-// process runs from one of the directories, NOT_RUNNING when none does, POWERSHELL_NOT_AVAILABLE when PowerShell is not available.
+// process runs from one of the directories, NOT_RUNNING when none does, POWERSHELL_NOT_AVAILABLE when PowerShell is not available. Then it
+// runs CLEAR_PROCESS_PATH_FILTER, as installSection.nsh and uninstaller.nsh insert it once the check is done, and exits with
+// VARIABLES_SET_AFTER_CHECK when an environment variable of the process filter is set after it, and FOUND_AFTER_CHECK when FIND_PROCESS
+// with PowerShell finds a process after it, also with the variable of $INSTDIR set again.
 async function compileFindProcessProbe(dir: string): Promise<string> {
   const probe = path.join(dir, "find-process.exe")
   const plugins = await getNsisPluginsPath(undefined, dir)
@@ -123,6 +130,20 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
     '  WriteRegStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation $R0',
     "  !insertmacro CHECK_APP_RUNNING",
     '  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"',
+    "  !insertmacro CLEAR_PROCESS_PATH_FILTER",
+    ...["INSTDIR", "HKCU", "HKLM"].map((it, index) => `  ReadEnvStr $R${index + 2} ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`),
+    '  ${if} "$R2$R3$R4" != ""',
+    `    StrCpy $R1 ${VARIABLES_SET_AFTER_CHECK}`,
+    "  ${elseIf} $IsPowerShellAvailable == 0",
+    // once the check is done the filter names no variable: FIND_PROCESS finds no process that runs from $INSTDIR, also with the variable of
+    // $INSTDIR set again
+    "    StrCpy $R2 $INSTDIR",
+    `    System::Call 'kernel32::SetEnvironmentVariable(t "${INSTDIR_ENV}", t R2)'`,
+    '    !insertmacro FIND_PROCESS "unused.exe" $R2',
+    "    ${if} $R2 == 0",
+    `      StrCpy $R1 ${FOUND_AFTER_CHECK}`,
+    "    ${endIf}",
+    "  ${endIf}",
     "  SetErrorLevel $R1",
     "SectionEnd",
   ])
@@ -134,15 +155,30 @@ const FALLBACK_NOT_RUNNING = 1
 const FALLBACK_ENDED = 10
 const FALLBACK_NOT_ENDED = 11
 const FALLBACK_REGISTERS_CHANGED = 12
+const FALLBACK_STACK_CHANGED = 13
 
 // Runs FIND_PROCESS and KILL_PROCESS of the installer per user or per machine without PowerShell, for the image name in PROBE_IMAGE_NAME
-// (read at run time, so the script holds no character of it), passed to both macros in $1, a register they write, and exits with
-// FALLBACK_NOT_RUNNING when no process of that name runs, FALLBACK_ENDED when one runs and KILL_PROCESS ends it, FALLBACK_NOT_ENDED when
-// FIND_PROCESS finds it after KILL_PROCESS, and FALLBACK_REGISTERS_CHANGED when FIND_PROCESS or KILL_PROCESS changes a register other than
-// the one FIND_PROCESS returns in.
+// (read at run time, so the script holds no character of it), and exits with FALLBACK_NOT_RUNNING when no process of that name runs,
+// FALLBACK_ENDED when one runs and KILL_PROCESS ends it, FALLBACK_NOT_ENDED when FIND_PROCESS finds it after KILL_PROCESS,
+// FALLBACK_REGISTERS_CHANGED when FIND_PROCESS or KILL_PROCESS changes a register other than the one FIND_PROCESS returns in, and
+// FALLBACK_STACK_CHANGED when one of them leaves the stack other than it found it. Each parameter is passed in a register the macro writes:
+// the image name in $1 to FIND_PROCESS, and to KILL_PROCESS the image name in $0 and the force flag in $1. So the probe also exits with
+// FALLBACK_NOT_ENDED when KILL_PROCESS writes $1 before it reads the force flag (taskkill runs without /F, which only asks the windows of a
+// process to close and does not end the sleeper) or $0 before it reads the image name (taskkill runs for the image name "1").
 async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise<string> {
   const probe = path.join(dir, `fallback-${isPerMachine ? "per-machine" : "per-user"}.exe`)
   const plugins = await getNsisPluginsPath(undefined, dir)
+  // the macro between a marker pushed before it and a Pop after it, which gets the marker back when the macro leaves the stack as it found
+  // it ($R3 is emptied first, as a Pop from an empty stack keeps the variable); $R4 counts the macros that do not
+  const keepsStack = (macro: string) => [
+    '  Push "stack marker"',
+    `  ${macro}`,
+    '  StrCpy $R3 ""',
+    "  Pop $R3",
+    '  ${if} $R3 != "stack marker"',
+    "    IntOp $R4 $R4 + 1",
+    "  ${endIf}",
+  ]
   await makensis(dir, [
     "Unicode true",
     "RequestExecutionLevel user",
@@ -159,13 +195,23 @@ async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise
     "  StrCpy $IsPowerShellAvailable 1",
     "  ReadEnvStr $R5 PROBE_IMAGE_NAME",
     ...["r0", "$R5", "r2", "r3"].map((it, index) => `  StrCpy $${index} "${it}"`),
-    '  !insertmacro FIND_PROCESS "$1" $R1',
+    "  StrCpy $R4 0",
+    "  StrCpy $R6 0",
+    ...keepsStack('!insertmacro FIND_PROCESS "$1" $R1'),
     '  ${if} "$0 $1 $2 $3" != "r0 $R5 r2 r3"',
     `    StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
     "  ${elseIf} $R1 == 0",
-    '    !insertmacro KILL_PROCESS "$1" 1',
+    "    StrCpy $0 $1",
+    "    StrCpy $1 1",
+    ...keepsStack('!insertmacro KILL_PROCESS "$0" $1'),
+    // a changed register sets $R6, as $R1 is set below from the result of FIND_PROCESS
+    '    ${if} "$0 $1 $2 $3" != "$R5 1 r2 r3"',
+    "      StrCpy $R6 1",
+    "    ${endIf}",
+    '    StrCpy $0 "r0"',
+    "    StrCpy $1 $R5",
     "    Sleep 1000",
-    '    !insertmacro FIND_PROCESS "$1" $R2',
+    ...keepsStack('!insertmacro FIND_PROCESS "$1" $R2'),
     `    StrCpy $R1 ${FALLBACK_NOT_ENDED}`,
     "    ${if} $R2 != 0",
     `      StrCpy $R1 ${FALLBACK_ENDED}`,
@@ -173,6 +219,12 @@ async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise
     '    ${if} "$0 $1 $2 $3" != "r0 $R5 r2 r3"',
     `      StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
     "    ${endIf}",
+    "  ${endIf}",
+    "  ${if} $R6 != 0",
+    `    StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
+    "  ${endIf}",
+    "  ${if} $R4 != 0",
+    `    StrCpy $R1 ${FALLBACK_STACK_CHANGED}`,
     "  ${endIf}",
     "!macroend",
     "!include allowOnlyOneInstallerInstance.nsh",
@@ -271,48 +323,9 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(findProcessMacro).not.toContain("nsProcess::FindProcess")
     })
 
-    // $1 holds the image name (see "image name parameter")
+    // $1 holds the image name
     test("lists the processes of the file as CSV rows without a header, in both install modes", () => {
       expect(findProcessMacro.match(/\/FI "IMAGENAME eq \$1" \/FO CSV \/NH`/g)).toHaveLength(2)
-    })
-
-    // a row is "<image name>","<PID>",...: the image name, quoted, then a comma, so "FooHelper.exe" is no row of "Foo.exe". A line that is
-    // no row, such as the INFO line tasklist writes in the language of Windows when no process matches, does not count, and neither does
-    // the quoted name further on in a line.
-    test("counts a line of the tasklist output as a running process when it starts with the quoted image name and a comma, ignoring case", () => {
-      const fallback = withoutComments(findProcessMacro.slice(findProcessMacro.indexOf("${else}")))
-      // every line start of the output, up to its end, as many characters as the quoted image name in $1 and the comma; == is StrCmp,
-      // which ignores case
-      expect(fallback).toMatch(
-        /StrCpy \$2 0\s+StrCpy \$3 "\$\\n"\s+\$\{Do\}\s+\$\{if\} \$3 == "\$\\n"\s+StrLen \$3 `"\$1",`\s+StrCpy \$3 \$0 \$3 \$2\s+\$\{if\} \$3 == `"\$1",`\s+\$\{Break\}\s+\$\{endIf\}\s+\$\{endIf\}\s+StrCpy \$3 \$0 1 \$2\s+IntOp \$2 \$2 \+ 1\s+\$\{LoopUntil\} \$3 == ""/
-      )
-    })
-
-    // FIND_PROCESS runs in the retry loop of _CHECK_APP_RUNNING_BODY and in customCheckAppRunning macros: only ${_RETURN} changes
-    test("keeps the registers it uses and returns 0 when the file runs, 1 otherwise", () => {
-      const fallback = withoutComments(findProcessMacro.slice(findProcessMacro.indexOf("${else}")))
-      const stack = fallback
-        .split("\n")
-        .map(line => line.trim())
-        .filter(line => /^(Push|Pop|Exch|nsExec::)/.test(line))
-        .map(line => line.replace(/ `.*$/, ""))
-      expect(stack).toEqual([
-        "Push $0",
-        "Push $1",
-        "Push $2",
-        "Push $3",
-        "nsExec::ExecToStack /OEM",
-        "nsExec::ExecToStack /OEM",
-        // exit code, then output
-        "Pop $0",
-        "Pop $0",
-        "Pop $3",
-        "Pop $2",
-        "Pop $1",
-        "Exch $0",
-        "Pop ${_RETURN}",
-      ])
-      expect(fallback).toMatch(/\$\{if\} \$3 == ""\s+StrCpy \$0 1\s+\$\{else\}\s+StrCpy \$0 0\s+\$\{endIf\}\s+Pop \$3/)
     })
   })
 
@@ -452,16 +465,16 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   describe("process filter", () => {
     test("is built from text without a variable: its terms name the environment variables that hold the directories", () => {
       const assignments = templateContent.split("\n").filter(line => line.trim().startsWith("StrCpy $processPathFilter "))
-      // $INSTDIR, then each InstallLocation
-      expect(assignments).toHaveLength(2)
+      // $INSTDIR, then each InstallLocation, and the filter that matches no process once the check is done (CLEAR_PROCESS_PATH_FILTER)
+      expect(assignments).toHaveLength(3)
       for (const line of assignments) {
         // the filter itself (appended to) and the registry root (HKCU or HKLM, a macro parameter) are its only NSIS variables
         expect(
           nsisVariables(line).filter(it => it !== "$processPathFilter" && it !== "${_ROOT_KEY}"),
           line
         ).toEqual([])
-        expect(line).toContain("$$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_")
       }
+      expect(assignments.filter(line => line.includes("$$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_"))).toHaveLength(2)
     })
 
     test("no PowerShell command line holds a directory: its NSIS variables are the program, the filter and the -Force flag", () => {
@@ -500,8 +513,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
       expect(killMacro).not.toBeNull()
       const body = killMacro![0]
-      // a bare name is looked up in the installer's directory and the current directory first; $1 holds the image name (see "image name
-      // parameter")
+      // a bare name is looked up in the installer's directory and the current directory first; $1 holds the image name
       expect(withoutComments(body)).not.toMatch(/[`\s]taskkill[\s`]/)
       expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`')
       expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid" /FI "USERNAME eq $processUserName"`')
@@ -533,51 +545,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     })
   })
 
-  // a caller can pass a register as _FILE or _FORCE, also one the macro writes, as a customCheckAppRunning macro can
-  describe("image name parameter", () => {
-    test("FIND_PROCESS and KILL_PROCESS read _FILE once, into $1, which they save, before they write a register", () => {
-      const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
-      expect(killMacro).not.toBeNull()
-      const statements = (text: string) =>
-        withoutComments(text)
-          .split("\n")
-          .map(line => line.trim())
-          .filter(line => line !== "")
-      // the fallback of FIND_PROCESS, the only part of it that reads _FILE
-      const findProcess = statements(findProcessMacro.slice(findProcessMacro.indexOf("${else}")))
-      expect(findProcess.slice(0, 6)).toEqual(["${else}", "Push $0", "Push $1", "Push $2", "Push $3", 'StrCpy $1 "${_FILE}"'])
-      // _FORCE goes through the stack, so it is read before a register is written too
-      const killProcess = statements(killMacro![0])
-      expect(killProcess.slice(0, 6)).toEqual(["!macro KILL_PROCESS _FILE _FORCE", "Push $0", "Push $1", 'Push "${_FORCE}"', 'StrCpy $1 "${_FILE}"', "Pop $0"])
-      // and only there, not after the copy into $1
-      expect(killProcess.join("\n").match(/\$\{_FORCE\}/g)).toHaveLength(1)
-      for (const macro of [statements(findProcessMacro), killProcess]) {
-        expect(macro.join("\n").match(/\$\{_FILE\}/g)).toHaveLength(1)
-        // $1 holds the image name up to the Pop that restores it
-        expect(macro.filter(line => /^\S+ \$1\b/.test(line))).toEqual(["Push $1", 'StrCpy $1 "${_FILE}"', "Pop $1"])
-      }
-    })
-  })
-
   describe("programs", () => {
-    // /OEM: tasklist writes its output to a pipe in the OEM code page
-    test("starts tasklist and taskkill by their quoted $SYSDIR paths, and reads the output of tasklist from the stack", () => {
-      const lines = withoutComments(templateContent)
-        .split("\n")
-        .map(line => line.trim())
-      const tasklist = lines.filter(line => line.includes("tasklist"))
-      const taskkill = lines.filter(line => line.includes("taskkill"))
-      // per machine and per user
-      expect(tasklist).toHaveLength(2)
-      expect(taskkill).toHaveLength(2)
-      for (const line of tasklist) {
-        expect(line).toMatch(/^nsExec::ExecToStack \/OEM `"\$SYSDIR\\tasklist\.exe" /)
-      }
-      for (const line of taskkill) {
-        expect(line).toMatch(/^nsExec::Exec `"\$SYSDIR\\taskkill\.exe" /)
-      }
-    })
-
     test("every program the template starts is named by a quoted absolute path", () => {
       const calls = withoutComments(templateContent)
         .split("\n")
@@ -693,7 +661,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
 
     // the directory name holds characters that PowerShell, cmd.exe or NSIS read as syntax
     test.ifWindows(
-      "finds a process that runs from $INSTDIR or from the InstallLocation in HKCU, whatever characters the directory name holds",
+      "finds a process that runs from $INSTDIR or from the InstallLocation in HKCU, whatever characters the directory name holds, and none once the check is done",
       { timeout: 180_000 },
       async ({ expect, tmpDir }) => {
         const tempDir = await tmpDir.getTempDir({ prefix: "nsis-process-check" })
@@ -707,7 +675,10 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         const appExe = path.join(appDir, "Test App.exe")
         await fs.copyFile(await compileSleeper(dir), appExe)
         const probe = await compileFindProcessProbe(dir)
-        const findProcess = (instDir: string, installLocation = "") => run(probe, { ...process.env, PROBE_INSTDIR: instDir, PROBE_INSTALL_LOCATION: installLocation })
+        // the variable of an InstallLocation in HKLM, which the probe does not write, set in the environment the probe starts with: the
+        // filter does not name it, and CLEAR_PROCESS_PATH_FILTER removes it
+        const findProcess = (instDir: string, installLocation = "") =>
+          run(probe, { ...process.env, PROBE_INSTDIR: instDir, PROBE_INSTALL_LOCATION: installLocation, ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM: appDir })
 
         expect(await findProcess(appDir)).toBe(NOT_RUNNING)
         const app = spawn(appExe, [], { stdio: "ignore" })
@@ -727,7 +698,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
 
     // the first image name holds characters that cmd.exe reads as syntax, the second é, which the OEM and the ANSI code page encode
     // differently (tasklist output decoded with /OEM)
-    test.ifWindows("finds and ends a process by its image name without PowerShell, per user and per machine", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
+    test.ifWindows("finds and ends a process by its image name, ignoring case, without PowerShell, per user and per machine", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "nsis-process-fallback" })
       await fs.mkdir(dir, { recursive: true })
       const imageNames = ["Test & App's 50% ^x.exe", "Café.exe"]
@@ -739,7 +710,9 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         const probe = await compileFallbackProbe(dir, isPerMachine)
         for (const imageName of imageNames) {
           const label = `${imageName}, ${isPerMachine ? "per machine" : "per user"}`
-          const env = { ...process.env, PROBE_IMAGE_NAME: imageName }
+          // the name of the file with its ASCII letters in upper case: the row of tasklist holds the name as the file has it, which
+          // FIND_PROCESS compares ignoring case, as Windows compares file names
+          const env = { ...process.env, PROBE_IMAGE_NAME: imageName.replace(/[a-z]/g, letter => letter.toUpperCase()) }
           expect(await run(probe, env), label).toBe(FALLBACK_NOT_RUNNING)
           const app = spawn(path.join(dir, imageName), [], { stdio: "ignore" })
           const exited = new Promise(resolve => app.once("exit", resolve))
@@ -786,5 +759,19 @@ describe("uninstaller.nsh — atomicRMDir", { concurrent: false }, () => {
     const match = uninstallerContent.match(/Function un\.atomicRMDir[\s\S]*?FunctionEnd/)
     expect(match).not.toBeNull()
     expect(match![0]).toMatchSnapshot()
+  })
+})
+
+// as compileCheckAppRunning compiles it; installSection.nsh inserts CLEAR_PROCESS_PATH_FILTER before it uninstalls the installed version
+// (nsisWebPackageSelectionTest)
+describe("uninstaller.nsh — un.checkAppRunning", () => {
+  test("removes the environment variables of the running-app check once the check is done", async () => {
+    const body = /^Function un\.checkAppRunning$([\s\S]*?)^FunctionEnd$/m.exec(await fs.readFile(uninstallerPath, "utf8"))?.[1] ?? ""
+    expect(
+      withoutComments(body)
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => line !== "")
+    ).toEqual(["!insertmacro CHECK_APP_RUNNING", "!insertmacro CLEAR_PROCESS_PATH_FILTER"])
   })
 })

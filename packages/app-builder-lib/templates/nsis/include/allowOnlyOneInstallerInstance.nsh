@@ -79,8 +79,8 @@
   # /D=C:\path\ or a registry-restored install location, and the appended separator below
   # would then become a never-matching double backslash).
   # Each directory reaches PowerShell in an environment variable of the installer or uninstaller process, which its child processes
-  # inherit: the filter holds only the variable names, so no character of a directory is parsed as PowerShell. System::Call reads the
-  # value from the register itself.
+  # inherit until CLEAR_PROCESS_PATH_FILTER removes it once the check is done: the filter holds only the variable names, so no character
+  # of a directory is parsed as PowerShell. System::Call reads the value from the register itself.
   StrCpy $R8 $INSTDIR
   !insertmacro TRIM_TRAILING_BACKSLASHES $R8 $R9
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", t R8)'
@@ -230,6 +230,18 @@
       !insertmacro _CHECK_APP_RUNNING_BODY "_again"
     ${endIf}
   !endif
+!macroend
+
+# Inserted once the running-app check is done (installSection.nsh, uninstaller.nsh): removes the environment variables of the process
+# filter, which the processes the installer or uninstaller starts later (such as the uninstaller of the installed version and the app)
+# would inherit, and sets the filter to $false. Without its variables each term of the filter would compare against "\" alone, which every
+# UNC path starts with; with $false, a FIND_PROCESS or KILL_PROCESS with PowerShell that a custom script runs after this point matches no
+# process.
+!macro CLEAR_PROCESS_PATH_FILTER
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM", p 0)'
+  StrCpy $processPathFilter "$$false"
 !macroend
 
 # LABEL_SUFFIX keeps the labels unique when the check is inserted a second time in the same section (CHECK_APP_RUNNING_AGAIN)
