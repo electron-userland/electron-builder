@@ -129,6 +129,68 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
   return probe
 }
 
+// exit codes of the fallback probe (FALLBACK_NOT_RUNNING is the result of FIND_PROCESS)
+const FALLBACK_NOT_RUNNING = 1
+const FALLBACK_ENDED = 10
+const FALLBACK_NOT_ENDED = 11
+const FALLBACK_REGISTERS_CHANGED = 12
+
+// Runs FIND_PROCESS and KILL_PROCESS of the installer per user or per machine without PowerShell, for the image name in PROBE_IMAGE_NAME
+// (read at run time, so the script holds no character of it), passed to both macros in $1, a register they write, and exits with
+// FALLBACK_NOT_RUNNING when no process of that name runs, FALLBACK_ENDED when one runs and KILL_PROCESS ends it, FALLBACK_NOT_ENDED when
+// FIND_PROCESS finds it after KILL_PROCESS, and FALLBACK_REGISTERS_CHANGED when FIND_PROCESS or KILL_PROCESS changes a register other than
+// the one FIND_PROCESS returns in.
+async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise<string> {
+  const probe = path.join(dir, `fallback-${isPerMachine ? "per-machine" : "per-user"}.exe`)
+  const plugins = await getNsisPluginsPath(undefined, dir)
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `!addincludedir "${path.dirname(templatePath)}"`,
+    `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
+    "!include LogicLib.nsh",
+    ...(isPerMachine ? ["!define INSTALL_MODE_PER_ALL_USERS"] : []),
+    '!define APP_GUID "nsis-process-check-test"',
+    '!define INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+    // inserted by CHECK_APP_RUNNING once its variables are set
+    "!macro customCheckAppRunning",
+    // as when PowerShell is not available
+    "  StrCpy $IsPowerShellAvailable 1",
+    "  ReadEnvStr $R5 PROBE_IMAGE_NAME",
+    ...["r0", "$R5", "r2", "r3"].map((it, index) => `  StrCpy $${index} "${it}"`),
+    '  !insertmacro FIND_PROCESS "$1" $R1',
+    '  ${if} "$0 $1 $2 $3" != "r0 $R5 r2 r3"',
+    `    StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
+    "  ${elseIf} $R1 == 0",
+    '    !insertmacro KILL_PROCESS "$1" 1',
+    "    Sleep 1000",
+    '    !insertmacro FIND_PROCESS "$1" $R2',
+    `    StrCpy $R1 ${FALLBACK_NOT_ENDED}`,
+    "    ${if} $R2 != 0",
+    `      StrCpy $R1 ${FALLBACK_ENDED}`,
+    "    ${endIf}",
+    '    ${if} "$0 $1 $2 $3" != "r0 $R5 r2 r3"',
+    `      StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
+    "    ${endIf}",
+    "  ${endIf}",
+    "!macroend",
+    "!include allowOnlyOneInstallerInstance.nsh",
+    // declared by IS_POWERSHELL_AVAILABLE and by the template without a customCheckAppRunning
+    "Var IsPowerShellAvailable",
+    "Var pid",
+    `OutFile "${probe}"`,
+    "Section",
+    // the PID that KILL_PROCESS spares, as GetProcessInfo sets it in the installer
+    "  System::Call 'kernel32::GetCurrentProcessId() i .s'",
+    "  Pop $pid",
+    "  !insertmacro CHECK_APP_RUNNING",
+    "  SetErrorLevel $R1",
+    "SectionEnd",
+  ])
+  return probe
+}
+
 // a program that only waits
 async function compileSleeper(dir: string): Promise<string> {
   const file = path.join(dir, "sleeper.exe")
@@ -209,24 +271,48 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(findProcessMacro).not.toContain("nsProcess::FindProcess")
     })
 
-    test("uses findstr with /B flag for anchored CSV-column exact match", () => {
-      // findstr /B anchors the search to the start of each line.
-      // Combined with the quoted CSV field pattern, this matches only exact process names.
-      expect(findProcessMacro).toContain("findstr.exe")
-      expect(findProcessMacro).toContain("/B")
-      expect(findProcessMacro).toContain("/I")
+    // $1 holds the image name (see "image name parameter")
+    test("lists the processes of the file as CSV rows without a header, in both install modes", () => {
+      expect(findProcessMacro.match(/\/FI "IMAGENAME eq \$1" \/FO CSV \/NH`/g)).toHaveLength(2)
     })
 
-    test("uses tasklist /FO CSV /NH so findstr only sees data rows", () => {
-      expect(findProcessMacro).toContain("/FO CSV /NH")
+    // a row is "<image name>","<PID>",...: the image name, quoted, then a comma, so "FooHelper.exe" is no row of "Foo.exe". A line that is
+    // no row, such as the INFO line tasklist writes in the language of Windows when no process matches, does not count, and neither does
+    // the quoted name further on in a line.
+    test("counts a line of the tasklist output as a running process when it starts with the quoted image name and a comma, ignoring case", () => {
+      const fallback = withoutComments(findProcessMacro.slice(findProcessMacro.indexOf("${else}")))
+      // every line start of the output, up to its end, as many characters as the quoted image name in $1 and the comma; == is StrCmp,
+      // which ignores case
+      expect(fallback).toMatch(
+        /StrCpy \$2 0\s+StrCpy \$3 "\$\\n"\s+\$\{Do\}\s+\$\{if\} \$3 == "\$\\n"\s+StrLen \$3 `"\$1",`\s+StrCpy \$3 \$0 \$3 \$2\s+\$\{if\} \$3 == `"\$1",`\s+\$\{Break\}\s+\$\{endIf\}\s+\$\{endIf\}\s+StrCpy \$3 \$0 1 \$2\s+IntOp \$2 \$2 \+ 1\s+\$\{LoopUntil\} \$3 == ""/
+      )
     })
 
-    test("findstr pattern is anchored with quoted field boundary", () => {
-      // The pattern /C:"\"${_FILE}\"" matches lines starting with "Foo.exe"
-      // (i.e. the exact CSV column format), not substrings like "FooHelper.exe"
-      expect(findProcessMacro).toContain('/C:"\\\"${_FILE}\\\""') // eslint-disable-line no-useless-escape
-      // cross-check: the raw file text contains backslash-quote around the filename
-      expect(findProcessMacro).toMatch(/\/C:"\\".+?\\"/)
+    // FIND_PROCESS runs in the retry loop of _CHECK_APP_RUNNING_BODY and in customCheckAppRunning macros: only ${_RETURN} changes
+    test("keeps the registers it uses and returns 0 when the file runs, 1 otherwise", () => {
+      const fallback = withoutComments(findProcessMacro.slice(findProcessMacro.indexOf("${else}")))
+      const stack = fallback
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => /^(Push|Pop|Exch|nsExec::)/.test(line))
+        .map(line => line.replace(/ `.*$/, ""))
+      expect(stack).toEqual([
+        "Push $0",
+        "Push $1",
+        "Push $2",
+        "Push $3",
+        "nsExec::ExecToStack /OEM",
+        "nsExec::ExecToStack /OEM",
+        // exit code, then output
+        "Pop $0",
+        "Pop $0",
+        "Pop $3",
+        "Pop $2",
+        "Pop $1",
+        "Exch $0",
+        "Pop ${_RETURN}",
+      ])
+      expect(fallback).toMatch(/\$\{if\} \$3 == ""\s+StrCpy \$0 1\s+\$\{else\}\s+StrCpy \$0 0\s+\$\{endIf\}\s+Pop \$3/)
     })
   })
 
@@ -240,11 +326,31 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(templateContent).not.toContain("FindPath")
     })
 
-    test("CmdPath and PowerShellPath variables are declared", () => {
+    // custom scripts (customCheckAppRunning, customInstall, customUnInstall) can start cmd.exe by $CmdPath
+    test("CmdPath and PowerShellPath hold the absolute paths of cmd.exe and Windows PowerShell", () => {
       const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
       expect(checkMacro).not.toBeNull()
       expect(checkMacro![0]).toContain("Var /GLOBAL CmdPath")
+      expect(checkMacro![0]).toContain('StrCpy $CmdPath "$SYSDIR\\cmd.exe"')
+      // set before customCheckAppRunning is inserted
+      expect(checkMacro![0].indexOf('StrCpy $CmdPath "$SYSDIR\\cmd.exe"')).toBeLessThan(checkMacro![0].indexOf("!insertmacro customCheckAppRunning"))
       expect(checkMacro![0]).toContain("Var /GLOBAL PowerShellPath")
+      expect(checkMacro![0]).toContain('StrCpy $PowerShellPath "$SYSDIR\\WindowsPowerShell\\v1.0\\powershell.exe"')
+      expect(templateContent.match(/StrCpy \$PowerShellPath /g)).toHaveLength(1)
+    })
+
+    test("the user filter of tasklist and taskkill names the user of the process token, from GetUserNameW", () => {
+      const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
+      expect(checkMacro).not.toBeNull()
+      // per user only: the variable is set where FIND_PROCESS and KILL_PROCESS read it
+      expect(withoutComments(checkMacro![0])).toMatch(
+        /!ifndef INSTALL_MODE_PER_ALL_USERS\s+Var \/GLOBAL processUserName\s+System::Call 'advapi32::GetUserNameW\(w \.s, \*i \$\{NSIS_MAX_STRLEN\}\)'\s+Pop \$processUserName\s+!endif/
+      )
+      // set once, by the Pop above
+      expect(withoutComments(templateContent).match(/\$processUserName/g)).toHaveLength(3)
+      // FIND_PROCESS and KILL_PROCESS per user
+      expect(templateContent.match(/USERNAME eq [^"]*"/g)).toEqual(['USERNAME eq $processUserName"', 'USERNAME eq $processUserName"'])
+      expect(templateContent).not.toContain("ReadEnvStr")
     })
 
     test("path filter matches $INSTDIR with a trailing backslash (no sibling-directory false positives)", () => {
@@ -394,28 +500,108 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
       expect(killMacro).not.toBeNull()
       const body = killMacro![0]
-      // a bare name is looked up in the installer's directory and the current directory first
+      // a bare name is looked up in the installer's directory and the current directory first; $1 holds the image name (see "image name
+      // parameter")
       expect(withoutComments(body)).not.toMatch(/[`\s]taskkill[\s`]/)
-      expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "${_FILE}" /FI "PID ne $pid"`')
-      expect(body).toContain('"$CmdPath" /D /S /C ""$SYSDIR\\taskkill.exe" $0 /IM')
+      expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`')
+      expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid" /FI "USERNAME eq $processUserName"`')
+    })
+
+    // KILL_PROCESS runs in the retry loop of _CHECK_APP_RUNNING_BODY and in customCheckAppRunning macros
+    test("keeps the registers it uses: the exit code of the command is popped before they are restored", () => {
+      const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
+      expect(killMacro).not.toBeNull()
+      const stack = withoutComments(killMacro![0])
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => /^(Push|Pop|Exch|nsExec::)/.test(line))
+        .map(line => line.replace(/ `.*$/, ""))
+      expect(stack).toEqual([
+        "Push $0",
+        "Push $1",
+        'Push "${_FORCE}"',
+        "Pop $0",
+        // PowerShell, or taskkill per machine or per user
+        "nsExec::Exec",
+        "nsExec::Exec",
+        "nsExec::Exec",
+        // the exit code
+        "Pop $0",
+        "Pop $1",
+        "Pop $0",
+      ])
     })
   })
 
-  describe("FIND_PROCESS macro — program paths", () => {
-    test("starts tasklist by absolute path inside cmd.exe, which keeps the quoted paths with /S", () => {
-      expect(withoutComments(findProcessMacro)).not.toMatch(/[`\s]tasklist[\s`]/)
-      expect(findProcessMacro.match(/"\$CmdPath" \/D \/S \/C ""\$SYSDIR\\tasklist\.exe" /g)).toHaveLength(2)
+  // a caller can pass a register as _FILE or _FORCE, also one the macro writes, as a customCheckAppRunning macro can
+  describe("image name parameter", () => {
+    test("FIND_PROCESS and KILL_PROCESS read _FILE once, into $1, which they save, before they write a register", () => {
+      const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
+      expect(killMacro).not.toBeNull()
+      const statements = (text: string) =>
+        withoutComments(text)
+          .split("\n")
+          .map(line => line.trim())
+          .filter(line => line !== "")
+      // the fallback of FIND_PROCESS, the only part of it that reads _FILE
+      const findProcess = statements(findProcessMacro.slice(findProcessMacro.indexOf("${else}")))
+      expect(findProcess.slice(0, 6)).toEqual(["${else}", "Push $0", "Push $1", "Push $2", "Push $3", 'StrCpy $1 "${_FILE}"'])
+      // _FORCE goes through the stack, so it is read before a register is written too
+      const killProcess = statements(killMacro![0])
+      expect(killProcess.slice(0, 6)).toEqual(["!macro KILL_PROCESS _FILE _FORCE", "Push $0", "Push $1", 'Push "${_FORCE}"', 'StrCpy $1 "${_FILE}"', "Pop $0"])
+      // and only there, not after the copy into $1
+      expect(killProcess.join("\n").match(/\$\{_FORCE\}/g)).toHaveLength(1)
+      for (const macro of [statements(findProcessMacro), killProcess]) {
+        expect(macro.join("\n").match(/\$\{_FILE\}/g)).toHaveLength(1)
+        // $1 holds the image name up to the Pop that restores it
+        expect(macro.filter(line => /^\S+ \$1\b/.test(line))).toEqual(["Push $1", 'StrCpy $1 "${_FILE}"', "Pop $1"])
+      }
+    })
+  })
+
+  describe("programs", () => {
+    // /OEM: tasklist writes its output to a pipe in the OEM code page
+    test("starts tasklist and taskkill by their quoted $SYSDIR paths, and reads the output of tasklist from the stack", () => {
+      const lines = withoutComments(templateContent)
+        .split("\n")
+        .map(line => line.trim())
+      const tasklist = lines.filter(line => line.includes("tasklist"))
+      const taskkill = lines.filter(line => line.includes("taskkill"))
+      // per machine and per user
+      expect(tasklist).toHaveLength(2)
+      expect(taskkill).toHaveLength(2)
+      for (const line of tasklist) {
+        expect(line).toMatch(/^nsExec::ExecToStack \/OEM `"\$SYSDIR\\tasklist\.exe" /)
+      }
+      for (const line of taskkill) {
+        expect(line).toMatch(/^nsExec::Exec `"\$SYSDIR\\taskkill\.exe" /)
+      }
+    })
+
+    test("every program the template starts is named by a quoted absolute path", () => {
+      const calls = withoutComments(templateContent)
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => /^(nsExec::\w+|Exec|ExecWait|ExecShell|ExecShellWait)\s/.test(line))
+      // the four PowerShell commands, tasklist and taskkill per machine and per user
+      expect(calls).toHaveLength(8)
+      for (const call of calls) {
+        // after the instruction and its options; $PowerShellPath holds an absolute path (see CHECK_APP_RUNNING)
+        expect(call).toMatch(/^\S+(?: \/\S+)* `"(?:\$SYSDIR\\[^"$]+|\$PowerShellPath)" /)
+      }
     })
   })
 
   describe("cmd.exe", () => {
-    test("every cmd.exe call runs with /D, which skips the AutoRun commands of the Command Processor registry key", () => {
-      const calls = templateContent.split("\n").filter(line => line.includes('"$CmdPath"'))
-      // FIND_PROCESS per machine and per user, KILL_PROCESS per user
-      expect(calls).toHaveLength(3)
-      for (const call of calls) {
-        expect(call).toContain('nsExec::Exec `"$CmdPath" /D /S /C ""$SYSDIR\\')
-      }
+    test("no macro of the running-app check starts cmd.exe or reads $CmdPath, and no command line holds %USERNAME%", () => {
+      // IS_POWERSHELL_AVAILABLE, FIND_PROCESS, KILL_PROCESS, CHECK_APP_RUNNING and _CHECK_APP_RUNNING_BODY: the one line of the template
+      // that names cmd.exe or $CmdPath sets $CmdPath, for custom scripts
+      const lines = withoutComments(templateContent)
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => /cmd\.exe|\$CmdPath/i.test(line))
+      expect(lines).toEqual(['StrCpy $CmdPath "$SYSDIR\\cmd.exe"'])
+      expect(templateContent).not.toContain("%USERNAME%")
     })
   })
 
@@ -538,6 +724,38 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         }
       }
     )
+
+    // the first image name holds characters that cmd.exe reads as syntax, the second é, which the OEM and the ANSI code page encode
+    // differently (tasklist output decoded with /OEM)
+    test.ifWindows("finds and ends a process by its image name without PowerShell, per user and per machine", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "nsis-process-fallback" })
+      await fs.mkdir(dir, { recursive: true })
+      const imageNames = ["Test & App's 50% ^x.exe", "Café.exe"]
+      const sleeper = await compileSleeper(dir)
+      for (const imageName of imageNames) {
+        await fs.copyFile(sleeper, path.join(dir, imageName))
+      }
+      for (const isPerMachine of [false, true]) {
+        const probe = await compileFallbackProbe(dir, isPerMachine)
+        for (const imageName of imageNames) {
+          const label = `${imageName}, ${isPerMachine ? "per machine" : "per user"}`
+          const env = { ...process.env, PROBE_IMAGE_NAME: imageName }
+          expect(await run(probe, env), label).toBe(FALLBACK_NOT_RUNNING)
+          const app = spawn(path.join(dir, imageName), [], { stdio: "ignore" })
+          const exited = new Promise(resolve => app.once("exit", resolve))
+          try {
+            await new Promise((resolve, reject) => {
+              app.once("spawn", resolve)
+              app.once("error", reject)
+            })
+            expect(await run(probe, env), label).toBe(FALLBACK_ENDED)
+            await exited
+          } finally {
+            app.kill()
+          }
+        }
+      }
+    })
   })
 
   test("snapshot of FIND_PROCESS macro", () => {

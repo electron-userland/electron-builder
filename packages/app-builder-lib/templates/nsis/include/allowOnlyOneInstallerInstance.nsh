@@ -62,8 +62,15 @@
   Var /GLOBAL CmdPath
   Var /GLOBAL PowerShellPath
   Var /GLOBAL processPathFilter
+  # $CmdPath is for custom scripts (customCheckAppRunning, customInstall, customUnInstall): the running-app check itself starts no cmd.exe
   StrCpy $CmdPath "$SYSDIR\cmd.exe"
   StrCpy $PowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  !ifndef INSTALL_MODE_PER_ALL_USERS
+    # the name of the user of the process token, for the user filter of tasklist and taskkill (FIND_PROCESS and KILL_PROCESS)
+    Var /GLOBAL processUserName
+    System::Call 'advapi32::GetUserNameW(w .s, *i ${NSIS_MAX_STRLEN})'
+    Pop $processUserName
+  !endif
   Push $R8
   Push $R9
   # PowerShell filter matching processes running from the installation directory
@@ -126,23 +133,64 @@
     nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; if ((Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 }"`
     Pop ${_RETURN}
   ${else}
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    # the image name in $1, read once, before a register is written, as a caller can pass one of the registers below
+    StrCpy $1 "${_FILE}"
+    # tasklist by its absolute path, which lists the processes of the file as CSV rows; /OEM: tasklist writes its output to a pipe in the
+    # OEM code page
     !ifdef INSTALL_MODE_PER_ALL_USERS
-      # exact match via findstr anchored to the start of each CSV line. tasklist by absolute path: cmd.exe would look for a bare name in
-      # the current directory first. /S: cmd.exe removes only the outer quotes, so the quoted program paths stay intact. /D: cmd.exe
-      # skips the AutoRun commands of the Command Processor registry key (here and in KILL_PROCESS)
-      nsExec::Exec `"$CmdPath" /D /S /C ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\"""`
-      Pop ${_RETURN}
+      nsExec::ExecToStack /OEM `"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq $1" /FO CSV /NH`
     !else
-      # find process owned by current user — anchored exact match
-      nsExec::Exec `"$CmdPath" /D /S /C ""$SYSDIR\tasklist.exe" /FI "USERNAME eq %USERNAME%" /FI "IMAGENAME eq ${_FILE}" /FO CSV /NH | "$SYSDIR\findstr.exe" /B /I /C:"\"${_FILE}\"""`
-      Pop ${_RETURN}
+      # processes of the user of the process token
+      nsExec::ExecToStack /OEM `"$SYSDIR\tasklist.exe" /FI "USERNAME eq $processUserName" /FI "IMAGENAME eq $1" /FO CSV /NH`
     !endif
+    # the exit code (0 whether or not a process matches), then the output, cut at NSIS_MAX_STRLEN characters
+    Pop $0
+    Pop $0
+    # The file runs when a line of the output is a row of it: the quoted image name, then a comma, compared ignoring case as Windows compares
+    # file names. Any other line, such as the INFO line tasklist writes in the language of Windows when no process matches, is no row. Each
+    # line is checked, and a row is far shorter than NSIS_MAX_STRLEN, so a cut output holds a whole row of a running process.
+    # $2 is the offset of the next character, $3 the character before it: the output starts a line
+    StrCpy $2 0
+    StrCpy $3 "$\n"
+    ${Do}
+      ${if} $3 == "$\n"
+        # the start of the line, as many characters as the quoted image name and the comma
+        StrLen $3 `"$1",`
+        StrCpy $3 $0 $3 $2
+        ${if} $3 == `"$1",`
+          ${Break}
+        ${endIf}
+      ${endIf}
+      StrCpy $3 $0 1 $2
+      IntOp $2 $2 + 1
+    ${LoopUntil} $3 == ""
+    # $3 is the row when the loop found one, empty at the end of the output
+    ${if} $3 == ""
+      StrCpy $0 1
+    ${else}
+      StrCpy $0 0
+    ${endIf}
+    Pop $3
+    Pop $2
+    Pop $1
+    Exch $0
+    Pop ${_RETURN}
   ${endIf}
 !macroend
 
 !macro KILL_PROCESS _FILE _FORCE
   Push $0
-  ${if} ${_FORCE} == 1
+  Push $1
+  # The parameters are read before a register is written, as a caller can pass one of the registers below: the image name into $1, and
+  # _FORCE through the stack into $0
+  Push "${_FORCE}"
+  StrCpy $1 "${_FILE}"
+  Pop $0
+  ${if} $0 == 1
     ${if} $IsPowerShellAvailable == 0
       StrCpy $0 "-Force"
     ${else}
@@ -157,11 +205,14 @@
   ${else}
     # taskkill by absolute path: a bare name is looked up in the installer's directory and the current directory first
     !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "${_FILE}" /FI "PID ne $pid"`
+      nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`
     !else
-      nsExec::Exec `"$CmdPath" /D /S /C ""$SYSDIR\taskkill.exe" $0 /IM "${_FILE}" /FI "PID ne $pid" /FI "USERNAME eq %USERNAME%""`
+      nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid" /FI "USERNAME eq $processUserName"`
     !endif
   ${endIf}
+  # the exit code of the command
+  Pop $0
+  Pop $1
   Pop $0
 !macroend 
 
