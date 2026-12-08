@@ -2,8 +2,7 @@ import { Arch, Configuration, SourceRepositoryInfo, WinPackager } from "app-buil
 import { InvalidConfigurationError } from "builder-util"
 import SquirrelWindowsTarget from "electron-builder-squirrel-windows/src/SquirrelWindowsTarget"
 import { existsSync } from "fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises"
-import { tmpdir } from "os"
+import { mkdir, readFile, writeFile } from "fs/promises"
 import * as path from "path"
 import { TmpDir } from "temp-file"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
@@ -32,19 +31,18 @@ describe("SquirrelWindowsTarget.computeEffectiveDistOptions", () => {
   let vendorDir: string
   let tempDirManager: TmpDir
 
-  beforeEach(async () => {
-    projectDir = await mkdtemp(path.join(tmpdir(), "eb-squirrel-options-test-"))
+  beforeEach(async ({ tmpDir }) => {
+    projectDir = await tmpDir.getTempDir({ prefix: "squirrel-options-test" })
     vendorDir = path.join(projectDir, "vendor")
-    await mkdir(vendorDir)
-    tempDirManager = new TmpDir("squirrel-options-test")
+    // getTempDir only names the directory: this creates it with vendor/
+    await mkdir(vendorDir, { recursive: true })
+    tempDirManager = tmpDir
     vi.stubEnv("GH_TOKEN", undefined)
     vi.stubEnv("GITHUB_TOKEN", undefined)
   })
 
-  afterEach(async () => {
+  afterEach(() => {
     vi.unstubAllEnvs()
-    await tempDirManager.cleanup().catch(() => {})
-    await rm(projectDir, { recursive: true, force: true }).catch(() => {})
   })
 
   async function createTarget(fixture: Fixture = {}) {
@@ -323,6 +321,68 @@ describe("SquirrelWindowsTarget.computeEffectiveDistOptions", () => {
     test("the environment token is not used without remoteReleases", async () => {
       vi.stubEnv("GH_TOKEN", "env-gh")
       expect(await computeToken({ remoteReleases: false })).toBeUndefined()
+    })
+
+    describe("resolveRemoteToken", () => {
+      const REPOSITORY_ON_ANOTHER_HOST = "https://github.example.com/some-user/some-project"
+
+      async function resolve(remoteReleases: string | undefined, squirrelWindows: Record<string, any> = {}) {
+        const { target } = await createTarget({ squirrelWindows })
+        return target.resolveRemoteToken(remoteReleases)
+      }
+
+      test.each(["https://github.com/some-user/some-project", "HTTPS://GitHub.com/some-user/some-project"])("%s → the environment token, none withheld", async remoteReleases => {
+        vi.stubEnv("GH_TOKEN", "env-gh")
+        expect(await resolve(remoteReleases)).toEqual({ remoteToken: "env-gh", envTokenWithheld: false })
+      })
+
+      // the form https?://host/owner/repo, for which SyncReleases sends a token
+      test.each([
+        REPOSITORY_ON_ANOTHER_HOST,
+        "HTTPS://github.example.com/some-user/some-project",
+        "https://github.example.com:8443/some-user/some-project",
+        `${REPOSITORY_ON_ANOTHER_HOST}?tab=releases`,
+        "https://mygithub.com/some-user/some-project",
+        "https://github.com.example.com/some-user/some-project",
+        "https://githubxcom/some-user/some-project",
+        "https://github.com@example.com/some-user/some-project",
+        "https://github.com\\@example.com/some-user/some-project",
+        "http://github.com/some-user/some-project",
+      ])("%s → no token, the environment token withheld", async remoteReleases => {
+        vi.stubEnv("GH_TOKEN", "env-gh")
+        expect(await resolve(remoteReleases)).toEqual({ remoteToken: undefined, envTokenWithheld: true })
+      })
+
+      test.each([
+        "https://example.com/releases",
+        "https://example.com/releases/",
+        `${REPOSITORY_ON_ANOTHER_HOST}/`,
+        `${REPOSITORY_ON_ANOTHER_HOST}/releases`,
+        "https://github.example.com//some-project",
+        "https:///some-user/some-project",
+        "https://github.com:some-user@example.com/some-project",
+        "https://example.com/https://github.com/some-user/some-project",
+        "https://example.com?https://github.com/some-user/some-project",
+        "//github.com/some-user/some-project",
+        "ftp://github.example.com/some-user/some-project",
+      ])("%s → no token, none withheld", async remoteReleases => {
+        vi.stubEnv("GH_TOKEN", "env-gh")
+        expect(await resolve(remoteReleases)).toEqual({ remoteToken: undefined, envTokenWithheld: false })
+      })
+
+      test("no environment token → no token, none withheld", async () => {
+        expect(await resolve(REPOSITORY_ON_ANOTHER_HOST)).toEqual({ remoteToken: undefined, envTokenWithheld: false })
+      })
+
+      test("a configured remoteToken → that token, none withheld", async () => {
+        vi.stubEnv("GH_TOKEN", "env-gh")
+        expect(await resolve(REPOSITORY_ON_ANOTHER_HOST, { remoteToken: "explicit-token" })).toEqual({ remoteToken: "explicit-token", envTokenWithheld: false })
+      })
+
+      test("no remoteReleases → no token, none withheld", async () => {
+        vi.stubEnv("GH_TOKEN", "env-gh")
+        expect(await resolve(undefined)).toEqual({ remoteToken: undefined, envTokenWithheld: false })
+      })
     })
   })
 

@@ -331,6 +331,16 @@ export default class SquirrelWindowsTarget extends Target {
     const vendorDirectory = await this.prepareSignedVendorDirectory()
     this.select7zipArch(vendorDirectory)
 
+    const { remoteToken, envTokenWithheld } = this.resolveRemoteToken(remoteReleases)
+    if (envTokenWithheld) {
+      log
+        .once("squirrel-remote-releases-token")
+        .warn(
+          "GH_TOKEN / GITHUB_TOKEN is used for squirrelWindows.remoteReleases only if it starts with https://github.com/, so the previous releases are downloaded without a token. " +
+            "If they need one, set squirrelWindows.remoteToken. See https://www.electron.build/docs/migration/v27-build-changes#squirrel-remote-releases-token"
+        )
+    }
+
     return {
       appDirectory,
       outputDirectory,
@@ -350,33 +360,29 @@ export default class SquirrelWindowsTarget extends Target {
       setupMsi: this.options.msi ? setupFile.replace(/\.exe$/i, ".msi") : undefined,
       loadingGif,
       remoteReleases,
-      remoteToken: this.resolveRemoteToken(remoteReleases),
+      remoteToken,
       createTempDir: opts => this.packager.tempDirManager.createTempDir(opts),
       externalLinks: await packager.getExternalLinkPolicy(),
     }
   }
 
-  /** GH_TOKEN / GITHUB_TOKEN are for github.com: any other `remoteReleases` URL gets the `remoteToken` of the configuration, or no token. */
-  private resolveRemoteToken(remoteReleases: string | undefined): string | undefined {
+  /**
+   * GH_TOKEN / GITHUB_TOKEN are for github.com: any other `remoteReleases` URL gets the `remoteToken` of the configuration, or no token.
+   * `envTokenWithheld` is true if that leaves a repository URL (`https?://host/owner/repo`) without a token while GH_TOKEN / GITHUB_TOKEN is set.
+   * @internal
+   */
+  resolveRemoteToken(remoteReleases: string | undefined): { remoteToken: string | undefined; envTokenWithheld: boolean } {
     const configuredToken = firstNonBlank(this.options.remoteToken)
     if (configuredToken != null || remoteReleases == null) {
-      return configuredToken
+      return { remoteToken: configuredToken, envTokenWithheld: false }
     }
     const envToken = firstNonBlank(process.env.GH_TOKEN, process.env.GITHUB_TOKEN)
     // tested on the string itself, not on a parsed host: SyncReleases parses the URL again with .NET
     if (envToken == null || /^https:\/\/github\.com\//i.test(remoteReleases)) {
-      return envToken
+      return { remoteToken: envToken, envTokenWithheld: false }
     }
     // SyncReleases uses a token only for a URL of the form https://host/owner/repo: for any other URL nothing changes
-    if (/^https?:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(remoteReleases)) {
-      log
-        .once("squirrel-remote-releases-token")
-        .warn(
-          "GH_TOKEN / GITHUB_TOKEN is used for squirrelWindows.remoteReleases only if it starts with https://github.com/, so the previous releases are downloaded without a token. " +
-            "If they need one, set squirrelWindows.remoteToken. See https://www.electron.build/docs/migration/v27-build-changes#squirrel-remote-releases-token"
-        )
-    }
-    return undefined
+    return { remoteToken: undefined, envTokenWithheld: /^https?:\/\/[^/]+\/[^/]+\/[^/]+$/i.test(remoteReleases) }
   }
 }
 
