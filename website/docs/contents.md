@@ -165,6 +165,10 @@ Use `extraResources` for native binaries, CLI tools, or data files that need to 
 
 Only the build configuration is trusted. The files electron-builder copies (the app directory, `node_modules`, and the `extraResources` / `extraFiles` / `extraDistFiles` sources) and the symlinks among them are not: a symlink planted in a dependency or a copied directory could otherwise make the build package files from elsewhere on the build machine (SSH keys, credentials), or write outside the output directory. electron-builder therefore checks packaged files, copied symlinks and write destinations by their real path.
 
+### Dependency names {#dependency-names}
+
+A dependency name, as a `package.json` lists it or a package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. Any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`), naming the key and where it was found. The files of a dependency are written only inside the `node_modules` folder of the package that depends on it (the app's `node_modules` for a direct or hoisted dependency), and every file packed into `app.asar` is written inside the archive.
+
 ### Linked files must resolve inside the workspace {#linked-files-must-resolve-inside-the-workspace}
 
 A file of the app (packed into `app.asar` or copied with `asar: false`) that is a symlink, or is reached through one (a linked package in `node_modules`, a symlinked directory in the app directory), is packaged only when its real path is inside:

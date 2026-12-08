@@ -1,6 +1,6 @@
 import { AsarPackager } from "app-builder-lib/src/asar/asarUtil"
 import { FileMatcher } from "app-builder-lib/src/fileMatcher"
-import { assertValidDependencyName, ModuleManager } from "app-builder-lib/src/node-module-collector/moduleManager"
+import { assertValidDependencyName, DEPENDENCY_NAMES_DOCS_URL, ERR_INVALID_DEPENDENCY_NAME, ModuleManager } from "app-builder-lib/src/node-module-collector/moduleManager"
 import { NpmNodeModulesCollector } from "app-builder-lib/src/node-module-collector/npmNodeModulesCollector"
 import { PM } from "app-builder-lib/src/node-module-collector/packageManager"
 import { PnpmNodeModulesCollector } from "app-builder-lib/src/node-module-collector/pnpmNodeModulesCollector"
@@ -147,8 +147,17 @@ describe("dependency names", () => {
     }
   })
 
-  test("the error names the key and where it was found", ({ expect }) => {
-    expect(() => assertValidDependencyName("../sub", "lib")).toThrow(`Dependency name "../sub" of lib is not a valid package name`)
+  test("the error names the key and where it was found", async ({ expect }) => {
+    const error = await rejection(Promise.resolve().then(() => assertValidDependencyName("../sub", "lib")))
+    expect(error.message).toContain(`Dependency name "../sub" of lib is not a valid package name`)
+    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL}`)).toBe(true)
+    expect((error as NodeJS.ErrnoException).code).toBe(ERR_INVALID_DEPENDENCY_NAME)
+  })
+
+  test("the linked section exists on the contents page", async ({ expect }) => {
+    expect(DEPENDENCY_NAMES_DOCS_URL.endsWith("/docs/contents#dependency-names")).toBe(true)
+    const doc = await fs.readFile(path.join(import.meta.dirname, "../../website/docs/contents.md"), "utf8")
+    expect(doc).toContain("{#dependency-names}")
   })
 
   test("the name is checked before the first lookup on disk", async ({ expect, tmpDir }) => {
@@ -255,7 +264,7 @@ describe("a dependency name that is not a folder below node_modules fails the co
     } as unknown as NpmDependency
     const error = await rejection(new CannedNpmCollector(root, tmpDir, tree).getNodeModules({ packageName: "my-app" }))
     expect(error).toBeInstanceOf(InvalidConfigurationError)
-    expect(error.message).toContain(`"../sub" of `)
+    expect(error.message).toContain(`"../sub" of ${lib} `)
   })
 
   // key → the valid name in its folder's package.json, which npm list reports as the entry's name. A graph id is `${key}@${version}`, and the name
@@ -356,6 +365,28 @@ describe("node_modules destinations", () => {
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain(path.join(appDir, "out", "app", "sub"))
   })
+
+  test("a nested dependency whose destination leaves the node_modules folder of the package that depends on it is refused, naming that folder", async ({ expect, tmpDir }) => {
+    const appDir = await tmpDir.getTempDir({ prefix: "dependency-destination" })
+    const lib = await packageDir(appDir, "lib")
+    const other = await packageDir(appDir, "other")
+    // below lib's node_modules, "../../other" is out/app/node_modules/other, the folder of another package
+    const error = await rejection(
+      nodeModuleFileSets(appDir, tmpDir, [{ name: "lib", version: "1.0.0", dir: lib, dependencies: [{ name: "../../other", version: "1.0.0", dir: other }] }])
+    )
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect(error.message).toContain(`"${path.join(appDir, "out", "app", "node_modules", "lib", "node_modules")}"`)
+    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL}`)).toBe(true)
+  })
+
+  test("a nested scoped dependency is copied into node_modules/@scope/name of the package that depends on it", async ({ expect, tmpDir }) => {
+    const appDir = await tmpDir.getTempDir({ prefix: "dependency-destination" })
+    const lib = await packageDir(appDir, "lib")
+    const scoped = await packageDir(appDir, "@scope/name")
+    const fileSets = await nodeModuleFileSets(appDir, tmpDir, [{ name: "lib", version: "1.0.0", dir: lib, dependencies: [{ name: "@scope/name", version: "1.0.0", dir: scoped }] }])
+    const libDestination = path.join(appDir, "out", "app", "node_modules", "lib")
+    expect(fileSets.map(it => it.destination)).toEqual([libDestination, path.join(libDestination, "node_modules", "@scope", "name")])
+  })
 })
 
 describe("app.asar", () => {
@@ -397,6 +428,7 @@ describe("app.asar", () => {
     const error = await rejection(pack)
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain(JSON.stringify(path.join("..", "sub", "native.node")))
+    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL}`)).toBe(true)
     await expect(fs.lstat(path.join(resourcesDir, "sub"))).rejects.toThrow("ENOENT")
     await expect(fs.lstat(path.join(resourcesDir, "app.asar"))).rejects.toThrow("ENOENT")
   })

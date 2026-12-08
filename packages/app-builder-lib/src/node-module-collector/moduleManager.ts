@@ -11,11 +11,18 @@ export function readJsonOrNull<T = any>(file: string): Promise<T | null> {
   return fs.readJson(file).catch(() => null)
 }
 
+/** Where the rule for dependency names, and for where the files of a dependency are written, is documented. */
+export const DEPENDENCY_NAMES_DOCS_URL = "https://www.electron.build/docs/contents#dependency-names"
+
+/** The `code` of the error of {@link assertValidDependencyName}: it fails the collection whichever search directory or collector would run next. */
+export const ERR_INVALID_DEPENDENCY_NAME = "ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME"
+
 /**
  * A dependency name is the folder of the package below `node_modules`, where it is looked up and where it is copied to, so it is one
  * folder name or `@scope/name`. Any other name fails the build.
  *
  * @param parent where the name was found (a package name or directory), for the error message
+ * @throws InvalidConfigurationError with code {@link ERR_INVALID_DEPENDENCY_NAME}
  */
 export function assertValidDependencyName(name: string, parent: string): void {
   const segments = name.split("/")
@@ -28,7 +35,8 @@ export function assertValidDependencyName(name: string, parent: string): void {
   if (!isValid) {
     throw new InvalidConfigurationError(
       `Dependency name ${JSON.stringify(name)} of ${parent} is not a valid package name: a dependency name is one folder name or "@scope/name", ` +
-        `with no empty, "." or ".." segment, no "@" other than the one that starts the scope, and no backslash, colon or NUL character`
+        `with no empty, "." or ".." segment, no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL}`,
+      ERR_INVALID_DEPENDENCY_NAME
     )
   }
 }
