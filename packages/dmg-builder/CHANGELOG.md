@@ -1,5 +1,41 @@
 # dmg-builder
 
+## 27.0.0-alpha.17
+### Patch Changes
+
+
+<details><summary>Updated 3 dependencies</summary>
+
+<small>
+
+[`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0) [`605b122`](https://github.com/electron-userland/electron-builder/commit/605b1222652930119b6a4a2d4fe4b698a72d418f) [`a60ad40`](https://github.com/electron-userland/electron-builder/commit/a60ad40e5e5ff0648eac0da5f57667b5bc853826) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7) [`b25f1a7`](https://github.com/electron-userland/electron-builder/commit/b25f1a75de91395ae39f3acbca915034ff946a4c) [`302a9c9`](https://github.com/electron-userland/electron-builder/commit/302a9c94435b203e0fecd4d01e1a69dbd3d9c8fe)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.17`
+- `builder-util-runtime@10.0.0-alpha.16`
+- `builder-util@27.0.0-alpha.17`
+
+</details>
+
+## 27.0.0-alpha.16
+### Patch Changes
+
+
+<details><summary>Updated 3 dependencies</summary>
+
+<small>
+
+[`072f05f`](https://github.com/electron-userland/electron-builder/commit/072f05ff4b67f422e8d8d274a199e0072e9e7fe3) [`072f05f`](https://github.com/electron-userland/electron-builder/commit/072f05ff4b67f422e8d8d274a199e0072e9e7fe3) [`0c8138c`](https://github.com/electron-userland/electron-builder/commit/0c8138c578858751263fe0f64a60b421324e06e6) [`d0d4046`](https://github.com/electron-userland/electron-builder/commit/d0d4046bd2a30f57150ecfa2ef615315dcb96619) [`ecf9cd9`](https://github.com/electron-userland/electron-builder/commit/ecf9cd91043a302e2edb173b3afdad93cfb07161) [`d0741a6`](https://github.com/electron-userland/electron-builder/commit/d0741a6b18648ef65ddc579bbb0271621b840a6a) [`18720c1`](https://github.com/electron-userland/electron-builder/commit/18720c18b43880291fcc27af4b1394db710cdacd) [`b7f3480`](https://github.com/electron-userland/electron-builder/commit/b7f3480f28a7d383485332db4320860c9ff8c2ae) [`dbc5014`](https://github.com/electron-userland/electron-builder/commit/dbc5014658d35c93fd0d215091067ce8ea174993) [`7fc52ed`](https://github.com/electron-userland/electron-builder/commit/7fc52edab86fada2876e6c0e8879778902f32cac) [`afde5b3`](https://github.com/electron-userland/electron-builder/commit/afde5b382c865a9a7ffe238b70ffbc303c6ec982) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8) [`100cf40`](https://github.com/electron-userland/electron-builder/commit/100cf40d45310bff0fc6bf1d52be8136093eb22c) [`476dd91`](https://github.com/electron-userland/electron-builder/commit/476dd91424987f1c603db60cca5466fd8c8a0e4d) [`e9481ec`](https://github.com/electron-userland/electron-builder/commit/e9481ec94b213c48a2d08e07f69edd1faa8e727e)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.16`
+- `builder-util-runtime@10.0.0-alpha.15`
+- `builder-util@27.0.0-alpha.16`
+
+</details>
+
 ## 27.0.0-alpha.15
 ### Patch Changes
 

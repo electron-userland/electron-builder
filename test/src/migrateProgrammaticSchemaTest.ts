@@ -4,6 +4,7 @@ import {
   INCLUDE_PDB_CHANGES,
   INSECURE_FEED_ADVISORY,
   includePdbManualStep,
+  LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
   migrateConfig,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
@@ -653,6 +654,8 @@ describe("migrateProgrammaticSource — per-rule coverage (CJS, drift-checked vs
     rootAsarFalse: `module.exports = { asar: false, asarUnpack: "x", disableSanityCheckAsar: true }\n`,
     toolsets: `module.exports = { toolsets: { wine: null, nsis: "1.2.1", appimage: "1.0.2" } }\n`,
     toolsetsWithdrawnAppImage: `module.exports = { toolsets: { appimage: "1.2.0", nsis: "2.0.4" } }\n`,
+    toolsetsLinuxToolsMac: `module.exports = { toolsets: { appimage: "1.2.0", linuxToolsMac: { url: "file:///opt/linux-tools-mac" }, wine: null, archive: "system" } }\n`,
+    toolsetsLinuxToolsMacNull: `module.exports = { toolsets: { linuxToolsMac: null } }\n`,
     nativeRebuilderLegacy: `module.exports = { nativeRebuilder: "legacy", npmRebuild: false }\n`,
     macNulls: `module.exports = { mac: { sign: null, type: null, provisioningProfile: null, identity: null, singleArchFiles: null } }\n`,
     macOnlyNulls: `module.exports = { mac: { sign: null, type: null, target: "dmg" } }\n`,
@@ -721,6 +724,29 @@ describe("migrateProgrammaticSource — toolsets", () => {
       expect(result.status).toBe("no-op")
       expect(result.code).toBe(src)
     }
+  })
+
+  test.each<[string, string, unknown]>([
+    ["a version pin", `"1.1.1"`, "1.1.1"],
+    ['"latest"', `"latest"`, "latest"],
+    ["null", "null", null],
+    ["a custom bundle", `{ url: "file:///opt/linux-tools-mac" }`, { url: "file:///opt/linux-tools-mac" }],
+  ])("removes toolsets.linuxToolsMac set to %s with the change note and advisory of migrateConfig", (_name, valueText, value) => {
+    const src = `export default {\n  toolsets: {\n    appimage: "1.2.1",\n    linuxToolsMac: ${valueText},\n  },\n}\n`
+    const result = run(src)
+    expect(result.status).toBe("migrated")
+    expect(result.code).toBe(`export default {\n  toolsets: {\n    appimage: "1.2.1",\n  },\n}\n`)
+    const expected = migrateConfig({ toolsets: { appimage: "1.2.1", linuxToolsMac: value } })
+    expect(result.changes).toEqual(expected.changes)
+    expect(result.advisories).toEqual(expected.advisories)
+    expect(result.advisories).toEqual([LINUX_TOOLS_MAC_ADVISORY])
+  })
+
+  test("removes toolsets.linuxToolsMac whose value is not a literal", () => {
+    const result = run(`export default {\n  toolsets: {\n    linuxToolsMac: process.env.LINUX_TOOLS_MAC,\n  },\n}\n`)
+    expect(result.status).toBe("migrated")
+    expect(result.code).not.toContain("linuxToolsMac")
+    expect(result.advisories).toEqual([LINUX_TOOLS_MAC_ADVISORY])
   })
 })
 
@@ -1183,6 +1209,8 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     pdbFilesAppDirFrom: { files: [{ from: "./", filter: "a.pdb" }], win: { files: [{ from: "", filter: ["b.pdb"] }] }, linux: { files: [{ from: "./.", filter: "c.pdb" }] } },
     pdbFilesNotNamed: { files: ["**/*", "!**/*.pdb", "**/*.pdbx", "**/*.d.ts"], mas: { files: [{ from: "native", filter: "*.pdb" }], fileOptions: { extraFiles: ["*.pdb"] } } },
     pdbFilesFlatDropped: { files: ["native/*.pdb"], fileOptions: { files: ["**/*"] } },
+    // emitted where the key is removed, before the advisories of the other rules
+    linuxToolsMacWithNsisWeb: { toolsets: { linuxToolsMac: "1.1.1" }, win: { target: "nsis-web" } },
     pdbFilesFileOptionsNotObject: { files: ["native/*.pdb"], fileOptions: ["x"] },
     v26AllButEntitlements: {
       snap: { base: "custom", publish: feed },

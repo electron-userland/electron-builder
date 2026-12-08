@@ -12,8 +12,12 @@ export class RpmUpdater extends LinuxUpdater {
     super(options, app)
   }
 
+  protected get packageFileExtension(): string {
+    return "rpm"
+  }
+
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
-    return findFile(files, "rpm", ["AppImage", "deb", "pacman"])
+    return findFile(files, this.packageFileExtension, ["AppImage", "deb", "pacman"])
   }
 
   /*** @private */
