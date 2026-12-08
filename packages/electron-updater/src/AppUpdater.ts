@@ -56,7 +56,7 @@ import { gunzipSync } from "zlib"
 import { blockMapSizeLimit, DifferentialDownloaderOptions, ERR_UPDATER_INVALID_BLOCKMAP, getBlockMapEnd } from "./differentialDownloader/DifferentialDownloader.js"
 import { GenericDifferentialDownloader } from "./differentialDownloader/GenericDifferentialDownloader.js"
 import { fetchBlockMapV3 } from "./differentialDownloader/blockMapV3Fetcher.js"
-import { nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
+import { NoOpLogger, nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
 import {
   AutoInstallEvent,
   CrossOriginHeadersCallback,
@@ -594,9 +594,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   set logger(value: Logger | null) {
     this._logger = value == null ? new NoOpLogger() : value
-    // null or a NoOpLogger itself (the getter's value after null), not a subclass, turns logging off: the log then wraps a logger without
-    // debug(), so isDebugLogged is false and costly debug messages are not built
-    this._log = nonThrowingLogger(value == null || Object.getPrototypeOf(value) === NoOpLogger.prototype ? { info: () => {}, warn: () => {}, error: () => {} } : value)
+    this._log = nonThrowingLogger(this._logger)
   }
 
   // noinspection JSUnusedGlobalSymbols
@@ -1929,28 +1927,8 @@ function hasPrereleaseComponents(version: SemVer) {
   return versionPrereleaseComponent != null && versionPrereleaseComponent.length > 0
 }
 
-/** @private */
-export class NoOpLogger implements NonThrowableLogger {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  info(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  warn(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  error(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  debug(message?: any) {
-    // ignore
-  }
-}
+// declared next to the logger helpers in util.ts, which compare a logger's debug() with its no-op one; index.ts exports it from here
+export { NoOpLogger } from "./util.js"
 
 export interface UpdateInfoAndProvider {
   info: UpdateInfo

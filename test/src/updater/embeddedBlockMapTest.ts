@@ -340,6 +340,6 @@ test("fails reading the embedded block map of the update once the answer carries
   const { httpExecutor, requests } = rangeExecutor((response, start, endInclusive) => response.write(Buffer.alloc(endInclusive - start + 2)))
   const downloader = downloaderOf({ size: 1000, blockMapSize: 100, sha512: "unused" }, httpExecutor, "unused", "unused")
 
-  expect(await settledWithin(downloader.download(), 2000)).toMatchObject({ code: "ERR_UPDATER_RANGE_NOT_SUPPORTED" })
+  expect(await settledWithin(downloader.download(), 2000)).toMatchObject({ code: "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED" })
   expect(requests.aborts).toBe(1)
 })

@@ -246,7 +246,7 @@ The `pending` cache directory also records whether an NSIS update needs administ
 
 **How you'll find out:** **Silent** at build time. On users' machines the download fails with `ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED` (with a link here).
 
-A full download (an installer, a macOS zip, a Linux package or an `nsis-web` package) stops, and its connection is closed, as soon as it has received more bytes than the `size` that `latest*.yml` declares for the file, so a server cannot make electron-updater receive and store more data than the manifest declares. A file without a numeric `size` in the manifest is not limited (electron-builder writes none for an NSIS installer built with `nsis.differentialPackage: false` or for the `nsis-web` installer itself). A differential download stops once it would write more than the declared `size`, and the update is then downloaded in full.
+A full download (an installer, a macOS zip, a Linux package or an `nsis-web` package) stops, and its connection is closed, as soon as it has received more bytes than the `size` that `latest*.yml` declares for the file, so a server cannot make electron-updater receive and store more data than the manifest declares. A file without a numeric `size` in the manifest is not limited (electron-builder writes none for an NSIS installer built with `nsis.differentialPackage: false` or for the `nsis-web` installer itself).
 
 **Action:** none for manifests electron-builder generated with the files they describe. If a release process changes a file after `latest*.yml` is written (for example, signs the installer again), it must regenerate the `sha512` and the `size` together, as the SHA-512 check already required.
 

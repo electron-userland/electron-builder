@@ -1,7 +1,7 @@
 import type { UpdateInfo } from "builder-util-runtime"
 import { DebUpdater, NoOpLogger, type Logger } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
-import { isDebugLogged, nonThrowingLogger } from "electron-updater/src/util"
+import { isDebugLogged, nonThrowingAppLogger, nonThrowingLogger } from "electron-updater/src/util"
 import { describe, test, vi } from "vitest"
 
 // isPackaged: false and no forceDevUpdateConfig, so checkForUpdates() logs why it skips and resolves to null (crossOriginHeaders set: it is
@@ -105,6 +105,25 @@ describe("AppUpdater logger", () => {
     expect(updater.logger).toBeInstanceOf(NoOpLogger)
     await expect(updater.checkForUpdatesAndNotify()).resolves.toBeNull()
   })
+
+  test("the log reaches the error() an app gives a NoOpLogger", ({ expect }) => {
+    const error = vi.fn()
+    const updater = newUpdater(Object.assign(new NoOpLogger(), { error }))
+
+    updater.log.error("x")
+
+    expect(error).toHaveBeenCalledWith("x")
+  })
+
+  test("after the logger is set to null, the log reaches an error() assigned to the logger the getter hands back", ({ expect }) => {
+    const updater = newUpdater(null)
+    const error = vi.fn()
+    updater.logger!.error = error
+
+    updater.log.error("x")
+
+    expect(error).toHaveBeenCalledWith("x")
+  })
 })
 
 describe("isDebugLogged", () => {
@@ -131,7 +150,36 @@ describe("isDebugLogged", () => {
     expect(isDebugLogged(newUpdater(new NoOpLogger()).log)).toBe(false)
   })
 
-  test("an updater whose logger subclasses NoOpLogger keeps that logger", ({ expect }) => {
-    expect(isDebugLogged(newUpdater(new (class extends NoOpLogger {})()).log)).toBe(true)
+  test("an updater whose logger subclasses NoOpLogger without its own debug() is not debug-logged, and the log reaches the subclass's own methods", ({ expect }) => {
+    expect(isDebugLogged(newUpdater(new (class extends NoOpLogger {})()).log)).toBe(false)
+
+    const report = vi.fn()
+    class ReportingLogger extends NoOpLogger {
+      error(message?: any) {
+        report(message)
+      }
+    }
+    const updater = newUpdater(new ReportingLogger())
+    updater.log.error("x")
+
+    expect(isDebugLogged(updater.log)).toBe(false)
+    expect(report).toHaveBeenCalledWith("x")
+  })
+
+  test("an updater whose logger is a NoOpLogger given its own debug(), or a subclass that overrides debug(), is debug-logged", ({ expect }) => {
+    class DebugLogger extends NoOpLogger {
+      debug() {}
+    }
+
+    expect(isDebugLogged(newUpdater(Object.assign(new NoOpLogger(), { debug() {} })).log)).toBe(true)
+    expect(isDebugLogged(newUpdater(new DebugLogger()).log)).toBe(true)
+  })
+})
+
+describe("nonThrowingAppLogger", () => {
+  test("leaves out debug() for a logger whose debug() is the no-op of NoOpLogger, so a log limiter sees that it drops debug messages", ({ expect }) => {
+    expect(nonThrowingAppLogger(new NoOpLogger()).debug).toBeUndefined()
+    expect(nonThrowingAppLogger(new (class extends NoOpLogger {})()).debug).toBeUndefined()
+    expect(nonThrowingAppLogger(Object.assign(new NoOpLogger(), { debug() {} })).debug).toBeTypeOf("function")
   })
 })

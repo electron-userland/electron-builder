@@ -446,7 +446,7 @@ export abstract class DifferentialDownloader {
             received += chunk.length
             if (received > length) {
               // before destroying the response, so that its abort is not reported first
-              reject(newError(`Received data length exceeds the requested ${length} bytes of range bytes=${start}-${endInclusive}`, "ERR_UPDATER_RANGE_NOT_SUPPORTED"))
+              reject(newError(`Received data length exceeds the requested ${length} bytes of range bytes=${start}-${endInclusive}`, "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED"))
               response.destroy()
               request.abort()
               return
