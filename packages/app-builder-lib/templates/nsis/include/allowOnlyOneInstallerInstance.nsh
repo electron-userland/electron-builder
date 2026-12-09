@@ -104,23 +104,42 @@
   !endif
 !macroend
 
+# nsExec's timeout is an inactivity timeout, not a wall-clock deadline. Allow slow
+# PowerShell startup, but do not wait forever for a process that hangs on exit.
+!define /ifndef APP_PROCESS_QUERY_TIMEOUT 30000
+
+# Never widen a path-filtered operation to a name-based kill after a failure.
+!macro ABORT_PROCESS_CHECK
+  MessageBox MB_OK|MB_ICONEXCLAMATION "$(appProcessCheckFailed)" /SD IDOK
+  SetErrorLevel 2
+  Quit
+!macroend
+
 # Every PowerShell command below first sets PSModulePath to $PSHOME\Modules, so the cmdlets it uses (Get-CimInstance,
 # Get-ExecutionPolicy, Stop-Process) are imported from the modules of the PowerShell that runs it
 !macro IS_POWERSHELL_AVAILABLE
   Var /GLOBAL IsPowerShellAvailable ; 0 = available, 1 = not available
   # Require a sentinel exit code to ensure PowerShell actually executes the command.
   # Wine's PowerShell stub ignores the command and exits with 0.
-  nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 37 } else { exit 1 }"`
+  nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) { exit 37 } else { exit 1 }"`
   Pop $0  # Return code (37 = command executed successfully)
 
   ${if} $0 == 37
     # PowerShell is available, check if it's not blocked by policies
-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 1 } else { exit 0 }"`
     Pop $0
-  ${else}
+  ${elseIf} $0 != "timeout"
+    # A non-sentinel exit (even exit 0 from Wine's stub) did not confirm availability.
+    # Leave timeout untouched so either probe can trigger the abort below.
     StrCpy $0 1
   ${endIf}
 
+  # Only a timeout (from either probe) aborts: #10359 reports a PowerShell that hangs.
+  # Every other result that is not 0 (available) selects the tasklist fallback, which
+  # includes an unexpected result of the execution-policy probe.
+  ${if} $0 == "timeout"
+    !insertmacro ABORT_PROCESS_CHECK
+  ${endIf}
   ${if} $0 != 0
     StrCpy $0 1
   ${endIf}
@@ -131,9 +150,15 @@
 !macro FIND_PROCESS _FILE _RETURN
   ${if} $IsPowerShellAvailable == 0
     # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 }"`
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
     Pop ${_RETURN}
-  ${else}
+    ${if} ${_RETURN} != 0
+    ${andIf} ${_RETURN} != 1
+      # Neither absence nor a broader termination scope has been established.
+      !insertmacro ABORT_PROCESS_CHECK
+    ${endIf}
+  ${endIf}
+  ${if} $IsPowerShellAvailable != 0
     Push $0
     Push $1
     Push $2
@@ -216,20 +241,31 @@
   ${endIf}
 
   ${if} $IsPowerShellAvailable == 0
-    nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
-  ${else}
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+    Pop $1
+    # Numeric exits can be Stop-Process races or access errors. Let FIND and the
+    # existing force/retry loop decide whether the app is still running.
+    ${if} $1 == "timeout"
+    ${orIf} $1 == "error"
+      Pop $1
+      Pop $0
+      !insertmacro ABORT_PROCESS_CHECK
+    ${endIf}
+  ${endIf}
+  ${if} $IsPowerShellAvailable != 0
+    # PowerShell was unavailable from the outset; preserve the existing fallback.
     # taskkill by absolute path: a bare name is looked up in the installer's directory and the current directory first
     !ifdef INSTALL_MODE_PER_ALL_USERS
       nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`
     !else
       nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid" /FI "USERNAME eq $processUserName"`
     !endif
+    # the exit code of the command
+    Pop $1
   ${endIf}
-  # the exit code of the command
-  Pop $0
   Pop $1
   Pop $0
-!macroend 
+!macroend
 
 !macro _CHECK_APP_RUNNING
   !insertmacro _CHECK_APP_RUNNING_BODY ""
