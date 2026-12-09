@@ -162,7 +162,9 @@ const FALLBACK_STACK_CHANGED = 13
 // FALLBACK_ENDED when one runs and KILL_PROCESS ends it, FALLBACK_NOT_ENDED when FIND_PROCESS finds it after KILL_PROCESS,
 // FALLBACK_REGISTERS_CHANGED when FIND_PROCESS or KILL_PROCESS changes a register other than the one FIND_PROCESS returns in, and
 // FALLBACK_STACK_CHANGED when one of them leaves the stack other than it found it. Each parameter is passed in a register the macro writes:
-// the image name in $1 to FIND_PROCESS, and to KILL_PROCESS the image name in $0 and the force flag in $1. So the probe also exits with
+// the image name in $2 to FIND_PROCESS, and to KILL_PROCESS the image name in $0 and the force flag in $1. So the probe also exits with
+// FALLBACK_NOT_RUNNING while the process runs when FIND_PROCESS writes $2 before it reads the image name (the escape loop, which empties $2
+// first, passes tasklist an empty image name, and the row scan, which counts its offset in $2, compares the rows with a number), and with
 // FALLBACK_NOT_ENDED when KILL_PROCESS writes $1 before it reads the force flag (taskkill runs without /F, which only asks the windows of a
 // process to close and does not end the sleeper) or $0 before it reads the image name (taskkill runs for the image name "1").
 async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise<string> {
@@ -194,29 +196,29 @@ async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise
     // as when PowerShell is not available
     "  StrCpy $IsPowerShellAvailable 1",
     "  ReadEnvStr $R5 PROBE_IMAGE_NAME",
-    ...["r0", "$R5", "r2", "r3"].map((it, index) => `  StrCpy $${index} "${it}"`),
+    ...["r0", "r1", "$R5", "r3"].map((it, index) => `  StrCpy $${index} "${it}"`),
     "  StrCpy $R4 0",
     "  StrCpy $R6 0",
-    ...keepsStack('!insertmacro FIND_PROCESS "$1" $R1'),
-    '  ${if} "$0 $1 $2 $3" != "r0 $R5 r2 r3"',
+    ...keepsStack('!insertmacro FIND_PROCESS "$2" $R1'),
+    '  ${if} "$0 $1 $2 $3" != "r0 r1 $R5 r3"',
     `    StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
     "  ${elseIf} $R1 == 0",
-    "    StrCpy $0 $1",
+    "    StrCpy $0 $2",
     "    StrCpy $1 1",
     ...keepsStack('!insertmacro KILL_PROCESS "$0" $1'),
     // a changed register sets $R6, as $R1 is set below from the result of FIND_PROCESS
-    '    ${if} "$0 $1 $2 $3" != "$R5 1 r2 r3"',
+    '    ${if} "$0 $1 $2 $3" != "$R5 1 $R5 r3"',
     "      StrCpy $R6 1",
     "    ${endIf}",
     '    StrCpy $0 "r0"',
-    "    StrCpy $1 $R5",
+    '    StrCpy $1 "r1"',
     "    Sleep 1000",
-    ...keepsStack('!insertmacro FIND_PROCESS "$1" $R2'),
+    ...keepsStack('!insertmacro FIND_PROCESS "$2" $R2'),
     `    StrCpy $R1 ${FALLBACK_NOT_ENDED}`,
     "    ${if} $R2 != 0",
     `      StrCpy $R1 ${FALLBACK_ENDED}`,
     "    ${endIf}",
-    '    ${if} "$0 $1 $2 $3" != "r0 $R5 r2 r3"',
+    '    ${if} "$0 $1 $2 $3" != "r0 r1 $R5 r3"',
     `      StrCpy $R1 ${FALLBACK_REGISTERS_CHANGED}`,
     "    ${endIf}",
     "  ${endIf}",
@@ -323,9 +325,9 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(findProcessMacro).not.toContain("nsProcess::FindProcess")
     })
 
-    // $1 holds the image name
+    // $2 holds the image name with each single quote escaped for WQL
     test("lists the processes of the file as CSV rows without a header, in both install modes", () => {
-      expect(findProcessMacro.match(/\/FI "IMAGENAME eq \$1" \/FO CSV \/NH`/g)).toHaveLength(2)
+      expect(findProcessMacro.match(/\/FI "IMAGENAME eq \$2" \/FO CSV \/NH`/g)).toHaveLength(2)
     })
   })
 
@@ -696,8 +698,9 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       }
     )
 
-    // the first image name holds characters that cmd.exe reads as syntax, the second é, which the OEM and the ANSI code page encode
-    // differently (tasklist output decoded with /OEM)
+    // the first image name holds characters that cmd.exe reads as syntax and a single quote, which ends the WQL string tasklist puts the
+    // name into unless it is escaped; the second é, which the OEM and the ANSI code page encode differently (tasklist output decoded with
+    // /OEM)
     test.ifWindows("finds and ends a process by its image name, ignoring case, without PowerShell, per user and per machine", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "nsis-process-fallback" })
       await fs.mkdir(dir, { recursive: true })

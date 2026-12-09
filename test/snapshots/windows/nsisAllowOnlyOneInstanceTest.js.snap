@@ -3,7 +3,8 @@
 exports[`allowOnlyOneInstallerInstance.nsh > snapshot of FIND_PROCESS macro 1`] = `
 "!macro FIND_PROCESS _FILE _RETURN
   \${if} $IsPowerShellAvailable == 0
-    nsExec::Exec \`"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\\Modules'; if ((Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 }"\`
+    # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
+    nsExec::Exec \`"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\\Modules'; if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 }"\`
     Pop \${_RETURN}
   \${else}
     Push $0
@@ -12,13 +13,27 @@ exports[`allowOnlyOneInstallerInstance.nsh > snapshot of FIND_PROCESS macro 1`] 
     Push $3
     # the image name in $1, read once, before a register is written, as a caller can pass one of the registers below
     StrCpy $1 "\${_FILE}"
+    # tasklist puts the image name of its filter unescaped into a WQL string in single quotes, which a single quote in the name would end:
+    # $2 is the image name with each single quote written \\', as WQL escapes it (a file name holds no other character that WQL escapes).
+    # The loop counts the offset $3 down from the length of the name: StrCmp compares as Windows sorts, which ignores characters such as
+    # the soft hyphen, so a loop that ends on an empty character could end before the end of the name.
+    StrCpy $2 ""
+    StrLen $3 $1
+    \${DoWhile} $3 > 0
+      IntOp $3 $3 - 1
+      StrCpy $0 $1 1 $3
+      \${if} $0 == "'"
+        StrCpy $0 "\\'"
+      \${endIf}
+      StrCpy $2 "$0$2"
+    \${Loop}
     # tasklist by its absolute path, which lists the processes of the file as CSV rows; /OEM: tasklist writes its output to a pipe in the
     # OEM code page
     !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::ExecToStack /OEM \`"$SYSDIR\\tasklist.exe" /FI "IMAGENAME eq $1" /FO CSV /NH\`
+      nsExec::ExecToStack /OEM \`"$SYSDIR\\tasklist.exe" /FI "IMAGENAME eq $2" /FO CSV /NH\`
     !else
       # processes of the user of the process token
-      nsExec::ExecToStack /OEM \`"$SYSDIR\\tasklist.exe" /FI "USERNAME eq $processUserName" /FI "IMAGENAME eq $1" /FO CSV /NH\`
+      nsExec::ExecToStack /OEM \`"$SYSDIR\\tasklist.exe" /FI "USERNAME eq $processUserName" /FI "IMAGENAME eq $2" /FO CSV /NH\`
     !endif
     # the exit code (0 whether or not a process matches), then the output, cut at NSIS_MAX_STRLEN characters
     Pop $0
