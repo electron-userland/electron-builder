@@ -50,7 +50,9 @@ For auto-update, electron-updater installs web-installer updates only when `disa
 
 ## Application-running checks
 
-The built-in app-running check exits with code `2` if a PowerShell availability probe times out, or if the PowerShell process query fails, times out or cannot start. This also applies to silent (`/S`) and update (`--updated`) runs, and to newly built uninstallers. A timed-out or failed path-filtered operation does not enable name-based termination. A path-filtered termination is followed by another process check and the existing force/retry loop, also when it times out or cannot start: a process that already exited does not fail the installation, while a process still running after forced attempts offers Retry/Cancel (silent runs default to Cancel and exit `2`). The check-failed dialog uses an OK button and exits; only the manual-close dialog asks the user to click Retry. If the availability probes succeed, the installer uses PowerShell. If a probe fails without timing out (for example, PowerShell is missing, restricted by policy, or exits with `0xC0000142` at startup), the installer uses the existing `tasklist`/`taskkill` fallback.
+The built-in app-running check exits with code `2` if a PowerShell availability probe times out, or if the PowerShell process query fails, times out or cannot start. This also applies to silent (`/S`) and update (`--updated`) runs, and to the uninstaller. A timed-out or failed path-filtered operation does not enable name-based termination. A path-filtered termination is followed by another process check and the force/retry loop, also when it times out or cannot start: a process that has exited does not fail the installation, while a process that keeps running through the forced attempts offers Retry/Cancel (silent runs default to Cancel and exit `2`). The check-failed dialog uses an OK button and exits; only the manual-close dialog asks the user to click Retry. If the availability probes succeed, the installer uses PowerShell. If a probe fails without timing out (for example, PowerShell is missing, restricted by policy, or exits with `0xC0000142` at startup), the installer uses the `tasklist`/`taskkill` fallback, which matches processes by image name.
+
+Once the check is done, a `FIND_PROCESS` or `KILL_PROCESS` in a custom script (such as `customInstall`) matches no process through PowerShell, while the `tasklist`/`taskkill` fallback matches processes by image name.
 
 Each PowerShell command of the check has 30 seconds: nsExec ends a command after 30 seconds without output, and these commands write no output (only the termination command writes error messages, such as for a process it cannot end, after which its 30 seconds start again). To override it, define `APP_PROCESS_QUERY_TIMEOUT` in milliseconds at the top level of your [custom include](#custom-nsis-script), before the built-in template is included, for example:
 
@@ -58,7 +60,7 @@ Each PowerShell command of the check has 30 seconds: nsExec ends a command after
 !define APP_PROCESS_QUERY_TIMEOUT 60000
 ```
 
-An update still runs the uninstaller embedded in the previously installed version; these safeguards do not change that older uninstaller.
+An update runs the uninstaller embedded in the installed version, with the check of the electron-builder version that built it.
 
 ## Custom NSIS script
 
