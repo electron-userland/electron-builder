@@ -32,6 +32,7 @@ import {
   S3Options,
   SnapStoreOptions,
 } from "builder-util-runtime"
+import { queryParameterNamesForLog } from "builder-util-runtime/internal"
 import type { KeyObject } from "crypto"
 import _debug from "debug"
 import {
@@ -95,8 +96,8 @@ function checkOptions(publishPolicy: any) {
  * electron-updater adds the query string of a generic feed url (typically a token) only to requests on the feed's origin, and sends
  * another origin only the request headers the app's `autoUpdater.crossOriginHeaders` keeps. An app whose latest*.yml points downloads at
  * another origin that relies on that query gets 401/403 at update time, inside a shipped app, with nothing at build time saying why —
- * `migrate-schema` prints a similar advisory, but cannot be relied on to have been run. Only the query parameter names are logged,
- * never the url or the values.
+ * `migrate-schema` prints a similar advisory, but cannot be relied on to have been run. Only the query parameter names are logged
+ * (see queryParameterNamesForLog: a value without a name is only counted), never the url or the values.
  *
  * @internal exported for tests
  */
@@ -107,7 +108,7 @@ export function warnAboutGenericFeedQuery(publishConfig: PublishConfiguration): 
     return
   }
   // once per feed (the url without its query) per process — app-update.yml is written for every pack, and platforms may use different feeds
-  const queryParameters = [...new Set(new URLSearchParams(url!.slice(queryStart + 1).split("#")[0]).keys())]
+  const queryParameters = queryParameterNamesForLog(url!.slice(queryStart + 1).split("#")[0])
   log.once(`generic-feed-query:${url!.slice(0, queryStart)}`).warn(
     {
       queryParameters: queryParameters.length === 0 ? "(none)" : queryParameters.join(", "),

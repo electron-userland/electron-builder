@@ -1,5 +1,31 @@
 # app-builder-lib
 
+## 27.0.0-alpha.17
+### Patch Changes
+
+- Fix: the build warning for a `generic` publish `url` with a query string and electron-updater's warning for a download that does not get the feed query name only the query parameters that have a value: a part without a name, or with nothing but `=` after its first `=` (a bare token such as `?token`, `?=token`, `?YWI=` or `?dGVzdA==`, or a name with an empty value such as `?token=`), is counted as `1 value without a name`. The effective configuration (`builder-effective-config.yaml`, the debug output) writes a bare token, with or without base64 padding, and a name with an empty value as `<redacted>` _[`#10697`](https://github.com/electron-userland/electron-builder/pull/10697) [`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0)_
+- Fix(migrate-schema): remove a leftover `toolsets.linuxToolsMac` (a key of the v27 prereleases, replaced by `toolsets.archive`) whatever its value, in static and JS/TS configs, with a notice naming `toolsets.archive`, and fail a build that still sets it with a message naming `toolsets.archive` instead of a bare unknown-property error; both link https://www.electron.build/docs/migration/v27-config-changes#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive _[`#10706`](https://github.com/electron-userland/electron-builder/pull/10706) [`605b122`](https://github.com/electron-userland/electron-builder/commit/605b1222652930119b6a4a2d4fe4b698a72d418f)_
+- Fix(nsis): an `nsis-web` installer started with a `--package-file` that does not exist aborts (exit code 2) _[`#10684`](https://github.com/electron-userland/electron-builder/pull/10684) [`a60ad40`](https://github.com/electron-userland/electron-builder/commit/a60ad40e5e5ff0648eac0da5f57667b5bc853826)_
+- Fix(publish): `electron-builder publish -f` and the `publish()` / `publishArtifactsWithOptions()` API upload with a `custom` publish provider instead of failing with "Cannot read properties of null (reading 'type')" and uploading nothing for every entry of the `publish` list, and a custom publisher that reads the packager's app info gets the app's info, including the `-v` build version _[`#10694`](https://github.com/electron-userland/electron-builder/pull/10694) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7)_
+- Fix(publish): macros such as `${version}`, `${productName}` and `${env.NAME}` in the root `publish` configuration are expanded again for the uploads of the artifacts `afterAllArtifactBuild` returns, as in v26, and for the files of `electron-builder publish -f`, and `${os}`, which only a platform defines, stays as written there, with a warning, instead of failing the build; the 27.0.0 alphas passed every macro to the publisher unexpanded. A publishing build with `afterAllArtifactBuild` expands those macros at build start, so one that cannot be expanded fails the build before anything is packed. _[`#10696`](https://github.com/electron-userland/electron-builder/pull/10696) [`b25f1a7`](https://github.com/electron-userland/electron-builder/commit/b25f1a75de91395ae39f3acbca915034ff946a4c)_
+- Fix(nsis): launch the bundled Windows `makensis.exe` directly instead of through `makensis.cmd`. cross-spawn 7.1.0+ (the GHSA-ghv9-86vm-4v8m fix) doubles the quotes inside arguments passed to batch files, and makensis reads each doubled quote as a literal quote that also ends the quoted text, so quoted `-X` values with spaces (such as `-XOutFile` and `-XVIAddVersionKey`) were split and the build failed with `unterminated string parsing line at <command line>`. Custom `toolsets.nsis` bundles that ship a `makensis.cmd` still run through it _[`#10676`](https://github.com/electron-userland/electron-builder/pull/10676) [`302a9c9`](https://github.com/electron-userland/electron-builder/commit/302a9c94435b203e0fecd4d01e1a69dbd3d9c8fe)_
+
+<details><summary>Updated 5 dependencies</summary>
+
+<small>
+
+[`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.16`
+- `dmg-builder@27.0.0-alpha.17`
+- `electron-builder-squirrel-windows@27.0.0-alpha.17`
+- `builder-util@27.0.0-alpha.17`
+- `electron-publish@27.0.0-alpha.17`
+
+</details>
+
 ## 27.0.0-alpha.16
 ### Minor Changes
 

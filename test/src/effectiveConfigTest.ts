@@ -91,6 +91,15 @@ describe("safeStringifyConfig", () => {
       "https://example.com/feed/?token=<redacted>&tenant=<redacted>#latest",
     ],
     ["a query parameter without a value", "https://example.com/feed?TOKEN_SECRET", "https://example.com/feed?<redacted>"],
+    // a value that is only = padding makes the part a bare base64 token, not a name with a value
+    ["a bare token with base64 padding", "https://example.com/feed?VE9LRU5fU0VDUkVU==", "https://example.com/feed?<redacted>"],
+    ["a bare token whose padding URLSearchParams wrote back", "https://example.com/feed?a=1&VE9LRU5fU0VDUkVU=%3D", "https://example.com/feed?a=<redacted>&<redacted>"],
+    ["a bare token whose padding is percent-encoded in lower case", "https://example.com/feed?a=1&VE9LRU5fU0VDUkVU=%3d", "https://example.com/feed?a=<redacted>&<redacted>"],
+    // so does an empty value: a bare token with a single = of padding, such as randomBytes(32).toString("base64"), or a name with an empty value,
+    // which cannot be told apart from it
+    ["a bare token with a single = of padding", "https://example.com/feed?K7ADfTTMbNj7RjctO/fw6ixpsglaJ+/u1HIOjvbJcUY=", "https://example.com/feed?<redacted>"],
+    ["a bare token with a single = of padding after a parameter", "https://example.com/feed?a=1&YWI=&b=2", "https://example.com/feed?a=<redacted>&<redacted>&b=<redacted>"],
+    ["a name with an empty value", "https://example.com/feed?token=", "https://example.com/feed?<redacted>"],
     // a URL parser ends the user info at a ?, so the text after the @ is read as the rest of a query
     ["user info with a ? in the password", "https://user:PA?SSWORD_SECRET@example.com/", "https://<redacted>@<redacted>"],
     ["user info with a # in the password", "https://user:PA#SSWORD_SECRET@example.com/", "https://<redacted>@example.com/"],

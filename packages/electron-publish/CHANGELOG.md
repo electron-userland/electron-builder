@@ -1,5 +1,22 @@
 # electron-publish
 
+## 27.0.0-alpha.17
+### Patch Changes
+
+
+<details><summary>Updated 2 dependencies</summary>
+
+<small>
+
+[`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.16`
+- `builder-util@27.0.0-alpha.17`
+
+</details>
+
 ## 27.0.0-alpha.16
 ### Major Changes
 
