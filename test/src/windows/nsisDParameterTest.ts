@@ -29,6 +29,7 @@ async function compileProbe(dir: string, name: string, resultFile: string, nsis?
       `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
       "!include LogicLib.nsh",
       "!include StdUtils.nsh",
+      "!include commandLineParameters.nsh",
       // neither install mode macro is inserted, only GetDParameter
       "!define INSTALL_MODE_PER_ALL_USERS",
       // by path: NSIS ships a MultiUser.nsh of its own
@@ -61,6 +62,7 @@ async function compileInstallModes(dir: string, nsis?: ToolsetConfig["nsis"]): P
       `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
       "!include LogicLib.nsh",
       "!include StdUtils.nsh",
+      "!include commandLineParameters.nsh",
       '!define APP_GUID "nsis-d-parameter-test"',
       '!define APP_FILENAME "test-app"',
       "!define ONE_CLICK",
@@ -93,6 +95,7 @@ async function compileAssistedInstallModes(dir: string, name: string, isUninstal
       ...(isUninstaller ? ["!define BUILD_UNINSTALLER", "SilentInstall silent"] : []),
       "!include LogicLib.nsh",
       "!include StdUtils.nsh",
+      "!include commandLineParameters.nsh",
       "!include MUI2.nsh",
       '!define APP_GUID "nsis-d-parameter-test"',
       '!define APP_FILENAME "test-app"',
@@ -239,7 +242,9 @@ describe("multiUser.nsh — GetDParameter", { concurrent: false }, () => {
     const body = fn![0]
 
     // "C:\Program Files\App"\Uninstall App.exe" /currentuser: the uninstaller path is read from the quotes, so the stray quote goes first
-    const uninstallStringReadIndex = body.lastIndexOf("UninstallString")
+    // the last read before the path is taken from the value: the value is read again after the old uninstaller ran
+    const uninstallStringReadIndex = body.lastIndexOf("UninstallString", body.indexOf("StrCpy $uninstallerFileName $uninstallString 1"))
+    expect(uninstallStringReadIndex).toBeGreaterThan(-1)
     // the opening quote stays, so the strip runs on the rest of the value
     expect(body).not.toContain("${WordReplace} $uninstallString")
     const uninstallStringStripIndex = body.indexOf(`\${WordReplace} $uninstallerFileNameTemp '"\\' "\\" "+" $uninstallerFileNameTemp`)

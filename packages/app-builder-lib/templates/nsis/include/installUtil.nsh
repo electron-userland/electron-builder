@@ -247,6 +247,26 @@ Function uninstallOldVersion
         Return
       ${endIf}
 
+      # A negative exit code is an NTSTATUS: Windows ended the uninstaller's process, so the code does not tell what its script did
+      # (unless a custom script set a negative error level, which is read the same way). Uninstallers built before #10721 was fixed end
+      # like this on exit, after their work is done, where Windows terminates a process on heap corruption (0xC0000374, shown as
+      # -1073740940). The uninstaller deletes its registry entry after it removed the files, so with the entry gone the old version is
+      # uninstalled, and running the uninstaller again would not change that.
+      ${if} $R0 < 0
+        !insertmacro readReg $uninstallString "$rootKey" "${UNINSTALL_REGISTRY_KEY}" UninstallString
+        !ifdef UNINSTALL_REGISTRY_KEY_2
+          ${if} $uninstallString == ""
+            !insertmacro readReg $uninstallString "$rootKey" "${UNINSTALL_REGISTRY_KEY_2}" UninstallString
+          ${endif}
+        !endif
+        # a missing value sets the error flag, which the loop and handleUninstallResult read as "the uninstaller did not start"
+        ClearErrors
+        ${if} $uninstallString == ""
+          StrCpy $R0 0
+          Return
+        ${endIf}
+      ${endIf}
+
     Sleep 1000
     Goto UninstallLoop
 

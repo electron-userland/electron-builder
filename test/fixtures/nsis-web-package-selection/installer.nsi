@@ -3,6 +3,7 @@ RequestExecutionLevel user
 SilentInstall silent
 !include LogicLib.nsh
 !include StdUtils.nsh
+!include commandLineParameters.nsh
 
 # Simulate the native machine without replacing NSIS's runtime branching.
 !define IsNativeARM64 '$R8 == "ARM64"'

@@ -147,6 +147,10 @@ ${endIf}
 
 :::
 
+:::warning[Command-line parameters in custom scripts]
+Read command-line parameters with `${StdUtils.GetParameter}`, `${StdUtils.TestParameter}` or the generated flags such as `${isUpdated}`: electron-builder implements these itself. `${StdUtils.ParameterCnt}`, `${StdUtils.ParameterStr}` and direct `StdUtils::GetParameter` or `StdUtils::TestParameter` plugin calls still use the parser of the StdUtils 1.14 plugin, and an installer or uninstaller that used it ends with exit code `0xC0000374` (`-1073740940`) where Windows ends a process on heap corruption.
+:::
+
 ## GUID vs Application Name
 
 Windows requires to use registry keys (e.g. INSTALL/UNINSTALL info). Squirrel.Windows simply uses application name as key.

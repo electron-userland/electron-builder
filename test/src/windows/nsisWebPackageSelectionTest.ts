@@ -75,20 +75,28 @@ for (const incomplete of [false, true]) {
 
       const script = statements(stdout)
       // An update (--updated) without --package-file aborts first: the package is neither looked up next to the installer nor downloaded.
-      const noPackageFile = script.indexOf("pop $packageFile") + 1
-      const notUpdated = /^StrCmp "\$R9" "true" `` `(\w+)`$/.exec(script[noPackageFile + 4])?.[1]
+      // --package-file and --updated are read by commandLineParameters.nsh, not by the StdUtils plugin (the last statement of the
+      // --package-file lookup drops the found marker from its result)
+      const noPackageFile = script.indexOf('StrCpy $packageFile $packageFile "" 1') + 1
+      const notUpdated = /^StrCmp "\$R9" "true" `` `(\w+)`$/.exec(script[noPackageFile + 10])?.[1]
       expect(notUpdated).toBeDefined()
-      expect(script.slice(noPackageFile, noPackageFile + 8)).toEqual([
+      expect(script.slice(noPackageFile, noPackageFile + 14)).toEqual([
         expect.stringMatching(/^StrCmp `\$packageFile` `` `` `\w+`$/),
-        "push `updated`",
-        "StdUtils::TestParameter /NOUNLOAD",
-        "pop $R9",
+        "Push `updated`",
+        'Push ""',
+        "Call :._FindCommandLineParameter_inst",
+        "Pop $R9",
+        "StrCpy $R9 $R9 1",
+        "StrCmp $R9 1 0 +3",
+        'StrCpy $R9 "true"',
+        "Goto +2",
+        'StrCpy $R9 "false"',
         `StrCmp "$R9" "true" \`\` \`${notUpdated}\``,
         'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted." /SD IDOK',
         "SetErrorLevel 2",
         "Quit",
       ])
-      expect(script[noPackageFile + 8]).toBe(`${notUpdated}:`)
+      expect(script[noPackageFile + 14]).toBe(`${notUpdated}:`)
       const lookup = script.findIndex(line => line.startsWith("IfFileExists `$packageFile` `` "))
       // An explicit --package-file goes to the copy whether it exists or not: one that does not exist fails the copy, which aborts
       // below.
@@ -97,7 +105,7 @@ for (const incomplete of [false, true]) {
       expect(script[lookup - 3]).toMatch(/^StrCmp `\$isPackageFileExplicitlySpecified` `true` `` `\w+`$/)
       expect(script[lookup + 1]).toBe(`${toCopy}:`)
       // Messages name the local package (adjacent, explicit), not the installer's copy of it.
-      expect(script.slice(0, lookup).filter(line => line.startsWith("StrCpy $4 "))).toEqual(['StrCpy $4 "$packageFile"', 'StrCpy $4 "$packageFile"'])
+      expect(script.slice(noPackageFile, lookup).filter(line => line.startsWith("StrCpy $4 "))).toEqual(['StrCpy $4 "$packageFile"', 'StrCpy $4 "$packageFile"'])
 
       // A local package is copied before anything else is done with it. A failed copy of an explicit --package-file aborts the
       // installation; a package found next to the installer that cannot be copied is ignored and the package is downloaded instead.

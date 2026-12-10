@@ -920,6 +920,8 @@ export class NsisTarget extends Target {
     const langConfigurator = new LangConfigurator(options)
 
     scriptGenerator.include(path.join(nsisTemplatesDir, "include", "StdUtils.nsh"))
+    // replaces StdUtils.GetParameter and StdUtils.TestParameter, which the flags below and custom scripts use (#10721)
+    scriptGenerator.include(path.join(nsisTemplatesDir, "include", "commandLineParameters.nsh"))
 
     const includeDir = path.join(nsisTemplatesDir, "include")
     scriptGenerator.addIncludeDir(includeDir)
