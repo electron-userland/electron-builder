@@ -138,7 +138,7 @@ describe("IS_POWERSHELL_AVAILABLE", { concurrent: false }, () => {
   })
 
   // Maintainer decision (#10410): only a timeout aborts. A PowerShell that crashes or answers with anything else is "unavailable", which
-  // selects the tasklist fallback (#10442). These run the real nsExec against a stand-in, not an injected result.
+  // selects the tasklist fallback (#10442). These run the real nsExec against a stand-in program, not a result pushed in place of nsExec.
   describe.runIf(process.platform === "win32")("unexpected PowerShell results", () => {
     const sentinel = "SetErrorLevel 37"
     // [name, availability probe, policy probe, exit code of the probe installer, probe timeout in ms (only for a hang)]
