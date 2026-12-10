@@ -62,7 +62,7 @@
   Var /GLOBAL CmdPath
   Var /GLOBAL PowerShellPath
   Var /GLOBAL processPathFilter
-  # $CmdPath is for custom scripts (customCheckAppRunning, customInstall, customUnInstall): the running-app check itself starts no cmd.exe
+  # $CmdPath is for custom scripts (customCheckAppRunning, customInstall, customUnInstall); FIND_PROCESS names cmd.exe by $SYSDIR itself
   StrCpy $CmdPath "$SYSDIR\cmd.exe"
   StrCpy $PowerShellPath "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
   !ifndef INSTALL_MODE_PER_ALL_USERS
@@ -185,13 +185,24 @@
       StrCpy $2 "$0$2"
     ${Loop}
     # tasklist by its absolute path, which lists the processes of the file as CSV rows; /OEM: tasklist writes its output to a pipe in the
-    # OEM code page
+    # OEM code page.
+    # cmd.exe starts tasklist with the standard handles nsExec gives it, the pipe nsExec reads: nsExec passes the program it starts the
+    # C runtime handle table in the startup information of the installer, which node fills for every program it starts (electron-updater
+    # starts the installer of an update), and tasklist started by nsExec directly writes its rows to the handles in that table.
+    # The names reach cmd.exe in environment variables, set from registers right before it starts and removed right after: cmd.exe expands
+    # each variable once, inside the double quotes of a filter, which neither a file name nor a user name can end, so it parses no character
+    # of either name. /D: no AutoRun command of the registry; /V:OFF: no delayed expansion of a ! in a name, which the registry can turn on.
+    System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME", t r2)'
     !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::ExecToStack /OEM `"$SYSDIR\tasklist.exe" /FI "IMAGENAME eq $2" /FO CSV /NH`
+      nsExec::ExecToStack /OEM `"$SYSDIR\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\tasklist.exe" /FI "IMAGENAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME%" /FO CSV /NH"`
     !else
       # processes of the user of the process token
-      nsExec::ExecToStack /OEM `"$SYSDIR\tasklist.exe" /FI "USERNAME eq $processUserName" /FI "IMAGENAME eq $2" /FO CSV /NH`
+      StrCpy $3 $processUserName
+      System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME", t r3)'
+      nsExec::ExecToStack /OEM `"$SYSDIR\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\tasklist.exe" /FI "USERNAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME%" /FI "IMAGENAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME%" /FO CSV /NH"`
+      System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME", p 0)'
     !endif
+    System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME", p 0)'
     # the exit code (0 whether or not a process matches), then the output, cut at NSIS_MAX_STRLEN characters
     Pop $0
     Pop $0

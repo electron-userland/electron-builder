@@ -17,6 +17,9 @@ const INSTDIR_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR"
 const INSTALL_LOCATION_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY}"
 // the environment variable that holds the process ID of the installer or uninstaller, which the PowerShell commands skip
 const PID_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID"
+// the environment variables FIND_PROCESS hands the image name and the user name to cmd.exe in, for tasklist
+const IMAGE_NAME_ENV = "ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME"
+const USER_NAME_ENV = "ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME"
 
 // the statement every PowerShell command of the template starts with, NSIS-escaped
 const FIXED_MODULE_PATH = "$$env:PSModulePath = $$PSHOME + '\\Modules'; "
@@ -203,12 +206,14 @@ const FALLBACK_ENDED = 10
 const FALLBACK_NOT_ENDED = 11
 const FALLBACK_REGISTERS_CHANGED = 12
 const FALLBACK_STACK_CHANGED = 13
+const FALLBACK_VARIABLES_SET = 14
 
 // Runs FIND_PROCESS and KILL_PROCESS of the installer per user or per machine without PowerShell, for the image name in PROBE_IMAGE_NAME
 // (read at run time, so the script holds no character of it), and exits with FALLBACK_NOT_RUNNING when no process of that name runs,
 // FALLBACK_ENDED when one runs and KILL_PROCESS ends it, FALLBACK_NOT_ENDED when FIND_PROCESS finds it after KILL_PROCESS,
-// FALLBACK_REGISTERS_CHANGED when FIND_PROCESS or KILL_PROCESS changes a register other than the one FIND_PROCESS returns in, and
-// FALLBACK_STACK_CHANGED when one of them leaves the stack other than it found it. Each parameter is passed in a register the macro writes:
+// FALLBACK_REGISTERS_CHANGED when FIND_PROCESS or KILL_PROCESS changes a register other than the one FIND_PROCESS returns in,
+// FALLBACK_STACK_CHANGED when one of them leaves the stack other than it found it, and FALLBACK_VARIABLES_SET when an environment variable
+// that FIND_PROCESS hands cmd.exe a name in is set after it. Each parameter is passed in a register the macro writes:
 // the image name in $2 to FIND_PROCESS, and to KILL_PROCESS the image name in $0 and the force flag in $1. So the probe also exits with
 // FALLBACK_NOT_RUNNING while the process runs when FIND_PROCESS writes $2 before it reads the image name (the escape loop, which empties $2
 // first, passes tasklist an empty image name, and the row scan, which counts its offset in $2, compares the rows with a number), and with
@@ -274,6 +279,11 @@ async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise
     "  ${endIf}",
     "  ${if} $R4 != 0",
     `    StrCpy $R1 ${FALLBACK_STACK_CHANGED}`,
+    "  ${endIf}",
+    `  ReadEnvStr $R7 ${IMAGE_NAME_ENV}`,
+    `  ReadEnvStr $R8 ${USER_NAME_ENV}`,
+    '  ${if} "$R7$R8" != ""',
+    `    StrCpy $R1 ${FALLBACK_VARIABLES_SET}`,
     "  ${endIf}",
     "!macroend",
     "!include allowOnlyOneInstallerInstance.nsh",
@@ -383,9 +393,32 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(findProcessMacro).not.toContain("nsProcess::FindProcess")
     })
 
-    // $2 holds the image name with each single quote escaped for WQL
     test("lists the processes of the file as CSV rows without a header, in both install modes", () => {
-      expect(findProcessMacro.match(/\/FI "IMAGENAME eq \$2" \/FO CSV \/NH`/g)).toHaveLength(2)
+      expect(findProcessMacro.split(`/FI "IMAGENAME eq %${IMAGE_NAME_ENV}%" /FO CSV /NH"\``)).toHaveLength(3)
+    })
+
+    test("hands cmd.exe the image name and the user name in environment variables, set from registers right before it starts and removed right after", () => {
+      const lines = withoutComments(findProcessMacro)
+        .split("\n")
+        .map(line => line.trim())
+      const start = lines.indexOf(`System::Call 'kernel32::SetEnvironmentVariable(t "${IMAGE_NAME_ENV}", t r2)'`)
+      expect(start).toBeGreaterThan(-1)
+      // $2 holds the image name with each single quote escaped for WQL, $3 a copy of the user name: System::Call reads the value from the
+      // register itself, so no character of it is parsed as part of the call
+      expect(lines.slice(start, start + 11).map(line => line.replace(/ `.*$/, ""))).toEqual([
+        `System::Call 'kernel32::SetEnvironmentVariable(t "${IMAGE_NAME_ENV}", t r2)'`,
+        "!ifdef INSTALL_MODE_PER_ALL_USERS",
+        "nsExec::ExecToStack /OEM",
+        "!else",
+        "StrCpy $3 $processUserName",
+        `System::Call 'kernel32::SetEnvironmentVariable(t "${USER_NAME_ENV}", t r3)'`,
+        "nsExec::ExecToStack /OEM",
+        `System::Call 'kernel32::SetEnvironmentVariable(t "${USER_NAME_ENV}", p 0)'`,
+        "!endif",
+        `System::Call 'kernel32::SetEnvironmentVariable(t "${IMAGE_NAME_ENV}", p 0)'`,
+        // the exit code of the command, then its output
+        "Pop $0",
+      ])
     })
   })
 
@@ -421,8 +454,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       )
       // set once, by the Pop above
       expect(withoutComments(templateContent).match(/\$processUserName/g)).toHaveLength(3)
-      // FIND_PROCESS and KILL_PROCESS per user
-      expect(templateContent.match(/USERNAME eq [^"]*"/g)).toEqual(['USERNAME eq $processUserName"', 'USERNAME eq $processUserName"'])
+      // FIND_PROCESS (by its environment variable) and KILL_PROCESS per user
+      expect(templateContent.match(/USERNAME eq [^"]*"/g)).toEqual([`USERNAME eq %${USER_NAME_ENV}%"`, 'USERNAME eq $processUserName"'])
       expect(templateContent).not.toContain("ReadEnvStr")
     })
 
@@ -639,7 +672,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         .split("\n")
         .map(line => line.trim())
         .filter(line => /^(nsExec::\w+|Exec|ExecWait|ExecShell|ExecShellWait)\s/.test(line))
-      // the four PowerShell commands, tasklist and taskkill per machine and per user
+      // the four PowerShell commands, cmd.exe (for tasklist) and taskkill per machine and per user
       expect(calls).toHaveLength(8)
       for (const call of calls) {
         // after the instruction and its options; $PowerShellPath holds an absolute path (see CHECK_APP_RUNNING)
@@ -649,14 +682,21 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   })
 
   describe("cmd.exe", () => {
-    test("no macro of the running-app check starts cmd.exe or reads $CmdPath, and no command line holds %USERNAME%", () => {
-      // IS_POWERSHELL_AVAILABLE, FIND_PROCESS, KILL_PROCESS, CHECK_APP_RUNNING and _CHECK_APP_RUNNING_BODY: the one line of the template
-      // that names cmd.exe or $CmdPath sets $CmdPath, for custom scripts
+    // tasklist that cmd.exe starts writes its rows to the pipe of nsExec (see FIND_PROCESS)
+    test("only FIND_PROCESS starts cmd.exe, to start tasklist, and each name reaches it in an environment variable, inside the double quotes of a filter", () => {
       const lines = withoutComments(templateContent)
         .split("\n")
         .map(line => line.trim())
         .filter(line => /cmd\.exe|\$CmdPath/i.test(line))
-      expect(lines).toEqual(['StrCpy $CmdPath "$SYSDIR\\cmd.exe"'])
+      // /D: no AutoRun command, /V:OFF: no delayed expansion, /S: cmd.exe removes only the outer quotes; $SYSDIR is the only NSIS variable
+      const tasklist = (filters: string) => `nsExec::ExecToStack /OEM \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" ${filters} /FO CSV /NH"\``
+      expect(lines).toEqual([
+        // for custom scripts
+        'StrCpy $CmdPath "$SYSDIR\\cmd.exe"',
+        // per machine and per user
+        tasklist(`/FI "IMAGENAME eq %${IMAGE_NAME_ENV}%"`),
+        tasklist(`/FI "USERNAME eq %${USER_NAME_ENV}%" /FI "IMAGENAME eq %${IMAGE_NAME_ENV}%"`),
+      ])
       expect(templateContent).not.toContain("%USERNAME%")
     })
   })
@@ -822,7 +862,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
 
     // the first image name holds characters that cmd.exe reads as syntax and a single quote, which ends the WQL string tasklist puts the
     // name into unless it is escaped; the second é, which the OEM and the ANSI code page encode differently (tasklist output decoded with
-    // /OEM)
+    // /OEM). node starts the probes, as electron-updater starts the installer of an update.
     test.ifWindows("finds and ends a process by its image name, ignoring case, without PowerShell, per user and per machine", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "nsis-process-fallback" })
       await fs.mkdir(dir, { recursive: true })
@@ -831,28 +871,35 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       for (const imageName of imageNames) {
         await fs.copyFile(sleeper, path.join(dir, imageName))
       }
+      // per combination, the result before the process starts and the result while it runs, asserted once: a run shows every outcome
+      const results: Record<string, Array<number | null>> = {}
+      const expected: Record<string, Array<number>> = {}
       for (const isPerMachine of [false, true]) {
         const probe = await compileFallbackProbe(dir, isPerMachine)
         for (const imageName of imageNames) {
           const label = `${imageName}, ${isPerMachine ? "per machine" : "per user"}`
+          expected[label] = [FALLBACK_NOT_RUNNING, FALLBACK_ENDED]
           // the name of the file with its ASCII letters in upper case: the row of tasklist holds the name as the file has it, which
           // FIND_PROCESS compares ignoring case, as Windows compares file names
           const env = { ...process.env, PROBE_IMAGE_NAME: imageName.replace(/[a-z]/g, letter => letter.toUpperCase()) }
-          expect(await run(probe, env), label).toBe(FALLBACK_NOT_RUNNING)
+          const before = await run(probe, env)
           const app = spawn(path.join(dir, imageName), [], { stdio: "ignore" })
-          const exited = new Promise(resolve => app.once("exit", resolve))
+          // also after a failed spawn, which emits no exit event
+          const closed = new Promise(resolve => app.once("close", resolve))
           try {
             await new Promise((resolve, reject) => {
               app.once("spawn", resolve)
               app.once("error", reject)
             })
-            expect(await run(probe, env), label).toBe(FALLBACK_ENDED)
-            await exited
+            results[label] = [before, await run(probe, env)]
           } finally {
+            // a process the probe did not end ends here, before the next combination looks for its name
             app.kill()
+            await closed
           }
         }
       }
+      expect(results).toEqual(expected)
     })
   })
 
