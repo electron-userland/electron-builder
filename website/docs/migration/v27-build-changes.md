@@ -28,7 +28,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`node_modules` arch/os-filtered on every build](#node_modules-are-now-archos-filtered-on-every-build) | Info log | Awareness — packages whose `cpu`/`os` mismatch the target are now excluded |
 | [Redundant production `dependencies` excluded, not rejected](#redundant-production-dependencies-are-excluded-not-rejected) | Info log / warns | `electron`/`electron-builder` are excluded from the copied `node_modules` (was a hard error); tune the set via `ignoredProductionDependencies`. If you set `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY` (removed) to bundle `electron-builder`, override the list instead; `electron-prebuilt`/`electron-rebuild` no longer error and now ship if declared — remove them from `dependencies` |
 | [`allowMissingDependencies` now fails the build](#allowmissingdependencies-now-fails-the-build) | Fails build | A missing production dependency is a hard error; set `allowMissingDependencies: true` to restore v26 warn-only behavior |
-| [Dependency names are validated](#dependency-names-are-validated) | Fails build | Only if a `package.json` lists a dependency key that is not one folder name or `@scope/name`: correct or remove the key the error names |
+| [Dependency names are validated](#dependency-names-are-validated) | Fails build | Only if a `package.json` lists a dependency key that is not one folder name or `@scope/name`: correct or remove the key the error names, or, when the error names a dependency, update or replace that dependency |
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
@@ -289,7 +289,7 @@ A production dependency that cannot be resolved during `node_modules` collection
 
 A dependency name, as a `package.json` lists it or the package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. electron-builder checks each dependency name it reads while it collects `node_modules`, and any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`).
 
-**Action is required only if** a build fails here: correct the key, or remove it, in the `package.json` that lists it.
+**Action is required only if** a build fails here: correct the key, or remove it, in the `package.json` that lists it, or, when the error names a dependency, update or replace that dependency.
 
 ### Native binaries are verified against the target {#native-binaries-are-verified-against-the-target}
 
