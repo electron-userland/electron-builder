@@ -96,7 +96,9 @@
   !endif
   # The installer or uninstaller is no running app, also when it runs from one of the directories (an uninstaller run in place with _?=,
   # an installer started from the installation directory): the PowerShell commands of FIND_PROCESS and KILL_PROCESS skip the process whose
-  # ID this variable holds, its own, and not its parent, as electron-updater starts the installer from the app, which the check finds
+  # ID this variable holds, its own, and the installer whose ID ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID holds, which the
+  # installer sets for the uninstaller of the installed version it runs (uninstallOldVersion, installUtil.nsh). No other parent process is
+  # skipped: electron-updater starts the installer from the app, which the check finds.
   System::Call 'kernel32::GetCurrentProcessId() i .R9'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", t R9)'
   Pop $R9
@@ -156,7 +158,7 @@
 !macro FIND_PROCESS _FILE _RETURN
   ${if} $IsPowerShellAvailable == 0
     # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
-    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
     Pop ${_RETURN}
     ${if} ${_RETURN} != 0
     ${andIf} ${_RETURN} != 1
@@ -258,7 +260,7 @@
   ${endIf}
 
   ${if} $IsPowerShellAvailable == 0
-    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
     # the exit code of the command, "timeout" or "error" (PowerShell did not start), none of which ends the check: the FIND_PROCESS that
     # follows each KILL_PROCESS in the check finds an app that keeps running (after a Stop-Process race, an access error, or a command that
     # timed out or did not start), which leads to the force/retry loop.
@@ -300,12 +302,14 @@
 # filter, which the processes the installer or uninstaller starts later (such as the uninstaller of the installed version and the app)
 # would inherit, and sets the filter to $false. Without its variables each term of the filter would compare against "\" alone, which every
 # UNC path starts with; with $false, a FIND_PROCESS or KILL_PROCESS with PowerShell that a custom script runs after this point matches no
-# process.
+# process. It also removes the process ID of the installer, which an uninstaller inherits from the installer that runs it: uninstallOldVersion
+# sets it only around the uninstallers it runs.
 !macro CLEAR_PROCESS_PATH_FILTER
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", p 0)'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", p 0)'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM", p 0)'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID", p 0)'
   StrCpy $processPathFilter "$$false"
 !macroend
 

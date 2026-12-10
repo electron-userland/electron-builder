@@ -11,12 +11,16 @@ import { beforeAll, expect } from "vitest"
 
 const templatePath = path.join(__dirname, "../../../packages/app-builder-lib/templates/nsis/include/allowOnlyOneInstallerInstance.nsh")
 const uninstallerPath = path.join(__dirname, "../../../packages/app-builder-lib/templates/nsis/uninstaller.nsh")
+const installUtilPath = path.join(__dirname, "../../../packages/app-builder-lib/templates/nsis/include/installUtil.nsh")
 
 // the environment variables the running-app check hands the directories to PowerShell in
 const INSTDIR_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR"
 const INSTALL_LOCATION_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY}"
 // the environment variable that holds the process ID of the installer or uninstaller, which the PowerShell commands skip
 const PID_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID"
+// the environment variable that holds the process ID of the installer that runs the uninstaller of the installed version, which the
+// PowerShell commands skip as well
+const INSTALLER_PID_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID"
 // the environment variables FIND_PROCESS hands the image name and the user name to cmd.exe in, for tasklist
 const IMAGE_NAME_ENV = "ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME"
 const USER_NAME_ENV = "ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME"
@@ -138,8 +142,8 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
     "  !insertmacro CHECK_APP_RUNNING",
     '  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"',
     "  !insertmacro CLEAR_PROCESS_PATH_FILTER",
-    ...["INSTDIR", "HKCU", "HKLM", "PID"].map((it, index) => `  ReadEnvStr $R${index + 2} ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`),
-    '  ${if} "$R2$R3$R4$R5" != ""',
+    ...["INSTDIR", "HKCU", "HKLM", "PID", "INSTALLER_PID"].map((it, index) => `  ReadEnvStr $R${index + 2} ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`),
+    '  ${if} "$R2$R3$R4$R5$R6" != ""',
     `    StrCpy $R1 ${VARIABLES_SET_AFTER_CHECK}`,
     "  ${elseIf} $IsPowerShellAvailable == 0",
     // once the check is done the filter names no variable: FIND_PROCESS finds no process that runs from $INSTDIR, also with the variable of
@@ -198,6 +202,40 @@ async function compileKillProcessProbe(dir: string): Promise<string> {
     "SectionEnd",
   ])
   return probe
+}
+
+// the exit code of the launcher once the program it runs has exited: LAUNCHER_DONE + the exit code of that program
+const LAUNCHER_DONE = 30
+
+// Stands in for an installer that runs the uninstaller of the installed version: the uninstallOldVersion macro of installUtil.nsh, which
+// sets the environment variable of the installer's process ID around the call of the uninstallOldVersion function, with a function in
+// place of that one that runs the program in PROBE_PROGRAM. The launcher exits with LAUNCHER_DONE + the exit code of the program, and with
+// the exit code that Stop-Process gives it when KILL_PROCESS ends it.
+async function compileLauncher(dir: string): Promise<string> {
+  const launcher = path.join(dir, "launcher.exe")
+  const macro = /^!macro uninstallOldVersion ROOT_KEY$[\s\S]*?^!macroend$/m.exec(await fs.readFile(installUtilPath, "utf8"))
+  if (macro == null) {
+    throw new Error("the uninstallOldVersion macro not found in installUtil.nsh")
+  }
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `OutFile "${launcher}"`,
+    // the root key, which the macro pushes, then the program in place of the uninstaller
+    "Function uninstallOldVersion",
+    "  Pop $R0",
+    "  ReadEnvStr $R1 PROBE_PROGRAM",
+    "  ExecWait '\"$R1\"' $R0",
+    "FunctionEnd",
+    macro[0],
+    "Section",
+    "  !insertmacro uninstallOldVersion SHELL_CONTEXT",
+    `  IntOp $R0 $R0 + ${LAUNCHER_DONE}`,
+    "  SetErrorLevel $R0",
+    "SectionEnd",
+  ])
+  return launcher
 }
 
 // exit codes of the fallback probe (FALLBACK_NOT_RUNNING is the result of FIND_PROCESS)
@@ -585,12 +623,12 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(assignments.filter(line => line.includes("$$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_"))).toHaveLength(2)
     })
 
-    test("both PowerShell commands that list processes skip the process whose ID the check sets, the installer's or uninstaller's own", () => {
+    test("both PowerShell commands that list processes skip the process whose ID the check sets, the installer's or uninstaller's own, and the installer that runs the uninstaller", () => {
       const queries = powerShellCalls(templateContent).filter(call => call.includes("Win32_Process"))
       // FIND_PROCESS and KILL_PROCESS
       expect(queries).toHaveLength(2)
       for (const query of queries) {
-        expect(query).toContain(`? {$$_.ProcessId -ne $$env:${PID_ENV} -and $$_.Path -and ($processPathFilter)}`)
+        expect(query).toContain(`? {$$_.ProcessId -ne $$env:${PID_ENV} -and $$_.ProcessId -ne $$env:${INSTALLER_PID_ENV} -and $$_.Path -and ($processPathFilter)}`)
       }
     })
 
@@ -802,9 +840,16 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         await fs.copyFile(await compileSleeper(dir), appExe)
         const probe = await compileFindProcessProbe(dir)
         // the variable of an InstallLocation in HKLM, which the probe does not write, set in the environment the probe starts with: the
-        // filter does not name it, and CLEAR_PROCESS_PATH_FILTER removes it
+        // filter does not name it, and CLEAR_PROCESS_PATH_FILTER removes it. So does it remove the process ID of an installer, which the
+        // uninstaller of the installed version inherits (here the ID of this process, which runs from no directory the probe checks).
         const findProcess = (instDir: string, installLocation = "") =>
-          run(probe, { ...process.env, PROBE_INSTDIR: instDir, PROBE_INSTALL_LOCATION: installLocation, ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM: appDir })
+          run(probe, {
+            ...process.env,
+            PROBE_INSTDIR: instDir,
+            PROBE_INSTALL_LOCATION: installLocation,
+            ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM: appDir,
+            [INSTALLER_PID_ENV]: String(process.pid),
+          })
 
         expect(await findProcess(appDir)).toBe(NOT_RUNNING)
         const app = spawn(appExe, [], { stdio: "ignore" })
@@ -852,6 +897,41 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
           expect(await run(findProcess, env)).toBe(RUNNING)
           // FIND_PROCESS finds no process once KILL_PROCESS has ended the app
           expect(await run(killProcess, env)).toBe(NOT_RUNNING)
+        } finally {
+          app.kill()
+        }
+      }
+    )
+
+    // as the uninstaller of the installed version, run by an installer started from the installation directory: the kill-process probe
+    // stands in for the uninstaller, outside the directory (as the copy uninstallOldVersion runs), and the launcher in the directory for the
+    // installer
+    test.ifWindows(
+      "does not count the installer that runs it, which hands it its process ID: KILL_PROCESS ends the app and not the installer, which runs from the directory it checks",
+      { timeout: 180_000 },
+      async ({ expect, tmpDir }) => {
+        const tempDir = await tmpDir.getTempDir({ prefix: "nsis-process-check" })
+        await fs.mkdir(tempDir, { recursive: true })
+        // the long path, as Win32_Process reports it
+        const dir = await fs.realpath(tempDir)
+        const appDir = path.join(dir, "Test App")
+        await fs.mkdir(appDir)
+        const appExe = path.join(appDir, "Test App.exe")
+        await fs.copyFile(await compileSleeper(dir), appExe)
+        const launcher = path.join(appDir, "launcher.exe")
+        await fs.copyFile(await compileLauncher(dir), launcher)
+        const env = { ...process.env, PROBE_INSTDIR: appDir, PROBE_INSTALL_LOCATION: "", PROBE_PROGRAM: await compileKillProcessProbe(dir) }
+
+        // the probe finds no process: the launcher is no running app
+        expect(await run(launcher, env)).toBe(LAUNCHER_DONE + NOT_RUNNING)
+        const app = spawn(appExe, [], { stdio: "ignore" })
+        try {
+          await new Promise((resolve, reject) => {
+            app.once("spawn", resolve)
+            app.once("error", reject)
+          })
+          // the probe finds no process once KILL_PROCESS has ended the app, and the launcher reaches its end
+          expect(await run(launcher, env)).toBe(LAUNCHER_DONE + NOT_RUNNING)
         } finally {
           app.kill()
         }
@@ -1109,8 +1189,10 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   // A real CimInstance (not a hashtable): a scalar CimInstance lacks .Count in Windows PowerShell 5.1. Built with the .NET API rather
   // than New-CimInstance, and the error with $PSCmdlet.WriteError rather than Write-Error: a cmdlet outside Microsoft.PowerShell.Core
   // is auto-loaded from a module, which can take longer than the timeout below on CI runners.
-  // OWN_PROCESS_ID is the process ID of the installer (in its environment variable, set below), which FIND skips.
+  // OWN_PROCESS_ID is the process ID of the installer (in its environment variable, set below), which FIND skips, and
+  // INSTALLER_PROCESS_ID the one of the installer that runs the uninstaller (in its environment variable as well), which FIND skips too.
   const OWN_PROCESS_ID = 100
+  const INSTALLER_PROCESS_ID = 102
   const cimProcess = (processId: number) =>
     "$p = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_Process'); $p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('Path', 'fixture', [Microsoft.Management.Infrastructure.CimFlags]::None)); " +
     `$p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('ProcessId', [uint32]${processId}, [Microsoft.Management.Infrastructure.CimFlags]::None)); $p`
@@ -1119,6 +1201,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     ["one CIM process", cimProcess(OWN_PROCESS_ID + 1), 0],
     ["multiple CIM processes", `1..2 | % { ${cimProcess(OWN_PROCESS_ID + 1)} }`, 0],
     ["the installer's own process", cimProcess(OWN_PROCESS_ID), 1],
+    ["the installer that runs the uninstaller", cimProcess(INSTALLER_PROCESS_ID), 1],
     ["query error", "$PSCmdlet.WriteError([Management.Automation.ErrorRecord]::new([Exception]::new('simulated CIM failure'), 'SimulatedCimFailure', 'NotSpecified', $null))", 3],
   ] as const)("PowerShell FIND contract: %s", (_name, output, expected) => {
     const command = findProcessMacro
@@ -1137,6 +1220,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         TMP: process.env.TMP,
         USERPROFILE: process.env.USERPROFILE,
         [PID_ENV]: String(OWN_PROCESS_ID),
+        [INSTALLER_PID_ENV]: String(INSTALLER_PROCESS_ID),
       },
       timeout: 15000,
     })
@@ -1185,5 +1269,25 @@ describe("uninstaller.nsh — un.checkAppRunning", () => {
         .map(line => line.trim())
         .filter(line => line !== "")
     ).toEqual(["!insertmacro CHECK_APP_RUNNING", "!insertmacro CLEAR_PROCESS_PATH_FILTER"])
+  })
+})
+
+// the launcher of the Windows test above runs this macro, with a stand-in for the function it calls
+describe("installUtil.nsh — uninstallOldVersion", () => {
+  test("hands the uninstaller of the installed version the process ID of the installer, set right before the call and removed right after", async () => {
+    const body = /^!macro uninstallOldVersion ROOT_KEY$([\s\S]*?)^!macroend$/m.exec(await fs.readFile(installUtilPath, "utf8"))?.[1] ?? ""
+    expect(
+      withoutComments(body)
+        .split("\n")
+        .map(line => line.trim())
+        .filter(line => line !== "")
+    ).toEqual([
+      // the process ID through the stack, which System::Call pops itself
+      "System::Call 'kernel32::GetCurrentProcessId() i .s'",
+      `System::Call 'kernel32::SetEnvironmentVariable(t "${INSTALLER_PID_ENV}", t s)'`,
+      'Push "${ROOT_KEY}"',
+      "Call uninstallOldVersion",
+      `System::Call 'kernel32::SetEnvironmentVariable(t "${INSTALLER_PID_ENV}", p 0)'`,
+    ])
   })
 })
