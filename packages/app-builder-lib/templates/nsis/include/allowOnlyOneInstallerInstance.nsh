@@ -156,23 +156,31 @@
 !macroend
 
 !macro FIND_PROCESS _FILE _RETURN
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  # the image name in $1, read once, before a register or _RETURN is written: a caller can pass one of the registers below, and the same
+  # register as both parameters
+  StrCpy $1 "${_FILE}"
   ${if} $IsPowerShellAvailable == 0
     # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
     nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
-    Pop ${_RETURN}
-    ${if} ${_RETURN} != 0
-    ${andIf} ${_RETURN} != 1
-      # Neither absence nor a broader termination scope has been established.
+    # 0: a process of the app runs, 1: none runs, 3: the query failed (its catch), such as when the WMI service does not run. A timeout,
+    # "error" (PowerShell did not start) and any other exit code end the check: the query has neither found the app nor ruled it out.
+    Pop $0
+    ${if} $0 != 0
+    ${andIf} $0 != 1
+    ${andIf} $0 != 3
       !insertmacro ABORT_PROCESS_CHECK
     ${endIf}
   ${endIf}
+  # tasklist finds the app by its image name when IS_POWERSHELL_AVAILABLE found no PowerShell, and after a query that failed (without
+  # PowerShell, $0 holds the value of the caller and the first condition holds). A tasklist that cannot list processes writes no row of the
+  # file, so the app counts as not running. FIND_PROCESS leaves $IsPowerShellAvailable as it is: KILL_PROCESS ends the app through the
+  # path-filtered PowerShell command also after a query that failed, and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell.
   ${if} $IsPowerShellAvailable != 0
-    Push $0
-    Push $1
-    Push $2
-    Push $3
-    # the image name in $1, read once, before a register is written, as a caller can pass one of the registers below
-    StrCpy $1 "${_FILE}"
+  ${orIf} $0 == 3
     # tasklist puts the image name of its filter unescaped into a WQL string in single quotes, which a single quote in the name would end:
     # $2 is the image name with each single quote written \', as WQL escapes it (a file name holds no other character that WQL escapes).
     # The loop counts the offset $3 down from the length of the name: StrCmp compares as Windows sorts, which ignores characters such as
@@ -233,12 +241,13 @@
     ${else}
       StrCpy $0 0
     ${endIf}
-    Pop $3
-    Pop $2
-    Pop $1
-    Exch $0
-    Pop ${_RETURN}
   ${endIf}
+  # the registers of the caller, then the result in _RETURN, which can be one of them
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+  Pop ${_RETURN}
 !macroend
 
 !macro KILL_PROCESS _FILE _FORCE
