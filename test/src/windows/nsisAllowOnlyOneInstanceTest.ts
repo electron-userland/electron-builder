@@ -1026,8 +1026,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   // Check ordered branches, not just the presence of an abort somewhere in the file.
   const instructions = (body: string) => body.replace(/#.*$/gm, "").replace(/\s+/g, " ").trim()
 
-  // 0 and 1 are the answer of the query, 3 (its catch) is a query that failed, such as when the WMI service does not run: the rows of tasklist
-  // decide for that call, as without PowerShell. A timeout, a launch error ("error") and any other exit code end the check. Only
+  // 0 and 1 are the answer of the query, 3 (its catch) is a query whose Get-CimInstance call failed: the rows of tasklist decide for that
+  // call, as without PowerShell. A timeout, a launch error ("error") and any other exit code end the check. Only
   // IS_POWERSHELL_AVAILABLE sets $IsPowerShellAvailable, which alone selects taskkill in KILL_PROCESS, so a failed query never reaches taskkill.
   test("FIND aborts on every result but 0, 1 and 3, leaves 3 to the rows of tasklist, and never reaches taskkill", () => {
     expect(instructions(findProcessMacro)).toContain(

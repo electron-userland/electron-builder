@@ -166,8 +166,8 @@
   ${if} $IsPowerShellAvailable == 0
     # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
     nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
-    # 0: a process of the app runs, 1: none runs, 3: the query failed (its catch), such as when the WMI service does not run. A timeout,
-    # "error" (PowerShell did not start) and any other exit code end the check: the query has neither found the app nor ruled it out.
+    # 0: a process of the app runs, 1: none runs, 3: Get-CimInstance failed (the catch of the query). A timeout, "error" (PowerShell did
+    # not start) and any other exit code end the check: the query has neither found the app nor ruled it out.
     Pop $0
     ${if} $0 != 0
     ${andIf} $0 != 1
@@ -176,9 +176,10 @@
     ${endIf}
   ${endIf}
   # tasklist finds the app by its image name when IS_POWERSHELL_AVAILABLE found no PowerShell, and after a query that failed (without
-  # PowerShell, $0 holds the value of the caller and the first condition holds). A tasklist that cannot list processes writes no row of the
-  # file, so the app counts as not running. FIND_PROCESS leaves $IsPowerShellAvailable as it is: KILL_PROCESS ends the app through the
-  # path-filtered PowerShell command also after a query that failed, and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell.
+  # PowerShell, $0 holds the value of the caller and the first condition holds). tasklist queries WMI as well: a tasklist that cannot list
+  # processes (such as when the WMI service is disabled) writes no row of the file, so the app counts as not running. FIND_PROCESS leaves
+  # $IsPowerShellAvailable as it is: KILL_PROCESS ends the app through the path-filtered PowerShell command also after a query that failed,
+  # and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell.
   ${if} $IsPowerShellAvailable != 0
   ${orIf} $0 == 3
     # tasklist puts the image name of its filter unescaped into a WQL string in single quotes, which a single quote in the name would end:
