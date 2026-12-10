@@ -185,7 +185,7 @@ async function compileKillProcessProbe(dir: string): Promise<string> {
     "!include allowOnlyOneInstallerInstance.nsh",
     // declared by the template without a customCheckAppRunning
     "Var pid",
-    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE, FIND_PROCESS and KILL_PROCESS insert
+    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE and FIND_PROCESS insert
     'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
     `OutFile "${probe}"`,
     "Section",
@@ -290,7 +290,7 @@ async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise
     // declared by IS_POWERSHELL_AVAILABLE and by the template without a customCheckAppRunning
     "Var IsPowerShellAvailable",
     "Var pid",
-    // the message of ABORT_PROCESS_CHECK, which FIND_PROCESS and KILL_PROCESS insert
+    // the message of ABORT_PROCESS_CHECK, which FIND_PROCESS inserts
     'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
     `OutFile "${probe}"`,
     "Section",
@@ -650,11 +650,9 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         "Push $1",
         'Push "${_FORCE}"',
         "Pop $0",
-        // PowerShell and its exit code; on a timeout or a command that could not start, the registers are restored before the check aborts
+        // PowerShell and its result: the exit code, "timeout" or "error"
         "nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}",
         "Pop $1",
-        "Pop $1",
-        "Pop $0",
         // or taskkill per machine or per user, and its exit code
         "nsExec::Exec",
         "nsExec::Exec",
@@ -922,12 +920,12 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     expect(findProcessMacro).not.toMatch(/StrCpy\s+\$IsPowerShellAvailable/)
   })
 
-  test("KILL timeout or launch error restores registers and aborts, numeric exits allow rechecking", () => {
+  // FIND_PROCESS, which follows each KILL_PROCESS in the check, decides whether the app runs
+  test("KILL leaves every result of PowerShell to the recheck, a timeout and a launch error included, and restores the registers", () => {
     const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)![0]
     expect(instructions(killMacro)).toContain("!macro KILL_PROCESS _FILE _FORCE Push $0 Push $1")
-    expect(instructions(killMacro)).toContain(
-      'Pop $1 ${if} $1 == "timeout" ${orIf} $1 == "error" Pop $1 Pop $0 !insertmacro ABORT_PROCESS_CHECK ${endIf} ${endIf} ${if} $IsPowerShellAvailable != 0'
-    )
+    expect(instructions(killMacro)).toMatch(/ nsExec::Exec \/TIMEOUT=\$\{APP_PROCESS_QUERY_TIMEOUT\} `[^`]+` Pop \$1 \$\{endIf\} \$\{if\} \$IsPowerShellAvailable != 0 /)
+    expect(killMacro).not.toContain("ABORT_PROCESS_CHECK")
     expect(instructions(killMacro)).toMatch(/Pop \$1 \$\{endIf\} Pop \$1 Pop \$0 !macroend$/)
     expect(killMacro).not.toMatch(/StrCpy\s+\$IsPowerShellAvailable/)
     expect(killMacro).toContain('StrCpy $0 "/F"')
@@ -1005,7 +1003,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     })
   }
 
-  // Execute the actual NSIS branch/stack handling with a deterministic nsExec result.
+  // Execute the actual NSIS branch/stack handling with a deterministic nsExec result: every result, a timeout and a launch error included,
+  // restores the registers and the stack, and the installer goes on (exit code 0).
   // Real timeout and process-lifetime behavior needs a separate native fixture.
   for (const result of ["0", "1", "7", "timeout", "error"]) {
     test.runIf(process.platform === "win32")(`native KILL result ${result}`, async ({ tmpDir }) => {
@@ -1013,7 +1012,6 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       const makensis = await getMakeNsisPath("0.0.0", dir)
       const exe = path.join(dir, "kill-result.exe")
       const kill = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)![0].replace(/^\s*nsExec::Exec.*$/gm, `    Push "${result}"`)
-      const abort = templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0]
       const script = [
         "Unicode true",
         "RequestExecutionLevel user",
@@ -1021,8 +1019,6 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         `OutFile "${exe}"`,
         '!include "LogicLib.nsh"',
         "Var IsPowerShellAvailable",
-        'LangString appProcessCheckFailed 1033 "Process check failed. Setup will now exit."',
-        abort,
         kill,
         "Section",
         "StrCpy $IsPowerShellAvailable 0",
@@ -1045,16 +1041,20 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(compiled.stdout + compiled.stderr).not.toMatch(/warning|error/i)
       expect(compiled.status).toBe(0)
       const run = spawnSync(exe, [], { env, timeout: 10000 })
-      expect(run.status).toBe(result === "timeout" || result === "error" ? 2 : 0)
+      expect(run.status).toBe(0)
     })
   }
 
+  // [name, the result of each KILL_PROCESS, how many FIND_PROCESS calls find the app, exit code, the sum of the force flags of KILL_PROCESS]
   for (const [name, result, presentChecks, expected, forced] of [
     ["already exited", 1, 1, 0, 0],
     ["force succeeds", 1, 2, 0, 1],
-    ["still running", 1, 99, 2, 2],
-    ["timeout", "timeout", 1, 2, 0],
-    ["launch error", "error", 1, 2, 0],
+    ["keeps running", 1, 99, 2, 2],
+    // after a KILL_PROCESS that timed out or could not start PowerShell, FIND_PROCESS decides, as after any other result
+    ["timeout, app exited", "timeout", 1, 0, 0],
+    ["timeout, app keeps running", "timeout", 99, 2, 2],
+    ["launch error, app exited", "error", 1, 0, 0],
+    ["launch error, app keeps running", "error", 99, 2, 2],
   ] as const) {
     test.runIf(process.platform === "win32")(`native process recheck loop: ${name}`, async ({ tmpDir }) => {
       const dir = await tmpDir.createTempDir()
@@ -1078,8 +1078,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         '!define APP_EXECUTABLE_FILENAME "unused.exe"',
         '!define PRODUCT_NAME "Fixture"',
         "Var IsPowerShellAvailable",
-        ...["appProcessCheckFailed", "appRunning", "appClosing", "appCannotBeClosed"].map(name => `LangString ${name} 1033 "${name}"`),
-        templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0],
+        ...["appRunning", "appClosing", "appCannotBeClosed"].map(name => `LangString ${name} 1033 "${name}"`),
         kill,
         "!macro FIND_PROCESS _FILE _RETURN",
         "IntOp $R5 $R5 + 1",

@@ -258,18 +258,14 @@
 
   ${if} $IsPowerShellAvailable == 0
     nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+    # the exit code of the command, "timeout" or "error" (PowerShell did not start), none of which ends the check: the FIND_PROCESS that
+    # follows each KILL_PROCESS in the check finds an app that keeps running (after a Stop-Process race, an access error, or a command that
+    # timed out or did not start), which leads to the force/retry loop.
     Pop $1
-    # Numeric exits can be Stop-Process races or access errors. Let FIND and the
-    # existing force/retry loop decide whether the app is still running.
-    ${if} $1 == "timeout"
-    ${orIf} $1 == "error"
-      Pop $1
-      Pop $0
-      !insertmacro ABORT_PROCESS_CHECK
-    ${endIf}
   ${endIf}
   ${if} $IsPowerShellAvailable != 0
-    # PowerShell was unavailable from the outset; preserve the existing fallback.
+    # only when IS_POWERSHELL_AVAILABLE found no PowerShell: a PowerShell command that times out or fails never leads to taskkill, which ends
+    # processes by image name.
     # taskkill by absolute path: a bare name is looked up in the installer's directory and the current directory first
     !ifdef INSTALL_MODE_PER_ALL_USERS
       nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`
