@@ -33,7 +33,7 @@ async function compileProbe(dir: string, name: string, powerShell: string, nsis?
       "SilentInstall silent",
       `!addincludedir "${templates}"`,
       `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
-      // the documented override of the 30 s default, so that the probe of a hanging PowerShell times out quickly
+      // the documented override of the 120 s default, so that the probe of a hanging PowerShell times out quickly
       ...(timeout == null ? [] : [`!define APP_PROCESS_QUERY_TIMEOUT ${timeout}`]),
       "!include LogicLib.nsh",
       // a custom check skips getProcessInfo.nsh (and its unused $pid), CHECK_APP_RUNNING isn't inserted

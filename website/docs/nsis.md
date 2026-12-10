@@ -54,10 +54,10 @@ The built-in app-running check exits with code `2` if a PowerShell availability 
 
 Once the check is done, a `FIND_PROCESS` or `KILL_PROCESS` in a custom script (such as `customInstall`) matches no process through PowerShell, while the `tasklist`/`taskkill` fallback, and the `tasklist` check of a `FIND_PROCESS` whose PowerShell query fails, match processes by image name.
 
-Each PowerShell command of the check has 30 seconds: nsExec ends a command after 30 seconds without output, and these commands write no output (only the termination command writes error messages, such as for a process it cannot end, after which its 30 seconds start again). To override it, define `APP_PROCESS_QUERY_TIMEOUT` in milliseconds at the top level of your [custom include](#custom-nsis-script), before the built-in template is included, for example:
+Each PowerShell command of the check has 120 seconds: nsExec ends a command after 120 seconds without output, and these commands write no output (only the termination command writes error messages, such as for a process it cannot end, after which its 120 seconds start again). To override it, define `APP_PROCESS_QUERY_TIMEOUT` in milliseconds at the top level of your [custom include](#custom-nsis-script), before the built-in template is included, for example:
 
 ```nsis
-!define APP_PROCESS_QUERY_TIMEOUT 60000
+!define APP_PROCESS_QUERY_TIMEOUT 300000
 ```
 
 An update runs the uninstaller embedded in the installed version, with the check of the electron-builder version that built it.

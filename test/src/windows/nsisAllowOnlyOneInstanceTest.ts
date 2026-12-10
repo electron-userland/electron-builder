@@ -1020,7 +1020,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     for (const call of calls) {
       expect(call).toContain("/TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}")
     }
-    expect(templateContent).toContain("!define /ifndef APP_PROCESS_QUERY_TIMEOUT 30000")
+    expect(templateContent).toContain("!define /ifndef APP_PROCESS_QUERY_TIMEOUT 120000")
   })
 
   // Check ordered branches, not just the presence of an abort somewhere in the file.

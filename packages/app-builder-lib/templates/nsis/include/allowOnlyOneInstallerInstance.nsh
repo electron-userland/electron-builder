@@ -114,7 +114,7 @@
 # nsExec ends a command after APP_PROCESS_QUERY_TIMEOUT milliseconds without output. The PowerShell commands of the check write no output
 # (KILL_PROCESS writes only error messages, such as the one of a process it cannot end, after which the time starts again), so this is the
 # time each of them has. Allow slow PowerShell startup, but do not wait forever for a process that hangs on exit.
-!define /ifndef APP_PROCESS_QUERY_TIMEOUT 30000
+!define /ifndef APP_PROCESS_QUERY_TIMEOUT 120000
 
 # Never widen a path-filtered operation to a name-based kill after a failure.
 !macro ABORT_PROCESS_CHECK
