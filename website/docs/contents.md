@@ -123,6 +123,10 @@ fileOptions:
       to: shared-assets
 ```
 
+### Destinations inside `app.asar` {#destinations-inside-app-asar}
+
+Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`, naming the file and its path in the archive. To place files next to `app.asar`, copy them with [`extraResources`](#extraresources).
+
 ## Extra Files and Resources
 
 Copy files into the packaged app outside the ASAR archive:

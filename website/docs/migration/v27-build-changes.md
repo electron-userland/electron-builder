@@ -31,6 +31,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Dependency names are validated](#dependency-names-are-validated) | Fails build | Only if a `package.json` lists a dependency key that is not one folder name or `@scope/name`: correct or remove the key the error names, or, when the error names a dependency, update or replace that dependency |
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
+| [`files` destinations stay inside `app.asar`](#files-destinations-stay-inside-app-asar) | Fails build | Only with asar, for a `fileOptions.files` `to` that leads out of the app directory: keep it inside, or copy those files with `extraResources` |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
@@ -315,6 +316,14 @@ Relatedly, `nativeModules.buildDependenciesFromSource` no longer skips the nativ
 A `to` path that is absolute (POSIX, drive-letter, or UNC) or that escapes the build output directory now throws an `InvalidConfigurationError`. v26 accepted these and copied files onto the build machine outside the packaged app.
 
 **Action is required only if** a build starts failing here — make the `to` path relative and keep it inside the output directory.
+
+### `files` destinations stay inside `app.asar` {#files-destinations-stay-inside-app-asar}
+
+**How you'll find out:** **Fails the build**, naming the file and its path in the archive, with a link here.
+
+Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`.
+
+**Action is required only if** a build fails here: keep the `to` inside the app directory, or copy those files with `extraResources`.
 
 ### `asar.ordering` is now applied {#asar-ordering-is-now-applied}
 

@@ -1,5 +1,5 @@
-import { AsarPackager } from "app-builder-lib/src/asar/asarUtil"
-import { FileMatcher } from "app-builder-lib/src/fileMatcher"
+import { ASAR_DESTINATIONS_DOCS_URL, ASAR_DESTINATIONS_MIGRATION_URL, AsarPackager } from "app-builder-lib/src/asar/asarUtil"
+import { FileMatcher, getFileMatchers } from "app-builder-lib/src/fileMatcher"
 import {
   assertValidDependencyName,
   DEPENDENCY_NAMES_DOCS_URL,
@@ -13,7 +13,7 @@ import { PnpmNodeModulesCollector } from "app-builder-lib/src/node-module-collec
 import { TraversalNodeModulesCollector } from "app-builder-lib/src/node-module-collector/traversalNodeModulesCollector"
 import type { DependencyGraph, NodeModuleInfo, NpmDependency, PnpmDependency } from "app-builder-lib/src/node-module-collector/types"
 import { YarnBerryNodeModulesCollector } from "app-builder-lib/src/node-module-collector/yarnBerryNodeModulesCollector"
-import { computeNodeModuleFileSets, ResolvedFileSet } from "app-builder-lib/src/util/appFileCopier"
+import { computeFileSets, computeNodeModuleFileSets, ResolvedFileSet } from "app-builder-lib/src/util/appFileCopier"
 import { Arch, ExternalLinkPolicy, InvalidConfigurationError } from "builder-util"
 import { Stats } from "fs"
 import * as fs from "fs/promises"
@@ -444,9 +444,43 @@ describe("app.asar", () => {
     const error = await rejection(pack)
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain(JSON.stringify(path.join("..", "sub", "native.node")))
-    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`)).toBe(true)
+    expect(error.message.endsWith(` See ${ASAR_DESTINATIONS_DOCS_URL} and ${ASAR_DESTINATIONS_MIGRATION_URL}`)).toBe(true)
     await expect(fs.lstat(path.join(resourcesDir, "sub"))).rejects.toThrow("ENOENT")
     await expect(fs.lstat(path.join(resourcesDir, "app.asar"))).rejects.toThrow("ENOENT")
+  })
+
+  test("so is a file of a fileOptions.files entry whose to leads out of the app directory", async ({ expect, tmpDir }) => {
+    const base = await tmpDir.getTempDir({ prefix: "asar-destination" })
+    const appDir = path.join(base, "app")
+    const outDir = path.join(base, "out")
+    const resourcesDir = path.join(outDir, "resources")
+    const defaultDestination = path.join(resourcesDir, "app")
+    await fse.outputFile(path.join(appDir, "main.js"), "main")
+    await fse.outputFile(path.join(appDir, "extra", "data.txt"), "data")
+    await fs.mkdir(resourcesDir, { recursive: true })
+
+    const matchers = getFileMatchers({ fileOptions: { files: ["main.js", { from: "extra", to: "../extra" }] } }, "files", defaultDestination, {
+      macroExpander: it => it,
+      customBuildOptions: {},
+      globalOutDir: outDir,
+      defaultSrc: appDir,
+    })
+    const packager = { projectDir: base, appDir, getWorkspaceRoot: () => Promise.resolve(base), getExternalLinkPolicy: () => Promise.resolve(ExternalLinkPolicy.NONE) }
+    const fileSets = await computeFileSets(matchers ?? [], null, packager as any)
+    const error = await rejection(
+      new AsarPackager(packager as any, { defaultDestination, resourcePath: resourcesDir, options: { smartUnpack: false }, unpackPattern: undefined }).pack(fileSets)
+    )
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect(error.message).toContain(JSON.stringify(path.join("..", "extra", "data.txt")))
+    await expect(fs.lstat(path.join(resourcesDir, "app.asar"))).rejects.toThrow("ENOENT")
+  })
+
+  test("the linked sections exist on the contents and build changes pages", async ({ expect }) => {
+    expect(ASAR_DESTINATIONS_DOCS_URL).toBe("https://www.electron.build/docs/contents#destinations-inside-app-asar")
+    expect(ASAR_DESTINATIONS_MIGRATION_URL).toBe("https://www.electron.build/docs/migration/v27-build-changes#files-destinations-stay-inside-app-asar")
+    const docs = path.join(import.meta.dirname, "../../website/docs")
+    expect(await fs.readFile(path.join(docs, "contents.md"), "utf8")).toContain("{#destinations-inside-app-asar}")
+    expect(await fs.readFile(path.join(docs, "migration", "v27-build-changes.md"), "utf8")).toContain("{#files-destinations-stay-inside-app-asar}")
   })
 
   test.ifWindows("a file on another drive than the archive is refused", async ({ expect, tmpDir }) => {
