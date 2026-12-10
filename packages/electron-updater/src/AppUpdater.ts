@@ -1927,9 +1927,6 @@ function hasPrereleaseComponents(version: SemVer) {
   return versionPrereleaseComponent != null && versionPrereleaseComponent.length > 0
 }
 
-// declared next to the logger helpers in util.ts, which compare a logger's debug() with its no-op one; index.ts exports it from here
-export { NoOpLogger } from "./util.js"
-
 export interface UpdateInfoAndProvider {
   info: UpdateInfo
   provider: Provider<any>
