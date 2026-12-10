@@ -463,12 +463,24 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
     test.for([
       ["the subject holds no quote", { subject: "CN=Acme Corp, O=Acme Corporation, C=US" }],
       ["a value of the subject is quoted only for its comma", { subject: 'CN=Acme Corp, O="Acme, Inc.", C=US' }],
+      ['a value of the subject is empty, which Windows writes as ""', { subject: 'CN=Acme Corp, OU="", O=Acme Corporation, C=US' }],
       ["the signature is not valid", { subject: QUOTED_SUBJECT, status: 4 }],
     ] as const)("a failure states no quote rule when %s", async ([, json], { tmpDir }) => {
       const { defaultFile, logger, makeJson } = await setup(tmpDir)
       mockPsSuccess(makeJson(json))
       const message = expectVerificationFailure(await verifySignature(["CN=Other Corp, O=Acme Corporation, C=US"], defaultFile, logger))
       expect(message).not.toContain(VALUE_SYNTAX_DOCS)
+    })
+
+    test.for([
+      ["at the start of a value", 'CN="""Acme", O=Acme Corporation, C=US'],
+      ["at the end of a value", 'CN="Acme""", O=Acme Corporation, C=US'],
+      ["in a value after an empty value", 'CN=Acme Corp, OU="", O="Acme ""Labs""", C=US'],
+    ] as const)("a failure states the quote rule when the subject holds a quote %s", async ([, subject], { tmpDir }) => {
+      const { defaultFile, logger, makeJson } = await setup(tmpDir)
+      mockPsSuccess(makeJson({ subject }))
+      const message = expectVerificationFailure(await verifySignature(["CN=Other Corp, O=Acme Corporation, C=US"], defaultFile, logger))
+      expect(message).toContain(VALUE_SYNTAX_DOCS)
     })
 
     test("single-byte hex escapes that are not UTF-8 in a publisherName DN are decoded as Latin-1", async ({ tmpDir }) => {

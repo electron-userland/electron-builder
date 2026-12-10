@@ -296,8 +296,9 @@ function evaluateSignatureResult(
         reason = "Windows reports the signer of a Windows security catalog for the update file (allowCatalogSignature is true), but that signer does not match publisherName. "
       }
       // the signer is compared and does not match: when a value of its subject holds a quote, which Windows writes as "" inside the quoted
-      // value, the failure states how a publisherName writes one; a subject that quotes a value only for a comma (O="Acme, Inc.") has no ""
-      if (subject.includes('""')) {
+      // value, the failure states how a publisherName writes one; a value quoted only for a comma (O="Acme, Inc.") or because it is empty
+      // (OU="") holds no "" inside its quotes
+      if ([...subject.matchAll(/"((?:[^"]|"")*)"/g)].some(([, value]) => value.includes('""'))) {
         quoteNote =
           `Inside a quoted value of a certificate subject, "" is one quote, and a publisherName matches a value that holds a quote only when it holds the quote too, ` +
           `for example written as the subject shows it: CN="Acme ""Corp""" for the common name Acme "Corp". ${PUBLISHER_NAME_VALUE_SYNTAX_DOCS}`
