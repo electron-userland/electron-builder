@@ -15,6 +15,8 @@ const uninstallerPath = path.join(__dirname, "../../../packages/app-builder-lib/
 // the environment variables the running-app check hands the directories to PowerShell in
 const INSTDIR_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR"
 const INSTALL_LOCATION_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY}"
+// the environment variable that holds the process ID of the installer or uninstaller, which the PowerShell commands skip
+const PID_ENV = "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID"
 
 // the statement every PowerShell command of the template starts with, NSIS-escaped
 const FIXED_MODULE_PATH = "$$env:PSModulePath = $$PSHOME + '\\Modules'; "
@@ -133,8 +135,8 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
     "  !insertmacro CHECK_APP_RUNNING",
     '  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"',
     "  !insertmacro CLEAR_PROCESS_PATH_FILTER",
-    ...["INSTDIR", "HKCU", "HKLM"].map((it, index) => `  ReadEnvStr $R${index + 2} ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`),
-    '  ${if} "$R2$R3$R4" != ""',
+    ...["INSTDIR", "HKCU", "HKLM", "PID"].map((it, index) => `  ReadEnvStr $R${index + 2} ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`),
+    '  ${if} "$R2$R3$R4$R5" != ""',
     `    StrCpy $R1 ${VARIABLES_SET_AFTER_CHECK}`,
     "  ${elseIf} $IsPowerShellAvailable == 0",
     // once the check is done the filter names no variable: FIND_PROCESS finds no process that runs from $INSTDIR, also with the variable of
@@ -146,6 +148,49 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
     `      StrCpy $R1 ${FOUND_AFTER_CHECK}`,
     "    ${endIf}",
     "  ${endIf}",
+    "  SetErrorLevel $R1",
+    "SectionEnd",
+  ])
+  return probe
+}
+
+// Runs the installer's CHECK_APP_RUNNING with $INSTDIR read from PROBE_INSTDIR, then KILL_PROCESS with PowerShell, forced, and exits with
+// the result of FIND_PROCESS after it: NOT_RUNNING when no process runs from $INSTDIR, RUNNING when one does, POWERSHELL_NOT_AVAILABLE when
+// PowerShell is not available. A probe that KILL_PROCESS ends exits with the exit code that Stop-Process gives it.
+async function compileKillProcessProbe(dir: string): Promise<string> {
+  const probe = path.join(dir, "kill-process.exe")
+  const plugins = await getNsisPluginsPath(undefined, dir)
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `!addincludedir "${path.dirname(templatePath)}"`,
+    `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
+    "!include LogicLib.nsh",
+    '!define APP_GUID "nsis-process-check-test"',
+    '!define INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+    // inserted by CHECK_APP_RUNNING once the filter is built
+    "!macro customCheckAppRunning",
+    "  !insertmacro IS_POWERSHELL_AVAILABLE",
+    `  StrCpy $R1 ${POWERSHELL_NOT_AVAILABLE}`,
+    "  ${if} $IsPowerShellAvailable == 0",
+    '    !insertmacro KILL_PROCESS "unused.exe" 1',
+    "    Sleep 1000",
+    '    !insertmacro FIND_PROCESS "unused.exe" $R1',
+    "  ${endIf}",
+    "!macroend",
+    "!include allowOnlyOneInstallerInstance.nsh",
+    // declared by the template without a customCheckAppRunning
+    "Var pid",
+    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE, FIND_PROCESS and KILL_PROCESS insert
+    'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
+    `OutFile "${probe}"`,
+    "Section",
+    // the PID that the taskkill command line of KILL_PROCESS spares, as GetProcessInfo sets it in the installer
+    "  System::Call 'kernel32::GetCurrentProcessId() i .s'",
+    "  Pop $pid",
+    "  ReadEnvStr $INSTDIR PROBE_INSTDIR",
+    "  !insertmacro CHECK_APP_RUNNING",
     "  SetErrorLevel $R1",
     "SectionEnd",
   ])
@@ -398,6 +443,21 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(filterIndex).toBeGreaterThan(setIndex)
     })
 
+    test("sets the environment variable of its own process ID, in the installer and the uninstaller, before a custom check runs", () => {
+      const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
+      expect(checkMacro).not.toBeNull()
+      const body = checkMacro![0]
+      const getIndex = body.indexOf("System::Call 'kernel32::GetCurrentProcessId() i .R9'")
+      const setIndex = body.indexOf(`System::Call 'kernel32::SetEnvironmentVariable(t "${PID_ENV}", t R9)'`)
+      // in a register that is saved and restored around it
+      expect(getIndex).toBeGreaterThan(body.indexOf("Push $R9"))
+      expect(setIndex).toBeGreaterThan(getIndex)
+      expect(body.indexOf("Pop $R9")).toBeGreaterThan(setIndex)
+      // after the BUILD_UNINSTALLER guard
+      expect(getIndex).toBeGreaterThan(body.indexOf("!endif", body.indexOf("!ifndef BUILD_UNINSTALLER")))
+      expect(setIndex).toBeLessThan(body.indexOf("!insertmacro customCheckAppRunning"))
+    })
+
     test("strips trailing backslashes from $INSTDIR before appending the separator (e.g. /D=C:\\path\\)", () => {
       const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
       expect(checkMacro).not.toBeNull()
@@ -490,6 +550,15 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         ).toEqual([])
       }
       expect(assignments.filter(line => line.includes("$$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_"))).toHaveLength(2)
+    })
+
+    test("both PowerShell commands that list processes skip the process whose ID the check sets, the installer's or uninstaller's own", () => {
+      const queries = powerShellCalls(templateContent).filter(call => call.includes("Win32_Process"))
+      // FIND_PROCESS and KILL_PROCESS
+      expect(queries).toHaveLength(2)
+      for (const query of queries) {
+        expect(query).toContain(`? {$$_.ProcessId -ne $$env:${PID_ENV} -and $$_.Path -and ($processPathFilter)}`)
+      }
     })
 
     test("no PowerShell command line holds a directory: its NSIS variables are the timeout, the program, the filter and the -Force flag", () => {
@@ -709,6 +778,42 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
           expect(await findProcess(appDir)).toBe(RUNNING)
           expect(await findProcess(otherDir, appDir)).toBe(RUNNING)
           expect(await findProcess(otherDir)).toBe(NOT_RUNNING)
+        } finally {
+          app.kill()
+        }
+      }
+    )
+
+    // as an uninstaller run in place (_?=) or an installer started from the installation directory: the probes run from the directory
+    // they check
+    test.ifWindows(
+      "does not count its own process: from the directory it checks, it finds the app only while the app runs, and KILL_PROCESS ends the app and not itself",
+      { timeout: 180_000 },
+      async ({ expect, tmpDir }) => {
+        const tempDir = await tmpDir.getTempDir({ prefix: "nsis-process-check" })
+        await fs.mkdir(tempDir, { recursive: true })
+        // the long path, as Win32_Process reports it
+        const dir = await fs.realpath(tempDir)
+        const appDir = path.join(dir, "Test App")
+        await fs.mkdir(appDir)
+        const appExe = path.join(appDir, "Test App.exe")
+        await fs.copyFile(await compileSleeper(dir), appExe)
+        const findProcess = path.join(appDir, "find-process.exe")
+        await fs.copyFile(await compileFindProcessProbe(dir), findProcess)
+        const killProcess = path.join(appDir, "kill-process.exe")
+        await fs.copyFile(await compileKillProcessProbe(dir), killProcess)
+        const env = { ...process.env, PROBE_INSTDIR: appDir, PROBE_INSTALL_LOCATION: "" }
+
+        expect(await run(findProcess, env)).toBe(NOT_RUNNING)
+        const app = spawn(appExe, [], { stdio: "ignore" })
+        try {
+          await new Promise((resolve, reject) => {
+            app.once("spawn", resolve)
+            app.once("error", reject)
+          })
+          expect(await run(findProcess, env)).toBe(RUNNING)
+          // FIND_PROCESS finds no process once KILL_PROCESS has ended the app
+          expect(await run(killProcess, env)).toBe(NOT_RUNNING)
         } finally {
           app.kill()
         }
@@ -958,12 +1063,16 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   // A real CimInstance (not a hashtable): a scalar CimInstance lacks .Count in Windows PowerShell 5.1. Built with the .NET API rather
   // than New-CimInstance, and the error with $PSCmdlet.WriteError rather than Write-Error: a cmdlet outside Microsoft.PowerShell.Core
   // is auto-loaded from a module, which can take longer than the timeout below on CI runners.
-  const cimProcess =
-    "$p = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_Process'); $p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('Path', 'fixture', [Microsoft.Management.Infrastructure.CimFlags]::None)); $p"
+  // OWN_PROCESS_ID is the process ID of the installer (in its environment variable, set below), which FIND skips.
+  const OWN_PROCESS_ID = 100
+  const cimProcess = (processId: number) =>
+    "$p = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_Process'); $p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('Path', 'fixture', [Microsoft.Management.Infrastructure.CimFlags]::None)); " +
+    `$p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('ProcessId', [uint32]${processId}, [Microsoft.Management.Infrastructure.CimFlags]::None)); $p`
   test.runIf(process.platform === "win32").each([
     ["absent", "", 1],
-    ["one CIM process", cimProcess, 0],
-    ["multiple CIM processes", `1..2 | % { ${cimProcess} }`, 0],
+    ["one CIM process", cimProcess(OWN_PROCESS_ID + 1), 0],
+    ["multiple CIM processes", `1..2 | % { ${cimProcess(OWN_PROCESS_ID + 1)} }`, 0],
+    ["the installer's own process", cimProcess(OWN_PROCESS_ID), 1],
     ["query error", "$PSCmdlet.WriteError([Management.Automation.ErrorRecord]::new([Exception]::new('simulated CIM failure'), 'SimulatedCimFailure', 'NotSpecified', $null))", 3],
   ] as const)("PowerShell FIND contract: %s", (_name, output, expected) => {
     const command = findProcessMacro
@@ -975,7 +1084,14 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     const stub = `$PSModuleAutoLoadingPreference = 'None'; function Get-CimInstance { [CmdletBinding()] param([string] $ClassName) ${output} }; `
     const systemRoot = process.env.SystemRoot!
     const run = spawnSync(path.join(systemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", stub + command], {
-      env: { SystemRoot: systemRoot, SystemDrive: path.parse(systemRoot).root.slice(0, -1), TEMP: process.env.TEMP, TMP: process.env.TMP, USERPROFILE: process.env.USERPROFILE },
+      env: {
+        SystemRoot: systemRoot,
+        SystemDrive: path.parse(systemRoot).root.slice(0, -1),
+        TEMP: process.env.TEMP,
+        TMP: process.env.TMP,
+        USERPROFILE: process.env.USERPROFILE,
+        [PID_ENV]: String(OWN_PROCESS_ID),
+      },
       timeout: 15000,
     })
     expect(run.status).toBe(expected)

@@ -94,6 +94,11 @@
     !insertmacro APPEND_INSTALL_LOCATION_TO_PROCESS_PATH_FILTER HKLM
     Pop $R7
   !endif
+  # The installer or uninstaller is no running app, also when it runs from one of the directories (an uninstaller run in place with _?=,
+  # an installer started from the installation directory): the PowerShell commands of FIND_PROCESS and KILL_PROCESS skip the process whose
+  # ID this variable holds, its own, and not its parent, as electron-updater starts the installer from the app, which the check finds
+  System::Call 'kernel32::GetCurrentProcessId() i .R9'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", t R9)'
   Pop $R9
   Pop $R8
   !ifmacrodef customCheckAppRunning
@@ -150,7 +155,7 @@
 !macro FIND_PROCESS _FILE _RETURN
   ${if} $IsPowerShellAvailable == 0
     # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
-    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
     Pop ${_RETURN}
     ${if} ${_RETURN} != 0
     ${andIf} ${_RETURN} != 1
@@ -241,7 +246,7 @@
   ${endIf}
 
   ${if} $IsPowerShellAvailable == 0
-    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+    nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
     Pop $1
     # Numeric exits can be Stop-Process races or access errors. Let FIND and the
     # existing force/retry loop decide whether the app is still running.
@@ -292,6 +297,7 @@
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", p 0)'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", p 0)'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", p 0)'
   StrCpy $processPathFilter "$$false"
 !macroend
 
