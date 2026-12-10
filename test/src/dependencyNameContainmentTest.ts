@@ -147,11 +147,15 @@ describe("dependency names", () => {
     }
   })
 
-  test("the error names the key and where it was found", async ({ expect }) => {
-    const error = await rejection(Promise.resolve().then(() => assertValidDependencyName("../sub", "lib")))
-    expect(error.message).toContain(`Dependency name "../sub" of lib is not a valid package name`)
-    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL}`)).toBe(true)
-    expect((error as NodeJS.ErrnoException).code).toBe(ERR_INVALID_DEPENDENCY_NAME)
+  test("the error names the key and where it was found", ({ expect }) => {
+    expect(() => assertValidDependencyName("../sub", "lib")).toThrow(
+      expect.objectContaining({
+        code: ERR_INVALID_DEPENDENCY_NAME,
+        message:
+          `Dependency name "../sub" of lib is not a valid package name: a dependency name is one folder name or "@scope/name", with no empty, "." or ".." segment, ` +
+          `no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL}`,
+      })
+    )
   })
 
   test("the linked section exists on the contents page", async ({ expect }) => {
