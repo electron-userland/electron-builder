@@ -229,6 +229,14 @@ export async function getMakeNsisPath(nsis: ToolsetConfig["nsis"] | Nullish, cus
   if (nsis === "0.0.0" || nsis == null) {
     return legacyBundle(bundlePath)
   }
+  // a custom binary that ships a makensis.cmd still runs through it
+  const isCustomBinary = !!(customBinary?.url && customBinary?.checksum)
+  if (process.platform === "win32" && !isCustomBinary) {
+    // Bypass cmd.exe so it cannot reinterpret quoted NSIS -X command arguments.
+    const nsisDir = path.resolve(bundlePath, "windows")
+    // the 1.x bundle repackages official NSIS: the (strlen_8192-patched) compiler is windows/Bin/makensis.exe, windows/makensis.exe is only a launcher stub
+    return { path: path.join(nsisDir, "Bin", "makensis.exe"), env: { NSISDIR: nsisDir } }
+  }
   return entrypointBundle(bundlePath)
 }
 
