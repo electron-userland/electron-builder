@@ -287,7 +287,7 @@ A production dependency that cannot be resolved during `node_modules` collection
 
 **How you'll find out:** **Fails the build**, naming the key and where it was found, with a link here.
 
-A dependency name, as a `package.json` lists it or the package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. electron-builder 27 checks each dependency name it reads while it collects `node_modules`, and any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`). Builds with such a name completed with electron-builder 26.
+A dependency name, as a `package.json` lists it or the package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. electron-builder checks each dependency name it reads while it collects `node_modules`, and any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`).
 
 **Action is required only if** a build fails here: correct the key, or remove it, in the `package.json` that lists it.
 
