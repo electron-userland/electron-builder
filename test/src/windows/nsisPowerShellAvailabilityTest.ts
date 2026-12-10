@@ -137,8 +137,8 @@ describe("IS_POWERSHELL_AVAILABLE", { concurrent: false }, () => {
     expect(await run(await compileProbe(dir, "probe-missing", path.join(dir, "missing", "powershell.exe")), env)).toBe(NOT_AVAILABLE)
   })
 
-  // Maintainer decision (#10410): only a timeout aborts. A PowerShell that crashes or answers with anything else is "unavailable", so that
-  // the tasklist fallback (#10442) still applies. These run the real nsExec against a stand-in, not an injected result.
+  // Maintainer decision (#10410): only a timeout aborts. A PowerShell that crashes or answers with anything else is "unavailable", which
+  // selects the tasklist fallback (#10442). These run the real nsExec against a stand-in, not an injected result.
   describe.runIf(process.platform === "win32")("unexpected PowerShell results", () => {
     const sentinel = "SetErrorLevel 37"
     // [name, availability probe, policy probe, exit code of the probe installer, probe timeout in ms (only for a hang)]
