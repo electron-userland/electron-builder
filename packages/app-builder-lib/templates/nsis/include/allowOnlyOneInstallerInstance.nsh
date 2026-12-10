@@ -178,8 +178,9 @@
   # tasklist finds the app by its image name when IS_POWERSHELL_AVAILABLE found no PowerShell, and after a query that failed (without
   # PowerShell, $0 holds the value of the caller and the first condition holds). tasklist queries WMI as well: a tasklist that cannot list
   # processes (such as when the WMI service is disabled) writes no row of the file, so the app counts as not running. FIND_PROCESS leaves
-  # $IsPowerShellAvailable as it is: KILL_PROCESS ends the app through the path-filtered PowerShell command also after a query that failed,
-  # and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell.
+  # $IsPowerShellAvailable as it is: KILL_PROCESS runs the path-filtered PowerShell command also after a query that failed, which ends
+  # nothing where Get-CimInstance keeps failing (an app that tasklist finds and that keeps running reaches the Retry/Cancel dialog of the
+  # force/retry loop), and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell.
   ${if} $IsPowerShellAvailable != 0
   ${orIf} $0 == 3
     # tasklist puts the image name of its filter unescaped into a WQL string in single quotes, which a single quote in the name would end:
