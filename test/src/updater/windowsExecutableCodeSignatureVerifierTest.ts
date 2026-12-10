@@ -462,6 +462,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
 
     test.for([
       ["the subject holds no quote", { subject: "CN=Acme Corp, O=Acme Corporation, C=US" }],
+      ["a value of the subject is quoted only for its comma", { subject: 'CN=Acme Corp, O="Acme, Inc.", C=US' }],
       ["the signature is not valid", { subject: QUOTED_SUBJECT, status: 4 }],
     ] as const)("a failure states no quote rule when %s", async ([, json], { tmpDir }) => {
       const { defaultFile, logger, makeJson } = await setup(tmpDir)

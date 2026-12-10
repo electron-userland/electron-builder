@@ -406,7 +406,7 @@ Every `publisherName` entry must now be in distinguished name (DN) format — fo
 
 #### Quotes and backslash escapes in a `publisherName` value {#windows-publishername-value-syntax}
 
-**How you'll find out:** **Fails the build** when a configured `publisherName` leaves out a quote that the certificate subject holds: the publisher check reports the mismatch, naming the configured `publisherName` and the certificate subject, with a link to [Windows `publisherName` is validated against the signing certificate](#windows-publishername-is-validated-against-the-signing-certificate). electron-updater rejects an update (`ERR_UPDATER_INVALID_SIGNATURE`, with a link here when the signer's subject holds a quote) when the `publisherName` of `app-update.yml` or `dev-app-update.yml`, or `autoUpdater.publisherName`, leaves one out.
+**How you'll find out:** **Fails the build** when a configured `publisherName` leaves out a quote that the certificate subject holds: the publisher check reports the mismatch, naming the configured `publisherName` and the certificate subject, with a link to [Windows `publisherName` is validated against the signing certificate](#windows-publishername-is-validated-against-the-signing-certificate). electron-updater rejects an update (`ERR_UPDATER_INVALID_SIGNATURE`, with a link here when a value of the signer's subject holds a quote) when the `publisherName` of `app-update.yml` or `dev-app-update.yml`, or `autoUpdater.publisherName`, leaves one out.
 
 A `publisherName` value is read as follows:
 
