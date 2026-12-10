@@ -417,7 +417,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     })
   })
 
-  describe("FIND_PROCESS macro — fallback path (PowerShell unavailable)", () => {
+  describe("FIND_PROCESS macro — tasklist path (PowerShell unavailable, or its query exits with 3)", () => {
     test("does NOT use find.exe (substring match) for process detection", () => {
       // find.exe does an unanchored substring search and causes false positives
       // when another running process name *contains* the app name
