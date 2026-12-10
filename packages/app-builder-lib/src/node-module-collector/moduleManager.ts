@@ -3,6 +3,7 @@ import { PackageJson } from "./types.js"
 import fs from "fs-extra"
 import * as path from "path"
 import * as semver from "semver"
+import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 
 // Tolerant package.json read for the node-module collectors: swallows ALL errors (not just ENOENT) to
 // null, since the collectors intentionally skip unreadable entries (e.g. cross-drive Windows junctions
@@ -13,6 +14,9 @@ export function readJsonOrNull<T = any>(file: string): Promise<T | null> {
 
 /** Where the rule for dependency names, and for where the files of a dependency are written, is documented. */
 export const DEPENDENCY_NAMES_DOCS_URL = "https://www.electron.build/docs/contents#dependency-names"
+
+/** The migration section of the rule for dependency names: the errors of the rule, and of where the files of a dependency are written, end with it. */
+export const DEPENDENCY_NAMES_MIGRATION_URL = `${BUILD_CHANGES_URL}#dependency-names-are-validated`
 
 /** The `code` of the error of {@link assertValidDependencyName}: it fails the collection whichever search directory or collector would run next. */
 export const ERR_INVALID_DEPENDENCY_NAME = "ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME"
@@ -35,7 +39,7 @@ export function assertValidDependencyName(name: string, parent: string): void {
   if (!isValid) {
     throw new InvalidConfigurationError(
       `Dependency name ${JSON.stringify(name)} of ${parent} is not a valid package name: a dependency name is one folder name or "@scope/name", ` +
-        `with no empty, "." or ".." segment, no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL}`,
+        `with no empty, "." or ".." segment, no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`,
       ERR_INVALID_DEPENDENCY_NAME
     )
   }

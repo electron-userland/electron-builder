@@ -4,7 +4,7 @@ import { dynamicImport } from "../util/dynamicImport.js"
 import fs from "fs-extra"
 
 import * as path from "path"
-import { DEPENDENCY_NAMES_DOCS_URL } from "../node-module-collector/moduleManager.js"
+import { DEPENDENCY_NAMES_DOCS_URL, DEPENDENCY_NAMES_MIGRATION_URL } from "../node-module-collector/moduleManager.js"
 import { AsarOptions } from "../options/PlatformSpecificBuildOptions.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { ResolvedFileSet, getDestinationPath } from "../util/appFileCopier.js"
@@ -235,7 +235,7 @@ export class AsarPackager {
         // a file is packed only at a path inside the archive: one that leads outside, or is absolute (between Windows drives), is refused before anything is written
         if (isOutsidePath(destination)) {
           throw new InvalidConfigurationError(
-            `refusing to pack "${log.filePath(file)}" into app.asar: its path in the archive, ${JSON.stringify(destination)}, leads outside the archive. See ${DEPENDENCY_NAMES_DOCS_URL}`
+            `refusing to pack "${log.filePath(file)}" into app.asar: its path in the archive, ${JSON.stringify(destination)}, leads outside the archive. See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`
           )
         }
 

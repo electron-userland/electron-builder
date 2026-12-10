@@ -1,6 +1,12 @@
 import { AsarPackager } from "app-builder-lib/src/asar/asarUtil"
 import { FileMatcher } from "app-builder-lib/src/fileMatcher"
-import { assertValidDependencyName, DEPENDENCY_NAMES_DOCS_URL, ERR_INVALID_DEPENDENCY_NAME, ModuleManager } from "app-builder-lib/src/node-module-collector/moduleManager"
+import {
+  assertValidDependencyName,
+  DEPENDENCY_NAMES_DOCS_URL,
+  DEPENDENCY_NAMES_MIGRATION_URL,
+  ERR_INVALID_DEPENDENCY_NAME,
+  ModuleManager,
+} from "app-builder-lib/src/node-module-collector/moduleManager"
 import { NpmNodeModulesCollector } from "app-builder-lib/src/node-module-collector/npmNodeModulesCollector"
 import { PM } from "app-builder-lib/src/node-module-collector/packageManager"
 import { PnpmNodeModulesCollector } from "app-builder-lib/src/node-module-collector/pnpmNodeModulesCollector"
@@ -153,7 +159,7 @@ describe("dependency names", () => {
         code: ERR_INVALID_DEPENDENCY_NAME,
         message:
           `Dependency name "../sub" of lib is not a valid package name: a dependency name is one folder name or "@scope/name", with no empty, "." or ".." segment, ` +
-          `no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL}`,
+          `no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`,
       })
     )
   })
@@ -162,6 +168,12 @@ describe("dependency names", () => {
     expect(DEPENDENCY_NAMES_DOCS_URL.endsWith("/docs/contents#dependency-names")).toBe(true)
     const doc = await fs.readFile(path.join(import.meta.dirname, "../../website/docs/contents.md"), "utf8")
     expect(doc).toContain("{#dependency-names}")
+  })
+
+  test("the linked migration section exists on the build changes page", async ({ expect }) => {
+    expect(DEPENDENCY_NAMES_MIGRATION_URL).toBe("https://www.electron.build/docs/migration/v27-build-changes#dependency-names-are-validated")
+    const doc = await fs.readFile(path.join(import.meta.dirname, "../../website/docs/migration/v27-build-changes.md"), "utf8")
+    expect(doc).toContain("{#dependency-names-are-validated}")
   })
 
   test("the name is checked before the first lookup on disk", async ({ expect, tmpDir }) => {
@@ -380,7 +392,7 @@ describe("node_modules destinations", () => {
     )
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain(`"${path.join(appDir, "out", "app", "node_modules", "lib", "node_modules")}"`)
-    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL}`)).toBe(true)
+    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`)).toBe(true)
   })
 
   test("a nested scoped dependency is copied into node_modules/@scope/name of the package that depends on it", async ({ expect, tmpDir }) => {
@@ -432,7 +444,7 @@ describe("app.asar", () => {
     const error = await rejection(pack)
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain(JSON.stringify(path.join("..", "sub", "native.node")))
-    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL}`)).toBe(true)
+    expect(error.message.endsWith(` See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`)).toBe(true)
     await expect(fs.lstat(path.join(resourcesDir, "sub"))).rejects.toThrow("ENOENT")
     await expect(fs.lstat(path.join(resourcesDir, "app.asar"))).rejects.toThrow("ENOENT")
   })

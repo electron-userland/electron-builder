@@ -26,7 +26,14 @@ import { isLibOrExe } from "../asar/unpackDetector.js"
 import { Platform } from "../core.js"
 import { FileMatcher, resolveExcludedExtensions } from "../fileMatcher.js"
 import { getCollectorByPackageManager, PM } from "../node-module-collector/index.js"
-import { DEPENDENCY_NAMES_DOCS_URL, ERR_INVALID_DEPENDENCY_NAME, LogMessageByKey, logMessageLevelByKey, ModuleManager } from "../node-module-collector/moduleManager.js"
+import {
+  DEPENDENCY_NAMES_DOCS_URL,
+  DEPENDENCY_NAMES_MIGRATION_URL,
+  ERR_INVALID_DEPENDENCY_NAME,
+  LogMessageByKey,
+  logMessageLevelByKey,
+  ModuleManager,
+} from "../node-module-collector/moduleManager.js"
 import { Packager } from "../packager.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { AppFileWalker } from "./AppFileWalker.js"
@@ -230,7 +237,7 @@ export async function computeNodeModuleFileSets(
     if (!isPathWithin(nodeModulesDir, destination) || path.relative(nodeModulesDir, destination) === "") {
       throw new InvalidConfigurationError(
         `refusing to copy the dependency ${JSON.stringify(dep.name)} from "${log.filePath(dep.dir)}" to "${log.filePath(destination)}": ` +
-          `a dependency is copied to a folder inside the node_modules folder of the package that depends on it, "${log.filePath(nodeModulesDir)}". See ${DEPENDENCY_NAMES_DOCS_URL}`
+          `a dependency is copied to a folder inside the node_modules folder of the package that depends on it, "${log.filePath(nodeModulesDir)}". See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`
       )
     }
 
