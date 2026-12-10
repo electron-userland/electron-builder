@@ -312,9 +312,10 @@
 # Inserted once the running-app check is done (installSection.nsh, uninstaller.nsh): removes the environment variables of the process
 # filter, which the processes the installer or uninstaller starts later (such as the uninstaller of the installed version and the app)
 # would inherit, and sets the filter to $false. Without its variables each term of the filter would compare against "\" alone, which every
-# UNC path starts with; with $false, a FIND_PROCESS or KILL_PROCESS with PowerShell that a custom script runs after this point matches no
-# process. It also removes the process ID of the installer, which an uninstaller inherits from the installer that runs it: uninstallOldVersion
-# sets it only around the uninstallers it runs.
+# UNC path starts with; with $false, a FIND_PROCESS or KILL_PROCESS that a custom script runs after this point matches no process through
+# PowerShell (the tasklist check that FIND_PROCESS runs after exit code 3 of its query matches by image name). It also removes the process
+# ID of the installer, which an uninstaller inherits from the installer that runs it: uninstallOldVersion sets it only around the
+# uninstallers it runs.
 !macro CLEAR_PROCESS_PATH_FILTER
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", p 0)'
   System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", p 0)'
