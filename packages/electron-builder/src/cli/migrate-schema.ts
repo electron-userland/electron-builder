@@ -1535,6 +1535,68 @@ async function readFileSafe(p: string): Promise<string | null> {
   return orNullIfFileNotExist(fs.readFile(p, "utf8"))
 }
 
+/**
+ * Warnings for the config files of the project that `extendsValue` (the `extends` of `child`) names, and the ones those extend in turn,
+ * that still use v26 options or cannot be read: `migrate-schema` rewrites only the config it loaded, while the build checks the config
+ * merged with them. An entry is resolved against the project directory, as the build does; one with no file there (a package path, which
+ * the build resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS config's own `extends` is not followed.
+ */
+export async function parentConfigWarnings(projectDir: string, child: string, extendsValue: unknown, seen: Set<string>): Promise<string[]> {
+  const warnings: string[] = []
+  for (const entry of asArray(extendsValue)) {
+    if (typeof entry !== "string" || entry === "react-cra") {
+      continue
+    }
+    const file = entry.startsWith("file:") ? entry.substring("file:".length) : entry
+    const abs = path.resolve(projectDir, file)
+    if (seen.has(abs)) {
+      continue
+    }
+    seen.add(abs)
+    const command = `electron-builder migrate-schema --config ${file}${projectDir === process.cwd() ? "" : ` --project-dir ${projectDir}`}`
+    const link = "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator"
+    const cannotRead = `${child} extends ${file}, which migrate-schema cannot read: run \`${command}\` for it as well. ${link}`
+    const format = formatFromPath(abs)
+    let text: string | null
+    let parsed: unknown = null
+    try {
+      text = await readFileSafe(abs)
+      if (text != null && format !== "js") {
+        parsed = parseConfig(text, format)
+      }
+    } catch {
+      warnings.push(cannotRead)
+      continue
+    }
+    if (text == null) {
+      continue
+    }
+
+    let needsMigration: boolean
+    if (format === "js") {
+      const result = migrateProgrammaticSource(text, abs)
+      if (result.status === "unsupported") {
+        warnings.push(cannotRead)
+        continue
+      }
+      needsMigration = result.status === "migrated" || result.warnings.length > 0
+    } else if (isPlainObject(parsed)) {
+      const result = migrateConfig(parsed)
+      needsMigration = result.modified || result.warnings.length > 0
+    } else {
+      warnings.push(cannotRead)
+      continue
+    }
+    if (needsMigration) {
+      warnings.push(`${child} extends ${file}, which still uses v26 options: migrate-schema rewrites only ${child}. Run \`${command}\` as well. ${link}`)
+    }
+    if (isPlainObject(parsed)) {
+      warnings.push(...(await parentConfigWarnings(projectDir, file, parsed.extends, seen)))
+    }
+  }
+  return warnings
+}
+
 async function writeBackConfig(found: FoundConfig, migrated: Record<string, any>, projectDir: string): Promise<string> {
   if (found.isPackageJson) {
     const pkgPath = path.join(projectDir, "package.json")
@@ -1595,6 +1657,9 @@ export async function migrateSchema(args: any): Promise<void> {
 
   const location = found.isPackageJson ? 'package.json ("build" key)' : path.relative(projectDir, found.configFile!)
   log.info({ file: location }, "loaded config")
+  for (const warning of await parentConfigWarnings(projectDir, location, found.parsed.extends, new Set([found.configFile ?? path.join(projectDir, "package.json")]))) {
+    log.warn(null, warning)
+  }
 
   // Programmatic formats (JS/TS) are rewritten surgically via an AST-located text codemod.
   if (found.format === "js") {
@@ -1627,7 +1692,7 @@ export async function migrateSchema(args: any): Promise<void> {
   if (!modified) {
     // A kept key (e.g. a customNsisBinary with a url) leaves the config unmodified but is not "up to date".
     if (advisories.length === 0 && warnings.length === 0) {
-      log.info(null, "config is already up to date — no changes needed")
+      log.info({ file: location }, "config is already up to date — no changes needed")
     }
     return
   }
@@ -1681,7 +1746,7 @@ async function migrateProgrammaticConfigFile(found: FoundConfig, location: strin
       log.warn(null, warning)
     }
     if (result.advisories.length === 0 && result.warnings.length === 0) {
-      log.info(null, "config is already up to date — no changes needed")
+      log.info({ file: location }, "config is already up to date — no changes needed")
     }
     printAdvisories()
     return
@@ -1735,6 +1800,7 @@ function printManualSteps() {
     "• Move files / extraResources / extraFiles → fileOptions.files / fileOptions.extraResources / fileOptions.extraFiles, at the root and in mac/mas/masDev/win/linux",
     '• Replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] (and add "!pdb" to a mac/mas/masDev/win/linux fileOptions.excludedExts that lists "default"); replace includePdb: false with fileOptions.excludedExts: ["default"]',
     "",
+    "• Run migrate-schema with --config for each config file your config extends",
     "• For programmatic configs (JS/TS/MJS/CJS), apply the above changes manually to your config object",
     "• For additional guidance, check the migration walkthrough: https://www.electron.build/docs/migration/v26-to-v27",
     "• Full list of breaking changes: https://www.electron.build/docs/migration/v27-breaking-changes",
