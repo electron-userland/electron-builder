@@ -52,6 +52,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Bitbucket Cloud publishing: token without username → Bearer auth](#bitbucket-cloud-publishing-token-without-username-uses-bearer-auth) | Warns at publish | Set `BITBUCKET_USERNAME` if your token is an app password / API token |
 | [`github.host` / `gitlab.host` / `keygen.host` must be a host name](#publish-host-must-be-a-host-name) | Fails at publish | Remove user info, a query or a fragment from `host`, and a path from `github.host` / `keygen.host`; write an internationalized host name in punycode |
 | [`electron-builder publish` exits with code 1 when publishing fails](#publish-command-exits-with-code-1) | Fails at publish, warns | Only if a pipeline relied on exit code 0 after a failed publish: fix the failure, or let that step fail without stopping the pipeline |
+| [`squirrelWindows.remoteReleases` uses `GH_TOKEN` / `GITHUB_TOKEN` only for github.com](#squirrel-remote-releases-token) | Warns; a private repository then fails | Only for a `remoteReleases` repository that needs a token and is not on github.com (GitHub Enterprise): set `squirrelWindows.remoteToken` |
 | [Flatpak target requires `flatpak` >= 1.12.4 and `flatpak-builder` >= 1.2.2](#flatpak-tooling-requirements) | Fails build | Only for tools older than the stock packages of Ubuntu 22.04 and Debian 12: update them (the `ghcr.io/electron-userland/builder` images include them; of the old Docker Hub ones, those with a date tag newer than `-05.26` too, those up to `-05.26` none); replace `DEBUG=@malept/flatpak-bundler` with `DEBUG=electron-builder` |
 | [Flatpak `runtimeVersion` / `baseVersion` default to `26.08`](#flatpak-tooling-requirements) | Warns | A build that sets neither is built for the `26.08` runtime and installs the three `26.08` refs (about 3.2 GB) on the build machine if they are missing — install them in images and on offline machines that held the `20.08` ones. Set both to `"20.08"` to keep the previous, end-of-life runtime |
 | [Flatpak `files` and `symlinks` must stay inside the app](#flatpak-tooling-requirements) | Fails build | A `flatpak.files` destination or `flatpak.symlinks` link that leaves the app prefix with `..`, or a directory in `flatpak.files` copied onto a symlink to a directory, now fails the build |
@@ -689,6 +690,27 @@ The Bitbucket publisher now selects its authentication scheme by whether a usern
 `electron-builder publish -f` exits with code 1 when publishing fails, for example when a publisher cannot be loaded or an upload fails. v26 logged the error (`error publishing`) and exited with code 0, so a CI step that ran it passed although publishing had failed. The `publish()` and `publishArtifactsWithOptions()` API functions still resolve `null` when publishing fails and leave the exit code of your process alone.
 
 **Action is required only if** a pipeline relied on `electron-builder publish` exiting with code 0 after a failure: fix the failure it logs, or let that step fail without stopping the pipeline (e.g. `continue-on-error: true` in GitHub Actions, or `|| true`).
+
+### `squirrelWindows.remoteReleases` uses `GH_TOKEN` / `GITHUB_TOKEN` only for github.com {#squirrel-remote-releases-token}
+
+**How you'll find out:** **Warns during a Squirrel.Windows build** when `GH_TOKEN` or `GITHUB_TOKEN` is set, `squirrelWindows.remoteToken` is not, and `remoteReleases` has the form of a repository URL (`https://host/owner/repo`) that does not start with `https://github.com/`. If the repository is private, the download of the previous releases then fails the build.
+
+Without `squirrelWindows.remoteToken`, `GH_TOKEN` or `GITHUB_TOKEN` is used to download the previous releases only when `remoteReleases` is `true` or starts with `https://github.com/`. With any other URL they are downloaded without a token. `remoteToken` is used for a repository on any host.
+
+**Action is required only if** `remoteReleases` is a repository that needs a token and does not start with `https://github.com/`:
+
+- For a repository on another host, such as GitHub Enterprise, set `squirrelWindows.remoteToken`, for example in a JavaScript configuration (or pass `-c.squirrelWindows.remoteToken=<token>` on the command line):
+
+  ```js
+  squirrelWindows: {
+    remoteReleases: "https://github.example.com/owner/repo",
+    remoteToken: process.env.GH_TOKEN
+  }
+  ```
+
+- For a github.com repository written in another form, such as `http://github.com/owner/repo`, write it as `https://github.com/owner/repo`.
+
+A folder with a `RELEASES` file needs nothing. If its URL triggers the warning, end it with `/`: it is then not taken for a repository.
 
 ---
 
