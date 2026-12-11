@@ -8,10 +8,12 @@ Download and start Minio following the [Minio quickstart](https://min.io/docs/mi
 
 ## 2. Publish to local Minio
 
+Create a signing key once, outside the project (a key file in the app directory would be packaged into the app): `npx electron-builder create-update-key --out "$HOME/my-app-update-key.pem"`. Build the installed version and the update with this key: the installed app embeds the public key it was built with and rejects an update manifest signed with another key.
+
 Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to your Minio credentials, then publish with overridden S3 config:
 
 ```bash
-electron-builder --publish always \
+ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE="$HOME/my-app-update-key.pem" electron-builder --publish always \
   --config.publish.provider=s3 \
   --config.publish.endpoint=http://localhost:9000 \
   --config.publish.bucket=test-bucket \
