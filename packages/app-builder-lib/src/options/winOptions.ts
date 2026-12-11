@@ -102,9 +102,6 @@ export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
    * was verified against a trusted key; in an unsigned manifest (or one signed by an untrusted key) it is ignored with a warning, and
    * catalog signatures stay rejected unless the app sets `autoUpdater.allowCatalogSignature = true`. Since it is covered by the manifest
    * signature, changing it for a published release means signing `latest.yml` again or republishing it.
-   *
-   * Installs running electron-updater 7.0.0-alpha.8 to alpha.11 with an update key configured reject a signed manifest that sets it
-   * (`ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`).
    * @default false
    */
   readonly allowCatalogSignature?: boolean
