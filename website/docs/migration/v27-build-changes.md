@@ -22,7 +22,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`--em.build` / `--em.directories` CLI flags removed](#removed-flags-embuild-emdirectories) | Fails build | Use `-c` / `-c.directories` |
 | [Docker images moved to `ghcr.io/electron-userland/builder`](#docker-images-moved-to-ghcr) | Silent | Replace `electronuserland/builder` with `ghcr.io/electron-userland/builder` in `docker run`, `FROM` and CI; the Docker Hub images get no more updates. A dated tag (`-MM.YY`) becomes a versioned one (`-<version>`) |
 | [Toolset defaults resolve to `"latest"`](#toolset-defaults-resolve-to-latest-newest-bundle) | Info log | No action; pin to `"0.0.0"` to restore a legacy bundle. **Wine is now the host install** — building Windows targets on macOS needs Wine installed |
-| [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) | None | Intel macOS and 32-bit Linux still need `rpmbuild` installed |
+| [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) | Info log | Intel macOS and 32-bit Linux still need `rpmbuild` installed |
 | [Azure Trusted Signing `/dlib` is the default](#azure-trusted-signing-signtool-dlib-is-the-default) | Info log | Pin `winCodeSign` below `1.3.0` only to force the legacy PowerShell path |
 | [Toolset env-var overrides removed](#toolset-env-var-overrides-removed) | Fails build | Replace `APPIMAGE_TOOLS_PATH`, `ELECTRON_BUILDER_NSIS_DIR`, `USE_SYSTEM_WINE`, … with `toolsets.X: { url, checksum }` — setting a removed variable now **fails the build** |
 | [Host programs are started from their install locations, never from `PATH`](#host-programs-absolute-paths) | Fails build | Install the tool in its default location or set `toolsets.executables.<name>` to its `file://` URI |
@@ -157,7 +157,7 @@ Legacy-base snap template builds (`core18`/`core20`/`core22` with `useTemplateAp
 
 ### RPM builds use a bundled `rpmbuild` {#rpm-builds-use-a-bundled-rpmbuild}
 
-**How you'll find out:** No message. The `.rpm` no longer reflects the host rpm's version or macros.
+**How you'll find out:** **Info log only.** The build logs the `archive` toolset version it uses, with a link to [Toolset defaults](#toolset-defaults-resolve-to-latest-newest-bundle), but not that `rpmbuild` changed. The `.rpm` no longer reflects the host rpm's version or macros.
 
 In v26, fpm ran whatever `rpmbuild`, `xz`, `tar` and `ar` were on the build machine's `PATH`, and on macOS the linux-tools-mac bundle. v27 replaces that bundle with the [`toolsets.archive`](../toolsets.md) toolset, whose `bin/` (`xz`, `lzip`, GNU `tar`/`gtar`, GNU `ar`/`gar`, `bsdtar`, and `rpm`/`rpmbuild` from rpm 6.1.0) goes first on fpm's `PATH` on macOS and Linux. Its `rpmbuild` ignores host and user rpm configuration (`/etc/rpm`, `~/.rpmmacros`) and pins the v4 package format and `_build_id_links none`, so building on Linux, on macOS or in Docker gives the same package. Pass a macro explicitly with `rpm.fpm: ["--rpm-rpmbuild-define=<name> <value>"]`.
 
@@ -516,7 +516,7 @@ For testing updates in development (`forceDevUpdateConfig`), put the certificate
 
 **How you'll find out:** **Warns** once per build when it signs a Windows file without a timestamp, with a link here.
 
-v26 skipped the timestamp server for signtool, osslsigncode, HSM and PKCS#11 signing only when `ELECTRON_BUILDER_OFFLINE` was exactly `true`. v27 also accepts `1`, like electron-builder's other boolean environment variables. An empty value still keeps timestamping on. A signature without a timestamp stops validating once the signing certificate expires.
+v26 skipped the timestamp server for signtool, osslsigncode, HSM and PKCS#11 signing only when `ELECTRON_BUILDER_OFFLINE` was exactly `true`. v27 also accepts `1`, like most of electron-builder's other boolean environment variables. An empty value still keeps timestamping on. A signature without a timestamp stops validating once the signing certificate expires.
 
 **Action:** unset `ELECTRON_BUILDER_OFFLINE` for release builds. Keep it only for builds that must sign without network access.
 
