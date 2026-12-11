@@ -96,6 +96,16 @@ describe("checkLegacyConfiguration — aggregation", () => {
     expect(expectRejected({ electronCompile: true })).toContain("an option that was removed")
   })
 
+  // the documented v26 form is root-level, next to the platform-level ones
+  test("a root-level disableDefaultIgnoredFiles is reported with the other legacy keys and its section link", () => {
+    const message = expectRejected({ disableDefaultIgnoredFiles: true, electronCompile: true })
+    expect(message).toContain("2 options that were removed")
+    expect(message).toContain("• `disableDefaultIgnoredFiles` was removed in electron-builder v27.")
+    expect(message).toContain("https://www.electron.build/docs/migration/v27-config-changes#disabledefaultignoredfiles")
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, { disableDefaultIgnoredFiles: true })).toThrow("disableDefaultIgnoredFiles")
+  })
+
   // the guard checks the configuration merged with the files it extends, while migrate-schema rewrites one file
   test("names the files the configuration extends, other than the react-cra preset, and migrate-schema's --config", () => {
     const message = expectRejected({ extends: ["./base.yml", "react-cra", "./shared.json"], mac: { identity: "x" } })
