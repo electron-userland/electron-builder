@@ -38,6 +38,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
+| [NSIS: the running-app check ends the installer when its PowerShell query fails](#nsis-running-app-check) | Silent | None for most apps. When a PowerShell availability probe or the process query times out (120 seconds, `APP_PROCESS_QUERY_TIMEOUT`), or the query cannot start or exits with a code other than `0`, `1` and `3`, the installer, the uninstaller and updates exit with code `2`. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it |
 | [Linux `.desktop` `Exec` now runs a generated `*-launcher` script](#linux-launcher-entrypoint) | Silent | Update custom `.desktop`/AppArmor/MIME tooling that hard-codes the `Exec` command (the flatpak target is not affected) |
 | [Linux `executableArgs` field codes are now literal](#linux-launcher-entrypoint) | Warns | Remove `%F`/`%U` from `executableArgs`; use `linux.desktop.entry.Exec` |
 | [`http-parser` dropped from default pacman `depends`](#pacman-default-dependencies-changed) | Silent | Add it back with `"depends": ["default", "http-parser"]` only if your app really needs it |
@@ -478,6 +479,16 @@ The generated ProgID has the form `<program>.<component>`: `<program>` is derive
 **Action is required only if** you ship a custom NSIS script (`nsis.include` / `nsis.script`) or external tooling that hard-codes the old ProgID — the association `name` or extension — for example to add extra shell verbs or registry entries under that key. Update those references to the new generated value.
 
 > On upgrade, an installer built with v27 registers the new ProgID. One-click installers run the previous version's uninstaller during the upgrade, which removes the old-format entry; with assisted installers that do not uninstall the prior version first, the old ProgID may remain in the registry until that version is removed.
+
+### The running-app check ends the installer when its PowerShell query fails {#nsis-running-app-check}
+
+**How you'll find out:** **Silent.** On an affected machine the installer, the uninstaller or an update shows `Could not check whether <productName> is running.` (a silent run shows nothing) and exits with code `2`. The installed version stays in place.
+
+At the start of an installation or uninstallation, the installer and the uninstaller check whether the app runs, through PowerShell where it is available. The check exits with code `2` when a PowerShell availability probe times out, or when the PowerShell process query times out, cannot start or exits with a code other than `0` (the app runs), `1` (it does not run) and `3` (its `Get-CimInstance` call failed), such as `0xC0000142` when PowerShell crashes at startup. Each PowerShell command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`). This applies to silent (`/S`) and update (`--updated`) runs too. After exit code `3`, the check finds the app by image name through `tasklist`, and a probe that fails without timing out (PowerShell missing, restricted by policy or crashing at startup) selects the `tasklist`/`taskkill` fallback: neither ends the installer. See [Application-running checks](../nsis.md#application-running-checks).
+
+**In a custom NSIS script** (`nsis.include` / `nsis.script`), for example in a `customCheckAppRunning` macro, a `FIND_PROCESS` ends the installer or uninstaller the same way when its PowerShell query fails. `KILL_PROCESS` leaves `$0`, `$1` and the stack as it found them and returns no exit code: a `Pop` after `!insertmacro KILL_PROCESS` takes one of the script's own values from the stack, and `$0` holds the script's own value.
+
+**Action:** none for most apps. Where PowerShell starts slowly on your users' machines, define a larger `APP_PROCESS_QUERY_TIMEOUT` in your custom include (see [Application-running checks](../nsis.md#application-running-checks)). In a custom script, remove a `Pop` that follows `!insertmacro KILL_PROCESS` and read no exit code from `$0` after it; insert a `FIND_PROCESS` there to find out whether the app runs, as the built-in check does.
 
 ---
 
