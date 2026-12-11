@@ -548,6 +548,8 @@ win.sign: { type: "signtool" | "hsm" | "pkcs11" | "azure", … } | false | null
 { "win": { "sign": { "type": "azure", "endpoint": "https://weu.codesigning.azure.net/", "certificateProfileName": "my-profile", "codeSigningAccountName": "my-account", "publisherName": "CN=My Company, O=My Company, C=US", "additionalMetadata": { "ExcludeCredentials": "ManagedIdentityCredential" } } } }
 ```
 
+`migrate-schema` removes a v26 `win.signtoolOptions: null` or `win.azureSignOptions: null` (`null` meant "not configured").
+
 #### New signing modes (beta): `hsm` and `pkcs11`
 
 v27 introduces two new signing modes in `win.sign`:

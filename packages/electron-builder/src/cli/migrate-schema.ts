@@ -511,6 +511,14 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
   if (c.win != null && typeof c.win === "object") {
     const win: Record<string, any> = c.win
 
+    // null meant "not configured" in v26; the v27 schema has neither key
+    for (const key of ["signtoolOptions", "azureSignOptions"] as const) {
+      if (win[key] === null) {
+        delete win[key]
+        changes.push({ key: `win.${key}`, description: `removed win.${key}: null (the key was removed in v27)` })
+      }
+    }
+
     // Remove defunct flags — signAndEditExecutable/signExecutable no longer exist in v27. Either one set to
     // false skipped ALL signing in v26, so both map to win.sign: false (signAndEditExecutable also skipped
     // resource editing, which always runs in v27 — that part has no equivalent).
