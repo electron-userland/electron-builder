@@ -1,7 +1,7 @@
 import { CancellationToken, HttpExecutor } from "builder-util-runtime"
 import { GenericDifferentialDownloader } from "electron-updater/src/differentialDownloader/GenericDifferentialDownloader"
 import { createHash } from "crypto"
-import { readFileSync, writeFileSync } from "fs"
+import { readFileSync, statSync, writeFileSync } from "fs"
 import { ClientRequest, createServer, IncomingMessage, request as httpRequest, Server, ServerResponse } from "http"
 import { AddressInfo } from "net"
 import * as path from "path"
@@ -36,7 +36,17 @@ function namedBlockMap(names: Array<string>) {
   return blockMap(names, new Array<number>(names.length).fill(BLOCK))
 }
 
-type HostBehaviour = "multipart" | "multi-501" | "multi-400" | "multi-200" | "multi-long-content-type" | "multi-403" | "ignores-ranges" | "wrong-range" | "uppercase-unit"
+type HostBehaviour =
+  | "multipart"
+  | "multi-501"
+  | "multi-400"
+  | "multi-200"
+  | "multi-long-content-type"
+  | "multi-403"
+  | "ignores-ranges"
+  | "wrong-range"
+  | "uppercase-unit"
+  | "long-body"
 
 function parseRanges(header: string): Array<[number, number]> {
   return header
@@ -98,6 +108,15 @@ describe("differential download on hosts with limited range support", { concurre
         return
       }
       const [start, end] = ranges[0]
+      if (behaviour === "long-body") {
+        // the requested range in Content-Range, and a chunked body ten times as long
+        res.writeHead(206, { "Content-Range": `bytes ${start}-${end}/${newContent.length}` })
+        for (let i = 0; i < 10; i++) {
+          res.write(newContent.subarray(start, end + 1))
+        }
+        res.end()
+        return
+      }
       const reported =
         behaviour === "wrong-range"
           ? `bytes ${start + 1}-${end + 1}/${newContent.length}`
@@ -194,6 +213,22 @@ describe("differential download on hosts with limited range support", { concurre
     // one range per request (nearby ranges may be coalesced into one)
     expect(requests.length).toBeGreaterThan(0)
     expect(requests.every(it => !it.includes(","))).toBe(true)
+  })
+
+  test("a range answer longer than its range stops the download before the new file passes the declared size", async ({ tmpDir }) => {
+    const dir = await tmpDir.createTempDir({ prefix: "single-range" })
+    const promise = download(dir, await startHost("long-body"), false)
+    await expect(promise).rejects.toMatchObject({ code: "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED" })
+    expect(statSync(path.join(dir, "new.bin")).size).toBeLessThanOrEqual(newContent.length)
+  })
+
+  test("a range answer longer than its range stops the single-range retry of a multi-range download before the new file passes the declared size", async ({ tmpDir }) => {
+    const dir = await tmpDir.createTempDir({ prefix: "single-range" })
+    // the host answers the multi-range request with 400, then each single range with ten times its bytes
+    const promise = download(dir, await startHost("long-body"), true)
+    await expect(promise).rejects.toMatchObject({ code: "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED" })
+    expect(requests.slice(0, 2)).toEqual([`bytes=${BLOCK}-${2 * BLOCK - 1}, ${3 * BLOCK}-${4 * BLOCK - 1}`, `bytes=${BLOCK}-${2 * BLOCK - 1}`])
+    expect(statSync(path.join(dir, "new.bin")).size).toBeLessThanOrEqual(newContent.length)
   })
 
   test("single-range downloads reject a 206 for a different range", async ({ tmpDir }) => {

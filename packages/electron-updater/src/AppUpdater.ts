@@ -53,10 +53,10 @@ import type { TypedEmitter } from "tiny-typed-emitter"
 type Session = Electron.Session
 import type { AuthInfo } from "electron"
 import { gunzipSync } from "zlib"
-import { blockMapSizeLimit, DifferentialDownloaderOptions, ERR_UPDATER_INVALID_BLOCKMAP } from "./differentialDownloader/DifferentialDownloader.js"
+import { blockMapSizeLimit, DifferentialDownloaderOptions, ERR_UPDATER_INVALID_BLOCKMAP, getBlockMapEnd } from "./differentialDownloader/DifferentialDownloader.js"
 import { GenericDifferentialDownloader } from "./differentialDownloader/GenericDifferentialDownloader.js"
 import { fetchBlockMapV3 } from "./differentialDownloader/blockMapV3Fetcher.js"
-import { nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
+import { NoOpLogger, nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
 import {
   AutoInstallEvent,
   CrossOriginHeadersCallback,
@@ -1887,36 +1887,6 @@ export async function isBlockMapOfFile(blockMap: unknown, file: string): Promise
   return stat == null || end === stat.size
 }
 
-/** Where the blocks of `blockMap` end, or null if it is not a well-formed blockmap. */
-function getBlockMapEnd(blockMap: unknown): number | null {
-  if (blockMap == null || typeof blockMap !== "object") {
-    return null
-  }
-  const { files } = blockMap as { files?: unknown }
-  if (!Array.isArray(files)) {
-    return null
-  }
-  let end = 0
-  for (const blockMapFile of files) {
-    if (blockMapFile == null || typeof blockMapFile !== "object") {
-      return null
-    }
-    const { offset, sizes, checksums } = blockMapFile as { offset?: unknown; sizes?: unknown; checksums?: unknown }
-    if (typeof offset !== "number" || !Number.isFinite(offset) || offset < 0 || !Array.isArray(sizes) || !Array.isArray(checksums) || checksums.length !== sizes.length) {
-      return null
-    }
-    let fileEnd = offset
-    for (const size of sizes) {
-      if (typeof size !== "number" || !Number.isFinite(size) || size < 0) {
-        return null
-      }
-      fileEnd += size
-    }
-    end = Math.max(end, fileEnd)
-  }
-  return end
-}
-
 /** @internal */
 export function getCacheUpdateFileName(fileInfo: ResolvedUpdateFileInfo, fileExtension: string): string {
   // NodeJS URL doesn't decode automatically
@@ -1955,29 +1925,6 @@ export interface DownloadUpdateOptions {
 function hasPrereleaseComponents(version: SemVer) {
   const versionPrereleaseComponent = getVersionPreleaseComponents(version)
   return versionPrereleaseComponent != null && versionPrereleaseComponent.length > 0
-}
-
-/** @private */
-export class NoOpLogger implements NonThrowableLogger {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  info(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  warn(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  error(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  debug(message?: any) {
-    // ignore
-  }
 }
 
 export interface UpdateInfoAndProvider {

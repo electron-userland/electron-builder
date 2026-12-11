@@ -302,4 +302,68 @@ describe("differential multipart download", () => {
       }
     })
   })
+
+  describe("an answer that goes on after its last part", () => {
+    let server: Server | null = null
+
+    afterEach(async () => {
+      if (server != null) {
+        server.closeAllConnections()
+        await new Promise<void>(resolve => server!.close(() => resolve()))
+        server = null
+      }
+    })
+
+    test("is stopped once its parts are written, and the download does not fail", async ({ expect, tmpDir }) => {
+      const tasks = makeTasks(4, fileSize)
+      const boundary = "trailing-boundary"
+      let onAnswerClosed: () => void = () => {}
+      const answerClosed = new Promise<void>(resolve => (onAnswerClosed = resolve))
+      server = createServer((req: IncomingMessage, res: ServerResponse) => {
+        const ranges = req.headers
+          .range!.slice("bytes=".length)
+          .split(", ")
+          .map(range => range.split("-").map(Number) as [number, number])
+        res.writeHead(206, { "Content-Type": `multipart/byteranges; boundary=${boundary}` })
+        res.write(multipartBody(ranges, newFile, { eol: "\r\n", boundary, leadingEol: true }))
+        // more data after the closing delimiter, until the client goes away
+        const timer = setInterval(() => res.write(Buffer.alloc(1024)), 10)
+        res.on("close", () => {
+          clearInterval(timer)
+          onAnswerClosed()
+        })
+      })
+      await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve))
+      const port = (server.address() as AddressInfo).port
+      const differentialDownloader: any = {
+        fileMetadataBuffer: null,
+        options: { onProgress: undefined, cancellationToken: new CancellationToken() },
+        createRequestOptions: (): RequestOptions => ({ hostname: "127.0.0.1", port, path: "/new.bin", method: "GET", headers: {} }),
+        createRangeRequest: (options: RequestOptions, callback: (response: IncomingMessage) => void) => httpRequest(options, callback),
+        httpExecutor: {
+          createRequest: (options: RequestOptions, callback: (response: IncomingMessage) => void) => httpRequest(options, callback),
+          addErrorAndTimeoutHandlers: (request: any, reject: (error: Error) => void) => request.on("error", reject),
+          addRedirectHandlers: () => {},
+        },
+      }
+
+      const oldFileFd = await openOldFile(tmpDir, oldFile)
+      try {
+        const { out, data } = collector()
+        const failures: Array<unknown> = []
+        const finished = new Promise<void>(resolve => out.on("finish", resolve))
+        executeTasksUsingMultipleRangeRequests(differentialDownloader, tasks, out, oldFileFd, error => failures.push(error))(0)
+
+        await finished
+        const outcome = await Promise.race([answerClosed.then(() => "closed"), new Promise(resolve => setTimeout(() => resolve("open"), 2000))])
+        // later errors of the stopped answer would show up here
+        await new Promise(resolve => setTimeout(resolve, 50))
+        expect(outcome).toBe("closed")
+        expect(failures).toEqual([])
+        expect(data().equals(expectedOutput(tasks, oldFile, newFile))).toBe(true)
+      } finally {
+        closeSync(oldFileFd)
+      }
+    })
+  })
 })
