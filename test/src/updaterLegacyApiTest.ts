@@ -1,7 +1,10 @@
-import type { UpdateInfo } from "builder-util-runtime"
+import { CancellationToken, type UpdateInfo } from "builder-util-runtime"
 import type { TmpDir } from "temp-file"
-import { DebUpdater } from "electron-updater"
+import { DebUpdater, NoOpLogger, type DownloadExecutorResult } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
+import { AppUpdater, type DownloadExecutorTask } from "electron-updater/src/AppUpdater"
+import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
+import { outputFile } from "fs-extra"
 import * as path from "path"
 import { describe, expect, test, vi } from "vitest"
 
@@ -92,50 +95,87 @@ describe("AppUpdater source contract", () => {
   })
 })
 
-describe("downloadUpdate legacy array destructuring", () => {
-  // Mirrors withLegacyArrayCompat so the behaviour is asserted directly.
-  function withLegacyArrayCompat(result: { updateFile: string; packageFile?: string }, logger: ReturnType<typeof createLogger>) {
-    return Object.defineProperty(result, Symbol.iterator, {
-      enumerable: false,
-      configurable: true,
-      writable: true,
-      value: function* () {
-        logger.warn("downloadUpdate() resolves with a DownloadExecutorResult object")
-        yield result.updateFile
-        if (result.packageFile != null) {
-          yield result.packageFile
-        }
-      },
-    })
+describe("the downloadUpdate() result read as the v26 array", () => {
+  const info: UpdateInfo = {
+    version: "2.0.0",
+    files: [{ url: "App-2.0.0.deb", sha512: "hash", size: 100 }],
+    path: "App-2.0.0.deb",
+    sha512: "hash",
+    releaseDate: "2026-01-01T00:00:00.000Z",
   }
 
-  test("array destructuring yields updateFile and warns instead of throwing", () => {
-    const logger = createLogger()
-    const result = withLegacyArrayCompat({ updateFile: "/tmp/app.exe" }, logger)
-    const [installer] = result as any
-    expect(installer).toBe("/tmp/app.exe")
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("DownloadExecutorResult"))
+  // runs AppUpdater's executeDownload, which resolves every download with the result, on a task that writes the file without a request
+  async function download(tmpDir: TmpDir, options: { webInstaller?: boolean } = {}) {
+    const cacheDir = await tmpDir.getTempDir({ prefix: "updater-legacy-array" })
+    const app: AppAdapter = {
+      name: "TestApp",
+      version: "1.0.0",
+      isPackaged: true,
+      appUpdateConfigPath: path.join(cacheDir, "app-update.yml"),
+      userDataPath: cacheDir,
+      baseCachePath: cacheDir,
+      whenReady: () => Promise.resolve(),
+      relaunch: () => {},
+      quit: () => {},
+      onQuit: () => {},
+    }
+    const updater = new DebUpdater(null, app)
+    updater.logger = null
+    // set directly, so that getOrCreateDownloadHelper does not read app-update.yml
+    ;(updater as any).downloadedUpdateHelper = new DownloadedUpdateHelper(cacheDir, new NoOpLogger())
+    const taskOptions: DownloadExecutorTask = {
+      fileExtension: "deb",
+      fileInfo: {
+        url: new URL("https://feed.example.com/App-2.0.0.deb"),
+        info: { url: "App-2.0.0.deb", sha512: "hash", size: 100 },
+        ...(options.webInstaller === true ? { packageInfo: { path: "https://feed.example.com/App-2.0.0-x64.nsis.7z", sha512: "package-hash" } } : {}),
+      },
+      downloadUpdateOptions: {
+        // the download is on the feed's origin: no crossOriginHeaders is asked
+        updateInfoAndProvider: { info, provider: { feedBaseUrl: new URL("https://feed.example.com/") } as any },
+        requestHeaders: {},
+        cancellationToken: new CancellationToken(),
+      },
+      task: destinationFile => outputFile(destinationFile, "update"),
+      done: () => Promise.resolve(),
+    }
+    // AppUpdater's implementation: BaseUpdater.executeDownload would replace `done`
+    const result: DownloadExecutorResult = await (AppUpdater.prototype as any).executeDownload.call(updater, taskOptions)
+    return { result, pendingDir: path.join(cacheDir, "pending") }
+  }
+
+  test("indexing returns updateFile and packageFile in the v26 order", async ({ tmpDir }) => {
+    const webInstaller = await download(tmpDir, { webInstaller: true })
+    const files: any = webInstaller.result
+    expect(files[0]).toBe(path.join(webInstaller.pendingDir, "App-2.0.0.deb"))
+    expect(files[1]).toBe(path.join(webInstaller.pendingDir, "package-2.0.0.7z"))
+    expect([files[0], files[1]]).toEqual([webInstaller.result.updateFile, webInstaller.result.packageFile])
+
+    const installer = await download(tmpDir)
+    const installerFiles: any = installer.result
+    expect(installerFiles[0]).toBe(path.join(installer.pendingDir, "App-2.0.0.deb"))
+    expect(installerFiles[1]).toBeUndefined()
   })
 
-  test("a web installer yields [updateFile, packageFile] in the v26 order", () => {
-    const logger = createLogger()
-    const result = withLegacyArrayCompat({ updateFile: "/tmp/app.exe", packageFile: "/tmp/package.7z" }, logger)
-    expect([...(result as any)]).toEqual(["/tmp/app.exe", "/tmp/package.7z"])
+  test("array destructuring and spreading return the files in the v26 order", async ({ tmpDir }) => {
+    const webInstaller = await download(tmpDir, { webInstaller: true })
+    const [updateFile, packageFile] = webInstaller.result as any
+    expect([updateFile, packageFile]).toEqual([path.join(webInstaller.pendingDir, "App-2.0.0.deb"), path.join(webInstaller.pendingDir, "package-2.0.0.7z")])
+    expect([...(webInstaller.result as any)]).toEqual([updateFile, packageFile])
+
+    const installer = await download(tmpDir)
+    expect([...(installer.result as any)]).toEqual([path.join(installer.pendingDir, "App-2.0.0.deb")])
   })
 
-  test("the object shape is unchanged — the shim is non-enumerable", () => {
-    const result = withLegacyArrayCompat({ updateFile: "/tmp/app.exe", packageFile: "/tmp/p.7z" }, createLogger())
+  test("the result serializes and compares as the object: the array view is not enumerable and has no length", async ({ tmpDir }) => {
+    const { result, pendingDir } = await download(tmpDir, { webInstaller: true })
+    const expected = { updateFile: path.join(pendingDir, "App-2.0.0.deb"), packageFile: path.join(pendingDir, "package-2.0.0.7z") }
     expect(Object.keys(result)).toEqual(["updateFile", "packageFile"])
-    expect(JSON.parse(JSON.stringify(result))).toEqual({ updateFile: "/tmp/app.exe", packageFile: "/tmp/p.7z" })
-    expect(result).toEqual({ updateFile: "/tmp/app.exe", packageFile: "/tmp/p.7z" })
-  })
-
-  test("destructuring the object form still works and does not warn", () => {
-    const logger = createLogger()
-    const result = withLegacyArrayCompat({ updateFile: "/tmp/app.exe" }, logger)
-    const { updateFile } = result
-    expect(updateFile).toBe("/tmp/app.exe")
-    expect(logger.warn).not.toHaveBeenCalled()
+    expect(JSON.parse(JSON.stringify(result))).toEqual(expected)
+    expect(result).toEqual(expected)
+    expect({ ...result }).toEqual(expected)
+    // a numeric length would make the object array-like to code that handles it as an object (e.g. lodash forEach)
+    expect("length" in result).toBe(false)
   })
 })
 

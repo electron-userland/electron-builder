@@ -435,7 +435,7 @@ With the default `"onQuit"`, the update is installed when the app quits, except 
 
 ### `downloadUpdate()` resolves with a `DownloadExecutorResult` object {#downloadupdate-resolves-with-a-downloadexecutorresult-object}
 
-**How you'll find out:** **TypeScript error.** Destructuring the result as an array **logs a runtime warning**, but `result[0]` is silently `undefined`.
+**How you'll find out:** **TypeScript error.** Plain JavaScript code that indexes (`files[0]`) or destructures the result as an array gets the files and a **runtime warning**, once per updater instance, until v28.
 
 `AppUpdater.downloadUpdate()` — and `UpdateCheckResult.downloadPromise`, the same promise handed back by `checkForUpdates()` when `autoDownload` is enabled — resolves with a **`DownloadExecutorResult`** object (exported from `electron-updater`) that names both files; electron-updater 6 resolved with a positional `Array<string>`: `[updateFile]`, or `[updateFile, packageFile]` for NSIS *web* installers:
 
@@ -446,7 +446,7 @@ interface DownloadExecutorResult {
 }
 ```
 
-This is a **hard compile break in TypeScript**; plain JavaScript callers that index the result (`files[0]`) receive `undefined` and must update by hand:
+This is a **hard compile break in TypeScript**. In plain JavaScript, indexing (`files[0]`, `files[1]`) and array destructuring return the files in the v26 order until v28 and log a warning; other array use does not work: `files.length` reads `undefined`, and array methods such as `files.forEach(...)` throw a `TypeError`. Update the call sites:
 
 ```ts
 // Before (v26 / electron-updater 6)

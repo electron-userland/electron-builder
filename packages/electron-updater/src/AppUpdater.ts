@@ -1566,7 +1566,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         downloadedFile: updateFile,
         ...(packageFile == null ? {} : { packageFile }),
       })
-      return withLegacyArrayCompat(packageFile == null ? { updateFile } : { updateFile, packageFile }, this.log)
+      return withLegacyArrayCompat(packageFile == null ? { updateFile } : { updateFile, packageFile }, this.limitedLogger("removed-download-result-array"))
     }
 
     const cancellationToken = taskOptions.downloadUpdateOptions.cancellationToken
@@ -2077,32 +2077,52 @@ function withRemovedVersionInfo(result: UpdateCheckResult, logger: LimitedLogger
 }
 
 /**
- * Adds a warning `Symbol.iterator` to a {@link DownloadExecutorResult}, for callers still written
- * against v26's `Array<string>` return.
+ * Lets callers written against v26's `Array<string>` return read a {@link DownloadExecutorResult} the way they read that array:
+ * `files[0]`, `files[1]` and array destructuring return `updateFile` and `packageFile`, in the order the array had, and log a warning
+ * that names the replacement, at most once per updater instance (`logger` is limited by the caller). This keeps those call sites working
+ * for one major while they migrate.
  *
- * `const [installer] = await downloadUpdate()` otherwise throws a bare
- * `TypeError: ... is not iterable`, which names neither `downloadUpdate` nor the replacement, and
- * `files[0]` silently evaluates to `undefined`. Yielding the same positional order the array had
- * ([updateFile, packageFile]) keeps those call sites working for one major while they migrate.
+ * There is no `length`: a numeric `length` makes an object array-like to code that handles it as an object (e.g. lodash `forEach` or
+ * `size`), so `files.length` reads `undefined` and array methods are missing.
  *
  * Non-enumerable so the object still serializes and compares as a plain `{ updateFile, packageFile }`.
  */
-function withLegacyArrayCompat(result: DownloadExecutorResult, logger: Logger): DownloadExecutorResult {
-  return Object.defineProperty(result, Symbol.iterator, {
-    enumerable: false,
-    configurable: true,
-    writable: true,
-    value: function* () {
-      logger.warn(
-        "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7 (electron-builder v27), not an array. " +
-          "Replace `const [updateFile] = await downloadUpdate()` with `const { updateFile } = await downloadUpdate()`. " +
-          "This compatibility shim is removed in v28. " +
-          "https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object"
-      )
-      yield result.updateFile
-      if (result.packageFile != null) {
-        yield result.packageFile
-      }
+function withLegacyArrayCompat(result: DownloadExecutorResult, logger: LimitedLogger<Logger>): DownloadExecutorResult {
+  const warn = () => {
+    logger.warn(
+      "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7 (electron-builder v27), not an array; indexing it ([0], [1]) or destructuring it as an array returns [updateFile, packageFile] until this compatibility shim is removed in v28. " +
+        "Replace `const [updateFile] = await downloadUpdate()` or `files[0]` with `const { updateFile } = await downloadUpdate()`, and `files[1]` with `packageFile`. " +
+        "See https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object"
+    )
+  }
+  return Object.defineProperties(result, {
+    0: {
+      enumerable: false,
+      configurable: true,
+      get: () => {
+        warn()
+        return result.updateFile
+      },
+    },
+    1: {
+      enumerable: false,
+      configurable: true,
+      get: () => {
+        warn()
+        return result.packageFile
+      },
+    },
+    [Symbol.iterator]: {
+      enumerable: false,
+      configurable: true,
+      writable: true,
+      value: function* () {
+        warn()
+        yield result.updateFile
+        if (result.packageFile != null) {
+          yield result.packageFile
+        }
+      },
     },
   })
 }
