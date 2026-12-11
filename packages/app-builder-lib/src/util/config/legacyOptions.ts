@@ -116,6 +116,8 @@ const NATIVE_MODULES_ANCHOR = "native-module-options-nativemodules"
 const ELECTRON_GET_ANCHOR = "electrondownload-electronget"
 const WIN_SIGN_ANCHOR = "windows-signing-winsign"
 const CUSTOM_NSIS_ANCHOR = "customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis"
+const DISABLE_DEFAULT_IGNORED_FILES_DETAIL =
+  'To keep a default-excluded file, name it concretely in a `fileOptions.files` glob instead — e.g. `"fileOptions": { "files": ["**/*", "**/*.obj"] }`.'
 const TOOLSETS_NSIS_DETAIL =
   "Set a custom NSIS bundle via `toolsets.nsis: { url, checksum, version }`. " +
   "This is not a rename. The artifacts provided by `.customNsisBinary` & `.customNsisResources` have been merged into one toolset. " +
@@ -163,7 +165,15 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     replacement: null,
     autoMigrated: true,
     severity: "error",
-    detail: 'To keep a default-excluded file, name it concretely in a `fileOptions.files` glob instead — e.g. `"fileOptions": { "files": ["**/*", "**/*.obj"] }`.',
+    detail: DISABLE_DEFAULT_IGNORED_FILES_DETAIL,
+    anchor: "disabledefaultignoredfiles",
+  },
+  {
+    key: "disableDefaultIgnoredFiles",
+    replacement: null,
+    autoMigrated: true,
+    severity: "error",
+    detail: DISABLE_DEFAULT_IGNORED_FILES_DETAIL,
     anchor: "disabledefaultignoredfiles",
   },
   {
