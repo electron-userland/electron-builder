@@ -985,6 +985,21 @@ describe("validateExplicitPublisherName", () => {
     await expect(validate(manager)).rejects.toThrow(/Fix win\.sign\.publisherName/)
   })
 
+  test("a configured CN without the quotes of the certificate's CN does not match, and the error links the migration guide", async () => {
+    const certInfo = {
+      commonName: 'Acme "Corp"',
+      bloodyMicrosoftSubjectDn: 'CN="Acme ""Corp""",O=Acme Corporation,C=US',
+      windowsSubjectDn: 'C=US, O=Acme Corporation, CN="Acme ""Corp"""',
+    }
+    const error = await validate(makeValidationManager({ type: "signtool", publisherName: "CN=Acme Corp, O=Acme Corporation" }, certInfo)).then(
+      () => null,
+      (e: Error) => e
+    )
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect(error!.message.endsWith("https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-is-validated-against-the-signing-certificate")).toBe(true)
+    await expect(validate(makeValidationManager({ type: "signtool", publisherName: 'CN="Acme ""Corp""", O=Acme Corporation' }, certInfo))).resolves.toBeUndefined()
+  })
+
   test("passes when any of multiple configured names matches (certificate rotation)", async () => {
     const manager = makeValidationManager({ type: "signtool", publisherName: ["CN=Old Corp, O=Old Org", "CN=Acme Corp, O=Acme Corporation"] }, acmeCertInfo)
     await expect(validate(manager)).resolves.toBeUndefined()
@@ -1261,10 +1276,9 @@ BAMCA0cAMEQCIBatA9LgGVzZvqS8X/x3cgV/lk9r86fB/O5hXBhkgBmNAiBlj5Iw
     const subject = 'CN="Acme ""Labs"", Inc.", O=Acme Corporation, C=US'
     const manager: any = makePublisherNameManager({ type: "signtool", certificateSubjectName: "Acme" })
     manager.cscInfo = { value: Promise.resolve({ thumbprint: "AB12", subject, store: "My", isLocalMachineStore: false }) }
-    const [derived] = await manager.computedPublisherName.value
-    expect(derived).toMatch(/^CN="/)
-    expect(parseDn(derived).get("CN")).toBe(parseDn(subject).get("CN"))
-    expect(matchPublisherName({ SignerCertificate: { Subject: subject } }, [derived])).toBe(true)
+    await expect(manager.lazyCertInfo.value).resolves.toMatchObject({ commonName: 'Acme "Labs", Inc.' })
+    await expect(manager.computedPublisherName.value).resolves.toEqual(['CN="Acme ""Labs"", Inc."'])
+    expect(matchPublisherName({ SignerCertificate: { Subject: subject } }, ['CN="Acme ""Labs"", Inc."'])).toBe(true)
   })
 
   test("a certificate without an O (or with the CN only) derives CN=<common name>: no O is required", async () => {
@@ -1282,15 +1296,17 @@ BAMCA0cAMEQCIBatA9LgGVzZvqS8X/x3cgV/lk9r86fB/O5hXBhkgBmNAiBlj5Iw
       ["Acme, Inc.", 'CN="Acme, Inc."'],
       ["Acme + Partners", 'CN="Acme + Partners"'],
       ['Acme "Labs"', 'CN="Acme ""Labs"""'],
+      ['"', 'CN=""""'],
       ["A=B", 'CN="A=B"'],
       ["Acme; Ltd", 'CN="Acme; Ltd"'],
+      ["Acme #1", 'CN="Acme #1"'],
       [" Acme ", 'CN=" Acme "'],
     ]) {
       const derived = derivePublisherName(commonName)
       expect(derived).toBe(expected)
-      // the Windows-reported subject quotes the CN the same way, so the derived name parses to the same CN and matches it
+      // the derived name parses back to the common name, and matches the subject Windows reports, which quotes the CN the same way
+      expect(parseDn(derived).get("CN")).toBe(commonName)
       const windowsSubject = `C=US, O=Acme Org, ${expected}`
-      expect(parseDn(derived).get("CN")).toBe(parseDn(windowsSubject).get("CN"))
       expect(matchPublisherName({ SignerCertificate: { Subject: windowsSubject } }, [derived])).toBe(true)
     }
     const error = (() => {

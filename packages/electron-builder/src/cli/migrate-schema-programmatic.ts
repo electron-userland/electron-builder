@@ -18,6 +18,8 @@ import {
   isAppDirFrom,
   isLegacyElectronDownloadKey,
   legacyKeyMessage,
+  LINUX_TOOLS_MAC_ADVISORY,
+  LINUX_TOOLS_MAC_REMOVED,
   MAC_ENTITLEMENTS_ADVISORY,
   MAC_NULL_MEANS_UNSET_FIELDS,
   MAC_SIGN_FIELDS,
@@ -714,6 +716,13 @@ class ConfigCodemod {
     }
     for (const prop of toolsets.properties) {
       const name = this.propName(prop)
+      // Mirrors migrateConfig: removed whatever its value, also null (without the null note below).
+      if (name === "linuxToolsMac") {
+        this.removeProp(prop)
+        this.changes.push({ key: "toolsets.linuxToolsMac", description: LINUX_TOOLS_MAC_REMOVED })
+        this.advisories.push(LINUX_TOOLS_MAC_ADVISORY)
+        continue
+      }
       // toolsets.executables is not a bundle, and null is valid for it (the default locations)
       if (name == null || name === "executables" || !ts.isPropertyAssignment(prop)) {
         continue

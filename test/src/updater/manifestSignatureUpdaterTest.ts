@@ -76,15 +76,44 @@ describe("AppUpdater.verifyManifestSignature (A1)", () => {
 
   it("skips verification and warns once when no key is configured", async () => {
     const updater = makeUpdater(null)
-    const warnSpy = vi.spyOn((updater as any).logger, "warn")
-    try {
+    const warnings: Array<string> = []
+    updater.logger = { info() {}, warn: (m: string) => warnings.push(m), error() {}, debug() {} }
+    await expect(verify(updater, makeInfo())).resolves.toBe(false)
+    await expect(verify(updater, makeInfo())).resolves.toBe(false)
+    expect(warnings.filter(m => m.includes("signature verification is disabled"))).toHaveLength(1)
+  })
+
+  describe("messages end with the migration-doc link", () => {
+    const link = "https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
+
+    it("ERR_UPDATER_MANIFEST_NOT_SIGNED", async ({ expect }) => {
+      const error = await verify(makeUpdater(publicKeyPem), makeInfo()).catch((e: Error) => e)
+      expect(error).toMatchObject({ code: "ERR_UPDATER_MANIFEST_NOT_SIGNED" })
+      expect(error.message).toContain("Sign latest*.yml at build time with the private key that matches updateManifestPublicKey.")
+      expect(error.message.endsWith(` See ${link}`)).toBe(true)
+    })
+
+    it("ERR_UPDATER_MANIFEST_SIGNATURE_INVALID, also after the blockMapUrl and stagingPercentage hints", async ({ expect }) => {
+      const info = signed(makeInfo(), privateKeyPem)
+      const tampered = { ...info, files: [{ ...info.files[0], sha512: "tampered" }] }
+      const withHints = { ...tampered, stagingPercentage: 50, files: [{ ...tampered.files[0], blockMapUrl: "https://cdn.example.com/App-2.0.0.exe.blockmap" }] }
+      for (const manifest of [tampered, withHints]) {
+        const error = await verify(makeUpdater(publicKeyPem), manifest).catch((e: Error) => e)
+        expect(error).toMatchObject({ code: "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID" })
+        expect(error.message.endsWith(` See ${link}`)).toBe(true)
+        // a hint that ends with its own link does not run into the migration link
+        expect(error.message).not.toMatch(/https:\/\/\S+ https:\/\//)
+      }
+    })
+
+    it("the warning when no key is configured", async ({ expect }) => {
+      const updater = makeUpdater(null)
+      const warnings: Array<string> = []
+      updater.logger = { info() {}, warn: (m: string) => warnings.push(m), error() {}, debug() {} }
       await expect(verify(updater, makeInfo())).resolves.toBe(false)
-      await expect(verify(updater, makeInfo())).resolves.toBe(false)
-      const verificationWarnings = warnSpy.mock.calls.filter(c => String(c[0]).includes("signature verification is disabled"))
-      expect(verificationWarnings.length).toBe(1)
-    } finally {
-      warnSpy.mockRestore()
-    }
+      const warning = warnings.find(m => m.includes("signature verification is disabled"))
+      expect(warning?.endsWith(` See ${link}`)).toBe(true)
+    })
   })
 
   it("rejects a manifest signed by a different key", async () => {

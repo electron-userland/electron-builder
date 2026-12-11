@@ -1,5 +1,14 @@
 import { createRequire } from "node:module"
-import { blockMapV2ToV3Keys, decodeBlockMapV3, filterHeaders, isBlockMapV3, LogLimiter, toBlockMap, urlWithoutQuery } from "builder-util-runtime/internal"
+import {
+  blockMapV2ToV3Keys,
+  decodeBlockMapV3,
+  filterHeaders,
+  isBlockMapV3,
+  LogLimiter,
+  queryParameterNamesForLog,
+  toBlockMap,
+  urlWithoutQuery,
+} from "builder-util-runtime/internal"
 import {
   AllPublishOptions,
   asArray,
@@ -52,6 +61,7 @@ import {
   AutoInstallEvent,
   CrossOriginHeadersCallback,
   DOWNLOAD_PROGRESS,
+  InstallPendingUpdateOptions,
   Logger,
   QuitAndInstallOptions,
   ResolvedUpdateFileInfo,
@@ -75,6 +85,8 @@ const DEFAULT_VERIFY_UPDATE_FILE: VerifyUpdateFile = _params => Promise.resolve(
 const LOGIN_MIGRATION_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#update-credentials-stay-on-the-feeds-origin"
 
 const CROSS_ORIGIN_HEADERS_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#cross-origin-headers"
+
+const SIGNED_MANIFESTS_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
 
 /** `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, for `subject`: what needs `autoUpdater.crossOriginHeaders`. */
 function crossOriginHeadersNotConfiguredError(subject: string): Error {
@@ -241,9 +253,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * On macOS this resolves to `false`: Squirrel.Mac already stages downloaded updates natively and applies them when
    * the app is relaunched after quit, so there is no pending-install state managed by electron-updater.
    *
+   * @param options See {@link InstallPendingUpdateOptions}. By default the installer runs silently and relaunches the app.
    * @returns `true` if a pending update was validated and its installation was initiated (the app will quit).
    */
-  installPendingUpdateIfAvailable(): Promise<boolean> {
+  installPendingUpdateIfAvailable(options?: InstallPendingUpdateOptions): Promise<boolean> {
     this.log.info("installPendingUpdateIfAvailable is not supported by this updater implementation, skipping")
     return Promise.resolve(false)
   }
@@ -257,7 +270,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * *GitHub provider only.* Whether to allow update to pre-release versions. Defaults to `true` if application version contains prerelease components (e.g. `0.12.1-alpha.1`, here `alpha` is a prerelease component), otherwise `false`.
    *
-   * If `true`, downgrade will be allowed (`allowDowngrade` will be set to `true`).
+   * It does not change `allowDowngrade`. Other providers ignore it.
+   * See https://www.electron.build/docs/tutorials/release-using-channels
    */
   allowPrerelease = false
 
@@ -270,7 +284,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * Whether to allow version downgrade (when a user from the beta channel wants to go back to the stable channel).
    *
-   * Taken in account only if channel differs (pre-release version component in terms of semantic versioning).
+   * When `true`, an update with a lower version than the running app is installed, from any channel; a signed update manifest does not prevent it.
+   * Setting `channel` turns this on.
+   * See https://www.electron.build/docs/features/signed-update-manifests#what-a-signed-manifest-does-not-cover
    *
    * @default false
    */
@@ -400,7 +416,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * Set the update channel. Overrides `channel` in the update configuration.
    *
-   * `allowDowngrade` will be automatically set to `true`. If this behavior is not suitable for you, simple set `allowDowngrade` explicitly after.
+   * Also sets `allowDowngrade` to `true`; set `allowDowngrade = false` after it to refuse downgrades.
+   * See https://www.electron.build/docs/features/signed-update-manifests#what-a-signed-manifest-does-not-cover
    */
   set channel(value: string | null) {
     if (value != null) {
@@ -991,13 +1008,16 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     if (trustedKeys.length === 0) {
       this.limitedLogger("manifest-verification-disabled").warn(
-        "update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it."
+        `update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it. See ${SIGNED_MANIFESTS_DOCS}`
       )
       return false
     }
 
     if (collectManifestSignatures(info).length === 0) {
-      throw newError(`Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update.`, "ERR_UPDATER_MANIFEST_NOT_SIGNED")
+      throw newError(
+        `Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update. Sign latest*.yml at build time with the private key that matches updateManifestPublicKey. See ${SIGNED_MANIFESTS_DOCS}`,
+        "ERR_UPDATER_MANIFEST_NOT_SIGNED"
+      )
     }
 
     const result = verifyManifestSignatures(info, trustedKeys)
@@ -1018,7 +1038,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
           : " stagingPercentage is covered by the signature. If it was set or changed after latest*.yml was signed, sign latest*.yml again: " +
             "https://www.electron.build/docs/features/auto-update#staged-rollouts"
       throw newError(
-        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint}`,
+        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint} See ${SIGNED_MANIFESTS_DOCS}`,
         "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID"
       )
     }
@@ -1335,7 +1355,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   // Only names are logged (query parameter names, origins), never values. The headers left off are announced by
   // announceDroppedCrossOriginHeaders; the feed query has no option.
   private announceCrossOriginDownload(url: URL, feedBaseUrl: URL): void {
-    const feedQueryNames = [...new Set(feedBaseUrl.searchParams.keys())]
+    const feedQueryNames = queryParameterNamesForLog(feedBaseUrl.search.slice(1))
     if (feedQueryNames.length !== 0) {
       this.limitedLogger("cross-origin-feed-query").warn(
         `electron-updater adds the feed URL's query string (${feedQueryNames.join(", ")}) only to URLs on the update feed's origin (${feedBaseUrl.origin}): ` +

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { CancellationToken } from "electron-updater"
 import { AppImageUpdater, DebUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, type BaseUpdater, type VerifyUpdateFile } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
-import type { InstallOptions } from "electron-updater/src/BaseUpdater"
+import { loggedArgs, type InstallOptions } from "electron-updater/src/BaseUpdater"
 import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
 import type { DownloadExecutorTask } from "electron-updater/src/AppUpdater"
 import { outputFile, pathExists, readFile, stat } from "fs-extra"
@@ -505,4 +505,9 @@ describe("doDownloadUpdate when the update info has no file for the target", () 
     ).rejects.toMatchObject({ code: "ERR_UPDATER_UPDATE_FILE_NOT_FOUND", message: `No .${extension} file in the files of update 2.0.0` })
     expect(executeDownload).not.toHaveBeenCalled()
   })
+})
+
+it("loggedArgs joins the arguments with commas and shows one of several lines, such as a script, by its first line", () => {
+  expect(loggedArgs(["-i", "/tmp/a b.deb"])).toBe("-i,/tmp/a b.deb")
+  expect(loggedArgs(["-c", "# install the update\nexit 0\n", "update.deb"])).toBe("-c,# install the update …,update.deb")
 })

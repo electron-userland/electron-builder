@@ -1,6 +1,6 @@
 import { expect, test, describe, vi } from "vitest"
 import { type ApiRequestOptions, CancellationToken, type CrossOriginHeaderPolicy, type CrossOriginHop, DigestTransform, HttpError, HttpExecutor } from "builder-util-runtime"
-import { filterHeaders, hashSensitiveValue, REDACTED_VALUE, safeStringifyJson, urlWithoutQuery } from "builder-util-runtime/internal"
+import { filterHeaders, hashSensitiveValue, queryParameterNamesForLog, REDACTED_VALUE, safeStringifyJson, urlWithoutQuery } from "builder-util-runtime/internal"
 import { addSensitiveFieldPattern, createDefaultCrossOriginHeaderPolicy, detectSha512Encoding, isSensitiveFieldName } from "builder-util-runtime/src/httpExecutor"
 import { createHash } from "crypto"
 import { createRequire } from "module"
@@ -1535,6 +1535,39 @@ describe("urlWithoutQuery", () => {
     } finally {
       await new Promise(resolve => server.close(resolve))
     }
+  })
+})
+
+// the feed-query warnings name the query parameters, never a value: a part without a name, or with nothing but `=` after its first `=`, is only counted
+describe("queryParameterNamesForLog", () => {
+  // a bare token of 32 bytes in base64, the shape of randomBytes(32).toString("base64"): 43 characters and a single `=` of padding
+  const token = createHash("sha256").update("feed token").digest("base64")
+
+  test.each<[string, Array<string>]>([
+    ["token=abc&tenant=acme&token=again", ["token", "tenant"]],
+    ["BARESECRET", ["1 value without a name"]],
+    ["a=1&BARESECRET", ["a", "1 value without a name"]],
+    ["ONE-SECRET&b=1&TWO-SECRET", ["b", "2 values without a name"]],
+    ["=x", ["1 value without a name"]],
+    ["BARESECRET&token=t&=OTHERSECRET&PADDEDSECRET==", ["token", "3 values without a name"]],
+    // base64 padding, also as URLSearchParams writes it back (`=%3D`)
+    ["dGVzdA==", ["1 value without a name"]],
+    ["a=1&dGVzdA==", ["a", "1 value without a name"]],
+    ["dGVzdA=%3D", ["1 value without a name"]],
+    // a single `=` of padding, and a name with an empty value, which cannot be told apart from it
+    ["YWI=", ["1 value without a name"]],
+    [token, ["1 value without a name"]],
+    [`a=1&${token}&b=2`, ["a", "b", "1 value without a name"]],
+    ["token=", ["1 value without a name"]],
+    ["a&b=", ["2 values without a name"]],
+    // a name is decoded like URLSearchParams does, and an encoded `=` does not give a value a name
+    ["to%6Ben=abc&my+key=1&BARE%3DSECRET", ["token", "my key", "1 value without a name"]],
+    // the second `?` of a doubled `??` is a name, as URL.searchParams reads it
+    ["?=x", ["?"]],
+    ["&", []],
+    ["", []],
+  ])("%j is named %j", (query, expected) => {
+    expect(queryParameterNamesForLog(query)).toEqual(expected)
   })
 })
 

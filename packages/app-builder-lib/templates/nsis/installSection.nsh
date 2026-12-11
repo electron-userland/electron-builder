@@ -8,6 +8,15 @@ ${endif}
 
 StrCpy $appExe "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
 
+# an ia32-only installation in the 32-bit registry view (multiUser.nsh): the shortcuts, the running app check and the uninstallation of
+# that installation below read it there, as an update by an ia32 installer does
+!ifdef PER_MACHINE_INSTALLATION_32_BIT_VIEW
+  ${if} $perMachineInstallationIn32BitView == "1"
+  ${andIf} $installMode == "all"
+    SetRegView 32
+  ${endif}
+!endif
+
 # must be called before uninstallOldVersion
 !insertmacro setLinkVars
 
@@ -71,6 +80,14 @@ ${endif}
 
 !insertmacro uninstallOldVersion SHELL_CONTEXT
 !insertmacro handleUninstallResult SHELL_CONTEXT
+
+!ifdef PER_MACHINE_INSTALLATION_32_BIT_VIEW
+  # the new version records its installation in the 64-bit view (check64BitAndSetRegView)
+  ${if} $perMachineInstallationIn32BitView == "1"
+  ${andIf} $installMode == "all"
+    SetRegView 64
+  ${endif}
+!endif
 
 ${if} $installMode == "all"
   !insertmacro uninstallOldVersion HKEY_CURRENT_USER

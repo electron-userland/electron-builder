@@ -97,6 +97,35 @@ export class DownloadedUpdateHelper {
   }
 
   /**
+   * The checksum {@link file} was verified with in this session, as the algorithm and its lower-case hex digest, for a process
+   * that hashes its own copy of the file (the elevated install of a deb, rpm or pacman update). Read from the update info kept
+   * in memory, like {@link verifyDownloadedFilesSync}. `null` when there is no verified file, or its update info has no checksum.
+   */
+  get verifiedChecksum(): { readonly algorithm: "sha512" | "sha256"; readonly digest: string } | null {
+    const info = this._file == null ? null : this.fileInfo?.info
+    if (info == null) {
+      return null
+    }
+    // typed as required, but missing from update info that only has the legacy sha2 checksum
+    const sha512: string | undefined = info.sha512
+    if (typeof sha512 === "string" && sha512.length !== 0) {
+      const encoding = detectSha512Encoding(sha512)
+      return { algorithm: "sha512", digest: encoding === "hex" ? sha512.toLowerCase() : Buffer.from(sha512, encoding).toString("hex") }
+    }
+    const sha2 = "sha2" in info ? info.sha2 : undefined
+    return typeof sha2 === "string" && sha2.length !== 0 ? { algorithm: "sha256", digest: sha2.toLowerCase() } : null
+  }
+
+  /**
+   * The size of {@link file} in its update info, which bounds the download (see {@link verifiedChecksum}); `null` when there is no
+   * verified file, or its update info has no size that is a whole number of bytes.
+   */
+  get verifiedSize(): number | null {
+    const size: unknown = this._file == null ? null : this.fileInfo?.info.size
+    return typeof size === "number" && Number.isSafeInteger(size) && size >= 0 ? size : null
+  }
+
+  /**
    * The update info and provider that {@link file} was verified against in this session, `null` when there is none. A later
    * update check does not change it: the install verifies the file under the settings of the update it was downloaded for.
    */
