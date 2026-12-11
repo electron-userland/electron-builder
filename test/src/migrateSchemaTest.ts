@@ -782,6 +782,29 @@ describe("migrateConfig — win.sign unification", () => {
     const result = migrateConfig({ win: { sign: { type: "azure", endpoint: "https://e", codeSigningAccountName: "a", certificateProfileName: "p", publisherName: "CN=Me" } } })
     expect(result.modified).toBe(false)
   })
+
+  // v26 accepted null for both keys ("not configured"); the v27 schema has neither
+  test("removes win.signtoolOptions: null and win.azureSignOptions: null", () => {
+    const result = migrateConfig({ win: { signtoolOptions: null, azureSignOptions: null } })
+    expect(result.migrated).toEqual({ win: {} })
+    expect(result.changes.map(c => c.description)).toEqual([
+      "removed win.signtoolOptions: null (the key was removed in v27)",
+      "removed win.azureSignOptions: null (the key was removed in v27)",
+    ])
+    expect(result.modified).toBe(true)
+  })
+
+  test("a null azureSignOptions under disabled signing is removed without the 'had no effect' warning", () => {
+    const result = migrateConfig({ win: { signExecutable: false, azureSignOptions: null } })
+    expect(result.migrated).toEqual({ win: { sign: false } })
+    expect(result.warnings).toEqual([])
+  })
+
+  test("a null azureSignOptions next to signtoolOptions leaves the signtool options to migrate", () => {
+    const result = migrateConfig({ win: { azureSignOptions: null, signtoolOptions: { certificateFile: "c.pfx" } } })
+    expect(result.migrated).toEqual({ win: { sign: { certificateFile: "c.pfx", type: "signtool" } } })
+    expect(result.warnings).toEqual([])
+  })
 })
 
 describe("migrateConfig — full migration (multiple changes at once)", () => {
@@ -1664,6 +1687,8 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
       },
     ],
     ["win signExecutable", { win: { signExecutable: false } }],
+    ["win signing options null", { win: { signtoolOptions: null, azureSignOptions: null } }],
+    ["win azure null next to signtool", { win: { azureSignOptions: null, signtoolOptions: { certificateFile: "c.pfx", publisherName: "CN=A" } } }],
     ["electronDownload", { electronDownload: { mirror: "https://my-mirror/", isVerifyChecksum: false } }],
     ["snap", { snap: { confinement: "strict", stagePackages: ["libfoo"], base: "core22" } }],
     ["snap next to snapcraft", { snap: { confinement: "classic" }, snapcraft: { base: "core22", core22: { grade: "stable" } } }],
