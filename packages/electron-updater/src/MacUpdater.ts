@@ -106,7 +106,7 @@ export class MacUpdater extends AppUpdater {
       fileInfo: zipFileInfo,
       downloadUpdateOptions,
       task: async (destinationFile, downloadOptions) => {
-        const cachedUpdateFilePath = path.join(this.downloadedUpdateHelper!.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
+        const cachedUpdateFilePath = path.join((await this.getOrCreateDownloadHelper()).cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
         const canDifferentialDownload = () => {
           if (!fsExtra.pathExistsSync(cachedUpdateFilePath)) {
             this.log.info("Unable to locate previous update.zip for differential download (is this first install?), falling back to full download")
@@ -128,7 +128,7 @@ export class MacUpdater extends AppUpdater {
       done: async event => {
         if (!downloadUpdateOptions.disableDifferentialDownload) {
           try {
-            const cachedUpdateFilePath = path.join(this.downloadedUpdateHelper!.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
+            const cachedUpdateFilePath = path.join((await this.getOrCreateDownloadHelper()).cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
             await fsExtra.copyFile(event.downloadedFile, cachedUpdateFilePath)
           } catch (error: any) {
             this.log.warn(`Unable to copy file for caching for future differential downloads: ${error.message}`)

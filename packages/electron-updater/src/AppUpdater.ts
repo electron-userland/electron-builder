@@ -1485,7 +1485,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         // The differential downloader re-fetches the old blockmap from the server when no cached one exists.
         await fsExtra.remove(cachedBlockMapFile)
       }
-      await taskOptions.done!({
+      await taskOptions.done?.({
         ...updateInfo,
         downloadedFile: updateFile,
         ...(packageFile == null ? {} : { packageFile }),
@@ -1679,9 +1679,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         return loaded
       }
 
+      const downloadedUpdateHelper = await this.getOrCreateDownloadHelper()
       const downloadOptions: DifferentialDownloaderOptions = {
         newUrl: fileInfo.url,
-        oldFile: path.join(this.downloadedUpdateHelper!.cacheDir, oldInstallerFileName),
+        oldFile: path.join(downloadedUpdateHelper.cacheDir, oldInstallerFileName),
         logger: this.log,
         newFile: installerPath,
         isUseMultipleRangeRequest: provider.isUseMultipleRangeRequest,
@@ -1712,7 +1713,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
       // the cached old block map is read first (no request): when it is a v3 map, only the parts of the new map that changed are
       // fetched (Range requests), else the new map is downloaded in full
-      let oldBlockMapData = await getBlockMapFromCacheDir(this.downloadedUpdateHelper!.cacheDir)
+      let oldBlockMapData = await getBlockMapFromCacheDir(downloadedUpdateHelper.cacheDir)
       if (oldBlockMapData != null && !(await isBlockMapOfFile(oldBlockMapData.map, downloadOptions.oldFile))) {
         // The cached blockmap is replaced when a download finishes, but NSIS replaces the cached installer only when the update is
         // installed. A release that arrives before the previous one is installed therefore finds the pending release's blockmap next
@@ -1746,7 +1747,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         }
       }
       newBlockMapData ??= loadNewBlockMap(await downloadBlockMap(newBlockMapUrl))
-      await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper!.cacheDirForPendingUpdate)
+      await saveBlockMapToCacheDir(newBlockMapData, downloadedUpdateHelper.cacheDirForPendingUpdate)
 
       if (oldBlockMapData == null) {
         if (oldBlockMapUrl == null) {
