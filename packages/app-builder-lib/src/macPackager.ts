@@ -51,6 +51,7 @@ import { isMacOsHighSierra } from "./util/mac/macosVersion.js"
 import { buildSingleArchFilesPattern, collectIdenticalSingleArchMachOFiles, collectSingleArchPackageNames } from "./util/archCompatibility.js"
 import { expandMacro as doExpandMacro } from "./util/macroExpander.js"
 import { resolveFunction } from "./util/resolve.js"
+import { DEVELOPER_CHANGES_URL } from "./util/config/legacyOptions.js"
 import { makeUniversalApp } from "@electron/universal"
 
 export type CustomMacSignOptions = SignOptions
@@ -595,7 +596,13 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       if (signed) {
         await this.info.emitAfterSign(packContext)
       } else if (this.info.filterPackagerEventListeners("afterSign", "user").length) {
-        log.warn(null, `skipping "afterSign" hook as no signing occurred, perhaps you intended "afterPack"?`)
+        log
+          .once("after-sign-skipped")
+          .warn(
+            null,
+            `skipping "afterSign" hook as no signing occurred: since electron-builder v27, afterSign runs only after something was signed. ` +
+              `Move steps that must also run in unsigned builds to "afterPack". See ${DEVELOPER_CHANGES_URL}#aftersign-runs-only-when-signed`
+          )
       }
 
       // test-only early exit (see PackagerOptions.afterPackTestHook); a no-op unless the option is set
