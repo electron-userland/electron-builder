@@ -34,8 +34,9 @@ async function buildInstaller(tmpDir: TmpDir, uninstallerIcon: string | null, co
     "SectionEnd",
   ].join("\n")
   await spawnAndWriteWithOutput(makensis.path, ["-WX", "-V2", "-"], script, { env: { ...process.env, ...makensis.env } })
-  // the bundle entrypoint sets NSISDIR to its "windows" directory
-  const iconsDir = path.join(path.dirname(makensis.path), "windows", "Contrib", "Graphics", "Icons")
+  // NSISDIR is explicit when makensis is launched directly; otherwise the bundle entrypoint sets it to its "windows" directory
+  const nsisDir = makensis.env?.NSISDIR ?? path.join(path.dirname(makensis.path), "windows")
+  const iconsDir = path.join(nsisDir, "Contrib", "Graphics", "Icons")
   return { dir, installer, uninstaller: path.join(dir, "uninstaller.exe"), iconsDir }
 }
 

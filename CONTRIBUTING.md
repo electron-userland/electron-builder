@@ -41,6 +41,7 @@ This repository is a **monorepo** made up of several published packages. Take a 
     - [VS Code](#vs-code)
     - [IntelliJ IDEA / WebStorm](#intellij-idea--webstorm)
   - [Documentation](#documentation)
+    - [Changelog page](#changelog-page)
   - [Filing Issues](#filing-issues)
 
 ---
@@ -340,6 +341,24 @@ pnpm docs:all        # prebuild + build
 ```
 
 API reference pages under `website/docs/api/` are generated from `packages/*` with TypeDoc and are **not** committed (see `website/.gitignore`). Update the TSDoc comments in the source rather than editing those pages by hand.
+
+### Changelog page
+
+The [changelog page](https://www.electron.build/changelog) is built from the root `CHANGELOG.md`, which `scripts/aggregate-changesets.mjs` writes from the changesets of each release in the release run on `master` (`pnpm changelog`, part of `pnpm ci:version`). The same run adds the releases of maintenance branches such as `release/v26` that `CHANGELOG.md` doesn't have yet (`--mode backfill`): a new v26 release shows up in `master`'s release PR the next time that PR is updated, and on the page once it is merged.
+
+To add them sooner, run the same step on a branch off `master` and open a PR:
+
+```sh
+git fetch origin --tags                 # the script needs the tags and the full history:
+git rev-parse --is-shallow-repository | grep -q true && git fetch origin --unshallow
+export GITHUB_TOKEN="$(gh auth token)"  # it looks up the PR of each changeset
+node scripts/aggregate-changesets.mjs --mode backfill --insert CHANGELOG.md
+TEST_FILES=docsChangelogTest pnpm ci:test  # parses CHANGELOG.md like the docs build does
+```
+
+- `--mode backfill` takes the `electron-builder@` and `electron-updater@` tags that `HEAD` doesn't contain and that were released with an older electron-builder major than the one `HEAD` releases, skips the releases `CHANGELOG.md` already has, and writes each of the others from the release before it on its branch, right above that release. electron-updater released with electron-builder is part of that release's section; only a release of electron-updater alone gets its own.
+- To print or rewrite a single release, use `--mode range --from <tag> --to <tag>`. Without `--insert CHANGELOG.md` it only prints the section; with it, a release already in the file has its section replaced and keeps its date, and a new one goes right above the `--from` release. `--from` must be the release just before on the same branch, of either package: `git describe --tags --abbrev=0 --match 'electron-builder@*' --match 'electron-updater@*' "<tag>^"`. A skipped release is folded into the next section without an error.
+- Don't edit the sections by hand: the page parses `CHANGELOG.md` strictly, and a line it doesn't recognize fails the docs build.
 
 ---
 

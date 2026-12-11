@@ -20,9 +20,20 @@ const debug = _debug("electron-builder")
 // Shared by both registries so lookup is always separator-agnostic.
 const normalizeName = (name: string): string => name.toLowerCase().replace(/[-_]/g, "")
 
-// HTTP header names (normalised) that an HttpExecutor without a cross-origin header policy of its own (electron-builder's publishers)
-// leaves off a redirect to another origin. Stored normalised; lookup normalises the incoming key with normalizeName().
-const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "proxyauthorization", "privatetoken", "xapikey", "xauthtoken", "xaccesstoken", "xgitlabtoken", "cookie", "xcsrftoken"])
+// HTTP header names (normalised) of well-known credentials. The default policy leaves them off a redirect to another origin like every header
+// not in CROSS_ORIGIN_REDIRECT_HEADERS, but does not report them to onDropped (see createDefaultCrossOriginHeaderPolicy): no server expects
+// them to follow a redirect to another origin, so leaving them out needs no warning. Stored normalised; lookup normalises the key with normalizeName().
+const UNREPORTED_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
+  "authorization",
+  "proxyauthorization",
+  "privatetoken",
+  "xapikey",
+  "xauthtoken",
+  "xaccesstoken",
+  "xgitlabtoken",
+  "cookie",
+  "xcsrftoken",
+])
 
 /** A request, or a redirect, from one origin to another (see {@link HttpExecutor.isCrossOrigin}). */
 export interface CrossOriginHop {
@@ -39,8 +50,52 @@ export interface CrossOriginHop {
  */
 export type CrossOriginHeaderPolicy = (headers: OutgoingHttpHeaders, hop: CrossOriginHop) => OutgoingHttpHeaders
 
-// the policy of an HttpExecutor without its own (electron-builder's publishers): every header but the credential-bearing ones
-const dropSensitiveHeaders: CrossOriginHeaderPolicy = headers => filterHeaders(headers, name => !SENSITIVE_REDIRECT_HEADERS.has(normalizeName(name)))
+// The request headers (lowercase) that an HttpExecutor without a cross-origin header policy of its own sends on a redirect to another origin:
+// content negotiation, caching, conditional and range requests, and the description of the request's body, which a redirect sends again.
+// None of them carries a credential.
+const CROSS_ORIGIN_REDIRECT_HEADERS: ReadonlySet<string> = new Set([
+  "accept",
+  "accept-encoding",
+  "accept-language",
+  "cache-control",
+  "content-encoding",
+  "content-language",
+  "content-length",
+  "content-type",
+  "if-match",
+  "if-modified-since",
+  "if-none-match",
+  "if-range",
+  "if-unmodified-since",
+  "pragma",
+  "range",
+  "user-agent",
+])
+
+/**
+ * The cross-origin header policy of an HttpExecutor without one of its own, such as electron-builder's publishers: it sends only `Accept`,
+ * `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Type`, `If-Match`,
+ * `If-Modified-Since`, `If-None-Match`, `If-Range`, `If-Unmodified-Since`, `Pragma`, `Range` and `User-Agent`, which carry no credential, and
+ * leaves every other header, a custom one too, on the original origin. `onDropped` gets the lowercase names of the headers it leaves out,
+ * never their values, when there are any, except the well-known credential headers `Authorization`, `Proxy-Authorization`, `Cookie`,
+ * `PRIVATE-TOKEN`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-GitLab-Token` and `X-CSRF-Token` (with any `-` or `_` separators).
+ */
+export function createDefaultCrossOriginHeaderPolicy(onDropped?: (headerNames: ReadonlyArray<string>, hop: CrossOriginHop) => void): CrossOriginHeaderPolicy {
+  return (headers, hop) => {
+    const isSent = (name: string) => CROSS_ORIGIN_REDIRECT_HEADERS.has(name.toLowerCase())
+    if (onDropped != null) {
+      const droppedNames = Object.entries(headers)
+        .filter(([name, value]) => value != null && !isSent(name) && !UNREPORTED_CREDENTIAL_HEADERS.has(normalizeName(name)))
+        .map(([name]) => name.toLowerCase())
+      if (droppedNames.length !== 0) {
+        onDropped([...new Set(droppedNames)], hop)
+      }
+    }
+    return filterHeaders(headers, isSent)
+  }
+}
+
+const defaultCrossOriginHeaderPolicy = createDefaultCrossOriginHeaderPolicy()
 
 /**
  * A copy of the headers of `headers` that `keep` accepts. Built with {@link deepAssign}, which never assigns `__proto__`, `constructor` or
@@ -49,15 +104,6 @@ const dropSensitiveHeaders: CrossOriginHeaderPolicy = headers => filterHeaders(h
  */
 export function filterHeaders(headers: OutgoingHttpHeaders, keep: (name: string, value: OutgoingHttpHeaders[string]) => boolean): OutgoingHttpHeaders {
   return deepAssign<OutgoingHttpHeaders>({}, Object.fromEntries(Object.entries(headers).filter(([name, value]) => keep(name, value))))
-}
-
-/**
- * Register an additional HTTP header to strip on cross-origin redirects by an HttpExecutor without a cross-origin header policy of its own,
- * such as electron-builder's publishers. Intended for custom publishers (e.g. GenericPublisher with a non-standard auth header).
- * electron-updater does not use this list: the app chooses the headers sent to another origin with `autoUpdater.crossOriginHeaders`.
- */
-export function addSensitiveRedirectHeader(header: string): void {
-  SENSITIVE_REDIRECT_HEADERS.add(normalizeName(header))
 }
 
 // Substrings: a field name containing any of these (after normalization) is redacted.
@@ -88,7 +134,7 @@ export interface RequestHeaders extends OutgoingHttpHeaders {
 export interface ApiRequestOptions extends RequestOptions {
   /**
    * The largest body, in bytes, read into memory (set by electron-updater for update info, which is parsed before it is verified):
-   * a larger response fails the request with `ERR_HTTP_RESPONSE_TOO_LARGE` and aborts it. Applies when it is a finite number of at
+   * a larger response fails the request with `ERR_UPDATER_RESPONSE_TOO_LARGE` and aborts it. Applies when it is a finite number of at
    * least 0, and is kept on redirects, whose options are copied from these.
    */
   maxResponseSize?: number
@@ -181,10 +227,10 @@ export abstract class HttpExecutor<T extends Request> {
   protected readonly maxRedirects = 10
 
   /**
-   * @param crossOriginHeaderPolicy chooses the headers each redirect to another origin sends on; the default leaves out the credential-bearing
-   * ones (see {@link addSensitiveRedirectHeader}).
+   * @param crossOriginHeaderPolicy chooses the headers each redirect to another origin sends on; the default sends only the headers that carry
+   * no credential, such as `Accept`, `Content-Type`, `Range` and `User-Agent`, and leaves every other one, a custom one too, on the original origin.
    */
-  constructor(readonly crossOriginHeaderPolicy: CrossOriginHeaderPolicy = dropSensitiveHeaders) {}
+  constructor(readonly crossOriginHeaderPolicy: CrossOriginHeaderPolicy = defaultCrossOriginHeaderPolicy) {}
 
   request(options: ApiRequestOptions, cancellationToken: CancellationToken = new CancellationToken(), data?: { [name: string]: any } | null): Promise<string | null> {
     configureRequestOptions(options)
@@ -329,7 +375,7 @@ Please double check that your authentication token is correct. Due to security r
             newError(
               // the path without its query, which can carry credentials
               `Response from ${options.protocol || "https:"}//${options.hostname}${options.port ? `:${options.port}` : ""}${(options.path ?? "").replace(/[?#].*$/s, "")} exceeds the maximum allowed size of ${maxResponseSize} bytes`,
-              "ERR_HTTP_RESPONSE_TOO_LARGE"
+              "ERR_UPDATER_RESPONSE_TOO_LARGE"
             )
           )
           abort()
@@ -439,6 +485,9 @@ Please double check that your authentication token is correct. Due to security r
   }
 
   protected doDownload(requestOptions: ApiRequestOptions, options: DownloadCallOptions, redirectCount: number) {
+    // a failure of the request (a lost connection, a timeout) goes to whoever reports the failures of the download: the callback, until
+    // configurePipes takes the response over and reports them once the destination is closed (see there)
+    let reportFailure: (error: Error) => void = options.callback
     const request = this.createRequest(requestOptions, (response: IncomingMessage) => {
       const code = response.statusCode ?? 0
       if (code >= 400) {
@@ -479,13 +528,13 @@ Please double check that your authentication token is correct. Due to security r
         return
       }
 
-      if (options.responseHandler == null) {
-        configurePipes(options, response, () => request.abort())
-      } else {
+      if (options.responseHandler != null) {
         options.responseHandler(response, options.callback, () => request.abort())
+        return
       }
+      reportFailure = configurePipes(options, response, () => request.abort())
     })
-    this.addErrorAndTimeoutHandlers(request, options.callback, requestOptions.timeout)
+    this.addErrorAndTimeoutHandlers(request, error => reportFailure(error), requestOptions.timeout)
     this.addRedirectHandlers(request, requestOptions, options.callback, redirectCount, requestOptions => {
       this.doDownload(requestOptions, options, redirectCount + 1)
     })
@@ -517,7 +566,11 @@ Please double check that your authentication token is correct. Due to security r
    * option, which Node.js sends as an `Authorization` header for the original origin, is dropped. The default `User-Agent` and
    * `Cache-Control` are set after that (see {@link configureRequestOptions}).
    */
-  static prepareRedirectUrlOptions(redirectUrl: string, options: ApiRequestOptions, crossOriginHeaderPolicy: CrossOriginHeaderPolicy = dropSensitiveHeaders): ApiRequestOptions {
+  static prepareRedirectUrlOptions(
+    redirectUrl: string,
+    options: ApiRequestOptions,
+    crossOriginHeaderPolicy: CrossOriginHeaderPolicy = defaultCrossOriginHeaderPolicy
+  ): ApiRequestOptions {
     const originalUrl = HttpExecutor.reconstructOriginalUrl(options)
     const parsedRedirectUrl = parseUrl(redirectUrl, options)
     const newOptions: ApiRequestOptions = { ...options }
@@ -664,14 +717,37 @@ export interface DownloadCallOptions {
  * path.
  */
 export function urlWithoutQuery(url: URL | string): string {
+  if (url instanceof URL) {
+    return `${url.protocol}//${url.host}${url.pathname}`
+  }
+  // a malformed update info (latest*.yml is parsed without validation) can lack a url: error messages built with it must not throw
+  if (typeof url !== "string") {
+    return "(no url)"
+  }
   let parsed: URL
   try {
-    parsed = typeof url === "string" ? new URL(url) : url
+    parsed = new URL(url)
   } catch {
     // relative: a path
-    return String(url).replace(/[?#].*$/s, "")
+    return url.replace(/[?#].*$/s, "")
   }
   return `${parsed.protocol}//${parsed.host}${parsed.pathname}`
+}
+
+/**
+ * The parameter names of a URL query (`query`: the text after its `?`, up to a `#`) as logs name them, decoded like URLSearchParams and
+ * each once. A part without a name (without `=` or with nothing before it, such as `?token` or `?=token`) is a value, such as a bare
+ * token, and so is a part whose decoded value is empty or only `=` (the base64 padding of a bare token, such as `?YWI=` or `?dGVzdA==`,
+ * or `?dGVzdA=%3D` as URLSearchParams writes it back): it is only counted, in a last entry such as `1 value without a name`. A name with
+ * an empty value (`?token=`) cannot be told apart from a token with a single `=` of padding, so it is counted too.
+ */
+export function queryParameterNamesForLog(query: string): Array<string> {
+  const parameters = query.split("&").filter(it => it !== "")
+  // `&` first, or URLSearchParams drops the leading `?` of a doubled `??`, which URL.searchParams keeps as a name
+  const named = [...new URLSearchParams(`&${parameters.filter(it => it.indexOf("=") > 0).join("&")}`)].filter(([, value]) => !/^=*$/.test(value))
+  const names = [...new Set(named.map(([name]) => name))]
+  const unnamed = parameters.length - named.length
+  return unnamed === 0 ? names : [...names, `${unnamed} ${unnamed === 1 ? "value" : "values"} without a name`]
 }
 
 function parseUrl(url: string, options: RequestOptions): URL {
@@ -800,9 +876,19 @@ export function detectSha512Encoding(sha512: string): BinaryToTextEncoding {
   return "base64"
 }
 
-function configurePipes(options: DownloadCallOptions, response: IncomingMessage, abort: () => void) {
+/**
+ * Writes `response` into `options.destination`, taking the response over from doDownload: its failures, which doDownload reports to
+ * `options.callback`, are reported once the destination is closed. Returns the function that reports a failure of the download from now
+ * on: that one, or `options.callback` when the download has already failed without taking the response over.
+ */
+function configurePipes(options: DownloadCallOptions, response: IncomingMessage, abort: () => void): (error: Error) => void {
   if (!checkSha2(safeGetHeader(response, "X-Checksum-Sha2"), options.options.sha2, options.callback)) {
-    return
+    return options.callback
+  }
+  const destination = options.destination
+  if (destination == null) {
+    options.callback(new Error("Cannot download into a file: no destination"))
+    return options.callback
   }
 
   const streams: Array<any> = []
@@ -843,17 +929,30 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
     streams.push(new DigestTransform(options.options.sha2, "sha256", "hex"))
   }
 
-  const fileOut = createWriteStream(options.destination!)
+  const fileOut = createWriteStream(destination)
   streams.push(fileOut)
 
-  let lastStream = response
-  for (const stream of streams) {
-    stream.on("error", (error: Error) => {
-      fileOut.close()
+  // A failure is reported once the destination is closed. createWriteStream opens the file asynchronously: reported before, a caller
+  // that removes the partly written file (electron-updater empties pending/) can run before that open creates it and leave it behind,
+  // and on Windows a file that is still open cannot be removed. The first failure is the download's: the abort that a failed stream
+  // leads to (the size limit's) fails the response and the request too.
+  let failure: Error | null = null
+  const fail = (error: Error) => {
+    if (failure != null) {
+      return
+    }
+    failure = error
+    fileOut.close(() => {
       if (!options.options.cancellationToken.cancelled) {
         options.callback(error)
       }
     })
+  }
+  response.removeListener("error", options.callback)
+  response.on("error", fail)
+  let lastStream = response
+  for (const stream of streams) {
+    stream.on("error", fail)
     lastStream = lastStream.pipe(stream)
   }
 
@@ -876,8 +975,14 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
   response.on("close", destroyStreams)
 
   fileOut.on("finish", () => {
-    ;(fileOut.close as any)(options.callback)
+    fileOut.close(() => {
+      // a failure of fileOut after "finish" (its close) is reported by `fail`
+      if (failure == null) {
+        options.callback(null)
+      }
+    })
   })
+  return fail
 }
 
 export function configureRequestOptions(options: RequestOptions, token?: string | null, method?: "GET" | "DELETE" | "PUT" | "POST"): RequestOptions {

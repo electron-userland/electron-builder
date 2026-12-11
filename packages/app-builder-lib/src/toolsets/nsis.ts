@@ -1,6 +1,7 @@
 import { exists, InvalidConfigurationError } from "builder-util"
 import { Nullish } from "builder-util-runtime"
 import * as path from "path"
+import * as semver from "semver"
 import { ToolsetConfig } from "../configuration.js"
 import { ToolInfo } from "../util/bundledTool.js"
 import { downloadBuilderToolset } from "../util/electronGet.js"
@@ -145,6 +146,13 @@ export async function getMakeNsisPath(nsis: ToolsetConfig["nsis"] | Nullish, res
       return entrypoint
     }
     return legacyBundle(bundlePath)
+  }
+  if (process.platform === "win32") {
+    // Bypass cmd.exe so it cannot reinterpret quoted NSIS -X command arguments.
+    const nsisDir = path.resolve(bundlePath, "windows")
+    // 1.x bundles repackage official NSIS (compiler in windows/Bin, windows/makensis.exe is a launcher stub); 2.x bundles build makensis.exe into windows/
+    const compilerDir = semver.lt(resolveToolsetVersion(nsis, NSIS_LATEST), "2.0.0") ? path.join(nsisDir, "Bin") : nsisDir
+    return { path: path.join(compilerDir, "makensis.exe"), env: { NSISDIR: nsisDir } }
   }
   return entrypointBundle(bundlePath)
 }

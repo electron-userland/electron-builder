@@ -22,6 +22,10 @@ If `GITHUB_RELEASE_TOKEN` is defined, it will be used instead of (`GH_TOKEN` or 
 - you could make your `GITHUB_TOKEN` "Read-only" when creating a fine-grained personal access token, and "Read and write" for the `GITHUB_RELEASE_TOKEN`.
 - "Contents" fine-grained permission was sufficient. (at time of writing - Apr 2024)
 
+:::info[Custom `host`]
+`github.host`, `gitlab.host` and `keygen.host` must be an ASCII host name (punycode for an internationalized name), optionally with a port. `gitlab.host` may also have a path, for a GitLab instance under a relative URL root (e.g. `example.com/gitlab`). A value with user info, a query, a fragment, a backslash, `%` or an empty path segment, or a path in `github.host` / `keygen.host`, fails at publish with an `InvalidConfigurationError`. See [the breaking-change note](./migration/v27-build-changes.md#publish-host-must-be-a-host-name).
+:::
+
 :::warning[Implicit publishing was removed in v27]
 In v26 and earlier, electron-builder auto-detected when to publish based on CI environment conditions (npm lifecycle event, a git tag in CI, etc.). **As of v27 this implicit behavior is removed** — publishing never happens unless you request it. This closes a hole where unfinished work or secrets could be published unintentionally.
 
@@ -78,9 +82,11 @@ You can also configure publishing using CLI arguments, for example, to force pub
 
 A [custom](#custom-publisher) publish provider can be used if needed.
 
-:::tip[Macros]
-In all publish options [File Macros](./file-patterns.md#file-macros) are supported.
-:::
+### Macros {#publish-macros}
+
+In all publish options [File Macros](./file-patterns.md#file-macros) are supported. The files that `afterAllArtifactBuild` returns and the files of `electron-builder publish` are uploaded with the root `publish` configuration and no target platform or arch: there the macros are expanded, except that `${os}` stays as written, with a warning, and `${arch}` is removed. To upload these files to a folder per OS, use `${platform}` (the `process.platform` of the machine that runs electron-builder) or an `${env.NAME}` macro in the root `publish` configuration; `mac.publish`, `win.publish` and `linux.publish` can keep `${os}` for the platform artifacts.
+
+When the build publishes and `afterAllArtifactBuild` is set, the macros of the root `publish` configuration are expanded at build start, so a macro that cannot be expanded (an unset `${env.NAME}`, `${author}` without an author, or an unknown macro) fails the build before anything is packed, also when the hook returns no files. `electron-builder publish` fails on such a macro too, before it uploads anything.
 
 ## How to Publish
 

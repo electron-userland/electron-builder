@@ -15,7 +15,7 @@ Every install in the field trusts exactly what it was built with. electron-updat
 | Update-manifest trust list (`updateManifestPublicKey`, one or more Ed25519 public keys) | `app-update.yml`, written at build time — present whenever a signing key or an explicit `updateManifest.publicKey` resolves (a publishing build fails without a key unless `updateManifest: false`) | electron-updater, on every platform, before any download ([Signed Update Manifests](./signed-update-manifests.md)) |
 | Windows publisher name (`publisherName`) | `app-update.yml`, written at build time | electron-updater (NSIS target), against the Authenticode signature of the downloaded installer |
 | macOS Team ID | The running app's code signature | Squirrel.Mac, when it installs the downloaded update |
-| Linux repository GPG key | The user's package-manager keyring | `apt` / `dnf` / `zypper`, only when `allowUnverifiedLinuxPackages` is `false` |
+| Linux repository GPG key | The user's package-manager keyring | `dnf` / `yum` / `zypper`, for `.rpm` updates only and only when `allowUnverifiedLinuxPackages` is `false`; a `.deb` update gets no package signature check (`apt` verifies none on a local `.deb` file) |
 
 Because the anchor travels *inside* the previous release, you cannot simply start signing with a new key: installs that trust only the old anchor would reject everything you publish from that point on. Rotation is therefore always a **transition window**: you first ship a release that installs the new anchor while still passing the old check, wait for it to reach your users, and only then switch.
 
@@ -31,7 +31,7 @@ Rotation is much calmer when it is routine. Decide in advance how you will measu
 
 electron-builder signs `latest*.yml` with one or more Ed25519 private keys and embeds the matching public keys into `app-update.yml`; electron-updater verifies the manifest against that list before downloading anything. See [Signed Update Manifests](./signed-update-manifests.md) for the feature itself. Four facts drive the rotation procedure:
 
-1. **An install trusts a LIST of keys.** `updateManifestPublicKey` in `app-update.yml` is either a single public key or a list of them. A manifest is accepted when *any* listed key validates *any* signature it carries. Verification is fail-closed as soon as at least one key is configured — and electron-builder configures one by default, so treat fail-closed as the normal state. electron-updater never fetches replacement keys from the update server.
+1. **An install trusts a LIST of keys.** `updateManifestPublicKey` in `app-update.yml` is either a single public key or a list of them. A manifest is accepted when *any* listed key validates *any* signature it carries. Verification is fail-closed as soon as at least one key is configured. electron-builder generates no key for you, but a publishing build fails until one resolves (or you opt out with `updateManifest: false`), so treat fail-closed as the normal state for published installs; the builds that embed no key are listed in [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover). electron-updater never fetches replacement keys from the update server.
 2. **A manifest may carry several signatures.** Every configured signing key signs each `latest*.yml`; the result is written as a `signatures` list (one `{ keyId, signature }` entry per key) plus the legacy single `signature` field holding the first key's signature. `keyId` is the hex SHA-256 of the public key's SPKI DER encoding (printed by `create-update-key`), so you can see at a glance which keys signed a release.
 3. **The private keys are resolved from, in order:** `updateManifest.signingKey` → `updateManifest.signingKeyFile` → `ELECTRON_BUILDER_UPDATE_SIGN_KEY` → `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE`. The first source that is set wins, but that source may hold several keys: config values accept an array, a PEM value may contain several concatenated `-----BEGIN PRIVATE KEY-----` blocks (`ELECTRON_BUILDER_UPDATE_SIGN_KEY` holds such a bundle base64-encoded, see [Providing the key in CI](./signed-update-manifests.md#ci-secrets)), and `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` accepts several paths joined with the OS path delimiter (`:` on Linux/macOS, `;` on Windows). Relative `signingKeyFile` paths resolve against the project directory; relative `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` paths against the current working directory. Setting `updateManifest` to `false` disables signing outright and short-circuits this whole ladder, environment variables included.
 4. **The embedded trust list is either explicit or derived.** If `updateManifest.publicKey` is set (string or array) it is embedded as-is; otherwise the public half of *every* signing key is derived and embedded. This lets you trust a key before you sign with it. An explicit list must contain at least one key the build signs with: a publishing build signed only by keys outside it fails, unless `updateManifest.allowSigningKeyOutsideTrustList` is set (see [cutover without dual-signing](#cutover-without-dual-signing)).
@@ -84,7 +84,7 @@ ELECTRON_BUILDER_UPDATE_SIGN_KEY="$(cat update-key.old.pem update-key.new.pem | 
 
 In CI, store that base64 output as the secret: one single-line value holding both keys, which masked CI variables accept. Encode the concatenated files once; joining two separately encoded keys is rejected (see [Providing the key in CI](./signed-update-manifests.md#ci-secrets)).
 
-Put the **old** key first: its signature also fills the legacy `signature` field, which is what installs built before trust lists existed verify. The resulting `latest*.yml` carries two entries in `signatures`; installs in the field verify it with the old key, and after updating trust `[old, new]`. Nothing else about the release needs to change.
+Put the **old** key first: its signature also fills the legacy `signature` field. The resulting `latest*.yml` carries two entries in `signatures`; installs in the field verify it with the old key, and after updating trust `[old, new]`. Nothing else about the release needs to change.
 
 #### Cutover without dual-signing
 
@@ -111,6 +111,19 @@ Every later release must be signed by the new key, so remove the option again in
 - **Keep dual-signing longer**, or serve them a separate feed (for example a `latest-legacy.yml` on a different `channel`) whose manifests are still signed with the old key. This only works if the old builds can be steered there (`autoUpdater.channel`, `setFeedURL`, or a feed URL you controlled at the time).
 - **Runtime override.** Newer app code can set `autoUpdater.updateManifestPublicKey` to a list explicitly; this overrides the value from `app-update.yml`, which helps if the trust list must change without rebuilding `app-update.yml`, but it does not help installs that are already in the field.
 
+**Editing a published manifest during the rotation.** If you change a signed field of a `latest*.yml` that is already on the feed (for example its `stagingPercentage`), re-sign it with the same keys the release was built with — both keys, old first, for a bridge release — or installs that trust only the old key reject it. Verify against the old key before uploading:
+
+```sh
+# the same keys as the bridge build, old first
+ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE=/run/secrets/update-key.old.pem:/run/secrets/update-key.new.pem npx electron-builder sign-update-manifest latest.yml
+# check before uploading, with the old key as the only trusted one
+npx electron-builder sign-update-manifest latest.yml --verify "-c.updateManifest.publicKey=$(cat update-public-key.old.pem)"
+```
+
+For a [cutover release](#cutover-without-dual-signing) (signed with the old key, trusting only the new one), re-signing needs `allowSigningKeyOutsideTrustList: true` just as its build did. `--verify` against the configured `updateManifest.publicKey` then reports the manifest as skipped rather than failed, as [`electron-builder verify`](../cli.md#verify) does, so pass the old public key as above to actually check its signature: a trust list given on the command line is checked as given, and the configured `allowSigningKeyOutsideTrustList` does not turn its failure into a skip.
+
+See [Re-signing a published manifest](./signed-update-manifests.md#re-signing-a-published-manifest).
+
 **6. Retire the old key.** Once no feed is signed with it, delete the old private key from CI. Keep the *public* key and its key id on file for auditing.
 
 ### If the private key is compromised
@@ -118,7 +131,7 @@ Every later release must be signed by the new key, so remove the option again in
 An attacker holding a private key that installs still trust can produce a `latest*.yml` those installs will accept, provided they can also place it (and a payload) on your update server or intercept the connection. A trust list does **not** protect against the leaked key itself: as long as an install lists that key, a signature made with it verifies. The remedy is to get the leaked key out of the trust list on every install, and to stop signing with it, as fast as possible.
 
 1. **Lock down the feed first.** Revoke the publish credentials (`GH_TOKEN`, S3/R2 keys, and so on) and audit the manifests currently served. The manifest signature protects the metadata, but only if the storage it is served from has not already been overwritten.
-2. **If installs already trust a successor key** (the recommended steady state above): switch signing to that key now, embed `[successor, new-next]`, and never sign with the leaked key again. Every install that trusts the successor is protected from this point on.
+2. **If installs already trust a successor key** (the recommended steady state above): switch signing to that key now, embed `[successor, new-next]`, and never sign with the leaked key again. Every install that trusts the successor is protected once it has taken that release, which does not list the leaked key (step 4).
 3. **If they do not:** ship a bridge release immediately. It must still be signed with the compromised key — that is the only key the installs trust — so sign with `[compromised, new]` and publish from a clean pipeline; you are racing the attacker. Follow with a release signed by the new key only as soon as adoption allows.
 4. **Remove the leaked key from the trust list** in the very next release (stop providing its private key; if you list keys explicitly, delete its entry). Until an install has taken that release it remains exposed to the leaked key; verification is otherwise fail-closed, so once it has, anything the attacker signs is rejected with `ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`, and unsigned manifests with `ERR_UPDATER_MANIFEST_NOT_SIGNED`.
 
@@ -132,9 +145,9 @@ An attacker holding a private key that installs still trust can produce a `lates
 
   - **Build without a publish policy.** The requirement only warns there, and electron-builder writes the unsigned `latest*.yml` locally; your step signs it and publishes the artifacts and the manifest.
   - **Keep publishing, with `publishAutoUpdate: false` on every publish provider.** electron-builder uploads the artifacts and embeds the `publicKey`, but writes no `latest*.yml` at all, so your step has to generate the manifest as well as sign and upload it.
-- **`allowCatalogSignature`** (written for `win.allowCatalogSignature: true`) is covered by the signature too: turning it on or off for a published release means signing `latest.yml` again or republishing it.
-- **`stagingPercentage`** is covered by the signature as well: starting, changing or pausing a [staged rollout](./auto-update.md#staged-rollouts) means signing `latest*.yml` again, so whoever changes the percentage needs the private key(s) too.
-- **Pre-signed download URLs** (`files[].url`, `files[].blockMapUrl`, `packages.<arch>.path`) are covered by the signature, so a step that writes them into `latest*.yml` has to run before the manifest is signed — or sign it again afterwards, which needs the private key in that step. A server that mints them per request cannot serve a signed manifest.
+- **`allowCatalogSignature`** (written for `win.allowCatalogSignature: true`) is covered by the signature too: turning it on or off for a published release means signing `latest.yml` again (`electron-builder sign-update-manifest`) or republishing it.
+- **`stagingPercentage`** is covered by the signature as well: starting, changing or pausing a [staged rollout](./auto-update.md#staged-rollouts) means signing `latest*.yml` again (`electron-builder sign-update-manifest`), so whoever changes the percentage needs the private key(s) too.
+- **Pre-signed download URLs** (`files[].url`, `files[].blockMapUrl`, `packages.<arch>.path`) are covered by the signature, so a step that writes them into `latest*.yml` has to run before the manifest is signed — or sign it again afterwards with `electron-builder sign-update-manifest`, which needs the private key in that step. A server that mints them per request cannot serve a signed manifest.
 - Use one key per app (or per release channel if channels are operated by different teams). Sharing a key across unrelated apps means one compromise affects all of them.
 
 ## Windows: code-signing certificate rotation
