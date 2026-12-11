@@ -11,12 +11,12 @@ For CI workflow examples across all platforms, see [GitHub Actions](github-actio
 
 ## macOS
 
-All required system dependencies (except rpm) are downloaded automatically on demand on macOS 10.12+.
+electron-builder downloads the build tools it needs as [toolsets](../toolsets.md). Install these on the Mac yourself:
 
-To build rpm:
-```bash
-brew install rpm
-```
+- Wine, to build Windows targets: `brew install --cask wine-stable`. electron-builder starts the host Wine from its install locations (see [Host Wine](../toolsets.md#host-wine)). `squirrelWindows` also needs Mono (`brew install mono`).
+- `rpmbuild`, to build `rpm` on an Intel Mac: `brew install rpm`. On Apple silicon the `archive` toolset provides it.
+
+The `archive` toolset (`xz`, `lzip`, GNU `tar` and `ar`, `bsdtar`, and `rpmbuild` on Apple silicon) needs macOS 15 or newer. On an older macOS, set `toolsets.archive: "system"` and install these tools yourself.
 
 ## Linux
 
@@ -27,17 +27,15 @@ To build in distributable format:
 sudo apt-get install --no-install-recommends -y libopenjp2-tools
 ```
 
-To build rpm:
+The [`archive`](../toolsets.md) toolset provides `bsdtar` (for `pacman`) and, on x64 and arm64, `rpmbuild` (for `rpm`). It needs glibc 2.28 or newer on x64 and arm64 (2.17 on ia32) and does not run on musl (e.g. Alpine); there, set `toolsets.archive: "system"`. With `"system"`, and on 32-bit Linux for `rpm`, install the tools:
+
 ```bash
-sudo apt-get install --no-install-recommends -y rpm
+sudo apt-get install --no-install-recommends -y rpm libarchive-tools
 # or
-sudo yum install rpm-build
+sudo yum install rpm-build bsdtar
 ```
 
-To build pacman:
-```bash
-sudo apt-get install --no-install-recommends -y bsdtar
-```
+(`libarchive-tools` is the Debian/Ubuntu package that ships `bsdtar`.)
 
 To build snap (only needed with custom stage packages):
 ```bash
