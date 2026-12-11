@@ -32,6 +32,7 @@ import {
   S3Options,
   SnapStoreOptions,
 } from "builder-util-runtime"
+import { queryParameterNamesForLog } from "builder-util-runtime/internal"
 import type { KeyObject } from "crypto"
 import _debug from "debug"
 import {
@@ -59,14 +60,16 @@ import { AppInfo } from "../appInfo.js"
 import { Configuration } from "../configuration.js"
 import { Platform, Target, TargetSpecificOptions } from "../core.js"
 import { ArtifactCreated, PlannedTargets } from "../packagerApi.js"
-import { PlatformSpecificBuildOptions } from "../options/PlatformSpecificBuildOptions.js"
+import { PlatformSpecificBuildOptions, UpdateManifestSigningOptions } from "../options/PlatformSpecificBuildOptions.js"
 import { Packager } from "../packager.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { missingUpdatePublisherNameError, validatePublisherNameFormat } from "../codeSign/win/publisherName.js"
 import { WinPackager } from "../winPackager.js"
 import { createUpdateInfoTasks, UpdateInfoFileTask, writeUpdateInfoFiles } from "./updateInfoBuilder.js"
-import { warnIfCrossOriginHeadersNotMentioned } from "./crossOriginHeadersCheck.js"
+import { findUpdaterSettingsMentions, UpdaterSettingsMentions, warnAboutUpdaterSettings } from "./updaterSettingsCheck.js"
 import { resolveModule } from "../util/resolve.js"
+import { expandMacro } from "../util/macroExpander.js"
+import { safeStringifyConfig } from "../util/config/config.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
@@ -93,8 +96,8 @@ function checkOptions(publishPolicy: any) {
  * electron-updater adds the query string of a generic feed url (typically a token) only to requests on the feed's origin, and sends
  * another origin only the request headers the app's `autoUpdater.crossOriginHeaders` keeps. An app whose latest*.yml points downloads at
  * another origin that relies on that query gets 401/403 at update time, inside a shipped app, with nothing at build time saying why —
- * `migrate-schema` prints a similar advisory, but cannot be relied on to have been run. Only the query parameter names are logged,
- * never the url or the values.
+ * `migrate-schema` prints a similar advisory, but cannot be relied on to have been run. Only the query parameter names are logged
+ * (see queryParameterNamesForLog: a value without a name is only counted), never the url or the values.
  *
  * @internal exported for tests
  */
@@ -105,7 +108,7 @@ export function warnAboutGenericFeedQuery(publishConfig: PublishConfiguration): 
     return
   }
   // once per feed (the url without its query) per process — app-update.yml is written for every pack, and platforms may use different feeds
-  const queryParameters = [...new Set(new URLSearchParams(url!.slice(queryStart + 1).split("#")[0]).keys())]
+  const queryParameters = queryParameterNamesForLog(url!.slice(queryStart + 1).split("#")[0])
   log.once(`generic-feed-query:${url!.slice(0, queryStart)}`).warn(
     {
       queryParameters: queryParameters.length === 0 ? "(none)" : queryParameters.join(", "),
@@ -209,10 +212,10 @@ export class PublishManager implements PublishContext {
   private readonly updateFileWriteTask: Array<UpdateInfoFileTask> = []
 
   /**
-   * Scans the first packed app of this build that ships app-update.yml, not one per arch: every pack of the build ships the same app
-   * code. The warning itself is once per process.
+   * The scan of the first packed app of each platform of this build that ships app-update.yml and needs one, not one per arch: the archs
+   * of a platform ship the same app code, but platforms may not (platform-level `files`). The warnings themselves are once per process.
    */
-  private crossOriginHeadersCheck: Promise<void> | null = null
+  private readonly updaterSettingsScans = new Map<Platform, Promise<UpdaterSettingsMentions | null>>()
 
   constructor(
     private readonly packager: Packager,
@@ -243,7 +246,25 @@ export class PublishManager implements PublishContext {
       )
     }
 
-    packager.onTargetsCreated(plan => this.requireSigningKeysForPlannedTargets(plan))
+    packager.onTargetsCreated(async plan => {
+      // the files that afterAllArtifactBuild returns are uploaded after packaging, with the root `publish` (getGlobalPublishConfigurations):
+      // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
+      if (this.isPublish && packager.config.afterAllArtifactBuild != null) {
+        for (const publishConfig of asArray(packager.config.publish)) {
+          try {
+            expandPublishConfig(typeof publishConfig === "string" ? { provider: publishConfig } : { ...publishConfig }, null, null, packager)
+          } catch (e: any) {
+            // expandMacro throws only InvalidConfigurationError: keep its code, and say why the root `publish` is read before anything is packed
+            throw new InvalidConfigurationError(
+              `${e.message}. The macros of the root \`publish\` configuration are expanded at build start when the build publishes and afterAllArtifactBuild is set, ` +
+                "because the files it returns are uploaded with that configuration. See https://www.electron.build/docs/publish#publish-macros",
+              e.code
+            )
+          }
+        }
+      }
+      await this.requireSigningKeysForPlannedTargets(plan)
+    })
 
     packager.onAfterPack(async event => {
       const packager = event.packager
@@ -264,7 +285,7 @@ export class PublishManager implements PublishContext {
       // otherwise) only applies when a target emits a manifest - the same per-target resolution as the build-start
       // preflight. A snap-, flatpak- or mas-only pack has none (Linux and mas are not filtered above), nor has an
       // installer whose target-level `publish` is `null` or waived.
-      const { publishConfigs, emitsManifest } = await resolvePackAppUpdatePublishConfigs(packager, event.targets, event.arch, this.isPublish)
+      const { publishConfigs, emitsManifest, manifestTargetNames } = await resolvePackAppUpdatePublishConfigs(packager, event.targets, event.arch, this.isPublish)
       if (emitsManifest) {
         await packager.requireUpdateSigningKeys(this.isPublish)
       }
@@ -272,8 +293,14 @@ export class PublishManager implements PublishContext {
       if (publishConfig != null) {
         const resourcesDir = packager.getResourcesDir(event.appOutDir)
         await writeAppUpdateYaml(resourcesDir, publishConfig, event.appOutDir)
-        this.crossOriginHeadersCheck ??= warnIfCrossOriginHeadersNotMentioned(this.packager, resourcesDir)
-        await this.crossOriginHeadersCheck
+        await warnAboutUpdaterSettings(this.packager, manifestTargetNames.includes("rpm"), () => {
+          let scan = this.updaterSettingsScans.get(packager.platform)
+          if (scan == null) {
+            scan = findUpdaterSettingsMentions(resourcesDir)
+            this.updaterSettingsScans.set(packager.platform, scan)
+          }
+          return scan
+        })
       }
     })
 
@@ -283,7 +310,9 @@ export class PublishManager implements PublishContext {
         this.taskManager.addTask(this.artifactCreatedWithoutExplicitPublishConfig(event))
       } else if (this.isPublish) {
         if (debug.enabled) {
-          debug(`artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyJson(event, new Set(["packager"]))},\n  publishConfig: ${safeStringifyJson(publishConfiguration)}`)
+          debug(
+            `artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyConfig(event, new Set(["packager"]))},\n  publishConfig: ${safeStringifyConfig(publishConfiguration)}`
+          )
         }
         await this.scheduleUpload(publishConfiguration, event, this.getAppInfo(event.packager))
       }
@@ -329,7 +358,20 @@ export class PublishManager implements PublishContext {
 
   async getGlobalPublishConfigurations(): Promise<Array<PublishConfiguration> | null> {
     const publishers = this.packager.config.publish
-    return await resolvePublishConfigurations(publishers, null, null, true, this.packager)
+    const publishConfigurations = await resolvePublishConfigurations(publishers, null, null, true, this.packager)
+    // these uploads have no target platform, so `${os}` stays as written (see expandPublishConfig); a generic provider uploads nothing
+    if (publishConfigurations?.some(it => it.provider !== "generic" && Object.values(it).some(value => typeof value === "string" && value.includes("${os}")))) {
+      log.once("root-publish-os-macro").warn(
+        {
+          solution:
+            "to upload them to a folder per OS, use ${platform} (the process.platform of the machine that runs electron-builder) or ${env.NAME} in the root `publish` configuration; " +
+            "mac.publish, win.publish and linux.publish can keep ${os} for the platform artifacts",
+        },
+        "the root `publish` configuration contains ${os}. The files that afterAllArtifactBuild returns, and the files of `electron-builder publish`, are uploaded with it " +
+          "and no target platform, so there ${os} stays as written while the other macros are expanded. See https://www.electron.build/docs/publish#publish-macros"
+      )
+    }
+    return publishConfigurations
   }
 
   async scheduleUpload(publishConfig: PublishConfiguration, event: UploadTask, appInfo: AppInfo): Promise<void> {
@@ -343,7 +385,7 @@ export class PublishManager implements PublishContext {
         {
           file: log.filePath(event.file),
           reason: "publisher is null",
-          publishConfig: safeStringifyJson(publishConfig),
+          publishConfig: safeStringifyConfig(publishConfig),
         },
         "not published"
       )
@@ -369,7 +411,7 @@ export class PublishManager implements PublishContext {
     const publishConfigs = await getPublishConfigs(platformPackager, target == null ? null : target.options, event.arch, this.isPublish)
 
     if (debug.enabled) {
-      debug(`artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyJson(event, new Set(["packager"]))},\n  publishConfigs: ${safeStringifyJson(publishConfigs)}`)
+      debug(`artifactCreated (isPublish: ${this.isPublish}): ${safeStringifyConfig(event, new Set(["packager"]))},\n  publishConfigs: ${safeStringifyConfig(publishConfigs)}`)
     }
 
     const eventFile = event.file
@@ -501,14 +543,15 @@ export async function getPackAppUpdatePublishConfiguration(
  * - with none (a snap-only pack, or `nsis.publish: null`), it comes from the platform/root settings, as before -
  *   including the GitHub fallback from repository info when no level configures `publish` at all.
  *
- * `emitsManifest` tells whether any target of the pack emits one, i.e. whether the signing requirement applies.
+ * `emitsManifest` tells whether any target of the pack emits one, i.e. whether the signing requirement applies, and `manifestTargetNames`
+ * which targets do.
  */
 async function resolvePackAppUpdatePublishConfigs(
   packager: PlatformPackager<any>,
   targets: ReadonlyArray<Target>,
   arch: Arch,
   isPublish: boolean
-): Promise<{ publishConfigs: Array<PublishConfiguration> | null; emitsManifest: boolean }> {
+): Promise<{ publishConfigs: Array<PublishConfiguration> | null; emitsManifest: boolean; manifestTargetNames: Array<string> }> {
   const writers: Array<{ target: Target; publishConfigs: Array<PublishConfiguration> }> = []
   for (const target of targets) {
     const publishConfigs = await getTargetManifestPublishConfigs(packager, target, arch, isPublish)
@@ -517,7 +560,7 @@ async function resolvePackAppUpdatePublishConfigs(
     }
   }
   if (writers.length === 0) {
-    return { publishConfigs: await getPlatformUpdateInfoPublishConfigs(packager, arch, isPublish), emitsManifest: false }
+    return { publishConfigs: await getPlatformUpdateInfoPublishConfigs(packager, arch, isPublish), emitsManifest: false, manifestTargetNames: [] }
   }
 
   const embedded = appUpdateFeedIdentity(writers[0].publishConfigs[0])
@@ -525,9 +568,9 @@ async function resolvePackAppUpdatePublishConfigs(
     reportConflictingAppUpdateFeeds(packager, writers, arch, isPublish)
     // not publishing: no app-update.yml, the same package the error would have prevented - picking one of the feeds
     // would silently ship installs that poll a feed without their manifest
-    return { publishConfigs: null, emitsManifest: true }
+    return { publishConfigs: null, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
   }
-  return { publishConfigs: writers[0].publishConfigs, emitsManifest: true }
+  return { publishConfigs: writers[0].publishConfigs, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
 }
 
 /**
@@ -706,6 +749,21 @@ async function applyUpdateCodeSignatureVerification(winPackager: WinPackager, pu
  * ever reported, never key material.
  */
 function checkSigningKeysTrusted(packager: PlatformPackager<any>, signingKeys: ReadonlyArray<KeyObject>, explicitKeys: ReadonlyArray<string>, fail: boolean): void {
+  checkUpdateSigningKeysTrusted(packager.platform.name, packager.updateManifestOptions, signingKeys, explicitKeys, fail)
+}
+
+/**
+ * {@link checkSigningKeysTrusted} for a platform's resolved `updateManifest` options (`<platform>.updateManifest ?? updateManifest`)
+ * rather than a packager, so a step outside the build (the `sign-update-manifest` CLI) refuses exactly what the build refuses.
+ * @internal
+ */
+export function checkUpdateSigningKeysTrusted(
+  platformName: string,
+  updateManifestConfig: UpdateManifestSigningOptions | false | null,
+  signingKeys: ReadonlyArray<KeyObject>,
+  explicitKeys: ReadonlyArray<string>,
+  fail: boolean
+): void {
   if (signingKeys.length === 0 || explicitKeys.length === 0) {
     return
   }
@@ -715,11 +773,10 @@ function checkSigningKeysTrusted(packager: PlatformPackager<any>, signingKeys: R
     return
   }
 
-  const updateManifestConfig = packager.updateManifestOptions
   const allowed = updateManifestConfig !== false && updateManifestConfig?.allowSigningKeyOutsideTrustList === true
   if (fail && !allowed) {
     throw new InvalidConfigurationError(
-      `none of the update-manifest signing keys (key id(s) ${signingIds.join(", ")}) is in updateManifest.publicKey (key id(s) ${trustedIds.join(", ")}) for ${packager.platform.name}. ` +
+      `none of the update-manifest signing keys (key id(s) ${signingIds.join(", ")}) is in updateManifest.publicKey (key id(s) ${trustedIds.join(", ")}) for ${platformName}. ` +
         "The app built here embeds only the listed keys, so its installs will reject manifests signed with the signing key(s) above: every later release would have to be signed by a key in updateManifest.publicKey. " +
         "Add the signing key's public key to updateManifest.publicKey, or sign with a key that is listed. " +
         "For a deliberate cutover release that hands installs over to a listed key, set updateManifest.allowSigningKeyOutsideTrustList: true. " +
@@ -729,7 +786,7 @@ function checkSigningKeysTrusted(packager: PlatformPackager<any>, signingKeys: R
   log
     .once("update-manifest-signing-key-outside-trust-list")
     .warn(
-      { platform: packager.platform.name, signingKeyIds: signingIds, trustedKeyIds: trustedIds },
+      { platform: platformName, signingKeyIds: signingIds, trustedKeyIds: trustedIds },
       "none of the update-manifest signing keys is in updateManifest.publicKey: installs of this release will not be able to verify manifests signed with the current key(s). " +
         (allowed
           ? "Allowed by updateManifest.allowSigningKeyOutsideTrustList for a deliberate cutover release; every later release must be signed by a key in updateManifest.publicKey."
@@ -743,8 +800,9 @@ const SIGNING_KEY_OUTSIDE_TRUST_LIST_DOCS = "https://www.electron.build/docs/mig
 /**
  * Normalizes the configured `updateManifest.publicKey` (string, multi-PEM string, or array) into distinct,
  * validated Ed25519 public keys, preserving order. Duplicates and non-Ed25519 keys are configuration errors.
+ * @internal
  */
-function normalizeExplicitPublicKeys(value: string | Array<string> | null | undefined): Array<string> {
+export function normalizeExplicitPublicKeys(value: string | Array<string> | null | undefined): Array<string> {
   const keys = normalizePublicKeyList(value)
   const seen = new Map<string, number>()
   keys.forEach((key, index) => {
@@ -799,11 +857,11 @@ export async function getPublishConfigsForUpdateInfo(
     // https://github.com/electron-userland/electron-builder/issues/925#issuecomment-261732378
     // default publish config is github, file should be generated regardless of publish state (user can test installer locally or manage the release process manually)
     const repositoryInfo = await packager.repositoryInfo
-    debug(`getPublishConfigsForUpdateInfo: ${safeStringifyJson(repositoryInfo)}`)
+    debug(`getPublishConfigsForUpdateInfo: ${safeStringifyConfig(repositoryInfo)}`)
     if (repositoryInfo != null && repositoryInfo.type === "github") {
       const resolvedPublishConfig = await getResolvedPublishConfig(packager, { provider: repositoryInfo.type }, arch, false)
       if (resolvedPublishConfig != null) {
-        debug(`getPublishConfigsForUpdateInfo: resolve to publish config ${safeStringifyJson(resolvedPublishConfig)}`)
+        debug(`getPublishConfigsForUpdateInfo: resolve to publish config ${safeStringifyConfig(resolvedPublishConfig)}`)
         return [resolvedPublishConfig]
       }
     }
@@ -870,7 +928,7 @@ export async function createPublisher(
   }
 }
 
-async function requireProviderClass(provider: string, packager: { buildResourcesDir: string; appInfo: AppInfo }): Promise<any | null> {
+async function requireProviderClass(provider: string, packager: { buildResourcesDir: string }): Promise<any | null> {
   switch (provider) {
     case "github":
       return GitHubPublisher
@@ -907,7 +965,8 @@ async function requireProviderClass(provider: string, packager: { buildResources
       const validPublisherFiles = extensions.map(ext => path.join(packager.buildResourcesDir, name(ext)))
       for (const potentialFile of validPublisherFiles) {
         if (await exists(potentialFile)) {
-          const module: any = await resolveModule(packager.appInfo.type, potentialFile)
+          // no module type: resolveModule ignores it (Node decides the format), and a Packager that has not built has no AppInfo to read it from
+          const module: any = await resolveModule(undefined, potentialFile)
           return module.default || module
         }
       }
@@ -1011,7 +1070,7 @@ async function resolvePublishConfigurations(
     return []
   }
 
-  debug(`Explicit publish provider: ${safeStringifyJson(publishers)}`)
+  debug(`Explicit publish provider: ${safeStringifyConfig(publishers)}`)
   return (await Promise.all(
     asArray(publishers).map(it => getResolvedPublishConfig(platformPackager, typeof it === "string" ? { provider: it } : it, arch, errorIfCannot, fallbackPackager))
   )) as PublishConfiguration[]
@@ -1054,12 +1113,16 @@ function isSuitableWindowsTarget(target: Target) {
   return target.name === "nsis" || target.name.startsWith("nsis-")
 }
 
-function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null): void {
+function expandPublishConfig(options: any, platformPackager: PlatformPackager<any> | null, arch: Arch | null, fallbackPackager?: Packager): void {
+  // without a platform packager (the root `publish` of getGlobalPublishConfigurations), the Packager's AppInfo expands the macros, as in v26,
+  // except `${os}`: no platform defines it there, so it stays as written instead of failing the build (as v26 did). A build and the publish
+  // command set that AppInfo; a Packager that has neither built nor published has none, and the values stay as they are
+  const appInfo = fallbackPackager?._appInfo
   for (const name of Object.keys(options)) {
     const value = options[name]
     if (typeof value === "string") {
       const archValue = arch == null ? null : Arch[arch]
-      const expanded = platformPackager == null ? value : platformPackager.expandMacro(value, archValue)
+      const expanded = platformPackager != null ? platformPackager.expandMacro(value, archValue) : appInfo == null ? value : expandMacro(value, archValue, appInfo, { os: "${os}" })
       if (expanded !== value) {
         options[name] = expanded
       }
@@ -1118,7 +1181,7 @@ async function getResolvedPublishConfig(
   fallbackPackager?: Packager
 ): Promise<PublishConfiguration | GithubOptions | BitbucketOptions | GitlabOptions | null> {
   options = { ...options }
-  expandPublishConfig(options, platformPackager, arch)
+  expandPublishConfig(options, platformPackager, arch, fallbackPackager)
 
   const ctx = platformPackager ?? fallbackPackager!
   let channelFromAppVersion: string | null = null

@@ -1,4 +1,4 @@
-import { LogMessageByKey } from "./moduleManager.js"
+import { assertValidDependencyName, LogMessageByKey } from "./moduleManager.js"
 import { NodeModulesCollector } from "./nodeModulesCollector.js"
 import { PM } from "./packageManager.js"
 import { NpmDependency } from "./types.js"
@@ -60,6 +60,8 @@ export class NpmNodeModulesCollector extends NodeModulesCollector<NpmDependency,
         if (Object.keys(dependency).length === 0) {
           continue
         }
+        // the key as listed: a graph id is `${key}@${version}`, and the name read back from it ends at its first "@" after a scope
+        assertValidDependencyName(packageName, targetTree.path)
         const { id: childDependencyId, pkgOverride } = this.normalizePackageVersion(packageName, dependency)
         await this.extractProductionDependencyGraph(pkgOverride, childDependencyId)
         collectedDependencies.push(childDependencyId)
@@ -70,14 +72,19 @@ export class NpmNodeModulesCollector extends NodeModulesCollector<NpmDependency,
 
   // Check: is package already included as a prod dependency due to another package?
   // We need to check this to prevent infinite loops in case of duplicated dependencies
+  // A package with only peers is a duplicate too: its full entry lists them in `dependencies`.
   private isDuplicatedNpmDependency(tree: NpmDependency): boolean {
-    const { _dependencies = {}, dependencies = {} } = tree
-    const isDuplicateDep = Object.keys(_dependencies).length > 0 && Object.keys(dependencies).length === 0
+    const { _dependencies = {}, peerDependencies = {}, dependencies = {} } = tree
+    const isDuplicateDep = Object.keys({ ..._dependencies, ...peerDependencies }).length > 0 && Object.keys(dependencies).length === 0
     return isDuplicateDep
   }
 
-  // `npm list` provides explicit list of deps in _dependencies
+  // `npm list` provides explicit list of deps in _dependencies. Its `dependencies` also hold the peer edges;
+  // an installed peer is needed at runtime, while a missing one is listed without a version and is skipped.
   protected isProdDependency(packageName: string, tree: NpmDependency) {
-    return tree._dependencies?.[packageName] != null
+    if (tree._dependencies?.[packageName] != null) {
+      return true
+    }
+    return this.isCollectedPeer(packageName, tree) && tree.dependencies?.[packageName]?.version != null
   }
 }

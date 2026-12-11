@@ -1,7 +1,6 @@
 import { readFile } from "fs/promises"
 import { homedir } from "os"
 import * as path from "path"
-import { statOrNull } from "./fs.js"
 import { InvalidConfigurationError } from "./util.js"
 
 /**
@@ -57,8 +56,8 @@ export function resolveCscLinkPath(cscLink: string, resourcesDir: string | undef
     return link
   }
   if (baseDir == null) {
-    // No base directory to resolve relative path against
-    throw new Error(`CSC link is a relative path but no resourcesDir provided: ${cscLink}`)
+    // no base directory to resolve a relative path against; never include the link: it can be a credential read as a path
+    throw new Error("CSC link is a relative path but no resourcesDir provided (the link is not shown)")
   }
   return path.resolve(baseDir, link)
 }
@@ -79,11 +78,11 @@ export async function loadCscLink(link: string, resourcesDir: string | undefined
   }
 
   const filePath = resolveCscLinkPath(trimmed, resourcesDir)
-  const stat = await statOrNull(filePath)
-  if (stat == null) {
-    throw new Error(`${filePath} doesn't exist`)
-  } else if (!stat.isFile()) {
-    throw new Error(`${filePath} not a file`)
-  }
-  return readFile(filePath, "utf8")
+  // the value can be a credential read as a path (a Snap Store login that is not base64, a truncated base64 value): no error shows it, not
+  // even an error of readFile, which names the path, only that error's code (ENOENT, EISDIR for a directory)
+  return readFile(filePath, "utf8").catch((e: any) => {
+    throw new InvalidConfigurationError(
+      `A cscLink or SNAP_CSC_LINK value is not a base64 value or a path to a file (${typeof e?.code === "string" ? e.code : "cannot read it"}; the value is not shown)`
+    )
+  })
 }
