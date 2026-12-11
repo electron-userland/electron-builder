@@ -1,13 +1,11 @@
 ---
-"app-builder-lib": minor
+"app-builder-lib": major
 ---
 
-feat(toolsets)!: add `toolsets.wine: "system"` and make it what `"latest"` resolves to
+feat(toolsets)!: `toolsets.wine` defaults to `"system"`, the Wine installed on the build machine, so building a Windows target on macOS requires Wine (`brew install --cask wine-stable`)
 
-`"system"` runs Windows tools with the host `wine` on `PATH`, restoring the capability of the `USE_SYSTEM_WINE` env var removed in v27. The host-wine branch already existed but was reachable only on Linux, so macOS had no way to opt out of the downloaded bundle: `ToolsetCustom` requires the directory to contain a prebuilt `wine-home` prefix, which a real Wine installation does not have.
+`"system"` runs Windows tools with the Wine installed on the build machine, started by absolute path from its default install locations or `toolsets.executables.wine`, never looked up on `PATH`; it replaces the removed `USE_SYSTEM_WINE` variable.
 
-**Behaviour change:** `"latest"` — the default — now resolves to `"system"` rather than the `"1.0.1"` bundle, so building a Windows target on macOS requires Wine to be installed (`brew install --cask wine-stable`). The published `wine@1.0.1` bundles ship no PE builtins (`lib/wine/<arch>-windows` is deleted at package time), so they cannot execute any Windows binary; `toolsets.wine: "1.0.1"` still resolves and downloads for anyone pinning it explicitly. Linux already defaulted to the host Wine.
+**Behaviour change:** `"latest"`, the default, resolves to `"system"`; on macOS, electron-builder 26 downloaded the Wine 4.0.1 bundle (`"0.0.0"`). The `wine@1.0.1` bundles ship no PE builtins and cannot run Windows binaries; `toolsets.wine: "1.0.1"` downloads for anyone pinning it.
 
-fix(msi): only emit `Icon="…"` on shortcuts and ProgIds when the app has an icon
-
-The MSI template declares `<Icon Id="…"/>` only when `iconPath` is set, but `MsiTarget` referenced that id unconditionally, so building an MSI for an app without an icon failed in `light.exe` with `LGHT0094: The identifier 'Icon:<Product>Icon.exe' could not be found`.
+See https://www.electron.build/docs/migration/v27-build-changes#toolset-defaults-resolve-to-latest-newest-bundle

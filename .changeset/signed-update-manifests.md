@@ -33,7 +33,7 @@ Ed25519 signing of auto-update manifests (`latest*.yml`). Each manifest is signe
 with the keys from `updateManifest.signingKey`/`signingKeyFile` or the `ELECTRON_BUILDER_UPDATE_SIGN_KEY`/
 `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` env vars, and the matching public keys are embedded into `app-update.yml`
 (both resolved from the same keys on the platform packager, so signing and embedding cannot disagree).
-electron-updater verifies the signature before downloading and refuses to update on tamper/missing-signature
+electron-updater verifies the signature before downloading and refuses to update when the signature is missing or does not verify
 (fail-closed). Installs built before a public key existed keep skipping verification with a one-time warning. New
 CLI: `electron-builder create-update-key` (prints the public key and its key id).
 
@@ -43,8 +43,8 @@ hold several concatenated keys, and `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` acce
 the OS path delimiter), and a manifest may carry **several signatures** (`signatures: [{ keyId, signature }]`,
 one per signing key, next to the legacy `signature` of the first key). A manifest is accepted when any trusted
 key validates any of its signatures, so a release signed with `[old, new]` verifies on installs that trust
-either. `AppUpdater.updateManifestPublicKey` accepts a string or an array. A build-time warning flags an
-explicit `publicKey` list that contains none of the signing keys.
+either. `AppUpdater.updateManifestPublicKey` accepts a string or an array. An
+explicit `publicKey` list that contains none of the signing keys fails a publishing build, or one with `forceCodeSigning`, unless `updateManifest.allowSigningKeyOutsideTrustList` is `true`, which keeps it a warning; other builds warn.
 
 `app-update.yml` (the embedded feed and trust list) now follows the targets that write update info: each packaged
 app embeds the first manifest-receiving provider of the publish settings of its manifest-emitting targets

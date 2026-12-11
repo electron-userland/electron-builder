@@ -1,5 +1,5 @@
 ---
-"app-builder-lib": minor
+"app-builder-lib": major
 ---
 
 feat(flatpak): warn about `--no-sandbox` and the flatpak id, and fix the wrapper, `useWaylandFlags`, MIME types and failed builds
@@ -11,3 +11,5 @@ feat(flatpak): warn about `--no-sandbox` and the flatpak id, and fix the wrapper
 - An invalid flatpak id (fewer than three elements, an empty element or one starting with a digit, more than 255 characters), such as `com.myapp` or `com.electron.3d_viewer` from a package named `3d-viewer`, fails the build before the runtime, SDK and base app are installed, with an `InvalidConfigurationError` naming the rule. It failed in `flatpak-builder`, after those were installed (about 3.2 GB for the default version).
 - The `__flatpak-<arch>` stage directory is removed from the output directory when preparing it fails, for example on an invalid desktop entry or a missing license file.
 - The MIME types of `fileAssociations` (every `mimeType` that is set) are declared in the bundle's `share/mime/packages/<id>.xml`, which flatpak exports, as the AppImage and deb/rpm targets do: the desktop entry listed the types, but nothing defined a custom one. Set `mimeType` only for a type of your own: each is declared with the description `<productName> document`, which for a standard type such as `text/markdown` can change how the desktop describes every such file. List standard types in `linux.mimeTypes`, which only adds them to the desktop entry.
+
+See https://www.electron.build/docs/migration/v27-runtime-changes#flatpak-wayland-flags
