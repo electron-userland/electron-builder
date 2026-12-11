@@ -656,7 +656,7 @@ The top-level `snap` configuration key is removed. Use `snapcraft` with an expli
 { "build": { "snapcraft": { "base": "core22", "core22": { "confinement": "strict", "stagePackages": ["libfoo"] } } } }
 ```
 
-Supported `base` values: `"core18"`, `"core20"`, `"core22"`, `"core24"`, and `"custom"`. `migrate-schema` performs this restructuring; when the old config has no `base`, it assumes `"core20"` and warns so you can confirm. A `snap` with `base: "custom"`, which electron-builder 26 could not build, is moved to `snapcraft` unchanged: replace it with a [custom pass-through](../snap.md#custom-pass-through) `snapcraft.custom.yaml` by hand. The `SnapOptions` export is also removed — see [Removed exports](./v27-developer-changes.md#removed-exports).
+Supported `base` values: `"core18"`, `"core20"`, `"core22"`, `"core24"`, and `"custom"`. `migrate-schema` performs this restructuring; when the old config has no `base`, it assumes `"core20"` and warns so you can confirm. A `snap` with `base: "custom"`, which electron-builder 26 could not build, is moved to `snapcraft` unchanged: replace it with a [custom pass-through](../snap.md#custom-pass-through) `snapcraft.custom.yaml` by hand. `artifactName` and `publish` move to the `snapcraft` level, where the snap target reads them. When `snapcraft` is also set, `migrate-schema` removes `snap` without merging it, because v26 built from `snapcraft` and ignored `snap`. The `SnapOptions` export is also removed — see [Removed exports](./v27-developer-changes.md#removed-exports).
 
 <details>
 <summary>Why restructure <code>snap</code> into <code>snapcraft</code>?</summary>

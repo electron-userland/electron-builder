@@ -1318,12 +1318,26 @@ export const SNAP_BASES = new Set(["core18", "core20", "core22", "core24", "cust
 
 /**
  * Migrates the removed flat `snap` config into the v27 `snapcraft` shape:
- *   { snapcraft: { base, [base]: { ...rest } } }
- * When no `base` is present, defaults to "core20" (the v27 1-to-1 migration target) and warns.
+ *   { snapcraft: { base, artifactName, publish, [base]: { ...rest } } }
+ * `artifactName` and `publish` stay on `snapcraft`, where the snap target reads them. When no `base` is present, defaults to "core20"
+ * (the v27 1-to-1 migration target) and warns. A `snap` next to a `snapcraft` that is set is removed without merging: v26 built from
+ * `snapcraft` and ignored `snap` then.
  */
 function migrateSnap(c: Record<string, any>, changes: MigrationChange[], warnings: string[]) {
   const snap = c.snap
   delete c.snap
+
+  // v26 built from snapcraft and ignored snap whenever snapcraft was set (LinuxTargetHelper.getSnapCore, SnapTarget); a null snapcraft did not count
+  if (c.snapcraft != null) {
+    changes.push({ key: "snap", description: "removed snap (snapcraft is set: v26 used snapcraft and ignored snap)" })
+    if (isPlainObject(snap) && Object.keys(snap).length > 0) {
+      warnings.push(
+        `snap was removed without merging [${Object.keys(snap).join(", ")}] into snapcraft: v26 used snapcraft and ignored snap when both were set. ` +
+          "See https://www.electron.build/docs/migration/v27-config-changes#snap-snapcraft"
+      )
+    }
+    return
+  }
 
   if (snap == null || typeof snap !== "object") {
     changes.push({ key: "snap", description: "removed empty snap config (use snapcraft in v27)" })
@@ -1365,10 +1379,22 @@ function migrateSnap(c: Record<string, any>, changes: MigrationChange[], warning
     }
   }
 
+  // the snap target reads artifactName and publish on snapcraft itself, not under the base key (v26 read them on snap)
+  const snapcraftLevel = (["artifactName", "publish"] as const).filter(key => key in rest)
+  for (const key of snapcraftLevel) {
+    snapcraft[key] = rest[key]
+    delete rest[key]
+  }
+
   snapcraft.base = base
   snapcraft[base] = { ...(snapcraft[base] ?? {}), ...rest }
   c.snapcraft = snapcraft
-  changes.push({ key: "snap", description: `moved snap → snapcraft.${base}${assumed ? " (base defaulted to core20)" : ""}` })
+  changes.push({
+    key: "snap",
+    description:
+      `moved snap → snapcraft.${base}${assumed ? " (base defaulted to core20)" : ""}` +
+      (snapcraftLevel.length > 0 ? `; ${snapcraftLevel.map(key => `${key} → snapcraft.${key}`).join(", ")}` : ""),
+  })
   if (assumed && warnings.every(w => !w.includes("unrecognized base"))) {
     warnings.push('snap config had no "base"; assumed "core20" for snapcraft. Verify and adjust the base if needed (core18/core20/core22/core24).')
   }
@@ -1668,7 +1694,7 @@ function printManualSteps() {
     "• Replace asar: true with an asar object (e.g. asar: {} or omit entirely - asar is enabled by default)",
     "• Remove appImage.systemIntegration",
     "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",
-    "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20)",
+    "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20), keeping artifactName and publish on snapcraft; if snapcraft is already set, delete snap (v26 ignored it)",
     "• Replace vPrefixedTagName with tagNamePrefix on GitHub publish entries ('v' is the default prefix - just like before - but can now be customized with tagNamePrefix); an empty tagNamePrefix is now honored",
     "• Move win.signtoolOptions → win.sign: { type: 'signtool', ...fields }",
     "• Move win.azureSignOptions → win.sign: { type: 'azure', ...fields }; move untyped extra keys into win.sign.additionalMetadata",
