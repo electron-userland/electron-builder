@@ -9,6 +9,9 @@ import { InvalidConfigurationError } from "./util.js"
  */
 export const SYMLINK_CONTAINMENT_DOCS_URL = "https://www.electron.build/docs/contents#symlinks-that-leave-the-app-are-refused"
 
+/** The migration section on packaged files and symlinks checked by their real path, linked after {@link SYMLINK_CONTAINMENT_DOCS_URL}. */
+export const SYMLINK_CONTAINMENT_MIGRATION_URL = "https://www.electron.build/docs/migration/v27-build-changes#packaged-files-and-symlinks-are-checked-by-real-path"
+
 /** The `code` of every error thrown here, so that callers and tests can tell it apart from other configuration errors. */
 export const ERR_PATH_OUTSIDE_ROOT = "ERR_ELECTRON_BUILDER_PATH_OUTSIDE_ROOT"
 
@@ -289,7 +292,7 @@ export class WriteContainment {
         `refusing to write the ${this.what} "${displayPath(dest)}": the directory it is written into resolves to "${resolved}" through a symlink, ` +
           `which is outside "${displayPath(this.root)}". A symlink among the copied files (app directory, extraResources/extraFiles source, node_modules) ` +
           `or one already in the output points outside it. electron-builder writes only inside the output directory, checked by real path: replace the symlink with ` +
-          `the directory it points to, or exclude it. See ${SYMLINK_CONTAINMENT_DOCS_URL}`,
+          `the directory it points to, or exclude it. See ${SYMLINK_CONTAINMENT_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`,
         ERR_PATH_OUTSIDE_ROOT
       )
     }
@@ -394,7 +397,7 @@ export async function assertNoSymlinkLeaves(dir: string, consumer: string, exter
     `cannot build ${consumer}: it stores the files symlinks point to, and ${escaping.length === 1 ? "a symlink leads" : "symlinks lead"} outside ` +
       `"${policy.displayPath(dir)}": ${shown.join(", ")}. Files from elsewhere on the build machine would be packaged, so this is refused: ` +
       `replace the symlink with a copy of what it points to, or exclude it. ${await policy.hint(listed.map(it => it.resolved))} ` +
-      `See ${SYMLINK_CONTAINMENT_DOCS_URL}`,
+      `See ${SYMLINK_CONTAINMENT_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`,
     ERR_PATH_OUTSIDE_ROOT
   )
 }
