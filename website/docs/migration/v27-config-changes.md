@@ -12,7 +12,7 @@ Changes you fix by editing your electron-builder configuration. Part of the [v27
 electron-builder migrate-schema            # apply changes in place
 electron-builder migrate-schema --dry-run  # preview only
 ```
-It rewrites every change marked **Auto ✓** below. See the [walkthrough](./v26-to-v27#step-1-run-the-automated-migrator) for flags and serialization caveats.
+It rewrites every change marked **Auto ✓** below. See the [walkthrough](./v26-to-v27.md#step-1-run-the-automated-migrator) for flags and serialization caveats.
 :::
 
 **How you'll find out:** a config that still sets any removed or moved key here **fails the build** with one error that lists each key, its replacement and a link to its section. Exceptions:
@@ -37,7 +37,7 @@ It rewrites every change marked **Auto ✓** below. See the [walkthrough](./v26-
 | [`GithubOptions.vPrefixedTagName` removed](#githuboptions-gitlaboptions-vprefixedtagname) | ✓ | Use `tagNamePrefix`; an empty `tagNamePrefix: ""` is now honored (v26 ignored it) |
 | [`GitlabOptions.vPrefixedTagName` retained](#githuboptions-gitlaboptions-vprefixedtagname) | — | None — still functional; the migrator leaves GitLab entries untouched |
 | [`squirrelWindows.customSquirrelVendorDir` removed](#squirrelwindowscustomsquirrelvendordir) | — | Supply a custom Squirrel bundle via `toolsets.squirrel` (a `ToolsetCustom` object); `migrate-schema` warns but cannot rewrite it (different bundle layout) |
-| [`.customNsisBinary` / `.customNsisResources` removed](#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis) | partial | Originally avail on nsis, nsisWeb, portable. Now combined and moved to a [NSIS Toolset Bundle](../toolsets#custom-nsis-bundle-layout) configured under `toolsets.nsis`. **Manual action required** - [A complete migration guide is available](./v26-to-v27#step-4-custom-nsis-migration-guide). A config that still sets removed key(s) fails the build with a message naming the replacement. (`migrate-schema` warns, cannot convert it). |
+| [`.customNsisBinary` / `.customNsisResources` removed](#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis) | partial | Originally avail on nsis, nsisWeb, portable. Now combined and moved to a [NSIS Toolset Bundle](../toolsets.md#custom-nsis-bundle-layout) configured under `toolsets.nsis`. **Manual action required** - [A complete migration guide is available](./v26-to-v27.md#step-4-custom-nsis-migration-guide). A config that still sets removed key(s) fails the build with a message naming the replacement. (`migrate-schema` warns, cannot convert it). |
 | [`toolsets.*: null` rejected; `appimage` `"1.0.2"` and `"1.2.0"` retired](#toolsets-null-rejected) | ✓ | `null` entries are removed (unset = `"latest"`); `"1.0.2"` becomes `"1.0.3"` and `"1.2.0"` becomes `"1.2.1"` |
 | [`toolsets.linuxToolsMac` replaced by `toolsets.archive`](#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive) | ✓ | Removed (a key of the v27 prereleases only); set `toolsets.archive` to pin a version, use a custom bundle or the host's tools |
 | [Native-module options grouped under `nativeModules`](#native-module-options-nativemodules) | ✓ | `nativeRebuilder` → `rebuildMode`; the `"legacy"` rebuilder is removed (dropped with a warning) |
@@ -205,11 +205,11 @@ For a fully offline build, seed the `squirrel.windows@<version>` archive (plus `
 
 Removed (`.customNsisBinary` / `customNsisResources`), on `nsis`, `nsisWeb` and `portable` configs, together with the exported `CustomNsisBinary` type.
 
-The 1 to 1 replacement for either/both is the new [`toolsets.nsis`](../toolsets#custom-nsis-bundle-layout) bundle. A config that still sets either key fails the build with a message naming the replacement.
+The 1 to 1 replacement for either/both is the new [`toolsets.nsis`](../toolsets.md#custom-nsis-bundle-layout) bundle. A config that still sets either key fails the build with a message naming the replacement.
 
 In general, the NSIS resources/binary are married quite closely and in nuanced ways - the new unified structure gives easy access to both in the same place and simplifies build-flow.
 
-See [Custom NSIS Migration Guide](./v26-to-v27#step-4-custom-nsis-migration-guide) & [NSIS toolset documentation](../toolsets.md#custom-nsis-bundle-layout) for more details.
+See [Custom NSIS Migration Guide](./v26-to-v27.md#step-4-custom-nsis-migration-guide) & [NSIS toolset documentation](../toolsets.md#custom-nsis-bundle-layout) for more details.
 
 - **A Custom NSIS Binary** Custom compiled NSIS binaries are practical to facillitate builds with unique requirements (like bypassing the 2Gib limit on installer.exe generation). A custom NSIS binary can also be used to adjust to the appearance of the installer in a variety of ways through the many images that get baked into it. If you were using (`.customNsisBinary`) in `v26`, now you must provide that binary via a `toolsets.nsis` bundle for parity on `v27`.
 - **Custom NSIS Resources** Custom NSIS resources are required to expose any additional 3rd party plugins that may be needed in custom `.nsh` scripts. If you were using (`.customNsisResources`) in `v26`, now you must provide that resource via a `toolsets.nsis` bundle for parity on `v27`.

@@ -7,10 +7,10 @@ title: "v27 Breaking Changes"
 :::danger[Read this before upgrading to v27]
 v27 moves the entire electron-builder ecosystem to **native ES modules**, raises the minimum runtime to **Node.js 22.12.0**, and **hard-deletes the deprecated APIs** that accumulated since v22. Every breaking change in the release is catalogued in this section.
 
-**Most projects need only a Node.js bump plus one command.** Run the automated migrator and follow the step-by-step **[migration walkthrough →](./v26-to-v27)**.
+**Most projects need only a Node.js bump plus one command.** Run the automated migrator and follow the step-by-step **[migration walkthrough →](./v26-to-v27.md)**.
 :::
 
-This section is the **canonical reference for _what_ changed** in v27. For the **_how_ — the ordered upgrade steps, the automated migrator, and the checklist** — see the [v26 → v27 migration walkthrough](./v26-to-v27). New, additive features are listed on [What's New in v27](./whats-new-v27.md).
+This section is the **canonical reference for _what_ changed** in v27. For the **_how_ — the ordered upgrade steps, the automated migrator, and the checklist** — see the [v26 → v27 migration walkthrough](./v26-to-v27.md). New, additive features are listed on [What's New in v27](./whats-new-v27.md).
 
 - The `build()` API is unchanged; configuration keys that were renamed or restructured are rewritten automatically by `migrate-schema` and keep their v26 behavior, and exported types that survive keep their shape.
 - CJS `require()` continues to work without code changes on supported Node.js versions.
@@ -21,7 +21,7 @@ This section is the **canonical reference for _what_ changed** in v27. For the *
 electron-builder migrate-schema            # apply changes in place
 electron-builder migrate-schema --dry-run  # preview only
 ```
-This handles every change marked **Auto ✓** on the [Config page](./v27-config-changes.md). See the [walkthrough](./v26-to-v27#step-1-run-the-automated-migrator) for flags and serialization caveats.
+This handles every change marked **Auto ✓** on the [Config page](./v27-config-changes.md). See the [walkthrough](./v26-to-v27.md#step-1-run-the-automated-migrator) for flags and serialization caveats.
 :::
 
 ---
@@ -106,7 +106,7 @@ The quickest way through an upgrade is:
 
 ## What `migrate-schema` covers {#new-command-migrate-schema}
 
-v27 adds `electron-builder migrate-schema`, which rewrites your config to v27 form in place and auto-migrates **static** (`json`/`json5`/`yaml`/package.json) **and programmatic** (`.js`/`.ts`/`.cjs`/`.mjs`) configs. TOML configs are parsed and the required changes printed, but not written. See the [walkthrough](./v26-to-v27#step-1-run-the-automated-migrator) for flags and the before/after of every rewrite.
+v27 adds `electron-builder migrate-schema`, which rewrites your config to v27 form in place and auto-migrates **static** (`json`/`json5`/`yaml`/package.json) **and programmatic** (`.js`/`.ts`/`.cjs`/`.mjs`) configs. TOML configs are parsed and the required changes printed, but not written. See the [walkthrough](./v26-to-v27.md#step-1-run-the-automated-migrator) for flags and the before/after of every rewrite.
 
 **It rewrites** every entry marked **Auto ✓** on the [Config page](./v27-config-changes.md): removed keys (`electronCompile`, `framework`/`nodeVersion`/`launchUiVersion`, `disableDefaultIgnoredFiles`, `appImage.systemIntegration`, `linux.syncDesktopName`, `mac.gatekeeperAssess`), the `nativeModules`, `asar` (root and platform-level), `fileOptions` (root and platform-level), `mac.sign`, `mac.universal`, `win.sign`, `electronGet`, and `snapcraft` restructurings, GitHub `vPrefixedTagName` → `tagNamePrefix`, `includePdb` → `fileOptions.excludedExts`, `helper-bundle-id`, `squirrelWindows.noMsi`, root-level `directories` in `package.json`, `null` `toolsets.*` values, `toolsets.linuxToolsMac` (removed, with a notice naming its replacement, [`toolsets.archive`](./v27-config-changes.md#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive)), and the retired `toolsets.appimage` pins `"1.0.2"` (→ `"1.0.3"`) and `"1.2.0"` (→ `"1.2.1"`). Values with no v27 equivalent (for example `nativeRebuilder: "legacy"` or `electronDownload.strictSSL`) are dropped with a warning.
 

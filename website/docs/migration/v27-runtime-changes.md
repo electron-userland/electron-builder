@@ -376,9 +376,9 @@ autoUpdater.quitAndInstall(true, false)
 autoUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: false })
 ```
 
-Defaults are unchanged (`isSilent: false`, `isForceRunAfter: false`), so `quitAndInstall()` with no arguments behaves exactly as before. The object form also carries the new v27 `waitUntilNextLaunch` flag, which defers the install to the next application launch instead of spawning the installer on quit — see [Install on Next Launch](../features/auto-update#install-on-next-launch-windowslinux).
+Defaults are unchanged (`isSilent: false`, `isForceRunAfter: false`), so `quitAndInstall()` with no arguments behaves exactly as before. The object form also carries the new v27 `waitUntilNextLaunch` flag, which defers the install to the next application launch instead of spawning the installer on quit — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
 
-**From electron-updater 7.0.0-alpha.14,** the next launch installs an update deferred with `waitUntilNextLaunch` by itself, right after the app's own `ready` handlers have run, with any `autoInstallEvent` but `"manual"`. Alpha.13 and earlier kept it pending until the app called `installPendingUpdateIfAvailable()`. The install quits the app, so a call made after an `await` or a dialog no longer runs first. To keep installing the update at a moment your app controls on Windows and Linux, set `autoUpdater.autoInstallEvent = "manual"` before the app is `ready` or synchronously in a `ready` handler (the install at launch reads it right after your `ready` handlers have run, so a value set after an `await` comes too late), then call `installPendingUpdateIfAvailable()`. Targets that always elevate (deb, rpm, pacman, per-machine NSIS) still keep the update pending for that call. Leave macOS on the default: there `waitUntilNextLaunch` only quits the app and Squirrel.Mac applies the update it staged on relaunch, while `"manual"` leaves the update unstaged and `installPendingUpdateIfAvailable()` resolves `false`, so the update is never applied. See [Install on Next Launch](../features/auto-update#install-on-next-launch-windowslinux) for the timing.
+**From electron-updater 7.0.0-alpha.14,** the next launch installs an update deferred with `waitUntilNextLaunch` by itself, right after the app's own `ready` handlers have run, with any `autoInstallEvent` but `"manual"`. Alpha.13 and earlier kept it pending until the app called `installPendingUpdateIfAvailable()`. The install quits the app, so a call made after an `await` or a dialog no longer runs first. To keep installing the update at a moment your app controls on Windows and Linux, set `autoUpdater.autoInstallEvent = "manual"` before the app is `ready` or synchronously in a `ready` handler (the install at launch reads it right after your `ready` handlers have run, so a value set after an `await` comes too late), then call `installPendingUpdateIfAvailable()`. Targets that always elevate (deb, rpm, pacman, per-machine NSIS) still keep the update pending for that call. Leave macOS on the default: there `waitUntilNextLaunch` only quits the app and Squirrel.Mac applies the update it staged on relaunch, while `"manual"` leaves the update unstaged and `installPendingUpdateIfAvailable()` resolves `false`, so the update is never applied. See [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux) for the timing.
 
 ### `autoInstallEvent` replaces `autoInstallOnAppQuit` {#autoinstallevent-replaces-autoinstallonappquit}
 
@@ -400,7 +400,7 @@ autoUpdater.autoInstallOnAppQuit = false
 autoUpdater.autoInstallEvent = "manual"
 ```
 
-The default `"onQuit"` preserves prior behavior, so most apps need no change. `"onNextLaunch"` defers the install to the next launch to avoid the OS killing the installer during session end, and is planned to become the default in v28 — see [Install on Next Launch](../features/auto-update#install-on-next-launch-windowslinux).
+The default `"onQuit"` preserves prior behavior, so most apps need no change. `"onNextLaunch"` defers the install to the next launch to avoid the OS killing the installer during session end, and is planned to become the default in v28 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
 
 ### `downloadUpdate()` resolves with a `DownloadExecutorResult` object {#downloadupdate-resolves-with-a-downloadexecutorresult-object}
 
@@ -498,7 +498,7 @@ The bundled default entitlements file (used when neither `mac.sign.entitlements`
 - **Ad-hoc builds** (`mac.sign.identity: "-"`) keep working: a built-in ad-hoc entitlements file that includes `disable-library-validation` is applied to the app and its nested binaries.
 - **New post-sign warning:** after signing, electron-builder lists Mach-O libraries and bundles under `Contents/Resources/app.asar.unpacked` and `Contents/PlugIns` (which electron-builder never re-signs) whose signature carries a different Team ID (or none) while `disable-library-validation` is not granted — these would fail library validation when loaded. Executables are spawned rather than loaded, so they are not subject to library validation and are not flagged.
 
-**Action is required only if** your app loads frameworks, plugins, or native modules signed by another Team ID (or unsigned), or still relies on `allow-unsigned-executable-memory`: add the keys back in `build/entitlements.mac.plist` (and in `build/entitlements.mac.inherit.plist` when a helper process or a sidecar executable does the loading — library validation is enforced by the loading process based on its own entitlements, not by what the nested file was signed with). See [Loading third-party or unsigned binaries](../mac#loading-third-party-or-unsigned-binaries).
+**Action is required only if** your app loads frameworks, plugins, or native modules signed by another Team ID (or unsigned), or still relies on `allow-unsigned-executable-memory`: add the keys back in `build/entitlements.mac.plist` (and in `build/entitlements.mac.inherit.plist` when a helper process or a sidecar executable does the loading — library validation is enforced by the loading process based on its own entitlements, not by what the nested file was signed with). See [Loading third-party or unsigned binaries](../mac.md#loading-third-party-or-unsigned-binaries).
 
 This is a runtime default, not a config-key rename, so `migrate-schema` does not change it.
 
@@ -668,7 +668,7 @@ flatpak:
 - files passed on a terminal command line (`flatpak run <id> ~/notes.txt`): flatpak forwards only the files of a launch from the desktop entry;
 - the user's certificate database in `~/.pki/nssdb`: corporate CA certificates, which TLS-inspecting proxies need, and client certificates are no longer used. Grant `--filesystem=~/.pki/nssdb:ro`, or `--filesystem=~/.pki/nssdb` if the app imports certificates.
 
-**To grant less than the whole home directory,** start from the v27 default list in the [option reference](../flatpak#configuration), since `finishArgs` replaces it, and add what the app needs:
+**To grant less than the whole home directory,** start from the v27 default list in the [option reference](../flatpak.md#configuration), since `finishArgs` replaces it, and add what the app needs:
 
 - `--filesystem=xdg-documents`, `xdg-download`, `xdg-desktop`, `xdg-pictures`, `xdg-music` or `xdg-videos`: one of the user's folders, without the dotfiles around it;
 - `--persist=.myapp`: keeps a hard-coded `~/.myapp` between runs, stored in `~/.var/app/<id>/.myapp`. Data that an earlier version left in the real `~/.myapp` is not moved there; grant `--filesystem=~/.myapp` to keep using it;
