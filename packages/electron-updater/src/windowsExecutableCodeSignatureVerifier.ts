@@ -252,6 +252,8 @@ function checkLiteralPath(reportedPath: unknown, updateFile: string, logger: Log
   }
 }
 
+const PUBLISHER_NAME_VALUE_SYNTAX_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-value-syntax"
+
 // Parses Get-AuthenticodeSignature JSON, checks the LiteralPath guard, and matches against publisherNames. Returns a
 // success/failure result; throws (ERR_UPDATER_SIGNATURE_UNVERIFIABLE) when the output cannot be parsed, names another file,
 // or reports a valid signature without a signer certificate subject.
@@ -273,6 +275,7 @@ function evaluateSignatureResult(
     throw cannotVerify("the output of Get-AuthenticodeSignature is not a signature object", { isPowerShellProblem: false })
   }
   let reason = ""
+  let quoteNote: string | null = null
   if (data.Status === 0) {
     checkLiteralPath(data.Path, updateFile, logger)
     const signerCertificate = data.SignerCertificate
@@ -288,15 +291,26 @@ function evaluateSignatureResult(
         warnSafely(logger, catalogSignatureAcceptedWarning(subject, updateFile, allowCatalogSignatureSource))
       }
       return { response: "success" }
-    } else if (isCatalogSignature) {
-      reason = "Windows reports the signer of a Windows security catalog for the update file (allowCatalogSignature is true), but that signer does not match publisherName. "
+    } else {
+      if (isCatalogSignature) {
+        reason = "Windows reports the signer of a Windows security catalog for the update file (allowCatalogSignature is true), but that signer does not match publisherName. "
+      }
+      // the signer is compared and does not match: when a value of its subject holds a quote, which Windows writes as "" inside the quoted
+      // value, the failure states how a publisherName writes one; a value quoted only for a comma (O="Acme, Inc.") or because it is empty
+      // (OU="") holds no "" inside its quotes
+      if ([...subject.matchAll(/"((?:[^"]|"")*)"/g)].some(([, value]) => value.includes('""'))) {
+        quoteNote =
+          `Inside a quoted value of a certificate subject, "" is one quote, and a publisherName matches a value that holds a quote only when it holds the quote too, ` +
+          `for example written as the subject shows it: CN="Acme ""Corp""" for the common name Acme "Corp". ${PUBLISHER_NAME_VALUE_SYNTAX_DOCS}`
+      }
     }
   }
   const note = publisherNameDnNote(publisherNames)
   const result =
     `${reason}publisherNames: ${publisherNames.join(" | ")}, raw info: ` +
     JSON.stringify(data, (name, value) => (name === "RawData" ? undefined : value), 2) +
-    (note == null ? "" : `\n${note}`)
+    (note == null ? "" : `\n${note}`) +
+    (quoteNote == null ? "" : `\n${quoteNote}`)
   logger.warn(`Sign verification failed, installer signed with incorrect certificate: ${result}`)
   return { response: "failure", message: result }
 }
