@@ -29,6 +29,7 @@ import {
   Nullish,
   PublishConfiguration,
   PublishProvider,
+  R2Options,
   S3Options,
   SnapStoreOptions,
 } from "builder-util-runtime"
@@ -73,6 +74,7 @@ import { safeStringifyConfig } from "../util/config/config.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
+import { isR2FeedSupported, resolveElectronUpdaterCompatibility } from "../util/electronUpdaterCompatibility.js"
 
 const publishForPrWarning =
   "There are serious security concerns with PUBLISH_FOR_PULL_REQUEST=true (see the  CircleCI documentation (https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests) for details)" +
@@ -660,8 +662,11 @@ async function createAppUpdateConfiguration(
     return null
   }
 
+  const firstConfig = stripBuildTimeOnlyPublishOptions(publishConfigs[0])
   const publishConfig = {
-    ...stripBuildTimeOnlyPublishOptions(publishConfigs[0]),
+    ...(firstConfig.provider === "r2" && !isR2FeedSupported(resolveElectronUpdaterCompatibility(packager.platformOptions, packager.config))
+      ? r2GenericFeed(firstConfig as R2Options)
+      : firstConfig),
     updaterCacheDirName: packager.appInfo.updaterCacheDirName,
   }
   warnAboutGenericFeedQuery(publishConfig)
@@ -711,6 +716,16 @@ async function createAppUpdateConfiguration(
   }
   checkSigningKeysTrusted(packager, signingKeys, explicitKeys, isPublish && requireSigning)
   return publishConfig
+}
+
+/**
+ * The `generic` feed electron-updater 7 reads a `provider: r2` feed as (see its providerFactory): the getS3LikeProviderBaseUrl URL
+ * (`publicUrl` and `path`), without multiple range requests. electron-updater before 7 rejects `provider: r2` (ERR_UPDATER_UNSUPPORTED_PROVIDER),
+ * and every electron-updater reads this feed. The options electron-updater reads from any feed (`channel`, `maxUpdateInfoSize`, ...) are kept.
+ */
+function r2GenericFeed(config: R2Options): GenericServerOptions {
+  const { bucket: _bucket, accountId: _accountId, publicUrl: _publicUrl, jurisdiction: _jurisdiction, path: _path, acl: _acl, ...common } = config
+  return { ...common, provider: "generic", url: getS3LikeProviderBaseUrl(config), useMultipleRangeRequest: false }
 }
 
 /**

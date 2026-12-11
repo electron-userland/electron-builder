@@ -243,7 +243,7 @@ To publish to [Cloudflare R2](https://developers.cloudflare.com/r2/):
 3. Enable [public access](https://developers.cloudflare.com/r2/buckets/public-buckets/) for the bucket via an `r2.dev` subdomain or a custom domain — R2's S3 API endpoint cannot serve unauthenticated downloads, so `electron-updater` cannot download updates from it.
 4. Set `publicUrl` to that public base URL.
 
-Auto-updating from R2 requires an `electron-updater` version that supports the `r2` provider: electron-updater >= 7.0.0 (the release line containing this feature).
+electron-updater 7 reads the `r2` feed that electron-builder writes into `app-update.yml`. When [`electronUpdaterCompatibility`](./features/auto-update.md#compatibility) includes earlier versions (for example `>=6`), electron-builder writes a `generic` feed on `publicUrl`, which every electron-updater reads.
 
 Note: files are uploaded with a single PUT request, and R2 limits single-PUT uploads to ~5 GiB per object.
 

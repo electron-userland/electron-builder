@@ -58,6 +58,15 @@ export function isBinaryBlockMapSupported(range: string): boolean {
   return !semver.intersects(range, `<${BINARY_BLOCK_MAP_MIN_UPDATER}`)
 }
 
+/** electron-updater reads a `provider: r2` feed from this version on; earlier versions fail every update check of it (ERR_UPDATER_UNSUPPORTED_PROVIDER). */
+export const R2_FEED_MIN_UPDATER = "7.0.0"
+
+/** Whether the `electronUpdaterCompatibility` range includes only electron-updater versions that read a `provider: r2` feed. */
+export function isR2FeedSupported(range: string): boolean {
+  // no includePrerelease, as in isBinaryBlockMapSupported
+  return !semver.intersects(range, `<${R2_FEED_MIN_UPDATER}`)
+}
+
 /**
  * Whether a build with the `blockmap` option `value` writes binary `.blockmap` files for `range`, without the validation and
  * warning of `resolveBlockMapFormat`.
