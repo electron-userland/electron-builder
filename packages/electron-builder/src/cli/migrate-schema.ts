@@ -1496,15 +1496,22 @@ function parseConfig(text: string, format: ConfigFormat): Record<string, any> {
     const yaml = _require("js-yaml") as { load(text: string): unknown }
     return yaml.load(text) as Record<string, any>
   }
-  if (format === "json5") {
-    const json5 = _require("json5") as { parse(text: string): any }
-    return json5.parse(text)
-  }
   if (format === "toml") {
     const toml = _require("toml") as { parse(text: string): any }
     return toml.parse(text)
   }
-  return JSON.parse(text)
+  // json5 and json: the build reads electron-builder.json with json5 too (app-builder-lib util/config/load.ts readConfig)
+  const json5 = _require("json5") as { parse(text: string): any }
+  return json5.parse(text)
+}
+
+function isStrictJson(text: string): boolean {
+  try {
+    JSON.parse(text)
+    return true
+  } catch {
+    return false
+  }
 }
 
 async function readFileSafe(p: string): Promise<string | null> {
@@ -1613,6 +1620,10 @@ export async function migrateSchema(args: any): Promise<void> {
     return
   }
 
+  if (found.format === "json5" || (found.format === "json" && !found.isPackageJson && !isStrictJson(found.rawText))) {
+    log.warn({ file: location }, `${location} ${dryRun ? "would be" : "is"} re-serialized as plain JSON: comments and other JSON5 syntax are not preserved`)
+  }
+
   if (dryRun) {
     log.info(null, "dry run — no files written")
     return
@@ -1620,10 +1631,6 @@ export async function migrateSchema(args: any): Promise<void> {
 
   const written = await writeBackConfig(found, migrated, projectDir)
   log.info({ file: written }, "wrote migrated config")
-
-  if (found.format === "json5") {
-    log.warn(null, "JSON5 was re-serialized as JSON — comments were not preserved")
-  }
 }
 
 async function migrateProgrammaticConfigFile(found: FoundConfig, location: string, dryRun: boolean): Promise<void> {

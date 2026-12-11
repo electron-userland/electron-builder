@@ -124,3 +124,12 @@ test("static config with only a kept key: warns, is not rewritten, and is not 'a
     vi.restoreAllMocks()
   }
 })
+
+// The build reads electron-builder.json with json5, so comments and trailing commas are valid there.
+test("electron-builder.json with comments and a trailing comma is migrated and written back as plain JSON", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+  const configPath = path.join(projectDir, "electron-builder.json")
+  await fs.writeFile(configPath, '{\n  // app\n  "appId": "x",\n  "files": ["dist/**"],\n}\n')
+  await migrateSchema({ "project-dir": projectDir })
+  expect(JSON.parse(await fs.readFile(configPath, "utf8"))).toEqual({ appId: "x", fileOptions: { files: ["dist/**"] } })
+})
