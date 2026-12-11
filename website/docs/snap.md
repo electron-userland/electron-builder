@@ -128,6 +128,8 @@ Remote builds require Snapcraft Store credentials. electron-builder resolves the
 3. `SNAPCRAFT_STORE_CREDENTIALS` — plain-text macaroon, read directly by snapcraft.
 4. An active interactive `snapcraft login` session.
 
+`snapcraft remote-build` itself also needs a login to Launchpad with your Launchpad account; see Snapcraft's [Build a snap remotely](https://documentation.ubuntu.com/snapcraft/stable/how-to/crafting/build-snap-remotely/).
+
 Credentials are injected **only into the spawned `snapcraft` subprocess** environment and are never exposed through `process.env`.
 
 This follows the same pattern as `WIN_CSC_LINK` / `CSC_LINK` for [code signing](./features/code-signing/code-signing.md).
@@ -402,6 +404,8 @@ publish:
 ```
 
 3. Build and publish: `electron-builder --linux snap --publish always`
+
+`snapcraft upload` authenticates with the Snap Store credentials of [Authentication](#authentication): `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`. When none of them is set, snapcraft uses the `snapcraft login` session of the build machine. To create the credentials, see [CI Setup](#ci-setup).
 
 ### Channel Strategy
 
