@@ -719,6 +719,31 @@ describe("migrateConfig — win.sign unification", () => {
     expect("ExcludeCredentials" in result.migrated.win.sign).toBe(false)
   })
 
+  // v26 typed the extra keys as string | null and validated with ajv coerceTypes: true and other numbers became their string, false and 0
+  // became null, and null was left out of the signing command
+  test("extra azure keys that are booleans or numbers move into additionalMetadata as v26 passed them, and null / false / 0 are removed", () => {
+    const azureSignOptions = { endpoint: "https://e/", certificateProfileName: "p", codeSigningAccountName: "a", publisherName: "CN=A" }
+    const result = migrateConfig({
+      win: { azureSignOptions: { ...azureSignOptions, ExcludeEnvironmentCredential: null, ExcludeManagedIdentityCredential: true, Timeout: 300, Verbose: false, Retries: 0 } },
+    })
+    expect(result.migrated.win.sign).toEqual({ ...azureSignOptions, type: "azure", additionalMetadata: { ExcludeManagedIdentityCredential: "true", Timeout: "300" } })
+    expect(result.changes.map(c => c.description)).toEqual([
+      "removed win.azureSignOptions.ExcludeEnvironmentCredential: null (v26 left it out of the signing command)",
+      "removed win.azureSignOptions.Verbose: false (v26 left it out of the signing command)",
+      "removed win.azureSignOptions.Retries: 0 (v26 left it out of the signing command)",
+      "moved extra keys [ExcludeManagedIdentityCredential, Timeout] into win.sign.additionalMetadata",
+      'moved win.azureSignOptions → win.sign: { type: "azure", … }',
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
+  test("an extra azure key that is an object or a list is named in a warning, without its value", () => {
+    const result = migrateConfig({ win: { azureSignOptions: { endpoint: "https://e/", Tags: ["s3cr3t"] } } })
+    expect(result.warnings).toEqual([
+      "win.azureSignOptions.Tags is not a string; win.sign.additionalMetadata takes string values, so set it there by hand. See https://www.electron.build/docs/migration/v27-config-changes#windows-signing-winsign",
+    ])
+  })
+
   test("moves win.signtoolOptions into win.sign: { type: 'signtool' }", () => {
     const result = migrateConfig({
       win: {
@@ -1704,6 +1729,23 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
       },
     ],
     ["win signExecutable", { win: { signExecutable: false } }],
+    [
+      "win azure extras that are not strings",
+      {
+        win: {
+          azureSignOptions: {
+            endpoint: "https://e/",
+            certificateProfileName: "p",
+            codeSigningAccountName: "a",
+            publisherName: "CN=A",
+            ExcludeEnvironmentCredential: null,
+            ExcludeManagedIdentityCredential: true,
+            Timeout: 300,
+            Verbose: false,
+          },
+        },
+      },
+    ],
     ["win signing options null", { win: { signtoolOptions: null, azureSignOptions: null } }],
     ["win azure null next to signtool", { win: { azureSignOptions: null, signtoolOptions: { certificateFile: "c.pfx", publisherName: "CN=A" } } }],
     ["electronDownload", { electronDownload: { mirror: "https://my-mirror/", isVerifyChecksum: false } }],
