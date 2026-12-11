@@ -95,6 +95,15 @@ describe("checkLegacyConfiguration — aggregation", () => {
   test("a single legacy key uses the singular header", () => {
     expect(expectRejected({ electronCompile: true })).toContain("an option that was removed")
   })
+
+  // the guard checks the configuration merged with the files it extends, while migrate-schema rewrites one file
+  test("names the files the configuration extends, other than the react-cra preset, and migrate-schema's --config", () => {
+    const message = expectRejected({ extends: ["./base.yml", "react-cra", "./shared.json"], mac: { identity: "x" } })
+    expect(message).toContain(
+      "This configuration extends ./base.yml, ./shared.json: `electron-builder migrate-schema` rewrites one config file, so run it with `--config <file>` for each of these files that sets one of the options above."
+    )
+    expect(expectRejected({ extends: "react-cra", mac: { identity: "x" } })).not.toContain("This configuration extends")
+  })
 })
 
 describe("checkLegacyConfiguration — inverted-polarity options spell out the inversion", () => {
