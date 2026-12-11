@@ -13,7 +13,8 @@ Changes that only matter if you write code that plugs into electron-builder: bui
 
 | Change | Announced | Action required |
 |--------|---|----------------|
-| [All packages are native ESM](#native-esm-output) | — | None — `require()` still works on Node >=22.12 |
+| [All packages are native ESM](#native-esm-output) | — | None for imports from the package root; deep imports: see [below](#deep-imports) |
+| [Only the package root is exported](#deep-imports) | Import error | Import from the package root instead of `<package>/out/…` |
 | [`electron-forge-maker-*` are now ESM](#electron-forge-maker-plugins) | — | None — same API, same export shape |
 | [`devMetadata` / `extraMetadata` in `PackagerOptions` removed](#devmetadata-extrametadata-programmatic-packageroptions) | Fails build | Use `config` / `config.extraMetadata` |
 | [`PlatformPackager.info` & `platformSpecificBuildOptions` now `protected`](#programmatic-plugin-author-api-changes) | TS error | Plugin authors: hard break — `.info` no longer compiles externally; use the new pass-through getters |
@@ -24,6 +25,8 @@ Changes that only matter if you write code that plugs into electron-builder: bui
 | [builder-util-runtime: a redirect to another origin sends only the headers that carry no credential](#builder-util-runtime-default-cross-origin-headers) | Warns / silent | Custom publishers: if a server on another origin needs one of your headers after a redirect, send the request to it yourself, or pass a `CrossOriginHeaderPolicy` |
 | [Custom electron-updater providers return a URL from `feedBaseUrl`](#custom-provider-feed-base-url) | TS error, runtime error | Return the feed URL from `Provider.feedBaseUrl`; anything else, `null` included, fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` |
 | [Hooks reading `files` / `extraResources` / `extraFiles`](#hooks-reading-file-options) | Warns / fails | Read and write `fileOptions.files` / `.extraResources` / `.extraFiles` instead; assigning a flat key throws |
+| [`afterSign` runs only when something was signed](#aftersign-runs-only-when-signed) | Warns, TS error | Move steps that must run in unsigned builds to `afterPack`; a `signApp` override returns a `SigningResult` |
+| [Programs started through builder-util or `packager.vm` get no credential variables](#child-processes-get-no-credential-variables) | Info log | Only for a hook or plugin that starts a program on Windows through builder-util's `exec` / `spawn` or `packager.vm` without an `env`, where the program reads a credential from the environment: pass `env: { ...process.env, … }` (builder-util's `exec` / `spawn`) or only the variables it needs (`packager.vm`'s `exec`) |
 | [NSIS `customInstallMode` macro guard casing corrected](#nsis-custominstallmode-macro-guard-casing-corrected) | Silent | Rename a `customInstallmode` (lowercase `m`) macro definition in custom NSIS scripts to the documented `customInstallMode` |
 | [Linux maintainer-script EJS syntax removed](#linux-maintainer-script-ejs-template-syntax) | Fails build | Use `${var}` instead of `<%= var %>` |
 
@@ -45,7 +48,7 @@ const { build, Platform } = require("electron-builder")
 import { build, Platform } from "electron-builder"
 ```
 
-If your project uses `"type": "module"` or ESM imports, no changes are needed. If it uses CJS on Node >=22.12, `require()` continues to work as before. The `build()` function signature, all configuration options, and all exported types are otherwise unchanged.
+If your project uses `"type": "module"` or ESM imports, no changes are needed. If it uses CJS on Node >=22.12, `require()` continues to work as before. The `build()` function signature is unchanged; a deep import of a file inside a package is not supported (see [Only the package root is exported](#deep-imports)).
 
 **`moduleResolution`** — v27 packages include `exports` maps and full TypeScript declarations. `"node"` (legacy), `"node16"`/`"nodenext"`, and `"bundler"` (recommended) all work.
 
@@ -55,6 +58,14 @@ If your project uses `"type": "module"` or ESM imports, no changes are needed. I
 `electron-builder` historically shipped CommonJS. The move to native ESM was driven by the ecosystem: major dependencies (`chalk`, `figures`, `ora`, etc.) have dropped CJS support, and Node.js 22.12's stabilized `require(esm)` makes it safe to ship ESM without breaking CJS consumers. The minimum was set to 22.12.0 specifically because earlier Node.js versions require `--experimental-require-module` to `require()` an ESM package.
 
 </details>
+
+### Only the package root is exported {#deep-imports}
+
+**How you'll find out:** `ERR_PACKAGE_PATH_NOT_EXPORTED` when a build script, hook, plugin or custom target imports a file inside a package.
+
+Every package has an `exports` map, and its compiled files moved from `out/` to `dist/`. Deep imports such as `require("app-builder-lib/out/…")`, `electron-builder/out/…`, `builder-util/out/…` and `electron-updater/out/…` fail, and so do the `dist/` paths. `<package>/package.json` resolves. `<package>/internal` is for electron-builder's own packages and tests: it is not a public API and can change in any release.
+
+**Action:** import from the package root instead.
 
 ### `electron-forge-maker-*` plugins {#electron-forge-maker-plugins}
 
@@ -228,6 +239,24 @@ class MyProvider extends Provider<UpdateInfo> {
 
 **Code that reads `files`, `extraResources` or `extraFiles` from the loaded configuration** (a hook reading `context.packager.config.files` or `context.packager.platformOptions.extraResources`, a `build()` caller reading `buildResult.configuration.extraFiles`) gets the `fileOptions` value: the loaded configuration and its platform sections forward these reads to `fileOptions`, logging one warning per key. These forwarding properties are not enumerable, so they never appear in the effective configuration (`builder-effective-config.yaml`), in `JSON.stringify` output or in `Object.keys`. Assigning one of them (for example `context.packager.config.files = […]` in a hook) throws a configuration error naming the `fileOptions` property to set instead. Read and write `fileOptions.files` / `fileOptions.extraResources` / `fileOptions.extraFiles` directly. The config change itself is described under [`files` / `extraResources` / `extraFiles` → `fileOptions`](./v27-config-changes.md#file-options-fileoptions).
 
+### `afterSign` runs only when something was signed {#aftersign-runs-only-when-signed}
+
+**How you'll find out:** **Warns during the build** when an `afterSign` hook is configured and nothing was signed, with a link here.
+
+`afterSign` runs after electron-builder or a custom sign hook signed at least one file. It does not run in an unsigned Windows or macOS build: without a certificate, with `win.sign: false`, or, for macOS, in a pull-request build or on a host other than macOS. v26 ran it for every Windows and macOS build.
+
+A `PlatformPackager` subclass that overrides `signApp` returns a `SigningResult` instead of a boolean: `"signed"`, `"signed:custom"` or a `"skipped:…"` reason. `SigningResult` and `isSignResultSigned` are exported from `app-builder-lib`. In plain JavaScript, an override that returns `true` counts as not signed.
+
+**Action:** move steps that must also run in unsigned builds to `afterPack`. Return a `SigningResult` from a `signApp` override.
+
+### Programs started through builder-util or `packager.vm` get no credential variables {#child-processes-get-no-credential-variables}
+
+**How you'll find out:** **Info log only.** On Windows, the first program started this way logs the names of the variables left out, with a link here.
+
+A program started through builder-util's `exec`, `spawn`, `doSpawn`, `spawnAndWrite` or `spawnAndWriteWithOutput` without an `env` gets the build's environment without the variables whose names contain `KEY`, `TOKEN`, `SECRET`, `PASS`, `CREDENTIAL`, `CSC` or `AUTH` (ignoring case), on every platform, Windows included. Names are matched as substrings, so `APPLE_API_KEY_ID`, `CSC_KEYCHAIN`, `GIT_ASKPASS`, `SSH_AUTH_SOCK` and `GIT_AUTHOR_NAME` are left out as well. A packager's `vm` (`(await packager.vm.value).exec(…)`) starts from that environment and adds the `env` you pass. Hooks themselves run in electron-builder's process and see the whole environment.
+
+**Action is required only if** a hook or plugin starts a program this way on Windows and the program reads a credential from the environment, such as a signing tool's API key. With builder-util's `exec` / `spawn`, an `env` you pass is the program's whole environment, so pass `env: { ...process.env }` and add what the program needs. With `packager.vm`'s `exec`, pass only the variables it needs.
+
 ### Also affecting hooks and custom signers {#also-affecting-hooks}
 
 These are documented on other pages:
@@ -273,11 +302,11 @@ These changes have no impact on your build configuration or the public API. They
 <details>
 <summary>Show internal changes</summary>
 
-- **Native ESM build pipeline.** Babel was removed entirely; packages are compiled by `tsc` to native ESM with `exports` maps and full type declarations.
+- **Native ESM build pipeline.** Babel was removed entirely; packages are compiled by `tsc` to native ESM with full type declarations.
 - **Code-quality modernization.** Production code paths adopt native Node.js APIs and modern TypeScript patterns (`sleep()` from `timers/promises`, native process signal handlers, `Error.cause`, `Reflect.get`/`set`, the WHATWG `URL` API, SHA-256 for WiX directory-ID generation).
 - **Dead-code removal.** `ProtonFramework`, `LibUiFramework`, and `binDownload.ts` were deleted; all binary downloads were consolidated into a single `downloadBuilderToolset` path.
 - **Flags consolidation.** All boolean `process.env` flags were consolidated into a single `flags.ts`, and `validateShellEmbeddable` moved to `builder-util/envUtil`.
-- **Source reorganization.** Platform-specific files were split into per-platform subdirectories. The public API surface is unchanged.
+- **Source reorganization.** Platform-specific files were split into per-platform subdirectories. Files moved, so deep imports of them fail: see [Only the package root is exported](#deep-imports).
 - **Test suite.** Duplicated test files were replaced by runtime-generated tests that fan out across toolset version combinations.
 - **`@electron/*` dependency major bumps.** `@electron/get` 3→5 (now `fetch`-based; drives the [`electronGet`](./v27-config-changes.md#electrondownload-electronget) rename), `@electron/osx-sign` 1→2 and `@electron/universal` 2→3 (drive the [`mac.sign`](./v27-config-changes.md#macos-signing-macsign) / [`mac.universal`](./v27-config-changes.md#macuniversal) pass-throughs), plus `@electron/asar` 3→4, `@electron/notarize` 2→3, and `@electron/fuses` 1→2. The fuses bump adds an optional `wasmTrapHandlers?: boolean` field to `electronFuses`; no existing fuse field was removed.
 

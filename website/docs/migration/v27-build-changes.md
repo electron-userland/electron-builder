@@ -25,6 +25,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) | None | Intel macOS and 32-bit Linux still need `rpmbuild` installed |
 | [Azure Trusted Signing `/dlib` is the default](#azure-trusted-signing-signtool-dlib-is-the-default) | Info log | Pin `winCodeSign` below `1.3.0` only to force the legacy PowerShell path |
 | [Toolset env-var overrides removed](#toolset-env-var-overrides-removed) | Fails build | Replace `APPIMAGE_TOOLS_PATH`, `ELECTRON_BUILDER_NSIS_DIR`, `USE_SYSTEM_WINE`, … with `toolsets.X: { url, checksum }` — setting a removed variable now **fails the build** |
+| [Host programs are started from their install locations, never from `PATH`](#host-programs-absolute-paths) | Fails build | Install the tool in its default location or set `toolsets.executables.<name>` to its `file://` URI |
 | [`CI_BUILD_TAG` env var removed](#ci_build_tag-environment-variable) | Warns, then fails | Use `CI_COMMIT_TAG` |
 | [`node_modules` arch/os-filtered on every build](#node_modules-are-now-archos-filtered-on-every-build) | Info log | Awareness — packages whose `cpu`/`os` mismatch the target are now excluded |
 | [Redundant production `dependencies` excluded, not rejected](#redundant-production-dependencies-are-excluded-not-rejected) | Info log / warns | `electron`/`electron-builder` are excluded from the copied `node_modules` (was a hard error); tune the set via `ignoredProductionDependencies`. If you set `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY` (removed) to bundle `electron-builder`, override the list instead; `electron-prebuilt`/`electron-rebuild` no longer error and now ship if declared — remove them from `dependencies` |
@@ -33,6 +34,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
 | [`files` destinations stay inside `app.asar`](#files-destinations-stay-inside-app-asar) | Fails build | Only with asar, for a `fileOptions.files` `to` that leads out of the app directory: keep it inside, or copy those files with `extraResources` |
+| [Packaged files and symlinks are checked by their real path](#packaged-files-and-symlinks-are-checked-by-real-path) | Fails build | Only for an `npm link`, a `file:` dependency outside the workspace or a symlink that leaves the app: add the package to the workspace, replace the symlink with a copy, or allow it with `fileOptions.allowExternalLinks` |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
 | [MSI: `arm64` with the legacy WiX bundle fails](#msi-arm64-requires-wix-3) | Fails build | Only with `toolsets.wix: "0.0.0"` and an `arm64` `msi` or `msiWrapped` target: remove the pin (or set `"latest"`) to build a native arm64 MSI with WiX 3.14.1, or build that target for `x64` only |
@@ -46,6 +48,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
+| [Base64 certificate values must be standard base64](#csc-link-standard-base64) | Fails build | Remove surrounding quotes and re-encode the certificate on one line |
 | [Signed update manifests are required](#signed-update-manifests-are-required) | Fails when publishing (or with `forceCodeSigning`) | Generate a key with `electron-builder create-update-key` and set `ELECTRON_BUILDER_UPDATE_SIGN_KEY` to the base64-encoded PEM file, or set `updateManifest: false` to keep publishing unsigned manifests |
 | [Signing key must be in `updateManifest.publicKey`](#signing-key-must-be-in-updatemanifestpublickey) | Fails when publishing | Only if you set `updateManifest.publicKey`: list a key the build signs with, or set `updateManifest.allowSigningKeyOutsideTrustList: true` for a deliberate cutover release |
 | [`app-update.yml` feed follows the update-writing targets](#app-updateyml-feed-follows-the-update-writing-targets) | Silent (conflicts fail) | Only with target-level `publish` (e.g. `nsis.publish`), targets of one app with different feeds, or a first provider with `publishAutoUpdate: false`: check which feed installs will poll |
@@ -85,15 +88,13 @@ See the walkthrough for [updating your runtime, CI, and Docker images](./v26-to-
 
 **How you'll find out:** **Warns during the build** when a CI tag and a publish configuration are present but no `--publish` flag is passed.
 
-v27 no longer auto-publishes based on the presence of CI tag environment variables, git tags, or npm lifecycle events. Pass `--publish <always|onTag|onTagOrDraft|never>` explicitly in your release scripts, or set the `publish` option in your configuration.
-
-> **Why:** unexpected auto-publishing could accidentally expose secrets or publish unfinished work. Making publishing explicit closes that hole.
+Publishing happens only when a publish policy is given: pass `--publish <always|onTag|onTagOrDraft|never>` explicitly in your release scripts, or, when you call the `build()` API, pass the policy as its `publish` option (`build({ publish: "always", config })`). CI tag environment variables, git tags and npm lifecycle events do not set a policy. The `publish` key of the build configuration lists where to publish; it never starts publishing.
 
 ### Implicit publish on `npm run release` removed
 
 **How you'll find out:** **Silent.**
 
-electron-builder no longer inspects `npm_lifecycle_event`: naming your npm/yarn/pnpm script `release` (e.g. `npm run release`) no longer forces publishing on. Publish explicitly instead — pass a `--publish` flag (`--publish always`, `--publish onTag`, `--publish onTagOrDraft`) or set the `publish` option in your electron-builder config.
+electron-builder does not read `npm_lifecycle_event`: naming your npm/yarn/pnpm script `release` (e.g. `npm run release`) does not turn publishing on. Publish explicitly: pass a `--publish` flag (`--publish always`, `--publish onTag`, `--publish onTagOrDraft`), or, when you call the `build()` API, pass the policy as its `publish` option. The `publish` key of the build configuration lists where to publish; it never starts publishing.
 
 ### Removed flags: `--em.build`, `--em.directories` {#removed-flags-embuild-emdirectories}
 
@@ -127,7 +128,7 @@ The images are public: no login is needed to pull them. Each one has a signed bu
 
 ### Toolset defaults resolve to `"latest"` (newest bundle) {#toolset-defaults-resolve-to-latest-newest-bundle}
 
-**How you'll find out:** **Info log only.** The build logs which toolset version it uses, with a link here, but not that the default changed. Without Wine installed, a macOS build that needs it fails with a bare `spawn wine ENOENT`. An `msiProjectCreated` hook that adds a WiX 4 namespace fails the MSI build with an error that links here.
+**How you'll find out:** **Info log only.** The build logs which toolset version it uses, with a link here, but not that the default changed. Without Wine installed, a macOS build that needs it fails with an error that lists the locations tried (see [Host programs](#host-programs-absolute-paths)). An `msiProjectCreated` hook that adds a WiX 4 namespace fails the MSI build with an error that links here.
 
 In v27 every `toolsets.*` property defaults to **`"latest"`** — an unset property or the literal `"latest"` resolves to the **newest published bundle** for that toolset. (In v26 an unset or `null` toolset resolved to the legacy `"0.0.0"` bundle, so pin `"0.0.0"` if you need to stay on it.) A `null` value and the retired `appimage` pins `"1.0.2"` and `"1.2.0"` are config changes: see [`toolsets.*: null` rejected](./v27-config-changes.md#toolsets-null-rejected).
 
@@ -218,6 +219,18 @@ The `url` accepts an `https://` URL (downloaded and cached automatically) or a `
 > **Wine note:** macOS and Linux both use the host-installed Wine by default (`"latest"` resolves to `"system"`), so `USE_SYSTEM_WINE` can simply be dropped. electron-builder starts it only from an absolute path, never from `PATH`: from its install locations, or from [`toolsets.executables.wine`](../toolsets.md#executables) for a Wine installed elsewhere. A custom Wine bundle is a `ToolsetCustom` object on `toolsets.wine`, whose directory must contain a prebuilt `wine-home` prefix alongside `bin/` and `lib/`.
 
 Supported archive formats: `.zip`, `.7z`, `.tar.gz`, `.tar.xz`. **Exception for `sevenZip`**: because 7-Zip is used to extract `.7z` and `.tar.xz` archives, a custom `sevenZip` bundle can only be supplied as a `.tar.gz`, `.zip`, or bare `file://` directory.
+
+### Host programs are started from their install locations, never from `PATH` {#host-programs-absolute-paths}
+
+**How you'll find out:** **Fails the build** with an `InvalidConfigurationError` that names the program and the locations tried, with a link here.
+
+electron-builder starts `powershell`, `pwsh`, `wine`, `mono`, `prlctl`, `productbuild`, `pkgbuild`, `codesign`, `hdiutil`, `tiffutil`, `sips`, `actool`, `zip`, `pkgutil`, `lzip`, `snapcraft`, `flatpak` and `flatpak-builder` from their default install locations, listed in [`toolsets.executables`](../toolsets.md#executables), and `notarytool` and `stapler` through `/usr/bin/xcrun`. A program installed anywhere else, such as on NixOS, under a custom prefix or with Linuxbrew, is not found.
+
+**Action is required only if** a build fails here: install the program in one of its default locations, or set the `file://` URI of its location:
+
+```json5
+{ "build": { "toolsets": { "executables": { "snapcraft": "file:///run/current-system/sw/bin/snapcraft" } } } }
+```
 
 ### `CI_BUILD_TAG` environment variable {#ci_build_tag-environment-variable}
 
@@ -343,6 +356,16 @@ A `to` path that is absolute (POSIX, drive-letter, or UNC) or that escapes the b
 Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`.
 
 **Action is required only if** a build fails here: keep the `to` inside the app directory, or copy those files with `extraResources`.
+
+### Packaged files and symlinks are checked by their real path {#packaged-files-and-symlinks-are-checked-by-real-path}
+
+**How you'll find out:** **Fails the build** with `ERR_ELECTRON_BUILDER_FILE_OUTSIDE_WORKSPACE` or `ERR_ELECTRON_BUILDER_PATH_OUTSIDE_ROOT`, with a link here. A copied symlink that is kept because it leads into the workspace or the package-manager store **warns** once.
+
+A file of the app (in `app.asar`, or copied with `asar: false`) that is a symlink, or is reached through one, is packaged only when its real path is inside the workspace root, the project or app directory, or the package-manager store (pnpm's `storeDir` / `virtualStoreDir`). Copies, and the files electron-builder writes itself (`app-update.yml`, `elevate.exe`, …), stay inside the app output directory by real path: a destination that leads out of it through a symlink fails the build, and a symlink at a destination file is replaced, not followed. `extraResources` / `extraFiles` keep a copied symlink only when it stays inside the app output directory or leads into the workspace or the package-manager store. With `asar: false`, a symlink in the app directory that leaves it is copied as the file it points to, so the first rule applies to it. The Windows `zip` / `7z` targets, the NSIS app package, AppX/MSIX and Squirrel.Windows store what a symlink points to, so they refuse a symlink in the app that leads outside it.
+
+This affects an `npm link` or a `file:` dependency outside the workspace, a symlink into the home or temp directory, and an `extraResources` / `extraFiles` symlink that leads outside the output.
+
+**Action is required only if** a build fails here: add the linked package to the workspace (`pnpm-workspace.yaml`, `workspaces` in `package.json`), install it from a tarball (`npm pack`) or the registry, or replace the symlink with a copy of what it points to (or exclude it with a `!` pattern). Allow an intended link with [`fileOptions.allowExternalLinks`](../contents.md#allowing-external-links): `true`, or a list of the directories it may lead into. A write through a symlink is always refused. See [Symbolic links](../contents.md#symbolic-links).
 
 ### `asar.ordering` is now applied {#asar-ordering-is-now-applied}
 
@@ -532,6 +555,14 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 `mac.notarize: true` now means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity or custom signer); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. Previously `true` behaved like leaving `notarize` unset, which notarizes when the credentials are set and skips notarization with a warning otherwise; that is still the default.
 
 **Action:** if you set `mac.notarize: true` only because the docs showed it, remove it: notarization still runs whenever the credentials are set. Keep it where a build without notarization must fail, and make sure the credentials are in the environment when the build starts.
+
+### Base64 certificate values must be standard base64 {#csc-link-standard-base64}
+
+**How you'll find out:** **Fails the build** with an `InvalidConfigurationError` that does not print the value, with a link here.
+
+A value of `CSC_LINK`, `WIN_CSC_LINK`, `CSC_INSTALLER_LINK` or `SNAP_CSC_LINK`, or of the `cscLink` / `cscInstallerLink` options, is read as base64 when it has a `data:…;base64,` prefix, is longer than 2048 characters, or ends with `=`. It must then be standard base64: `A`–`Z`, `a`–`z`, `0`–`9`, `+` and `/`, with `=` padding; line breaks are ignored. A value with surrounding quotes (in cmd.exe, `set CSC_LINK="…"` keeps them: write `set "CSC_LINK=…"`), URL-safe characters (`-`, `_`), missing padding or other stray characters fails the build.
+
+**Action is required only if** a build fails here: re-encode the certificate on one line and store it without quotes. On macOS and Linux: `base64 < certificate.p12 | tr -d '\n'`. In PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path certificate.p12)))`. See [Base64 certificate values](../features/code-signing/code-signing.md#base64-certificate-values).
 
 ---
 
