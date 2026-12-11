@@ -148,6 +148,8 @@ export function filterSensitiveEnv(env: Record<string, string | undefined>): Rec
   return out
 }
 
+const CHILD_PROCESS_CREDENTIAL_ENV_DOCS = "https://www.electron.build/docs/migration/v27-developer-changes#child-processes-get-no-credential-variables"
+
 function getProcessEnv(env: Record<string, string | undefined> | Nullish): NodeJS.ProcessEnv | undefined {
   // When no explicit env is provided, strip credential env vars so child processes
   // (package managers, signing tools, etc.) don't inherit secrets they don't need. A caller that
@@ -155,7 +157,21 @@ function getProcessEnv(env: Record<string, string | undefined> | Nullish): NodeJ
   if (process.platform === "win32") {
     // Only credentials are removed: the system variables that Windows tools need (PATH, SystemRoot, TEMP, …) are kept.
     // The locale variables below are a POSIX convention and are not set on Windows.
-    return env == null ? stripSensitiveEnvVars(process.env) : env
+    if (env != null) {
+      return env
+    }
+    const stripped = stripSensitiveEnvVars(process.env)
+    // the names of the variables left out, never their values
+    const leftOut = Object.keys(process.env).filter(name => !Object.hasOwn(stripped, name))
+    if (leftOut.length > 0) {
+      log
+        .once("child-process-credential-env")
+        .info(
+          { variables: leftOut.join(", ") },
+          `programs started without an environment of their own get the build's environment without credential variables. See ${CHILD_PROCESS_CREDENTIAL_ENV_DOCS}`
+        )
+    }
+    return stripped
   }
 
   const finalEnv = {
