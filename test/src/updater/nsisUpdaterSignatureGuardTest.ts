@@ -1,4 +1,6 @@
 import { GenericServerOptions } from "builder-util-runtime"
+import type { VerifyUpdateCodeSignature } from "electron-updater"
+import { legacyVerifyUpdateFileResult } from "electron-updater/src/NsisUpdater"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { createNsisUpdater, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
@@ -507,6 +509,102 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
       // @ts-expect-error accessing a private method
       await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "from the protected field" })
       expect(nativeVerifier).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
+    })
+
+    // the electron-updater 6 contract: null or undefined when the file is verified, else the failure message (any string, the empty one included)
+    describe.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("a function assigned to %s keeps the electron-updater 6 contract", name => {
+      test.each([
+        ["null", null, { response: "success" }],
+        ["undefined", undefined, { response: "success" }],
+        ["a failure message", "why", { response: "failure", message: "why" }],
+        ["an empty failure message", "", { response: "failure", message: "unknown error" }],
+      ])("resolving %s", async (_label, resolved, expected) => {
+        const updater = await createNsisUpdater()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        const legacyVerifier = vi.fn(async () => resolved)
+        // the protected member is assigned the way a subclass would
+        Reflect.set(updater, name, legacyVerifier)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual(expected)
+        expect(legacyVerifier).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
+      })
+    })
+
+    test.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("assigning null to %s restores the default verify function", async name => {
+      const updater = await createNsisUpdater()
+      const defaultVerifier = updater.verifyUpdateFileAuthenticodeSignature
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "success" as const }))
+
+      Reflect.set(updater, name, null)
+      expect(updater.verifyUpdateFileAuthenticodeSignature).toBe(defaultVerifier)
+    })
+
+    test("reading _verifyUpdateCodeSignature returns a function that resolves null for a verified file, else the failure message", async () => {
+      const updater = await createNsisUpdater()
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "success" as const }))
+      // @ts-expect-error reading the deprecated protected member the way a subclass would
+      const verified: VerifyUpdateCodeSignature = updater._verifyUpdateCodeSignature
+      await expect(verified(["Acme Corp"], "/path/to/installer.exe")).resolves.toBeNull()
+
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "failure" as const, message: "nope" }))
+      // @ts-expect-error reading the deprecated protected member the way a subclass would
+      const rejected: VerifyUpdateCodeSignature = updater._verifyUpdateCodeSignature
+      await expect(rejected(["Acme Corp"], "/path/to/installer.exe")).resolves.toBe("nope")
+    })
+
+    test("a subclass that wraps the function it reads from _verifyUpdateCodeSignature runs its own check only for a verified file", async () => {
+      const updater = await createNsisUpdater()
+      updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+        provider: "generic",
+        url: "https://example.com/updates",
+        publisherName: ["Acme Corp"],
+      })
+      const extraCheck = vi.fn(async (_file: string) => "rejected by the extra check")
+      // the electron-updater 6 pattern: call the function in place, and run the own check when it resolved null
+      const wrap = () => {
+        // @ts-expect-error reading the deprecated protected member the way a subclass would
+        const original: VerifyUpdateCodeSignature = updater._verifyUpdateCodeSignature
+        // @ts-expect-error assigning the deprecated protected member the way a subclass would
+        updater._verifyUpdateCodeSignature = async (publisherNames: Array<string>, file: string) => (await original(publisherNames, file)) ?? extraCheck(file)
+      }
+
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "failure" as const, message: "wrong signer" }))
+      wrap()
+      // @ts-expect-error accessing a private method
+      await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "wrong signer" })
+      expect(extraCheck).not.toHaveBeenCalled()
+
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "success" as const }))
+      wrap()
+      // @ts-expect-error accessing a private method
+      await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "rejected by the extra check" })
+      expect(extraCheck).toHaveBeenCalledWith("/path/to/installer.exe")
+    })
+
+    describe("legacyVerifyUpdateFileResult", () => {
+      const NEITHER = "the verify function resolved neither null, a failure message nor a result object"
+
+      test.each([
+        ["null", null, { response: "success" }],
+        ["undefined", undefined, { response: "success" }],
+        ["a failure message", "why", { response: "failure", message: "why" }],
+        ["an empty failure message", "", { response: "failure", message: "unknown error" }],
+        ["a success result", { response: "success" }, { response: "success" }],
+        ["a failure result", { response: "failure", message: "why" }, { response: "failure", message: "why" }],
+        ["a failure result without a message", { response: "failure" }, { response: "failure", message: "unknown error" }],
+        ["a failure result with an empty message", { response: "failure", message: "" }, { response: "failure", message: "unknown error" }],
+        ["a result with another response", { response: "verified" }, { response: "failure", message: "unknown error" }],
+        ["an object without a response", { verified: true }, { response: "failure", message: NEITHER }],
+        ["false", false, { response: "failure", message: NEITHER }],
+        ["a number", 0, { response: "failure", message: NEITHER }],
+      ])("reads %s", (_label, resolved, expected) => {
+        expect(legacyVerifyUpdateFileResult(resolved)).toEqual(expected)
+      })
     })
 
     test("preserves updater this-binding in both directions", async () => {

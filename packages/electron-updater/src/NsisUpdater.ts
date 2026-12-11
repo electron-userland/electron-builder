@@ -36,6 +36,28 @@ function installerVersionMismatch(reason: string, expected: string): Error {
   )
 }
 
+/**
+ * Reads what a function assigned to the deprecated `verifyUpdateCodeSignature` / `_verifyUpdateCodeSignature` resolved, with the contract
+ * of electron-updater 6: `null` or `undefined` when the file is verified, else the failure message (any string, the empty one included).
+ * A function written for the current contract may resolve a `VerifyUpdateFileResult` instead. Anything else is a failure.
+ */
+export function legacyVerifyUpdateFileResult(result: unknown): VerifyUpdateFileResult {
+  if (result == null) {
+    return { response: "success" }
+  }
+  if (typeof result === "string") {
+    return { response: "failure", message: result || "unknown error" }
+  }
+  if (typeof result === "object" && "response" in result) {
+    if (result.response === "success") {
+      return { response: "success" }
+    }
+    const message = result.response === "failure" && "message" in result && typeof result.message === "string" ? result.message : ""
+    return { response: "failure", message: message || "unknown error" }
+  }
+  return { response: "failure", message: "the verify function resolved neither null, a failure message nor a result object" }
+}
+
 export class NsisUpdater extends BaseUpdater {
   /**
    * Specify custom install directory path
@@ -159,14 +181,16 @@ export class NsisUpdater extends BaseUpdater {
 
   /**
    * @deprecated Use `verifyUpdateFileAuthenticodeSignature` instead, which differs in return type.
+   * This is a compatibility shim that keeps the old contract: reading it returns a function that resolves null if the file is verified, else
+   * the failure message, and a function assigned to it may resolve null, a failure message or a `VerifyUpdateFileResult`.
    * Shall be deleted in electron-builder v28.
    */
-  protected get _verifyUpdateCodeSignature(): VerifyUpdateFileAuthenticodeSignature {
-    return this._verifyUpdateFileAuthenticodeSignature
+  protected get _verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
+    return this.verifyUpdateCodeSignature
   }
 
-  protected set _verifyUpdateCodeSignature(value: VerifyUpdateFileAuthenticodeSignature) {
-    this._verifyUpdateFileAuthenticodeSignature = value
+  protected set _verifyUpdateCodeSignature(value: VerifyUpdateCodeSignature | VerifyUpdateFileAuthenticodeSignature | null | undefined) {
+    this.setLegacyVerifier(value)
   }
 
   /**
@@ -209,16 +233,18 @@ export class NsisUpdater extends BaseUpdater {
   }
 
   set verifyUpdateCodeSignature(value: VerifyUpdateCodeSignature | null | undefined) {
+    this.setLegacyVerifier(value)
+  }
+
+  // a function assigned to one of the deprecated names: what it resolves is read by legacyVerifyUpdateFileResult
+  private setLegacyVerifier(value: VerifyUpdateCodeSignature | VerifyUpdateFileAuthenticodeSignature | null | undefined): void {
     if (value == null) {
       this._verifyUpdateFileAuthenticodeSignature = this._defaultVerifyUpdateFileAuthenticodeSignature
       return
     }
-    this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: string[], unescapedTempUpdateFile: string) => {
-      const message = await value.call(this, publisherNames, unescapedTempUpdateFile)
-      // the legacy contract is "falsy means verified", so an empty message has to stay a success rather than become a
-      // failure with no reason
-      return message ? { response: "failure", message } : { response: "success" }
-    }
+    const verify: (publisherNames: Array<string>, unescapedTempUpdateFile: string) => Promise<unknown> = value
+    this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: Array<string>, unescapedTempUpdateFile: string) =>
+      legacyVerifyUpdateFileResult(await verify.call(this, publisherNames, unescapedTempUpdateFile))
   }
 
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
@@ -374,6 +400,15 @@ export class NsisUpdater extends BaseUpdater {
   // `update` is the update the file belongs to: the default verify function accepts a catalog signature for it when its verified manifest
   // allows one (see allowCatalogSignature). Without it, only NsisUpdater.allowCatalogSignature does.
   private async verifySignature(tempUpdateFile: string, update: UpdateInfoAndProvider | null = null): Promise<VerifyUpdateFileResult> {
+    // a subclass that redeclares the deprecated _verifyUpdateCodeSignature as a class field shadows its accessor, so the field is never called
+    const field = Object.getOwnPropertyDescriptor(this, "_verifyUpdateCodeSignature")
+    if (field != null && "value" in field) {
+      this.limitedLogger("redeclared-verify-update-code-signature").warn(
+        "NsisUpdater._verifyUpdateCodeSignature is declared as a class field, which electron-updater 7 (electron-builder v27) does not call: updates are verified with _verifyUpdateFileAuthenticodeSignature. " +
+          'Remove the field and assign the function to this._verifyUpdateCodeSignature in the constructor, or rename the field to _verifyUpdateFileAuthenticodeSignature and resolve { response: "success" } or { response: "failure", message }. ' +
+          "See https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature"
+      )
+    }
     const resolved = await this.resolveUpdatePublisherNames()
     if (resolved == null) {
       // no dev-app-update.yml in dev mode: nothing to verify against, stay silent
