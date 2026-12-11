@@ -252,7 +252,7 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
     // The installer is run as SYSTEM via vm.spawn (prlctl exec without --current-user).
     // With the old code a MessageBox opens inside Windows Session 0 (non-interactive) and
     // hangs indefinitely — our 180 s PS timeout surfaces this as a failure (RED).
-    // With the new code (findstr /B anchored match) no false positive is generated,
+    // The running-app check does not count the sibling as the app, so no false positive is generated,
     // the installer completes normally, and assertAlive() confirms the sibling survived (GREEN).
     //
     // We bypass the full auto-update cycle here because the detached update installer
@@ -276,7 +276,7 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
       try {
         // installWindowsVm runs the NSIS installer as SYSTEM (vm.spawn).
         // With old code: nsProcess::FindProcess detects sibling → dialog hangs in Session 0 → timeout → throws (RED)
-        // With new code: findstr /B ignores sibling → install completes → assertAlive passes (GREEN)
+        // The running-app check ignores the sibling → install completes → assertAlive passes (GREEN)
         await installWindowsVm(outDirs[0].dir, Arch.x64, vm, true /* perMachine */)
         await assertAlive()
       } finally {

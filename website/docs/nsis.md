@@ -48,6 +48,20 @@ An update run (`--updated`, as electron-updater starts the installer) must pass 
 
 For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). Don't set `updateManifest: false` for `nsis-web` apps: [signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size. Without them, the web installer of an older release can be served to an install that has `allowDowngrade` on (setting `autoUpdater.channel` turns it on), and it runs with whatever package the unsigned `latest.yml` lists for it (see [What a signed manifest does not cover](./features/signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
 
+## Application-running checks
+
+The built-in app-running check exits with code `2` if a PowerShell availability probe times out, or if the PowerShell process query times out, cannot start or exits with a code other than `0` (the app runs), `1` (it does not run) and `3` (its `Get-CimInstance` call failed), such as `0xC0000142` when PowerShell crashes at startup. This also applies to silent (`/S`) and update (`--updated`) runs, and to the uninstaller. After exit code `3`, that process check finds the app by image name through `tasklist`, while ending the app stays path-filtered through PowerShell. `tasklist` queries WMI as well: when it cannot list processes either (for example, when the WMI service is disabled), the app counts as not running. The path-filtered termination calls `Get-CimInstance` the same way: where that call keeps failing, the termination ends nothing, and an app that `tasklist` finds and that keeps running leads to the Retry/Cancel dialog of the force/retry loop, which asks the user to close it manually (silent runs exit `2`). A timed-out or failed path-filtered operation does not enable name-based termination. A path-filtered termination is followed by another process check and the force/retry loop, also when it times out or cannot start: a process that has exited does not fail the installation, while a process that keeps running through the forced attempts offers Retry/Cancel (silent runs default to Cancel and exit `2`). The check-failed dialog uses an OK button and exits; only the manual-close dialog asks the user to click Retry. If the availability probes succeed, the installer uses PowerShell. If a probe fails without timing out (for example, PowerShell is missing, restricted by policy, or exits with `0xC0000142` at startup), the installer uses the `tasklist`/`taskkill` fallback, which matches processes by image name.
+
+Once the check has run in the same process, a `FIND_PROCESS` or `KILL_PROCESS` in a custom script (such as `customInstall` or `customUnInstall`) uses its filter: through PowerShell it matches the processes that run from the installation directory (in the installer, also from the previous installation directories), whatever image name it is given, while the `tasklist`/`taskkill` fallback, and the `tasklist` check of a `FIND_PROCESS` whose PowerShell query exits with code `3`, match processes by the image name it is given. The elevated process of an assisted installer (after the per-machine choice of the installation-mode page, or for a silent per-machine update) does not run the check, and there these macros match no process.
+
+Each PowerShell command of the check has 120 seconds: nsExec ends a command after 120 seconds without output, and these commands write no output (only the termination command writes error messages, such as for a process it cannot end, after which its 120 seconds start again). To override it, define `APP_PROCESS_QUERY_TIMEOUT` in milliseconds at the top level of your [custom include](#custom-nsis-script), before the built-in template is included, for example:
+
+```nsis
+!define APP_PROCESS_QUERY_TIMEOUT 300000
+```
+
+An update runs the uninstaller embedded in the installed version, with the check of the electron-builder version that built it.
+
 ## Custom NSIS script
 
 Two options are available — [include](#include) and [script](#script). `script` allows you to provide completely different NSIS script. For most cases it is not required as you need only to customise some aspects, but still use well-tested and maintained default NSIS script. So, `include` is recommended.
@@ -132,9 +146,11 @@ If you want to include additional resources for use during installation, such as
 ```nsis
 !macro customInstall
   File /oname=$PLUGINSDIR\extramsi.msi "${BUILD_RESOURCES_DIR}\extramsi.msi"
-  ExecWait '"msiexec" /i "$PLUGINSDIR\extramsi.msi" /passive'
+  ExecWait '"$SYSDIR\msiexec.exe" /i "$PLUGINSDIR\extramsi.msi" /passive'
 !macroend
 ```
+
+Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above: Windows looks up a bare program name in the installer's directory and the current directory first.
 
 :::tip[Is there a way to call just when the app is installed (or uninstalled) manually and not on update?]
 Use `${isUpdated}`.
