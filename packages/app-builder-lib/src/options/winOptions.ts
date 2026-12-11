@@ -54,8 +54,10 @@ export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
    *   `"0.0.0"` pin is unsupported). Windows-only.
    * - `{ type: "pkcs11", ... }` — Sign using a PKCS#11 hardware token via osslsigncode.
    *   Available on macOS and Linux CI without a Windows VM.
-   * - `{ type: "azure", ... }` — Sign via Azure Trusted Signing (cloud service). Requires
-   *   Azure Entra ID environment variables for authentication.
+   * - `{ type: "azure", ... }` — Sign via Azure Trusted Signing (cloud service). Authenticates
+   *   through Azure.Identity's `DefaultAzureCredential`: the first credential source that
+   *   authenticates, starting with the `AZURE_*` environment variables, then a managed identity
+   *   and the sign-ins of the build machine, such as an `az login` session.
    *
    * See [Code Signing](https://www.electron.build/docs/features/code-signing).
    */
@@ -414,8 +416,13 @@ export interface WindowsAzureSigningConfig {
    * The Trusted Signing Account endpoint. The URI value must align to the region your Trusted
    * Signing Account and Certificate Profile were created in.
    *
-   * Requires Azure Entra ID environment variables per
-   * [Microsoft's documentation](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.environmentcredential?view=azure-dotnet#definition).
+   * The signer authenticates through Azure.Identity's
+   * [`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential?view=azure-dotnet),
+   * which uses the first credential source that authenticates: the `AZURE_*` environment variables
+   * ([`EnvironmentCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.environmentcredential?view=azure-dotnet#definition),
+   * then workload identity), a managed identity, and the sign-ins of the build machine, such as an
+   * `az login` session. electron-builder passes the `AZURE_*` variables to the signer and does not
+   * check them.
    */
   readonly endpoint: string
 
@@ -453,7 +460,7 @@ export interface WindowsAzureSigningConfig {
   /**
    * Additional fields to include verbatim in the `metadata.json` file passed to
    * `Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options
-   * not covered by the typed fields above (e.g. `ExcludeCredentials`, `CorrelationId`).
+   * not covered by the typed fields above (e.g. `CorrelationId`).
    */
   readonly additionalMetadata?: Record<string, string>
 }
