@@ -236,7 +236,6 @@ test("installSection.nsh prepares the web package before uninstalling the instal
 
   // Between the two, only nsis-web installers check again for the running app (the package download may have taken a while), with the
   // same condition as the first check (CHECK_APP_RUNNING), so the uninstaller doesn't close an app started again meanwhile without asking.
-  // Then every installer removes the environment variables of the check, which the uninstaller of the installed version would inherit.
   expect(section.slice(prepare + 1, uninstall)).toEqual([
     "!ifdef WEB_PACKAGE_PREPARED",
     "!ifdef ONE_CLICK",
@@ -247,7 +246,6 @@ test("installSection.nsh prepares the web package before uninstalling the instal
     "${endif}",
     "!endif",
     "!endif",
-    "!insertmacro CLEAR_PROCESS_PATH_FILTER",
   ])
   const firstCheck = section.slice(0, prepare).filter(line => /CHECK_APP_RUNNING|UAC_IsInnerInstance/.test(line))
   expect(firstCheck).toEqual(["!insertmacro CHECK_APP_RUNNING", "${ifNot} ${UAC_IsInnerInstance}", "!insertmacro CHECK_APP_RUNNING"])

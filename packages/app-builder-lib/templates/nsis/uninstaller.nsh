@@ -1,7 +1,5 @@
 Function un.checkAppRunning
   !insertmacro CHECK_APP_RUNNING
-  # the processes the uninstaller starts later do not inherit the environment variables of the check
-  !insertmacro CLEAR_PROCESS_PATH_FILTER
 FunctionEnd
 
 Function un.onInit

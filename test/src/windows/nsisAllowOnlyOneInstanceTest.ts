@@ -7,6 +7,7 @@ import { spawn, spawnSync } from "child_process"
 import { existsSync } from "fs"
 import * as fs from "fs/promises"
 import * as path from "path"
+import { setTimeout as delay } from "timers/promises"
 import { beforeAll, expect } from "vitest"
 
 const templatePath = path.join(__dirname, "../../../packages/app-builder-lib/templates/nsis/include/allowOnlyOneInstallerInstance.nsh")
@@ -49,8 +50,8 @@ async function makensis(dir: string, script: Array<string>, nsis?: ToolsetConfig
   await spawnAndWriteWithOutput(tool.path, ["-WX", "-V2", "-"], script.join("\n"), { env: { ...process.env, ...tool.env } })
 }
 
-// CHECK_APP_RUNNING with the template's own process check, CHECK_APP_RUNNING_AGAIN in the installer, then CLEAR_PROCESS_PATH_FILTER, as
-// the installer or the uninstaller inserts them, per user or per machine. Compiled only, never run.
+// CHECK_APP_RUNNING with the template's own process check, and CHECK_APP_RUNNING_AGAIN in the installer, as the installer or the
+// uninstaller inserts them, per user or per machine. Compiled only, never run.
 async function compileCheckAppRunning(dir: string, name: string, isUninstaller: boolean, isPerMachine: boolean, nsis?: ToolsetConfig["nsis"]): Promise<void> {
   const plugins = await getNsisPluginsPath(nsis, dir)
   await makensis(
@@ -81,7 +82,6 @@ async function compileCheckAppRunning(dir: string, name: string, isUninstaller: 
             "FunctionEnd",
             "Function un.checkAppRunning",
             "  !insertmacro CHECK_APP_RUNNING",
-            "  !insertmacro CLEAR_PROCESS_PATH_FILTER",
             "FunctionEnd",
             "Function un.onInit",
             "  Call un.checkAppRunning",
@@ -92,7 +92,7 @@ async function compileCheckAppRunning(dir: string, name: string, isUninstaller: 
             "SectionEnd",
           ]
         : // as installSection.nsh inserts them
-          ["Section", "  !insertmacro CHECK_APP_RUNNING", "  !insertmacro CHECK_APP_RUNNING_AGAIN", "  !insertmacro CLEAR_PROCESS_PATH_FILTER", "SectionEnd"]),
+          ["Section", "  !insertmacro CHECK_APP_RUNNING", "  !insertmacro CHECK_APP_RUNNING_AGAIN", "SectionEnd"]),
     ],
     nsis
   )
@@ -103,14 +103,20 @@ const RUNNING = 0
 const NOT_RUNNING = 1
 const POWERSHELL_NOT_AVAILABLE = 99
 const VARIABLES_SET_AFTER_CHECK = 20
-const FOUND_AFTER_CHECK = 21
+const FOUND_OTHER_AFTER_CHECK = 21
+
+// the environment variables of the process filter, which FIND_PROCESS and KILL_PROCESS set only while their PowerShell command runs
+const FILTER_VARIABLES = ["INSTDIR", "HKCU", "HKLM", "PID", "INSTALLER_PID"].map(it => `ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`)
+
+// NSIS lines that append the values of the environment variables of the process filter to $R8 ($R9 is scratch)
+const appendFilterVariables = () => FILTER_VARIABLES.flatMap(it => [`  ReadEnvStr $R9 ${it}`, '  StrCpy $R8 "$R8$R9"'])
 
 // Runs the installer's CHECK_APP_RUNNING with $INSTDIR and the InstallLocation in HKCU read from the environment (PROBE_INSTDIR and
 // PROBE_INSTALL_LOCATION, so the script holds neither directory) and exits with the result of FIND_PROCESS with PowerShell: RUNNING when a
-// process runs from one of the directories, NOT_RUNNING when none does, POWERSHELL_NOT_AVAILABLE when PowerShell is not available. Then it
-// runs CLEAR_PROCESS_PATH_FILTER, as installSection.nsh and uninstaller.nsh insert it once the check is done, and exits with
-// VARIABLES_SET_AFTER_CHECK when an environment variable of the process filter is set after it, and FOUND_AFTER_CHECK when FIND_PROCESS
-// with PowerShell finds a process after it, also with the variable of $INSTDIR set again.
+// process runs from one of the directories, NOT_RUNNING when none does, POWERSHELL_NOT_AVAILABLE when PowerShell is not available. Once the
+// check is done it runs FIND_PROCESS again, as a custom script (customInstall) can, after the InstallLocation is removed from the registry,
+// and exits with FOUND_OTHER_AFTER_CHECK when that finds other than the check found, and with VARIABLES_SET_AFTER_CHECK when an environment
+// variable of the process filter is set before or after it.
 async function compileFindProcessProbe(dir: string): Promise<string> {
   const probe = path.join(dir, "find-process.exe")
   const plugins = await getNsisPluginsPath(undefined, dir)
@@ -141,19 +147,17 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
     '  WriteRegStr HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation $R0',
     "  !insertmacro CHECK_APP_RUNNING",
     '  DeleteRegKey HKCU "${INSTALL_REGISTRY_KEY}"',
-    "  !insertmacro CLEAR_PROCESS_PATH_FILTER",
-    ...["INSTDIR", "HKCU", "HKLM", "PID", "INSTALLER_PID"].map((it, index) => `  ReadEnvStr $R${index + 2} ELECTRON_BUILDER_PROCESS_PATH_FILTER_${it}`),
-    '  ${if} "$R2$R3$R4$R5$R6" != ""',
-    `    StrCpy $R1 ${VARIABLES_SET_AFTER_CHECK}`,
-    "  ${elseIf} $IsPowerShellAvailable == 0",
-    // once the check is done the filter names no variable: FIND_PROCESS finds no process that runs from $INSTDIR, also with the variable of
-    // $INSTDIR set again
-    "    StrCpy $R2 $INSTDIR",
-    `    System::Call 'kernel32::SetEnvironmentVariable(t "${INSTDIR_ENV}", t R2)'`,
+    '  StrCpy $R8 ""',
+    ...appendFilterVariables(),
+    "  ${if} $IsPowerShellAvailable == 0",
     '    !insertmacro FIND_PROCESS "unused.exe" $R2',
-    "    ${if} $R2 == 0",
-    `      StrCpy $R1 ${FOUND_AFTER_CHECK}`,
+    "    ${if} $R2 != $R1",
+    `      StrCpy $R1 ${FOUND_OTHER_AFTER_CHECK}`,
     "    ${endIf}",
+    "  ${endIf}",
+    ...appendFilterVariables(),
+    '  ${if} $R8 != ""',
+    `    StrCpy $R1 ${VARIABLES_SET_AFTER_CHECK}`,
     "  ${endIf}",
     "  SetErrorLevel $R1",
     "SectionEnd",
@@ -236,6 +240,97 @@ async function compileLauncher(dir: string): Promise<string> {
     "SectionEnd",
   ])
   return launcher
+}
+
+// the exit code of the custom-script probe once its KILL_PROCESS has run
+const CUSTOM_KILL_DONE = 0
+
+// Stands in for an uninstaller whose customUnInstall ends the processes of the app once the running-app check is done: it inserts the body
+// of un.checkAppRunning from uninstaller.nsh, with a customCheckAppRunning that only selects PowerShell and $INSTDIR read from PROBE_INSTDIR,
+// then runs KILL_PROCESS with PowerShell, forced, as a custom script can. It exits with CUSTOM_KILL_DONE, or with POWERSHELL_NOT_AVAILABLE
+// when PowerShell is not available.
+async function compileCustomKillProbe(dir: string): Promise<string> {
+  const probe = path.join(dir, "custom-kill.exe")
+  const plugins = await getNsisPluginsPath(undefined, dir)
+  const checkAppRunning = /^Function un\.checkAppRunning$([\s\S]*?)^FunctionEnd$/m.exec(await fs.readFile(uninstallerPath, "utf8"))
+  if (checkAppRunning == null) {
+    throw new Error("un.checkAppRunning not found in uninstaller.nsh")
+  }
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `!addincludedir "${path.dirname(templatePath)}"`,
+    `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
+    "!include LogicLib.nsh",
+    "!define BUILD_UNINSTALLER",
+    '!define APP_GUID "nsis-process-check-test"',
+    '!define INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+    // inserted by CHECK_APP_RUNNING once the filter is built
+    "!macro customCheckAppRunning",
+    "  !insertmacro IS_POWERSHELL_AVAILABLE",
+    "!macroend",
+    "!include allowOnlyOneInstallerInstance.nsh",
+    // declared by the template without a customCheckAppRunning
+    "Var pid",
+    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE inserts
+    'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
+    `OutFile "${probe}"`,
+    "Section",
+    // the PID that the taskkill command line of KILL_PROCESS spares, as GetProcessInfo sets it in the uninstaller
+    "  System::Call 'kernel32::GetCurrentProcessId() i .s'",
+    "  Pop $pid",
+    "  ReadEnvStr $INSTDIR PROBE_INSTDIR",
+    checkAppRunning[1],
+    `  StrCpy $R1 ${POWERSHELL_NOT_AVAILABLE}`,
+    "  ${if} $IsPowerShellAvailable == 0",
+    '    !insertmacro KILL_PROCESS "Test App.exe" 1',
+    `    StrCpy $R1 ${CUSTOM_KILL_DONE}`,
+    "  ${endIf}",
+    "  SetErrorLevel $R1",
+    "SectionEnd",
+  ])
+  return probe
+}
+
+// exit codes of the error-flag probe
+const ERRORS_SET = 50
+const ERRORS_CLEAR = 51
+
+// Runs CHECK_APP_RUNNING of the installer or the uninstaller with the error flag set before it, as an earlier instruction can leave it,
+// and exits with the state of the flag where a customCheckAppRunning starts: ERRORS_SET or ERRORS_CLEAR. $INSTDIR is read from
+// PROBE_INSTDIR. The installer finds no InstallLocation in the registry, and the uninstaller no process ID of an installer in its
+// environment, which ReadRegStr and ReadEnvStr report with the error flag.
+async function compileErrorFlagProbe(dir: string, isUninstaller: boolean): Promise<string> {
+  const probe = path.join(dir, `error-flag-${isUninstaller ? "uninstaller" : "installer"}.exe`)
+  const plugins = await getNsisPluginsPath(undefined, dir)
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `!addincludedir "${path.dirname(templatePath)}"`,
+    `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
+    "!include LogicLib.nsh",
+    ...(isUninstaller ? ["!define BUILD_UNINSTALLER"] : []),
+    '!define APP_GUID "nsis-process-check-test"',
+    '!define INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+    // inserted by CHECK_APP_RUNNING once the filter is built
+    "!macro customCheckAppRunning",
+    `  StrCpy $R1 ${ERRORS_CLEAR}`,
+    "  ${if} ${Errors}",
+    `    StrCpy $R1 ${ERRORS_SET}`,
+    "  ${endIf}",
+    "!macroend",
+    "!include allowOnlyOneInstallerInstance.nsh",
+    `OutFile "${probe}"`,
+    "Section",
+    "  ReadEnvStr $INSTDIR PROBE_INSTDIR",
+    "  SetErrors",
+    "  !insertmacro CHECK_APP_RUNNING",
+    "  SetErrorLevel $R1",
+    "SectionEnd",
+  ])
+  return probe
 }
 
 // exit codes of the fallback probe (FALLBACK_NOT_RUNNING is the result of FIND_PROCESS)
@@ -359,6 +454,21 @@ function run(file: string, env: NodeJS.ProcessEnv): Promise<number | null> {
 }
 
 let templateContent: string
+
+// for a script that inserts FIND_PROCESS or KILL_PROCESS without CHECK_APP_RUNNING: the macros they insert around their PowerShell
+// command, and the variables of CHECK_APP_RUNNING these read, set in .onInit as CHECK_APP_RUNNING sets them (makensis reports a variable
+// that no instruction sets, warning 6001, which -WX makes an error)
+const filterVariableMacros = () => {
+  const names = ["INSTDIR", "HKCU", "HKLM", "INSTALLER_PID"]
+  return [
+    ...names.map(it => `Var processPathFilter${it}`),
+    "Function .onInit",
+    ...names.map(it => `  StrCpy $processPathFilter${it} ""`),
+    "FunctionEnd",
+    templateContent.match(/!macro SET_PROCESS_PATH_FILTER_VARIABLES[\s\S]*?!macroend/)![0],
+    templateContent.match(/!macro REMOVE_PROCESS_PATH_FILTER_VARIABLES[\s\S]*?!macroend/)![0],
+  ]
+}
 
 const withoutComments = (text: string) =>
   text
@@ -527,7 +637,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(withoutComments(templateContent).match(/\$processUserName/g)).toHaveLength(3)
       // FIND_PROCESS (by its environment variable) and KILL_PROCESS per user
       expect(templateContent.match(/USERNAME eq [^"]*"/g)).toEqual([`USERNAME eq %${USER_NAME_ENV}%"`, 'USERNAME eq $processUserName"'])
-      expect(templateContent).not.toContain("ReadEnvStr")
+      // no name is read from the environment: the only variable read is the process ID that uninstallOldVersion hands the uninstaller
+      expect(withoutComments(templateContent).match(/ReadEnvStr .*/g)).toEqual([`ReadEnvStr $processPathFilterINSTALLER_PID ${INSTALLER_PID_ENV}`])
     })
 
     test("path filter matches $INSTDIR with a trailing backslash (no sibling-directory false positives)", () => {
@@ -536,30 +647,36 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(checkMacro![0]).toContain(`$$_.Path.StartsWith($$env:${INSTDIR_ENV} + '\\', 'CurrentCultureIgnoreCase')`)
     })
 
-    test("sets the environment variable of $INSTDIR from the register that holds it, before the filter names the variable", () => {
+    test("keeps $INSTDIR in a variable of its own, copied from the register that holds it, and builds the filter from the name of its environment variable", () => {
       const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
       expect(checkMacro).not.toBeNull()
       const body = checkMacro![0]
-      // a register as the source: System::Call reads the value itself, so no character of it is parsed as part of the call
-      const setIndex = body.indexOf(`System::Call 'kernel32::SetEnvironmentVariable(t "${INSTDIR_ENV}", t R8)'`)
-      const filterIndex = body.indexOf(`StrCpy $processPathFilter "$$_.Path.StartsWith($$env:${INSTDIR_ENV} + '\\', 'CurrentCultureIgnoreCase')"`)
-      expect(setIndex).toBeGreaterThan(body.indexOf("!insertmacro TRIM_TRAILING_BACKSLASHES $R8 $R9"))
-      expect(filterIndex).toBeGreaterThan(setIndex)
+      const keepIndex = body.indexOf("StrCpy $processPathFilterINSTDIR $R8")
+      const filterIndex = body.indexOf(`StrCpy $processPathFilter "($$env:${INSTDIR_ENV} -and $$_.Path.StartsWith($$env:${INSTDIR_ENV} + '\\', 'CurrentCultureIgnoreCase'))"`)
+      expect(keepIndex).toBeGreaterThan(body.indexOf("!insertmacro TRIM_TRAILING_BACKSLASHES $R8 $R9"))
+      expect(filterIndex).toBeGreaterThan(keepIndex)
     })
 
-    test("sets the environment variable of its own process ID, in the installer and the uninstaller, before a custom check runs", () => {
+    // the installer sets the variable only around the uninstaller of the installed version it runs (uninstallOldVersion), which inherits it
+    test("reads the process ID the installer hands the uninstaller once, then removes the variables of the filter, before a custom check runs", () => {
       const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
       expect(checkMacro).not.toBeNull()
-      const body = checkMacro![0]
-      const getIndex = body.indexOf("System::Call 'kernel32::GetCurrentProcessId() i .R9'")
-      const setIndex = body.indexOf(`System::Call 'kernel32::SetEnvironmentVariable(t "${PID_ENV}", t R9)'`)
-      // in a register that is saved and restored around it
-      expect(getIndex).toBeGreaterThan(body.indexOf("Push $R9"))
-      expect(setIndex).toBeGreaterThan(getIndex)
-      expect(body.indexOf("Pop $R9")).toBeGreaterThan(setIndex)
-      // after the BUILD_UNINSTALLER guard
-      expect(getIndex).toBeGreaterThan(body.indexOf("!endif", body.indexOf("!ifndef BUILD_UNINSTALLER")))
-      expect(setIndex).toBeLessThan(body.indexOf("!insertmacro customCheckAppRunning"))
+      const body = withoutComments(checkMacro![0])
+      const readIndex = body.indexOf(`ReadEnvStr $processPathFilterINSTALLER_PID ${INSTALLER_PID_ENV}`)
+      const removeIndex = body.indexOf("!insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES")
+      // in the installer and the uninstaller, after the BUILD_UNINSTALLER guard
+      expect(readIndex).toBeGreaterThan(body.indexOf("!endif", body.indexOf("!ifndef BUILD_UNINSTALLER")))
+      expect(removeIndex).toBeGreaterThan(readIndex)
+      expect(removeIndex).toBeLessThan(body.indexOf("!insertmacro customCheckAppRunning"))
+      // the variables of the filter are set nowhere else in the check
+      expect(body).not.toContain("SetEnvironmentVariable")
+    })
+
+    // ReadRegStr (APPEND_INSTALL_LOCATION_TO_PROCESS_PATH_FILTER) and ReadEnvStr set the error flag for a value that does not exist
+    test("clears the error flag right before the check runs (the template's own or a customCheckAppRunning)", () => {
+      const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
+      expect(checkMacro).not.toBeNull()
+      expect(instructions(withoutComments(checkMacro![0]))).toContain("Pop $R9 Pop $R8 ClearErrors !ifmacrodef customCheckAppRunning")
     })
 
     test("strips trailing backslashes from $INSTDIR before appending the separator (e.g. /D=C:\\path\\)", () => {
@@ -568,17 +685,17 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       const body = checkMacro![0]
       const copyIndex = body.indexOf("StrCpy $R8 $INSTDIR")
       const trimIndex = body.indexOf("!insertmacro TRIM_TRAILING_BACKSLASHES $R8 $R9")
-      const buildIndex = body.indexOf(`SetEnvironmentVariable(t "${INSTDIR_ENV}", t R8)`)
+      const buildIndex = body.indexOf("StrCpy $processPathFilterINSTDIR $R8")
       expect(copyIndex).toBeGreaterThan(-1)
       expect(trimIndex).toBeGreaterThan(copyIndex)
       expect(buildIndex).toBeGreaterThan(trimIndex)
     })
 
-    test("$INSTDIR normalization and its environment variable apply to the uninstaller too (outside the BUILD_UNINSTALLER guard)", () => {
+    test("$INSTDIR normalization and its variable apply to the uninstaller too (outside the BUILD_UNINSTALLER guard)", () => {
       const checkMacro = templateContent.match(/!macro CHECK_APP_RUNNING[\s\S]*?!macroend/)
       expect(checkMacro).not.toBeNull()
       const body = checkMacro![0]
-      const setIndex = body.indexOf(`SetEnvironmentVariable(t "${INSTDIR_ENV}", t R8)`)
+      const setIndex = body.indexOf("StrCpy $processPathFilterINSTDIR $R8")
       const guardIndex = body.indexOf("!ifndef BUILD_UNINSTALLER")
       expect(setIndex).toBeGreaterThan(-1)
       expect(guardIndex).toBeGreaterThan(-1)
@@ -614,19 +731,20 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(appendMacro).toContain("${andIf} $R9 != $R8")
     })
 
-    test("adds the term of an InstallLocation only together with the environment variable it names", () => {
+    test("adds the term of an InstallLocation only together with the variable that keeps it", () => {
       const ifIndex = appendMacro.indexOf('${if} $R9 != ""')
-      const setIndex = appendMacro.indexOf(`System::Call 'kernel32::SetEnvironmentVariable(t "${INSTALL_LOCATION_ENV}", t R9)'`)
+      const keepIndex = appendMacro.indexOf("StrCpy $processPathFilter${_ROOT_KEY} $R9")
       const termIndex = appendMacro.indexOf(
-        `StrCpy $processPathFilter "$processPathFilter -or $$_.Path.StartsWith($$env:${INSTALL_LOCATION_ENV} + '\\', 'CurrentCultureIgnoreCase')"`
+        `StrCpy $processPathFilter "$processPathFilter -or ($$env:${INSTALL_LOCATION_ENV} -and $$_.Path.StartsWith($$env:${INSTALL_LOCATION_ENV} + '\\', 'CurrentCultureIgnoreCase'))"`
       )
+      expect(appendMacro).toContain("Var /GLOBAL processPathFilter${_ROOT_KEY}")
       expect(ifIndex).toBeGreaterThan(-1)
-      expect(setIndex).toBeGreaterThan(ifIndex)
-      expect(termIndex).toBeGreaterThan(setIndex)
-      // both in the one block of a value that is set: the filter never names a variable this check has not set, which is unset or
-      // inherited from the environment the installer was started with
+      expect(keepIndex).toBeGreaterThan(ifIndex)
+      expect(termIndex).toBeGreaterThan(keepIndex)
+      // both in the one block of a value that is set: SET_PROCESS_PATH_FILTER_VARIABLES sets the variable the term names from it
       expect(appendMacro.indexOf("${endIf}")).toBeGreaterThan(termIndex)
       expect(appendMacro.match(/\$\{if\}/g)).toHaveLength(1)
+      expect(appendMacro).not.toContain("SetEnvironmentVariable")
     })
 
     test("strips trailing backslashes from InstallLocation before appending the separator", () => {
@@ -644,8 +762,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   describe("process filter", () => {
     test("is built from text without a variable: its terms name the environment variables that hold the directories", () => {
       const assignments = templateContent.split("\n").filter(line => line.trim().startsWith("StrCpy $processPathFilter "))
-      // $INSTDIR, then each InstallLocation, and the filter that matches no process once the check is done (CLEAR_PROCESS_PATH_FILTER)
-      expect(assignments).toHaveLength(3)
+      // $INSTDIR, then each InstallLocation
+      expect(assignments).toHaveLength(2)
       for (const line of assignments) {
         // the filter itself (appended to) and the registry root (HKCU or HKLM, a macro parameter) are its only NSIS variables
         expect(
@@ -654,6 +772,75 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         ).toEqual([])
       }
       expect(assignments.filter(line => line.includes("$$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_"))).toHaveLength(2)
+    })
+
+    // the variables are set only while a PowerShell command of FIND_PROCESS or KILL_PROCESS runs: a filter in another PowerShell command
+    // (such as one of a custom script) would otherwise compare each path against "\" alone, which every UNC path starts with
+    test("each term matches no process while the environment variable it names is not set", () => {
+      const code = withoutComments(templateContent)
+      const terms = [...code.matchAll(/\(\$\$env:([\w${}]+) -and \$\$_\.Path\.StartsWith\(\$\$env:([\w${}]+) \+ '\\', 'CurrentCultureIgnoreCase'\)\)/g)]
+      // each InstallLocation (APPEND_INSTALL_LOCATION_TO_PROCESS_PATH_FILTER), and $INSTDIR
+      expect(terms.map(([, name]) => name)).toEqual([INSTALL_LOCATION_ENV, INSTDIR_ENV])
+      for (const [, name, prefixName] of terms) {
+        expect(prefixName).toBe(name)
+      }
+      // no other term
+      expect(code.match(/StartsWith\(/g)).toHaveLength(2)
+    })
+
+    test("FIND_PROCESS and KILL_PROCESS set the variables right before their PowerShell command and remove them right after", () => {
+      for (const name of ["FIND_PROCESS", "KILL_PROCESS"]) {
+        const lines = withoutComments(templateContent.match(new RegExp(`!macro ${name}\\b[\\s\\S]*?!macroend`))![0])
+          .split("\n")
+          .map(line => line.trim())
+        const command = lines.findIndex(line => line.startsWith("nsExec::Exec") && line.includes('"$PowerShellPath"'))
+        expect(
+          lines.slice(command - 1, command + 2).map(line => line.replace(/ `.*$/, "")),
+          name
+        ).toEqual(["!insertmacro SET_PROCESS_PATH_FILTER_VARIABLES", "nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}", "!insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES"])
+      }
+      // nowhere else, apart from CHECK_APP_RUNNING, which removes the variables before the check
+      expect(withoutComments(templateContent).match(/!insertmacro SET_PROCESS_PATH_FILTER_VARIABLES/g)).toHaveLength(2)
+      expect(withoutComments(templateContent).match(/!insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES/g)).toHaveLength(3)
+    })
+
+    test("SET_PROCESS_PATH_FILTER_VARIABLES sets each variable the commands name from the stack, and REMOVE_PROCESS_PATH_FILTER_VARIABLES removes each", () => {
+      const set = withoutComments(templateContent.match(/!macro SET_PROCESS_PATH_FILTER_VARIABLES[\s\S]*?!macroend/)![0])
+        .split("\n")
+        .map(line => line.trim())
+      const setVariable = (name: string) => `System::Call 'kernel32::SetEnvironmentVariable(t "${name}", t s)'`
+      // System::Call pops each value itself, so no character of it is parsed as part of the call; HKCU and HKLM are installer only
+      expect(set).toEqual([
+        "!macro SET_PROCESS_PATH_FILTER_VARIABLES",
+        "Push $processPathFilterINSTDIR",
+        setVariable(INSTDIR_ENV),
+        "!ifndef BUILD_UNINSTALLER",
+        "Push $processPathFilterHKCU",
+        setVariable("ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU"),
+        "Push $processPathFilterHKLM",
+        setVariable("ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM"),
+        "!endif",
+        "System::Call 'kernel32::GetCurrentProcessId() i .s'",
+        setVariable(PID_ENV),
+        "Push $processPathFilterINSTALLER_PID",
+        setVariable(INSTALLER_PID_ENV),
+        "!macroend",
+      ])
+      const remove = withoutComments(templateContent.match(/!macro REMOVE_PROCESS_PATH_FILTER_VARIABLES[\s\S]*?!macroend/)![0])
+        .split("\n")
+        .map(line => line.trim())
+      expect(remove).toEqual([
+        "!macro REMOVE_PROCESS_PATH_FILTER_VARIABLES",
+        ...FILTER_VARIABLES.map(it => `System::Call 'kernel32::SetEnvironmentVariable(t "${it}", p 0)'`),
+        "!macroend",
+      ])
+      // every variable a command or the filter names
+      const named = new Set(
+        withoutComments(templateContent)
+          .match(/\$\$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_[\w${}]+/g)!
+          .map(it => it.slice("$$env:".length))
+      )
+      expect([...named].sort()).toEqual([INSTALL_LOCATION_ENV, INSTALLER_PID_ENV, INSTDIR_ENV, PID_ENV].sort())
     })
 
     test("both PowerShell commands that list processes skip the process whose ID the check sets, the installer's or uninstaller's own, and the installer that runs the uninstaller", () => {
@@ -858,7 +1045,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
 
     // the directory name holds characters that PowerShell, cmd.exe or NSIS read as syntax
     test.ifWindows(
-      "finds a process that runs from $INSTDIR or from the InstallLocation in HKCU, whatever characters the directory name holds, and none once the check is done",
+      "finds a process that runs from $INSTDIR or from the InstallLocation in HKCU, whatever characters the directory name holds, the same once the check is done, and leaves no variable of the filter set",
       { timeout: 180_000 },
       async ({ expect, tmpDir }) => {
         const tempDir = await tmpDir.getTempDir({ prefix: "nsis-process-check" })
@@ -873,7 +1060,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         await fs.copyFile(await compileSleeper(dir), appExe)
         const probe = await compileFindProcessProbe(dir)
         // the variable of an InstallLocation in HKLM, which the probe does not write, set in the environment the probe starts with: the
-        // filter does not name it, and CLEAR_PROCESS_PATH_FILTER removes it. So does it remove the process ID of an installer, which the
+        // filter does not name it, and CHECK_APP_RUNNING removes it. So does it remove the process ID of an installer, which the
         // uninstaller of the installed version inherits (here the ID of this process, which runs from no directory the probe checks).
         const findProcess = (instDir: string, installLocation = "") =>
           run(probe, {
@@ -971,6 +1158,45 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       }
     )
 
+    // as an uninstaller whose customUnInstall ends the processes of the app (such as a helper or a tray process) before its files are
+    // removed: once the check is done, KILL_PROCESS ends the processes that run from $INSTDIR through PowerShell, as the check does
+    test.ifWindows(
+      "a KILL_PROCESS of a custom script ends the app that runs from $INSTDIR once the uninstaller's check is done",
+      { timeout: 180_000 },
+      async ({ expect, tmpDir }) => {
+        const tempDir = await tmpDir.getTempDir({ prefix: "nsis-process-check" })
+        await fs.mkdir(tempDir, { recursive: true })
+        // the long path, as Win32_Process reports it
+        const dir = await fs.realpath(tempDir)
+        const appDir = path.join(dir, "Test App")
+        await fs.mkdir(appDir)
+        const appExe = path.join(appDir, "Test App.exe")
+        await fs.copyFile(await compileSleeper(dir), appExe)
+        const probe = await compileCustomKillProbe(dir)
+
+        const app = spawn(appExe, [], { stdio: "ignore" })
+        const exited = new Promise<boolean>(resolve => app.once("exit", () => resolve(true)))
+        try {
+          await new Promise((resolve, reject) => {
+            app.once("spawn", resolve)
+            app.once("error", reject)
+          })
+          expect(await run(probe, { ...process.env, PROBE_INSTDIR: appDir })).toBe(CUSTOM_KILL_DONE)
+          // the sleeper waits two minutes unless a process ends it
+          expect(await Promise.race([exited, delay(10_000, false)])).toBe(true)
+        } finally {
+          app.kill()
+        }
+      }
+    )
+
+    test.ifWindows("a customCheckAppRunning starts with the error flag clear, in the installer and the uninstaller", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "nsis-process-check" })
+      await fs.mkdir(dir, { recursive: true })
+      const env = { ...process.env, PROBE_INSTDIR: dir }
+      expect([await run(await compileErrorFlagProbe(dir, false), env), await run(await compileErrorFlagProbe(dir, true), env)]).toEqual([ERRORS_CLEAR, ERRORS_CLEAR])
+    })
+
     // the first image name holds characters that cmd.exe reads as syntax and a single quote, which ends the WQL string tasklist puts the
     // name into unless it is escaped; the second é, which the OEM and the ANSI code page encode differently (tasklist output decoded with
     // /OEM). node starts the probes, as electron-updater starts the installer of an update.
@@ -1044,7 +1270,9 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   test("KILL leaves every result of PowerShell to the recheck, a timeout and a launch error included, and restores the registers", () => {
     const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)![0]
     expect(instructions(killMacro)).toContain("!macro KILL_PROCESS _FILE _FORCE Push $0 Push $1")
-    expect(instructions(killMacro)).toMatch(/ nsExec::Exec \/TIMEOUT=\$\{APP_PROCESS_QUERY_TIMEOUT\} `[^`]+` Pop \$1 \$\{endIf\} \$\{if\} \$IsPowerShellAvailable != 0 /)
+    expect(instructions(killMacro)).toMatch(
+      / nsExec::Exec \/TIMEOUT=\$\{APP_PROCESS_QUERY_TIMEOUT\} `[^`]+` !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES Pop \$1 \$\{endIf\} \$\{if\} \$IsPowerShellAvailable != 0 /
+    )
     expect(killMacro).not.toContain("ABORT_PROCESS_CHECK")
     expect(instructions(killMacro)).toMatch(/Pop \$1 \$\{endIf\} Pop \$1 Pop \$0 !macroend$/)
     expect(killMacro).not.toMatch(/StrCpy\s+\$IsPowerShellAvailable/)
@@ -1121,6 +1349,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
           "Var processUserName",
           'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
           templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0],
+          ...filterVariableMacros(),
           findProcessMacro.replace(query, `    Push "${result}"`),
           `OutFile "${probe}"`,
           "Section",
@@ -1237,6 +1466,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         `OutFile "${exe}"`,
         '!include "LogicLib.nsh"',
         "Var IsPowerShellAvailable",
+        ...filterVariableMacros(),
         kill,
         "Section",
         "StrCpy $IsPowerShellAvailable 0",
@@ -1297,6 +1527,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         '!define PRODUCT_NAME "Fixture"',
         "Var IsPowerShellAvailable",
         ...["appRunning", "appClosing", "appCannotBeClosed"].map(name => `LangString ${name} 1033 "${name}"`),
+        ...filterVariableMacros(),
         kill,
         "!macro FIND_PROCESS _FILE _RETURN",
         "IntOp $R5 $R5 + 1",
@@ -1331,9 +1562,23 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
   // INSTALLER_PROCESS_ID the one of the installer that runs the uninstaller (in its environment variable as well), which FIND skips too.
   const OWN_PROCESS_ID = 100
   const INSTALLER_PROCESS_ID = 102
-  const cimProcess = (processId: number) =>
-    "$p = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_Process'); $p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('Path', 'fixture', [Microsoft.Management.Infrastructure.CimFlags]::None)); " +
+  const cimProcess = (processId: number, processPath = "fixture") =>
+    `$p = [Microsoft.Management.Infrastructure.CimInstance]::new('Win32_Process'); $p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('Path', '${processPath}', [Microsoft.Management.Infrastructure.CimFlags]::None)); ` +
     `$p.CimInstanceProperties.Add([Microsoft.Management.Infrastructure.CimProperty]::Create('ProcessId', [uint32]${processId}, [Microsoft.Management.Infrastructure.CimFlags]::None)); $p`
+  // the environment the FIND command runs in below, with the process IDs it skips
+  const findEnv = (variables: Record<string, string>) => {
+    const systemRoot = process.env.SystemRoot!
+    return {
+      SystemRoot: systemRoot,
+      SystemDrive: path.parse(systemRoot).root.slice(0, -1),
+      TEMP: process.env.TEMP,
+      TMP: process.env.TMP,
+      USERPROFILE: process.env.USERPROFILE,
+      [PID_ENV]: String(OWN_PROCESS_ID),
+      [INSTALLER_PID_ENV]: String(INSTALLER_PROCESS_ID),
+      ...variables,
+    }
+  }
   test.runIf(process.platform === "win32").each([
     ["absent", "", 1],
     ["one CIM process", cimProcess(OWN_PROCESS_ID + 1), 0],
@@ -1349,17 +1594,32 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     // A function-local CIM stub also produces a non-terminating error without changing WMI. Module auto-loading is disabled so that
     // a fixture needing a module fails fast instead of reaching the timeout.
     const stub = `$PSModuleAutoLoadingPreference = 'None'; function Get-CimInstance { [CmdletBinding()] param([string] $ClassName) ${output} }; `
-    const systemRoot = process.env.SystemRoot!
-    const run = spawnSync(path.join(systemRoot, "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", stub + command], {
-      env: {
-        SystemRoot: systemRoot,
-        SystemDrive: path.parse(systemRoot).root.slice(0, -1),
-        TEMP: process.env.TEMP,
-        TMP: process.env.TMP,
-        USERPROFILE: process.env.USERPROFILE,
-        [PID_ENV]: String(OWN_PROCESS_ID),
-        [INSTALLER_PID_ENV]: String(INSTALLER_PROCESS_ID),
-      },
+    const run = spawnSync(path.join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", stub + command], {
+      env: findEnv({}),
+      timeout: 15000,
+    })
+    expect(run.status).toBe(expected)
+  })
+
+  // The filter as CHECK_APP_RUNNING builds it, with the term of the InstallLocation in HKCU, in the FIND command, for a process that runs
+  // from a UNC path: a term matches only while its variable holds a directory of the path. Outside a command of FIND_PROCESS or
+  // KILL_PROCESS the variables are not set, and a filter in another PowerShell command (such as one of a custom script) matches no process.
+  const UNC_APP_DIR = "\\\\server\\share\\Test App"
+  test.runIf(process.platform === "win32").each([
+    ["the variables of the filter are not set", {}, 1],
+    ["the variable of $INSTDIR holds the directory", { [INSTDIR_ENV]: UNC_APP_DIR }, 0],
+    ["the variable of the InstallLocation holds the directory", { ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU: UNC_APP_DIR }, 0],
+    ["the variable of $INSTDIR holds another directory", { [INSTDIR_ENV]: "\\\\server\\share\\Other" }, 1],
+  ] as const)("PowerShell FIND filter, a process that runs from a UNC path: %s", (_name, variables, expected) => {
+    const filter = /^\s*StrCpy \$processPathFilter "(\([^"]+)"$/m.exec(templateContent)![1]
+    const installLocation = /^\s*StrCpy \$processPathFilter "\$processPathFilter( -or [^"]+)"$/m.exec(templateContent)![1].replaceAll("${_ROOT_KEY}", () => "HKCU")
+    const command = findProcessMacro
+      .match(/-C "([^\n]+)"`/)![1]
+      .replace("$processPathFilter", () => filter + installLocation)
+      .replaceAll("$$", () => "$")
+    const stub = `$PSModuleAutoLoadingPreference = 'None'; function Get-CimInstance { [CmdletBinding()] param([string] $ClassName) ${cimProcess(OWN_PROCESS_ID + 1, `${UNC_APP_DIR}\\Test App.exe`)} }; `
+    const run = spawnSync(path.join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", stub + command], {
+      env: findEnv(variables),
       timeout: 15000,
     })
     expect(run.status).toBe(expected)
@@ -1396,17 +1656,16 @@ describe("uninstaller.nsh — atomicRMDir", { concurrent: false }, () => {
   })
 })
 
-// as compileCheckAppRunning compiles it; installSection.nsh inserts CLEAR_PROCESS_PATH_FILTER before it uninstalls the installed version
-// (nsisWebPackageSelectionTest)
+// as compileCheckAppRunning compiles it, and compileCustomKillProbe runs it
 describe("uninstaller.nsh — un.checkAppRunning", () => {
-  test("removes the environment variables of the running-app check once the check is done", async () => {
+  test("runs the check only: a FIND_PROCESS or KILL_PROCESS of customUnInstall matches the processes the check matches", async () => {
     const body = /^Function un\.checkAppRunning$([\s\S]*?)^FunctionEnd$/m.exec(await fs.readFile(uninstallerPath, "utf8"))?.[1] ?? ""
     expect(
       withoutComments(body)
         .split("\n")
         .map(line => line.trim())
         .filter(line => line !== "")
-    ).toEqual(["!insertmacro CHECK_APP_RUNNING", "!insertmacro CLEAR_PROCESS_PATH_FILTER"])
+    ).toEqual(["!insertmacro CHECK_APP_RUNNING"])
   })
 })
 

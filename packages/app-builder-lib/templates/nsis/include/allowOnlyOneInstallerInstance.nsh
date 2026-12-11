@@ -45,16 +45,17 @@
 # the given registry root (if any); expects $R8 to hold the normalized $INSTDIR prefix
 # already in the filter (used to skip duplicates)
 !macro APPEND_INSTALL_LOCATION_TO_PROCESS_PATH_FILTER _ROOT_KEY
+  Var /GLOBAL processPathFilter${_ROOT_KEY}
   ReadRegStr $R9 ${_ROOT_KEY} "${INSTALL_REGISTRY_KEY}" InstallLocation
   # a registry value may carry a trailing backslash (e.g. written by an installer run with
   # /D=C:\path\), which would defeat the StartsWith prefix built below
   !insertmacro TRIM_TRAILING_BACKSLASHES $R9 $R7
   ${if} $R9 != ""
   ${andIf} $R9 != $R8
-    # the term reads the value from the environment variable set right before it (see CHECK_APP_RUNNING); the filter names no variable
-    # this check has not set, whose prefix would be "\" alone, which every UNC path starts with
-    System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY}", t R9)'
-    StrCpy $processPathFilter "$processPathFilter -or $$_.Path.StartsWith($$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY} + '\', 'CurrentCultureIgnoreCase')"
+    # the term reads the value from the environment variable that SET_PROCESS_PATH_FILTER_VARIABLES sets from this NSIS variable (see
+    # CHECK_APP_RUNNING)
+    StrCpy $processPathFilter${_ROOT_KEY} $R9
+    StrCpy $processPathFilter "$processPathFilter -or ($$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY} -and $$_.Path.StartsWith($$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_${_ROOT_KEY} + '\', 'CurrentCultureIgnoreCase'))"
   ${endIf}
 !macroend
 
@@ -71,6 +72,8 @@
     System::Call 'advapi32::GetUserNameW(w .s, *i ${NSIS_MAX_STRLEN})'
     Pop $processUserName
   !endif
+  Var /GLOBAL processPathFilterINSTDIR
+  Var /GLOBAL processPathFilterINSTALLER_PID
   Push $R8
   Push $R9
   # PowerShell filter matching processes running from the installation directory
@@ -78,13 +81,13 @@
   # $R8 = $INSTDIR with any trailing backslashes stripped ($INSTDIR can carry one, e.g. from
   # /D=C:\path\ or a registry-restored install location, and the appended separator below
   # would then become a never-matching double backslash).
-  # Each directory reaches PowerShell in an environment variable of the installer or uninstaller process, which its child processes
-  # inherit until CLEAR_PROCESS_PATH_FILTER removes it once the check is done: the filter holds only the variable names, so no character
-  # of a directory is parsed as PowerShell. System::Call reads the value from the register itself.
+  # Each directory is kept in an NSIS variable, and reaches PowerShell in an environment variable that SET_PROCESS_PATH_FILTER_VARIABLES
+  # sets right before a PowerShell command of FIND_PROCESS or KILL_PROCESS starts: the filter holds only the variable names, so no
+  # character of a directory is parsed as PowerShell, and a term matches no process while its variable is not set.
   StrCpy $R8 $INSTDIR
   !insertmacro TRIM_TRAILING_BACKSLASHES $R8 $R9
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", t R8)'
-  StrCpy $processPathFilter "$$_.Path.StartsWith($$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR + '\', 'CurrentCultureIgnoreCase')"
+  StrCpy $processPathFilterINSTDIR $R8
+  StrCpy $processPathFilter "($$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR -and $$_.Path.StartsWith($$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR + '\', 'CurrentCultureIgnoreCase'))"
   !ifndef BUILD_UNINSTALLER
     # also match processes running from the previous per-user and per-machine installation directories,
     # because the previous installation is uninstalled during install
@@ -95,14 +98,18 @@
     Pop $R7
   !endif
   # The installer or uninstaller is no running app, also when it runs from one of the directories (an uninstaller run in place with _?=,
-  # an installer started from the installation directory): the PowerShell commands of FIND_PROCESS and KILL_PROCESS skip the process whose
-  # ID this variable holds, its own, and the installer whose ID ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID holds, which the
-  # installer sets for the uninstaller of the installed version it runs (uninstallOldVersion, installUtil.nsh). No other parent process is
-  # skipped: electron-updater starts the installer from the app, which the check finds.
-  System::Call 'kernel32::GetCurrentProcessId() i .R9'
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", t R9)'
+  # an installer started from the installation directory): the PowerShell commands of FIND_PROCESS and KILL_PROCESS skip its own process,
+  # and the installer whose ID ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID holds, which the installer sets for the uninstaller of
+  # the installed version it runs (uninstallOldVersion, installUtil.nsh). That ID is read once, and the variables of the filter are removed:
+  # FIND_PROCESS and KILL_PROCESS set them only around their PowerShell commands (SET_PROCESS_PATH_FILTER_VARIABLES). No other parent process
+  # is skipped: electron-updater starts the installer from the app, which the check finds.
+  ReadEnvStr $processPathFilterINSTALLER_PID ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID
+  !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES
   Pop $R9
   Pop $R8
+  # the check (such as a customCheckAppRunning) starts with the error flag clear, which ReadRegStr and ReadEnvStr above set for a value that
+  # does not exist
+  ClearErrors
   !ifmacrodef customCheckAppRunning
     !insertmacro customCheckAppRunning
   !else
@@ -155,6 +162,36 @@
   StrCpy $IsPowerShellAvailable $0
 !macroend
 
+# Set right before a PowerShell command of FIND_PROCESS or KILL_PROCESS starts, from the NSIS variables of CHECK_APP_RUNNING, and removed
+# right after it (REMOVE_PROCESS_PATH_FILTER_VARIABLES): the environment variables of the process filter, and the process IDs its commands
+# skip, the installer's or uninstaller's own and the one of the installer that runs the uninstaller. The other processes the installer or
+# uninstaller starts, such as the app, inherit none of them; the uninstaller of the installed version inherits only the process ID of the
+# installer, which uninstallOldVersion (installUtil.nsh) sets around it. A FIND_PROCESS or KILL_PROCESS of a custom script matches the
+# processes of the same directories as the check. System::Call pops each value from the stack itself, so no character of it is parsed as
+# part of the call.
+!macro SET_PROCESS_PATH_FILTER_VARIABLES
+  Push $processPathFilterINSTDIR
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", t s)'
+  !ifndef BUILD_UNINSTALLER
+    Push $processPathFilterHKCU
+    System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", t s)'
+    Push $processPathFilterHKLM
+    System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM", t s)'
+  !endif
+  System::Call 'kernel32::GetCurrentProcessId() i .s'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", t s)'
+  Push $processPathFilterINSTALLER_PID
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID", t s)'
+!macroend
+
+!macro REMOVE_PROCESS_PATH_FILTER_VARIABLES
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", p 0)'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID", p 0)'
+!macroend
+
 !macro FIND_PROCESS _FILE _RETURN
   Push $0
   Push $1
@@ -165,7 +202,9 @@
   StrCpy $1 "${_FILE}"
   ${if} $IsPowerShellAvailable == 0
     # @() makes the matching processes an array: in Windows PowerShell 5.1 a single CimInstance has no Count, so one process would not count
+    !insertmacro SET_PROCESS_PATH_FILTER_VARIABLES
     nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"`
+    !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES
     # 0: a process of the app runs, 1: none runs, 3: Get-CimInstance failed (the catch of the query). A timeout, "error" (PowerShell did
     # not start) and any other exit code end the check: the query has neither found the app nor ruled it out.
     Pop $0
@@ -271,7 +310,9 @@
   ${endIf}
 
   ${if} $IsPowerShellAvailable == 0
+    !insertmacro SET_PROCESS_PATH_FILTER_VARIABLES
     nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\Modules'; Get-CimInstance -ClassName Win32_Process | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)} | % { Stop-Process -Id $$_.ProcessId $0 }"`
+    !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES
     # the exit code of the command, "timeout" or "error" (PowerShell did not start), none of which ends the check: the FIND_PROCESS that
     # follows each KILL_PROCESS in the check finds an app that keeps running (after a Stop-Process race, an access error, or a command that
     # timed out or did not start), which leads to the force/retry loop.
@@ -307,22 +348,6 @@
       !insertmacro _CHECK_APP_RUNNING_BODY "_again"
     ${endIf}
   !endif
-!macroend
-
-# Inserted once the running-app check is done (installSection.nsh, uninstaller.nsh): removes the environment variables of the process
-# filter, which the processes the installer or uninstaller starts later (such as the uninstaller of the installed version and the app)
-# would inherit, and sets the filter to $false. Without its variables each term of the filter would compare against "\" alone, which every
-# UNC path starts with; with $false, a FIND_PROCESS or KILL_PROCESS that a custom script runs after this point matches no process through
-# PowerShell (the tasklist check that FIND_PROCESS runs after exit code 3 of its query matches by image name). It also removes the process
-# ID of the installer, which an uninstaller inherits from the installer that runs it: uninstallOldVersion sets it only around the
-# uninstallers it runs.
-!macro CLEAR_PROCESS_PATH_FILTER
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTDIR", p 0)'
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKCU", p 0)'
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_HKLM", p 0)'
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID", p 0)'
-  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID", p 0)'
-  StrCpy $processPathFilter "$$false"
 !macroend
 
 # LABEL_SUFFIX keeps the labels unique when the check is inserted a second time in the same section (CHECK_APP_RUNNING_AGAIN)
