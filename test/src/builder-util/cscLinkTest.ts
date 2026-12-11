@@ -82,6 +82,9 @@ describe("decodeCscLinkBase64", () => {
       }
       expect(error, link.substring(0, 40)).toBeInstanceOf(InvalidConfigurationError)
       expect(error!.message).toContain("is not valid standard base64 (the value is not shown)")
+      expect(error!.message).toContain(
+        "See https://www.electron.build/docs/features/code-signing#base64-certificate-values and https://www.electron.build/docs/migration/v27-build-changes#csc-link-standard-base64"
+      )
       expect(error!.message).not.toContain(certificateBase64.substring(100, 164))
     }
   })
