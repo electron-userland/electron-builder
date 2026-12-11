@@ -3,3 +3,7 @@
 /configuration/deb /docs/linux
 /docker /docs/features/multi-platform-build
 /configuration/target /cli
+/docs/github-actions /docs/features/github-actions
+/github-actions /docs/features/github-actions
+/docs/notarization /docs/features/code-signing/notarization
+/notarization /docs/features/code-signing/notarization
