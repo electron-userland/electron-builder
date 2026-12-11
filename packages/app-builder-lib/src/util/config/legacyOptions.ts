@@ -342,7 +342,8 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     replacement: 'win.sign with `type: "azure"`',
     autoMigrated: true,
     severity: "error",
-    detail: "Fields move verbatim; any extra keys that used the old index signature move into `additionalMetadata`.",
+    detail:
+      "Fields move verbatim; extra keys that used the old index signature move into `additionalMetadata` as strings (leave out one set to `null`, `false` or `0`: v26 left it out of the signing command).",
     anchor: WIN_SIGN_ANCHOR,
   },
   {

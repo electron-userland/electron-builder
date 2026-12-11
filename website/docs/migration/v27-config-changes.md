@@ -538,7 +538,7 @@ win.sign: { type: "signtool" | "hsm" | "pkcs11" | "azure", … } | false | null
 { "win": { "sign": { "type": "signtool", "certificateFile": "cert.pfx", "publisherName": "CN=ACME Inc" } } }     // After
 ```
 
-**`win.azureSignOptions` → `win.sign: { type: "azure", … }`** — fields move into `win.sign` with `type: "azure"`. The old index signature (`[k: string]: string`) that allowed arbitrary extra keys is replaced by an explicit `additionalMetadata` object. `migrate-schema` both restructures the key and moves any unrecognized extra keys into `additionalMetadata`.
+**`win.azureSignOptions` → `win.sign: { type: "azure", … }`** — fields move into `win.sign` with `type: "azure"`. The old index signature (`[k: string]: string | null | undefined`) that allowed arbitrary extra keys is replaced by an explicit `additionalMetadata` object of strings. `migrate-schema` both restructures the key and moves the extra keys into `additionalMetadata`: `true` or a number other than `0` as its string, which is how v26 passed it; one set to `null`, `false` or `0`, which v26 left out of the signing command, is removed.
 
 ```json5
 // Before
