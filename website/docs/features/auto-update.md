@@ -7,7 +7,7 @@ Auto updates are enabled by the `electron-updater` package. Ideally, auto update
 Auto updates work as follows:
 
 - You configure the package to build release metadata (`latest.yml`)
-- Electron builder uploads the actual release targets and metadata files to the configured target (except for generic server, where you have to upload manually)
+- With a publish policy (`--publish`), electron-builder uploads the release targets and metadata files to the configured provider (except for a generic server, where you upload them yourself)
 - You configure the Electron application to use auto-updates, which queries the publish server for possible new releases
 
 Read the remainder of this guide to configure everything.
@@ -36,7 +36,7 @@ The `electron-updater` package offers a different functionality compared to Elec
 
 * Linux is supported (not only macOS and Windows).
 * Code signature validation not only on macOS, but also on Windows.
-* All required metadata files and artifacts are produced and published automatically.
+* All required metadata files are produced by the build and uploaded with the artifacts when it publishes.
 * Download progress and [staged rollouts](#staged-rollouts) supported on all platforms.
 * Different providers supported out of the box: ([GitHub Releases](https://help.github.com/articles/about-releases/), [Amazon S3](https://aws.amazon.com/s3/), [DigitalOcean Spaces](https://www.digitalocean.com/community/tutorials/an-introduction-to-digitalocean-spaces), [Cloudflare R2](https://developers.cloudflare.com/r2/), [Keygen](https://keygen.sh/docs/api/#auto-updates-electron) and generic HTTP(s) server).
 * You need only 2 lines of code to make it work.
@@ -47,7 +47,7 @@ The `electron-updater` package offers a different functionality compared to Elec
 
 2. Configure the [`publish`](../publish.md) options depending on where you want to host your release files.
 
-3. Build your application and check that the build directory contains the metadata `.yml` files next to the built application. For most publish targets, the building step will also upload the files, except for the generic server option, where you have to upload your built releases and metadata manually.
+3. Create the update signing key once with `npx electron-builder create-update-key --out "$HOME/my-app-update-key.pem"` (a path outside the project: with the default `files` patterns, a key file left in the app directory is packaged into the app) and keep the private key secret. Give it to every build that publishes: base64-encoded on one line in `ELECTRON_BUILDER_UPDATE_SIGN_KEY`, for example as a CI secret, or as the path of the PEM file in `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` (see [Signed Update Manifests](./signed-update-manifests.md#quick-setup)). Then build with a publish policy, e.g. `electron-builder --publish always`: the build writes the metadata `.yml` files next to the built application and uploads them with the artifacts. With the generic server option, upload the releases and metadata yourself.
 
 4. Use `autoUpdater` from `electron-updater` instead of `electron`:
 
@@ -61,13 +61,10 @@ The `electron-updater` package offers a different functionality compared to Elec
     ```
     TypeScript
     ```typescript
-    import electronUpdater, { type AppUpdater } from 'electron-updater';
+    import { autoUpdater, type AppUpdater } from "electron-updater"
 
     export function getAutoUpdater(): AppUpdater {
-       // Using destructuring to access autoUpdater due to the CommonJS module of 'electron-updater'.
-       // It is a workaround for ESM compatibility issues, see https://github.com/electron-userland/electron-builder/issues/7976.
-       const { autoUpdater } = electronUpdater;
-       return autoUpdater;
+      return autoUpdater
     }
     ```
 

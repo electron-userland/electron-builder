@@ -27,7 +27,7 @@ Installs already in the field carry whatever `app-update.yml` they shipped with.
 npx electron-builder create-update-key
 ```
 
-This writes `update-private-key.pem` (mode `0600`) to the current directory (use `--out <path>` to choose the location) and prints the matching public key and its **key id** (the hex SHA-256 of the public key's SPKI DER encoding, which appears as `keyId` next to each signature in the manifest) for reference. Store the private key as a CI secret, base64-encoded (see [Providing the key in CI](#ci-secrets)) — it never needs to be committed anywhere.
+This writes `update-private-key.pem` (mode `0600`) to the current directory (use `--out <path>` to choose the location) and prints the matching public key and its **key id** (the hex SHA-256 of the public key's SPKI DER encoding, which appears as `keyId` next to each signature in the manifest) for reference. Run it outside the app directory, or pass `--out` with a path outside it: with the default `files` patterns, a key file in the app directory is copied into the packaged app. Store the private key as a CI secret, base64-encoded (see [Providing the key in CI](#ci-secrets)) — it never needs to be committed anywhere.
 
 **2. Provide the private key at build/publish time**, preferably via an environment variable in CI:
 
