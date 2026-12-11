@@ -3,7 +3,7 @@ import _fsExtra from "fs-extra"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { hoist, type HoisterResult, type HoisterTree } from "./hoist.js"
-import { LogMessageByKey, ModuleManager } from "./moduleManager.js"
+import { assertValidDependencyName, LogMessageByKey, ModuleManager } from "./moduleManager.js"
 import { getPackageManagerCommand, PM } from "./packageManager.js"
 import { streamSpawnToFile } from "../util/streamSpawnToFile.js"
 import type { Dependency, DependencyGraph, NodeModuleInfo, PackageJson } from "./types.js"
@@ -79,7 +79,7 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
       check: log.isDebugEnabled,
     })
 
-    await this._getNodeModules(hoisterResult.dependencies, this.nodeModules, archFilter)
+    await this._getNodeModules(hoisterResult, this.nodeModules, archFilter)
 
     log.debug({ packageName, depCount: this.nodeModules.length }, "node modules collection complete")
 
@@ -399,16 +399,18 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     return node
   }
 
-  private async _getNodeModules(dependencies: Set<HoisterResult>, result: NodeModuleInfo[], archFilter?: ArchFilter, ancestors: Set<HoisterResult> = new Set()) {
-    if (dependencies.size === 0) {
+  private async _getNodeModules(parent: HoisterResult, result: NodeModuleInfo[], archFilter?: ArchFilter, ancestors: Set<HoisterResult> = new Set()) {
+    if (parent.dependencies.size === 0) {
       return
     }
 
-    for (const d of dependencies.values()) {
+    for (const d of parent.dependencies.values()) {
       // dependency cycles (including self-references) must not recurse
       if (ancestors.has(d)) {
         continue
       }
+      // the name becomes the module's folder below node_modules, whichever package manager listed it
+      assertValidDependencyName(d.name, parent.name)
       const reference = [...d.references][0]
       const key = `${d.name}@${reference}`
       // Normalize the path to handle mixed separators from pnpm JSON output on Windows
@@ -451,7 +453,7 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
       if (d.dependencies.size > 0) {
         node.dependencies = []
         ancestors.add(d)
-        await this._getNodeModules(d.dependencies, node.dependencies, archFilter, ancestors)
+        await this._getNodeModules(d, node.dependencies, archFilter, ancestors)
         ancestors.delete(d)
       }
     }

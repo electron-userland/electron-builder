@@ -123,6 +123,10 @@ fileOptions:
       to: shared-assets
 ```
 
+### Destinations inside `app.asar` {#destinations-inside-app-asar}
+
+Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`, naming the file and its path in the archive. To place files next to `app.asar`, copy them with [`extraResources`](#extraresources).
+
 ## Extra Files and Resources
 
 Copy files into the packaged app outside the ASAR archive:
@@ -213,6 +217,10 @@ An allowed symlink is packaged: what it points to is copied (or stored by the ar
 :::warning[Writes through symlinks are always refused]
 `allowExternalLinks` only allows what is packaged. A copy, or a file electron-builder writes (`app-update.yml`, ...), whose destination leads out of the output directory through a symlink is always refused.
 :::
+
+## Dependency Names {#dependency-names}
+
+A dependency name, as a `package.json` lists it or a package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. Any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`), naming the key and where it was found. The files of a dependency are written only inside the `node_modules` folder of the package that depends on it (the app's `node_modules` for a direct or hoisted dependency), and every file packed into `app.asar` is written inside the archive.
 
 ## ASAR Packaging
 

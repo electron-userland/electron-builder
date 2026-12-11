@@ -29,8 +29,10 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`node_modules` arch/os-filtered on every build](#node_modules-are-now-archos-filtered-on-every-build) | Info log | Awareness — packages whose `cpu`/`os` mismatch the target are now excluded |
 | [Redundant production `dependencies` excluded, not rejected](#redundant-production-dependencies-are-excluded-not-rejected) | Info log / warns | `electron`/`electron-builder` are excluded from the copied `node_modules` (was a hard error); tune the set via `ignoredProductionDependencies`. If you set `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY` (removed) to bundle `electron-builder`, override the list instead; `electron-prebuilt`/`electron-rebuild` no longer error and now ship if declared — remove them from `dependencies` |
 | [`allowMissingDependencies` now fails the build](#allowmissingdependencies-now-fails-the-build) | Fails build | A missing production dependency is a hard error; set `allowMissingDependencies: true` to restore v26 warn-only behavior |
+| [Dependency names are validated](#dependency-names-are-validated) | Fails build | Only if a `package.json` lists a dependency key that is not one folder name or `@scope/name`: correct or remove the key the error names, or, when the error names a dependency, update or replace that dependency |
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
+| [`files` destinations stay inside `app.asar`](#files-destinations-stay-inside-app-asar) | Fails build | Only with asar, for a `fileOptions.files` `to` that leads out of the app directory: keep it inside, or copy those files with `extraResources` |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
@@ -300,6 +302,14 @@ A production dependency that cannot be resolved during `node_modules` collection
 
 **Action:** if a build that previously succeeded now fails here, fix the installation, list the affected names in `allowMissingDependencies`, or set it to `true` to keep the v26 behavior.
 
+### Dependency names are validated {#dependency-names-are-validated}
+
+**How you'll find out:** **Fails the build**, naming the key and where it was found, with a link here.
+
+A dependency name, as a `package.json` lists it or the package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. electron-builder checks each dependency name it reads while it collects `node_modules`, and any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`).
+
+**Action is required only if** a build fails here: correct the key, or remove it, in the `package.json` that lists it, or, when the error names a dependency, update or replace that dependency.
+
 ### Native binaries are verified against the target {#native-binaries-are-verified-against-the-target}
 
 **How you'll find out:** **Fails the build**, with a link here, for a `.node` addon built for another target. Other mismatched native files only warn.
@@ -324,6 +334,14 @@ Relatedly, `nativeModules.buildDependenciesFromSource` no longer skips the nativ
 A `to` path that is absolute (POSIX, drive-letter, or UNC) or that escapes the build output directory now throws an `InvalidConfigurationError`. v26 accepted these and copied files onto the build machine outside the packaged app.
 
 **Action is required only if** a build starts failing here — make the `to` path relative and keep it inside the output directory.
+
+### `files` destinations stay inside `app.asar` {#files-destinations-stay-inside-app-asar}
+
+**How you'll find out:** **Fails the build**, naming the file and its path in the archive, with a link here.
+
+Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`.
+
+**Action is required only if** a build fails here: keep the `to` inside the app directory, or copy those files with `extraResources`.
 
 ### `asar.ordering` is now applied {#asar-ordering-is-now-applied}
 

@@ -1,14 +1,48 @@
-import { exists, isEmptyOrSpaces, log, LogLevel } from "builder-util"
+import { exists, InvalidConfigurationError, isEmptyOrSpaces, log, LogLevel } from "builder-util"
 import { PackageJson } from "./types.js"
 import fs from "fs-extra"
 import * as path from "path"
 import * as semver from "semver"
+import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 
 // Tolerant package.json read for the node-module collectors: swallows ALL errors (not just ENOENT) to
 // null, since the collectors intentionally skip unreadable entries (e.g. cross-drive Windows junctions
 // whose failures are not ENOENT). Distinct from builder-util's orNullIfFileNotExist, which rethrows non-ENOENT.
 export function readJsonOrNull<T = any>(file: string): Promise<T | null> {
   return fs.readJson(file).catch(() => null)
+}
+
+/** Where the rule for dependency names, and for where the files of a dependency are written, is documented. */
+export const DEPENDENCY_NAMES_DOCS_URL = "https://www.electron.build/docs/contents#dependency-names"
+
+/** The migration section of the rule for dependency names: the errors of the rule, and of where the files of a dependency are written, end with it. */
+export const DEPENDENCY_NAMES_MIGRATION_URL = `${BUILD_CHANGES_URL}#dependency-names-are-validated`
+
+/** The `code` of the error of {@link assertValidDependencyName}: it fails the collection whichever search directory or collector would run next. */
+export const ERR_INVALID_DEPENDENCY_NAME = "ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME"
+
+/**
+ * A dependency name is the folder of the package below `node_modules`, where it is looked up and where it is copied to, so it is one
+ * folder name or `@scope/name`. Any other name fails the build.
+ *
+ * @param parent where the name was found (a package name or directory), for the error message
+ * @throws InvalidConfigurationError with code {@link ERR_INVALID_DEPENDENCY_NAME}
+ */
+export function assertValidDependencyName(name: string, parent: string): void {
+  const segments = name.split("/")
+  const isValid =
+    segments.length === (name.startsWith("@") ? 2 : 1) &&
+    !segments.some(it => it === "" || it === "." || it === "..") &&
+    // the only "@" is the one that starts a scope: a graph id is `${name}@${version}`, and its name ends at the next "@"
+    !name.includes("@", 1) &&
+    !["\\", ":", "\0"].some(it => name.includes(it))
+  if (!isValid) {
+    throw new InvalidConfigurationError(
+      `Dependency name ${JSON.stringify(name)} of ${parent} is not a valid package name: a dependency name is one folder name or "@scope/name", ` +
+        `with no empty, "." or ".." segment, no "@" other than the one that starts the scope, and no backslash, colon or NUL character. See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`,
+      ERR_INVALID_DEPENDENCY_NAME
+    )
+  }
 }
 
 export enum LogMessageByKey {
@@ -195,6 +229,8 @@ export class ModuleManager {
     if (!parentDir || !pkgName) {
       return null
     }
+    // before the first lookup: the name is part of every path searched
+    assertValidDependencyName(pkgName, parentDir)
 
     const found = await this.searchForPackage(parentDir, pkgName, requiredRange, skipDownwardSearch)
     if (found) {
