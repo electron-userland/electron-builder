@@ -593,12 +593,25 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
           const azure: Record<string, any> = { ...win.azureSignOptions }
           delete win.azureSignOptions
 
-          // Move extra (untyped) keys into additionalMetadata
+          // Move extra (untyped) keys into additionalMetadata, which takes strings. v26 typed them as string | null and validated with ajv
+          // coerceTypes, which turned false and 0 into null and true and other numbers into their string; it left null out of the
+          // Invoke-TrustedSigning command.
           const extra: Record<string, string> = {}
           for (const [k, v] of Object.entries(azure)) {
-            if (!AZURE_KNOWN_FIELDS.has(k) && typeof v === "string") {
-              extra[k] = v
+            if (AZURE_KNOWN_FIELDS.has(k)) {
+              continue
+            }
+            if (v == null || v === false || v === 0) {
               delete azure[k]
+              changes.push({ key: `win.azureSignOptions.${k}`, description: `removed win.azureSignOptions.${k}: ${String(v)} (v26 left it out of the signing command)` })
+            } else if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+              extra[k] = String(v)
+              delete azure[k]
+            } else {
+              warnings.push(
+                `win.azureSignOptions.${k} is not a string; win.sign.additionalMetadata takes string values, so set it there by hand. ` +
+                  "See https://www.electron.build/docs/migration/v27-config-changes#windows-signing-winsign"
+              )
             }
           }
           if (Object.keys(extra).length > 0) {
