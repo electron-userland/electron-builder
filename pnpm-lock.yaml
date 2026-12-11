@@ -412,6 +412,12 @@ importers:
       fs-extra:
         specifier: ^11.3.0
         version: 11.3.0
+      js-yaml:
+        specifier: ^4.1.0
+        version: 4.3.2
+      json5:
+        specifier: ^2.2.3
+        version: 2.2.3
       simple-update-notifier:
         specifier: 2.0.0
         version: 2.0.0

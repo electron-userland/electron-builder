@@ -35,6 +35,8 @@ async function check(projectDir, devPackageData) {
   if (unusedDependencies.length > 0) {
     if (packageName === "electron-builder") {
       unusedDependencies = unusedDependencies.filter(it => it !== "dmg-builder")
+      // js-yaml and json5 are loaded via createRequire() in cli/migrate-schema.ts, which depcheck cannot statically detect
+      unusedDependencies = unusedDependencies.filter(it => it !== "js-yaml" && it !== "json5")
     }
     if (packageName === "app-builder-lib") {
       // @electron/universal is loaded via dynamicImport() which depcheck cannot statically detect
