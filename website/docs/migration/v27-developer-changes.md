@@ -13,7 +13,7 @@ Changes that only matter if you write code that plugs into electron-builder: bui
 
 | Change | Announced | Action required |
 |--------|---|----------------|
-| [All packages are native ESM](#native-esm-output) | — | None for imports from the package root; deep imports: see [below](#deep-imports) |
+| [All packages are native ESM](#native-esm-output) | — | None for named imports from the package root in the build tools; deep imports: see [below](#deep-imports); default imports: see [Native ESM output](#native-esm-output); electron-updater in the app: see [Runtime](./v27-runtime-changes.md#electron-updater-esm) |
 | [Only the package root is exported](#deep-imports) | Import error | Import from the package root instead of `<package>/out/…` |
 | [`electron-forge-maker-*` are now ESM](#electron-forge-maker-plugins) | — | None — same API, same export shape |
 | [`devMetadata` / `extraMetadata` in `PackagerOptions` removed](#devmetadata-extrametadata-programmatic-packageroptions) | Fails build | Use `config` / `config.extraMetadata` |
@@ -48,7 +48,7 @@ const { build, Platform } = require("electron-builder")
 import { build, Platform } from "electron-builder"
 ```
 
-If your project uses `"type": "module"` or ESM imports, no changes are needed. If it uses CJS on Node >=22.12, `require()` continues to work as before. The `build()` function signature is unchanged; a deep import of a file inside a package is not supported (see [Only the package root is exported](#deep-imports)).
+If your project uses `"type": "module"` or ESM imports, no changes are needed. If it uses CJS on Node >=22.12, `require()` continues to work as before. The `build()` function signature is unchanged; a deep import of a file inside a package is not supported (see [Only the package root is exported](#deep-imports)). Default imports are the exception: electron-builder, app-builder-lib, builder-util, builder-util-runtime, dmg-builder and electron-publish have named exports only, so `import electronBuilder from "electron-builder"`, which worked with the CommonJS v26 packages, fails in an ES module; import the names (`import { build } from "electron-builder"`). This covers the build tools, which run on the build machine's Node.js; electron-updater runs in your app, on the Node.js of its Electron version: see [electron-updater 7 is an ES module](./v27-runtime-changes.md#electron-updater-esm) and [electron-updater has named exports only](./v27-runtime-changes.md#electron-updater-named-exports-only).
 
 **`moduleResolution`** — v27 packages include `exports` maps and full TypeScript declarations. `"node"` (legacy), `"node16"`/`"nodenext"`, and `"bundler"` (recommended) all work.
 

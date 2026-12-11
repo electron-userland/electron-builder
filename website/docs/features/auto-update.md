@@ -349,6 +349,17 @@ Metadata format history:
 Update metadata validated only by the legacy SHA-256 `sha2` checksum is deprecated: a build that writes it and an update validated with it log a warning, and **v28 is planned to reject it (fail-closed)**. Avoid pinning `electronUpdaterCompatibility` to a legacy range unless you actually ship 1.x–2.15 clients.
 :::
 
+### electron-updater 7 needs an app built with electron-builder 27 {#electron-updater-7-needs-electron-builder-27}
+
+Ship electron-updater 7 only in a release built with electron-builder 27. electron-builder 27 also builds apps that keep electron-updater 6 (`"electronUpdaterCompatibility": ">=6"`, see above), so upgrade electron-builder first, or both in the same release, never electron-updater alone.
+
+On Windows, an app built with electron-builder 26 that ships electron-updater 7 rejects every NSIS and `nsis-web` update (`ERR_UPDATER_INVALID_SIGNATURE`) in two cases:
+
+- A signed build: its `app-update.yml` holds the bare common name of the certificate. electron-updater 7 matches only a distinguished name, and takes the `publisherName` of `app-update.yml` over `autoUpdater.publisherName`.
+- An unsigned build: its `app-update.yml` has no `publisherName`, and electron-builder 26 never writes `verifyUpdateCodeSignature: false`.
+
+Installed copies of such a release cannot receive the release that would fix it: their users install it by hand. electron-builder 26.18.2 and later fail such a build when the app's package.json lists electron-updater in `dependencies`.
+
 ## Update security options
 
 The `AppUpdater` settings below protect the update path. See the [Security & Hardening](./security.md#update-security-electron-updater) page for the full rationale.
