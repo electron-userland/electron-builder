@@ -1551,6 +1551,23 @@ describe("migrateConfig — GitHub tag prefix semantics", () => {
     expect(result.migrated.snapcraft.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
   })
 
+  test("migrates publish entries under snapcraft.<base>, which the v26 and v27 schemas accept", () => {
+    const result = migrateConfig({
+      snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } }, core24: { publish: [{ provider: "github", vPrefixedTagName: true }] } },
+    })
+    expect(result.migrated.snapcraft).toEqual({
+      base: "core22",
+      core22: { publish: { provider: "github", tagNamePrefix: "" } },
+      core24: { publish: [{ provider: "github", tagNamePrefix: "v" }] },
+    })
+  })
+
+  test("a snap publish with vPrefixedTagName: false keeps its empty prefix when it moves to snapcraft", () => {
+    const result = migrateConfig({ snap: { base: "core22", publish: { provider: "github", vPrefixedTagName: false } } })
+    expect(result.migrated.snapcraft).toEqual({ base: "core22", publish: { provider: "github", tagNamePrefix: "" }, core22: {} })
+    expect(result.warnings).toEqual([])
+  })
+
   test("GitLab entries are untouched", () => {
     expect(migrateConfig({ publish: { provider: "gitlab", tagNamePrefix: "" } }).modified).toBe(false)
   })
@@ -1711,6 +1728,7 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
     ["mac null fields", { mac: { type: null, provisioningProfile: null, binaries: null, signIgnore: null, singleArchFiles: null, x64ArchFiles: null, identity: null } }],
     ["electronDownload force", { electronDownload: { force: true, mirrorOptions: { mirror: "https://m/" } } }],
     ["publish in a target section", { nsis: { publish: { provider: "github", vPrefixedTagName: false } }, dmg: { publish: [{ provider: "github", tagNamePrefix: "" }] } }],
+    ["publish under snapcraft.<base>", { snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } } } }],
     ["snap core24", { snap: { base: "core24", allowNativeWayland: true, useTemplateApp: false, grade: "stable" } }],
     ["file options", { files: ["dist/**"], extraResources: [{ from: "a", to: "b" }], mac: { extraFiles: "x", files: ["!m/**"] }, masDev: { extraResources: null } }],
     ["file options next to fileOptions", { files: ["flat/**"], fileOptions: { files: ["nested/**"], extraFiles: ["e"] }, win: { extraResources: ["r"], fileOptions: null } }],

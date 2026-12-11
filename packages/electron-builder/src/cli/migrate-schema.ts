@@ -405,6 +405,15 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
       migratePublishEntries(value, "publish", changes, warnings)
     }
   }
+  // snapcraft.<base>.publish: accepted by the v26 and v27 schemas, though the snap target reads only snapcraft.publish
+  if (isPlainObject(c.snapcraft)) {
+    for (const base of ["core18", "core20", "core22", "core24"] as const) {
+      const options = c.snapcraft[base]
+      if (isPlainObject(options) && options.publish != null) {
+        migratePublishEntries(options, "publish", changes, warnings)
+      }
+    }
+  }
 
   // ── 8. snap → snapcraft restructuring ─────────────────────────────────────
   if ("snap" in c) {

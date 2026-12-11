@@ -161,6 +161,24 @@ describe("checkLegacyConfiguration — structural checks", () => {
     ).toContain("tagNamePrefix")
     expect(expectRejected({ win: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } })).toContain("win.publish.vPrefixedTagName")
   })
+
+  test.each([
+    ["nsis.publish", { nsis: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } }],
+    ["snapcraft.publish", { snapcraft: { base: "core22", publish: [{ provider: "github", owner: "o", repo: "r", vPrefixedTagName: true }] } }],
+    ["snapcraft.core22.publish", { snapcraft: { base: "core22", core22: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } } }],
+  ])("vPrefixedTagName is found in %s, which scheme.json on its own rejects too", (label, config) => {
+    expect(expectRejected(config)).toContain(`\`${label}.vPrefixedTagName\` was removed from the GitHub publish options in v27.`)
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).toThrow()
+  })
+
+  test("a publish key that the schema accepts with any content (extraMetadata, a custom provider's entry) is not checked", () => {
+    const entry = { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false }
+    const config = { extraMetadata: { publish: entry }, publish: { provider: "custom", publish: entry } }
+    expect(() => checkLegacyConfiguration(config as any)).not.toThrow()
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).not.toThrow()
+  })
 })
 
 describe("checkLegacyConfiguration — includePdb replaced by fileOptions.excludedExts", () => {
