@@ -547,12 +547,43 @@ describe("migrateConfig — snap → snapcraft", () => {
     expect(result.warnings[0]).toContain("unrecognized base")
   })
 
-  test("merges into an existing snapcraft block", () => {
+  // v26 built from snapcraft and ignored snap whenever snapcraft was set
+  test("a snap next to snapcraft is removed, not merged", () => {
     const result = migrateConfig({ snap: { summary: "My App", base: "core22" }, snapcraft: { base: "core22", core22: { confinement: "strict" } } })
-    expect(result.migrated.snapcraft).toEqual({
-      base: "core22",
-      core22: { confinement: "strict", summary: "My App" },
-    })
+    expect(result.migrated).toEqual({ snapcraft: { base: "core22", core22: { confinement: "strict" } } })
+    expect(result.changes).toEqual([{ key: "snap", description: "removed snap (snapcraft is set: v26 used snapcraft and ignored snap)" }])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain("[summary, base]")
+    expect(result.warnings[0]).toContain("v27-config-changes#snap-snapcraft")
+  })
+
+  test("a snap next to a snapcraft with another base does not switch the base", () => {
+    const snapcraft = { base: "core22", core22: { grade: "stable" } }
+    const result = migrateConfig({ snap: { confinement: "classic" }, snapcraft })
+    expect(result.migrated).toEqual({ snapcraft })
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain("[confinement]")
+  })
+
+  test("an empty or null snap next to snapcraft is removed without a warning", () => {
+    for (const snap of [{}, null]) {
+      const result = migrateConfig({ snap, snapcraft: { base: "core22" } })
+      expect(result.migrated).toEqual({ snapcraft: { base: "core22" } })
+      expect(result.warnings).toEqual([])
+      expect(result.modified).toBe(true)
+    }
+  })
+
+  test("a snap next to snapcraft: null is moved, as v26 built from snap then", () => {
+    const result = migrateConfig({ snap: { base: "core22", grade: "devel" }, snapcraft: null })
+    expect(result.migrated).toEqual({ snapcraft: { base: "core22", core22: { grade: "devel" } } })
+    expect(result.warnings).toHaveLength(0)
+  })
+
+  test("artifactName and publish stay on snapcraft, where the snap target reads them", () => {
+    const result = migrateConfig({ snap: { base: "core22", artifactName: "app.snap", publish: { provider: "github" }, grade: "stable" } })
+    expect(result.migrated.snapcraft).toEqual({ base: "core22", artifactName: "app.snap", publish: { provider: "github" }, core22: { grade: "stable" } })
+    expect(result.changes.find(c => c.key === "snap")?.description).toBe("moved snap → snapcraft.core22; artifactName → snapcraft.artifactName, publish → snapcraft.publish")
   })
 })
 
@@ -1494,7 +1525,7 @@ describe("migrateConfig — GitHub tag prefix semantics", () => {
       snap: { base: "core22", publish: [{ provider: "github", vPrefixedTagName: true }] },
     })
     expect(result.migrated.nsis.publish).toEqual({ provider: "github", tagNamePrefix: "" })
-    expect(result.migrated.snapcraft.core22.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
+    expect(result.migrated.snapcraft.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
   })
 
   test("GitLab entries are untouched", () => {
@@ -1635,6 +1666,8 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
     ["win signExecutable", { win: { signExecutable: false } }],
     ["electronDownload", { electronDownload: { mirror: "https://my-mirror/", isVerifyChecksum: false } }],
     ["snap", { snap: { confinement: "strict", stagePackages: ["libfoo"], base: "core22" } }],
+    ["snap next to snapcraft", { snap: { confinement: "classic" }, snapcraft: { base: "core22", core22: { grade: "stable" } } }],
+    ["snap artifactName and publish", { snap: { base: "core20", artifactName: "app.snap", publish: { provider: "github" }, grade: "stable" } }],
     ["squirrelWindows", { squirrelWindows: { noMsi: true } }],
     ["helper-bundle-id", { "helper-bundle-id": "com.example.helper" }],
     ["removed root keys", { electronCompile: true, framework: "electron", nodeVersion: "current", launchUiVersion: "0.1.0" }],
