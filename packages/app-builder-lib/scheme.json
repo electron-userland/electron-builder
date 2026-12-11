@@ -9722,7 +9722,7 @@
           "type": "string"
         },
         "keyContainer": {
-          "description": "The key container name within the CSP. Maps to signtool's `/kc` flag.\n\nExample for Google Cloud KMS:\n`\"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1\"`",
+          "description": "The key container name within the CSP. Maps to signtool's `/kc` flag.\n\nExample for Google Cloud KMS:\n`\"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1\"`\n\nSome CSPs, such as the SafeNet eToken CSP, take the token PIN in the key container name (`[{{PIN}}]=container`).\nSet it from a CI secret, for example from `process.env` in a JavaScript configuration file.\nelectron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.",
           "type": "string"
         },
         "publisherName": {

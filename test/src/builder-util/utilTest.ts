@@ -328,6 +328,14 @@ describe("removePassword: -k / -key single-letter and pkcs11 stems (string form,
   })
 })
 
+describe("removePassword: signtool /kc key container (string form)", () => {
+  test("redacts the `/kc` value, which some CSPs take the token PIN in", ({ expect }) => {
+    const out = removePassword("signtool sign /kc [{{PIN_SECRET}}]=p11#abc a.exe")
+    expect(out).not.toContain("PIN_SECRET")
+    expect(out).toContain("a.exe")
+  })
+})
+
 describe("removePasswordFromArgs (per-argument redaction)", () => {
   test("hashes a whitespace-containing password in full — no tail leak", ({ expect }) => {
     const out = removePasswordFromArgs(["signtool", "-P", "my pass phrase", "/some/keychain"])
@@ -353,6 +361,14 @@ describe("removePasswordFromArgs (per-argument redaction)", () => {
     expect(out).not.toContain("1234")
     expect(out).not.toContain("pin-value")
     expect(out).toContain("cert.pem")
+  })
+
+  test("redacts the signtool `/kc` key container, which some CSPs take the token PIN in", ({ expect }) => {
+    const out = removePasswordFromArgs(["sign", "/csp", "eToken Base Cryptographic Provider", "/kc", "[{{PIN_SECRET}}]=p11#abc", "a.exe"])
+    expect(out).not.toContain("PIN_SECRET")
+    expect(out).not.toContain("[{{")
+    expect(out).toContain("/csp eToken Base Cryptographic Provider /kc")
+    expect(out).toContain("a.exe")
   })
 
   test("does not redact a non-secret flag value", ({ expect }) => {

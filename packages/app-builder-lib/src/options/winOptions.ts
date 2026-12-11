@@ -319,6 +319,10 @@ export interface WindowsHsmSigningConfig extends WindowsSigningSharedOptions {
    *
    * Example for Google Cloud KMS:
    * `"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1"`
+   *
+   * Some CSPs, such as the SafeNet eToken CSP, take the token PIN in the key container name (`[{{PIN}}]=container`).
+   * Set it from a CI secret, for example from `process.env` in a JavaScript configuration file.
+   * electron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.
    */
   readonly keyContainer: string
 

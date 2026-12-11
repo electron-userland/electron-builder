@@ -170,6 +170,14 @@ describe("safeStringifyConfig", () => {
     expect(masked.packager).toBe("<stripped sensitive data>")
   })
 
+  test("masks the HSM keyContainer, which some CSPs take the token PIN in", ({ expect }) => {
+    const json = safeStringifyConfig({ win: { sign: { type: "hsm", cryptoServiceProvider: "eToken Base Cryptographic Provider", keyContainer: "[{{PIN_SECRET}}]=c" } } })
+    expect(json).not.toMatch(/SECRET/)
+    const masked = JSON.parse(json)
+    expect(masked.win.sign.keyContainer).toMatch(FINGERPRINT)
+    expect(masked.win.sign.cryptoServiceProvider).toBe("eToken Base Cryptographic Provider")
+  })
+
   // safeStringifyJson fingerprints at most 16 values by default; a configuration can hold more
   test("fingerprints every masked value, also past 16", ({ expect }) => {
     const publish = Array.from({ length: 20 }, (_, index) => ({ provider: "github", token: `TOKEN_${index}_SECRET` }))

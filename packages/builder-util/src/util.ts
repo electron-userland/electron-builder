@@ -63,7 +63,8 @@ export function serializeToYaml(object: any, skipInvalid = false, noRefs = false
 // Sensitive parameter stems — any of `-`, `--`, or `/` prefix is accepted for all stems.
 // `pass:` is intentionally absent; the dedicated pass: handler in removePassword covers it without double-processing.
 // `key`/`k` cover osslsigncode `-key <pkcs11-uri>` (a URI may embed `pin-value=<PIN>`) and `security … -k <password>`.
-const SENSITIVE_FLAG_STEMS = ["accessKey", "secretKey", "privateToken", "apiKey", "passphrase", "password", "secret", "token", "String", "key", "pass", "p", "k"]
+// `kc` covers signtool `/kc <container>`: some CSPs (SafeNet eToken) take the token PIN in the container name (`[{{PIN}}]=container`).
+const SENSITIVE_FLAG_STEMS = ["accessKey", "secretKey", "privateToken", "apiKey", "passphrase", "password", "secret", "token", "String", "key", "pass", "kc", "p", "k"]
 const SENSITIVE_STEM_ALT = SENSITIVE_FLAG_STEMS.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
 // Matches a standalone flag argument (e.g. `-P`, `-k`, `--password`, `/p`) whose secret *value* is the next argv element.
 const SENSITIVE_FLAG_ONLY_RE = new RegExp(`^(?:--?|/)(?:${SENSITIVE_STEM_ALT})$`, "i")
