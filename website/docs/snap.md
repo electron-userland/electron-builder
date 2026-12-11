@@ -346,10 +346,10 @@ The `yaml` path is resolved relative to the build resources directory (`build/` 
 ## Migrating from `snap` to `snapcraft`
 
 :::tip[Automated]
-`electron-builder migrate-schema` performs this restructuring for you. If the old config has no `base`, it assumes `core20` and warns so you can confirm. See [v27 Breaking Changes → snap → snapcraft](./migration/v27-config-changes.md#snap-snapcraft).
+`electron-builder migrate-schema` performs this restructuring for you. If the old config has no `base`, it assumes `core20` and warns so you can confirm. When `snapcraft` is also set, it removes `snap` without merging it, because v26 built from `snapcraft` and ignored `snap`. See [v27 Breaking Changes → snap → snapcraft](./migration/v27-config-changes.md#snap-snapcraft).
 :::
 
-The removed `snap` key is equivalent to using `snapcraft` with a per-core options object. The `base` field moves to the top level of `snapcraft`, and all other fields move inside the corresponding core key.
+The removed `snap` key is equivalent to using `snapcraft` with a per-core options object. The `base` field moves to the top level of `snapcraft`, and so do `artifactName` and `publish`; all other fields move inside the corresponding core key.
 
 ```jsonc
 // Before — deprecated snap key
@@ -375,7 +375,7 @@ The removed `snap` key is equivalent to using `snapcraft` with a per-core option
 }
 ```
 
-For `core22` and older, place the per-core options inside the base-named sub-key (e.g. `core22`). Omit `base` from the inner object — it lives at `snapcraft.base` now.
+For `core22` and older, place the per-core options inside the base-named sub-key (e.g. `core22`). Omit `base` from the inner object — it lives at `snapcraft.base` now. Put `artifactName` and `publish` on `snapcraft` itself as well: the snap target does not read them under the base key.
 
 The `appPartStage` option controls which files are included from the main app part:
 
