@@ -849,6 +849,33 @@ describe("migrateProgrammaticSource — empty GitHub tagNamePrefix", () => {
     expect(second.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
   })
 
+  test.each<[string, string, string]>([
+    [
+      "a config a function returns",
+      "electron-builder.ts",
+      `export default function config() {\n  return {\n    win: { publish: [{ provider: "github", vPrefixedTagName: false }] },\n  }\n}\n`,
+    ],
+    [
+      "the configs of build() calls",
+      "build.mjs",
+      `import { build } from "electron-builder"\nconst config = { publish: { provider: "github", vPrefixedTagName: false } }\nawait build({ config })\nawait build({ config: { publish: { provider: "github", vPrefixedTagName: false } } })\n`,
+    ],
+    [
+      "snapcraft.<base>.publish",
+      "electron-builder.cjs",
+      `module.exports = { snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } } } }\n`,
+    ],
+  ])("a second run keeps the empty prefix in %s", (_name, fileName, src) => {
+    const first = run(src, fileName)
+    expect(first.status).toBe("migrated")
+    expect(first.code).not.toContain("vPrefixedTagName")
+    expect(first.code).toContain('tagNamePrefix: ""')
+    const second = run(first.code, fileName)
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+    expect(second.advisories).toContain(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)
+  })
+
   // snap's properties are moved verbatim, so a vPrefixedTagName there is left to the user
   test("in a v26 snap.publish it gives the advisory and no warning, while vPrefixedTagName there gives the warning", () => {
     const empty = run(`module.exports = { snap: { base: "core22", publish: { provider: "github", tagNamePrefix: "" } } }\n`)
