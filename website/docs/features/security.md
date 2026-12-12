@@ -69,7 +69,7 @@ Signing proves your app's identity and lets the OS confirm it hasn't been tamper
 
 ## Safe publishing
 
-electron-builder **publishes only when you ask it to**: pass `--publish <always|onTag|onTagOrDraft|never>` explicitly in your release scripts, or set the `publish` option in your configuration. A CI tag environment variable, a git tag or an npm lifecycle event alone never publishes, so secrets and unfinished releases are not shipped by accident.
+electron-builder **publishes only when you ask it to**: pass `--publish <always|onTag|onTagOrDraft|never>` in your release scripts, or the `publish` option of the programmatic [`build()`](../programmatic-usage.md#publishing) call. The `publish` key of the configuration only selects the providers; a CI tag environment variable, a git tag or an npm lifecycle event does not start publishing.
 
 ```bash
 electron-builder --publish always   # explicit
