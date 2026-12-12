@@ -521,14 +521,14 @@ class ConfigCodemod {
     }
     this.ruleSyncDesktopName(root)
     this.ruleNativeModules(root)
-    // Platform asar reads the root keys before ruleAsar edits them (edits only apply at the end, so order is for clarity).
+    // Edits only apply at the end, so platform asar reads the root keys as they were.
+    const rootAsarMoved = this.ruleAsar(root)
     for (const platform of ASAR_PLATFORM_KEYS) {
       const p = this.getObjectProp(root, platform)
       if (p != null) {
-        this.rulePlatformAsar(root, p, platform)
+        this.rulePlatformAsar(root, p, platform, rootAsarMoved)
       }
     }
-    this.ruleAsar(root)
     this.ruleAppImageSystemIntegration(root)
     this.rulePublish(root, "publish")
     // publish nested in any platform/target section (mac, win, nsis, dmg, …). `snap` is skipped: ruleSnap
@@ -1060,51 +1060,54 @@ class ConfigCodemod {
     this.moveInto(root, "nativeModules", sources, extraEntries)
   }
 
-  private ruleAsar(root: any): void {
+  /**
+   * Moves the root-level asar options into `asar`, or removes them where `asar` is false. They applied to every platform in v26, so they move
+   * only when each platform that sets its own asar, which replaces the root one in v27, can take a copy of them (rulePlatformAsar adds it).
+   * Returns whether they were moved or removed.
+   */
+  private ruleAsar(root: any): boolean {
     const ts = this.ts
     const asarProp = this.getProp(root, "asar")
     const asarVal = asarProp != null && ts.isPropertyAssignment(asarProp) ? this.unwrap(asarProp.initializer) : null
     const asarIsFalse = asarVal != null && asarVal.kind === ts.SyntaxKind.FalseKeyword
     const asarIsTrue = asarVal != null && asarVal.kind === ts.SyntaxKind.TrueKeyword
     const asarIsObject = asarVal != null && ts.isObjectLiteralExpression(asarVal)
+    const moved = this.rootAsarOptions(root)
+    const link = "See https://www.electron.build/docs/migration/v27-config-changes#asar-options-asar"
+    const movedKeys = moved.map(it => it.key).join(", ")
+    // the platforms that set their own asar and cannot take a copy of the root-level options (rulePlatformAsar warns for each that sets one)
+    const uncopied =
+      moved.length === 0
+        ? []
+        : ASAR_PLATFORM_KEYS.filter(name => {
+            const platform = this.getObjectProp(root, name)
+            return platform != null && this.setsOwnAsar(platform) && this.rootAsarCopy(root, platform) == null
+          })
+    const keptForUncopied =
+      `[${movedKeys}] were left in place: they applied to ${uncopied.join(", ")} in v26, and migrate-schema cannot copy them into ` +
+      `${uncopied.map(name => `${name}.asar`).join(", ")}, which replaces the root asar in v27; move them by hand. ${link}`
 
     if (asarIsFalse) {
       const flatKeys = ["asar-unpack", "asar-unpack-dir", "asarUnpack", "disableSanityCheckAsar", "disableAsarIntegrity"].filter(k => this.getProp(root, k) != null)
       if (flatKeys.length === 0) {
-        return
+        return false
       }
-      if (this.platformReEnablesAsar(root)) {
-        // Those root values still applied to the re-enabling platform in v26; rulePlatformAsar already warned.
-        return
+      if (uncopied.length > 0) {
+        this.warnings.push(keptForUncopied)
+        return false
       }
       for (const key of flatKeys) {
         this.removeProp(this.getProp(root, key))
         this.changes.push({ key, description: `removed ${key} (no effect with asar: false)` })
       }
-      return
+      return true
     }
 
-    // The moved keys, in the order migrateConfig merges the unpack patterns: asarUnpack, asar-unpack, asar-unpack-dir, then asar.unpackDir.
-    const moved = [
-      { key: "asarUnpack", target: "unpack", description: "moved asarUnpack → asar.unpack" },
-      { key: "asar-unpack", target: "unpack", description: "renamed asar-unpack → asar.unpack" },
-      { key: "asar-unpack-dir", target: "unpack", description: "renamed asar-unpack-dir → asar.unpack" },
-      { key: "disableSanityCheckAsar", target: "disableSanityCheck", description: "moved disableSanityCheckAsar → asar.disableSanityCheck" },
-      { key: "disableAsarIntegrity", target: "disableIntegrity", description: "moved disableAsarIntegrity → asar.disableIntegrity" },
-    ]
-      .map(it => ({ ...it, prop: this.getProp(root, it.key) }))
-      .filter(it => it.prop != null)
-    const nestedUnpackDir = asarVal != null && ts.isObjectLiteralExpression(asarVal) ? this.getProp(asarVal, "unpackDir") : null
-    if (nestedUnpackDir != null) {
-      moved.push({ key: "asar.unpackDir", target: "unpack", description: "moved asar.unpackDir → asar.unpack", prop: nestedUnpackDir })
-    }
     if (moved.length === 0 && !asarIsTrue) {
-      return
+      return false
     }
 
     // Read before anything is removed: what cannot be read is left in place, and the build reports it.
-    const link = "See https://www.electron.build/docs/migration/v27-config-changes#asar-options-asar"
-    const movedKeys = moved.map(it => it.key).join(", ")
     const asarIsNullish = asarVal != null && this.isNullish(asarVal)
     if (asarProp != null && !asarIsTrue && !asarIsNullish && !(asarIsObject && !this.hasSpreadOrComputed(asarVal))) {
       // a shorthand, a value that is not a literal (e.g. a condition), or an object a spread or computed key may add to
@@ -1112,23 +1115,26 @@ class ConfigCodemod {
         `asar is not a literal, or a spread or computed key may set its options, so [${movedKeys}] were left in place; ` +
           `move them into asar (unpack, disableSanityCheck, disableIntegrity) by hand. ${link}`
       )
-      return
+      return false
     }
     // migrateConfig merges the unpack patterns into one list, after the ones asar.unpack already has
     const existingUnpack = asarIsObject ? this.getProp(asarVal, "unpack") : null
     const movedUnpack = moved.filter(it => it.target === "unpack").map(it => it.prop)
     const unpackValues = movedUnpack.length === 0 ? [] : [existingUnpack, ...movedUnpack].filter(it => it != null).map(it => this.memberValue(it))
-    const mergeable = (value: any) => value != null && (ts.isArrayLiteralExpression(value) || ts.isStringLiteralLike(value) || ts.isTemplateExpression(value))
     if (moved.some(it => this.memberValue(it.prop) == null)) {
       this.warnings.push(`[${movedKeys}] were left in place: migrate-schema does not move a method or accessor into asar; move them into asar by hand. ${link}`)
-      return
+      return false
     }
-    if (unpackValues.length > 1 && !unpackValues.every(mergeable)) {
+    if (unpackValues.length > 1 && !unpackValues.every(it => this.isUnpackLiteral(it))) {
       this.warnings.push(
         `[${movedKeys}] were left in place: the unpack patterns of ${existingUnpack == null ? "" : "asar.unpack and "}these keys are not all string or array literals, ` +
           `so they cannot be merged into asar.unpack; move them into asar by hand. ${link}`
       )
-      return
+      return false
+    }
+    if (uncopied.length > 0) {
+      this.warnings.push(keptForUncopied)
+      return false
     }
 
     for (const it of moved) {
@@ -1160,7 +1166,7 @@ class ConfigCodemod {
         }
       }
       this.insertIntoObject(asarVal, inserted)
-      return
+      return true
     }
 
     if (asarIsTrue || asarIsNullish) {
@@ -1182,7 +1188,7 @@ class ConfigCodemod {
           this.changes.push({ key: "asar", description: `replaced asar: true with an asar object carrying ${entries.map(it => it.key).join(", ")}` })
         }
       }
-      return
+      return true
     }
 
     // No asar prop yet — create one on root.
@@ -1191,37 +1197,93 @@ class ConfigCodemod {
       "asar",
       buildEntries(this.propIndentFor(root) + this.indentUnit).map(it => it.entry)
     )
+    return true
   }
 
-  /** True when some platform section sets its own `asar` to anything but `false` / `null`. */
-  private platformReEnablesAsar(root: any): boolean {
+  /** The root-level asar options, in the order migrateConfig merges the unpack patterns: asarUnpack, asar-unpack, asar-unpack-dir, then asar.unpackDir. */
+  private rootAsarOptions(root: any): Array<{ key: string; target: string; description: string; prop: any }> {
     const ts = this.ts
-    return ASAR_PLATFORM_KEYS.some(platform => {
-      const p = this.getObjectProp(root, platform)
-      const prop = p == null ? null : this.getProp(p, "asar")
-      if (prop == null || !ts.isPropertyAssignment(prop)) {
-        return false
-      }
-      const kind = this.unwrap(prop.initializer).kind
-      return kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.NullKeyword
-    })
+    const options = [
+      { key: "asarUnpack", target: "unpack", description: "moved asarUnpack → asar.unpack" },
+      { key: "asar-unpack", target: "unpack", description: "renamed asar-unpack → asar.unpack" },
+      { key: "asar-unpack-dir", target: "unpack", description: "renamed asar-unpack-dir → asar.unpack" },
+      { key: "disableSanityCheckAsar", target: "disableSanityCheck", description: "moved disableSanityCheckAsar → asar.disableSanityCheck" },
+      { key: "disableAsarIntegrity", target: "disableIntegrity", description: "moved disableAsarIntegrity → asar.disableIntegrity" },
+    ]
+      .map(it => ({ ...it, prop: this.getProp(root, it.key) }))
+      .filter(it => it.prop != null)
+    const asarProp = this.getProp(root, "asar")
+    const asarVal = asarProp != null && ts.isPropertyAssignment(asarProp) ? this.unwrap(asarProp.initializer) : null
+    const nestedUnpackDir = asarVal != null && ts.isObjectLiteralExpression(asarVal) ? this.getProp(asarVal, "unpackDir") : null
+    if (nestedUnpackDir != null) {
+      options.push({ key: "asar.unpackDir", target: "unpack", description: "moved asar.unpackDir → asar.unpack", prop: nestedUnpackDir })
+    }
+    return options
+  }
+
+  /** Whether `platform` sets its own `asar` to anything but `false` or `null`, as rulePlatformAsar reads it. */
+  private setsOwnAsar(platform: any): boolean {
+    const ts = this.ts
+    const prop = this.getProp(platform, "asar")
+    const kind = prop != null && ts.isPropertyAssignment(prop) ? this.unwrap(prop.initializer).kind : null
+    return prop != null && kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.NullKeyword
   }
 
   /**
-   * Platform-level `asarUnpack` → `<platform>.asar.unpack`. Only the cases where a plain move is exactly the v26
-   * result are rewritten: a platform-level `asar` replaces the root one in v27, so whenever root-level asar
-   * options exist they would have to be copied into the platform object — that is left to the user, with a warning.
+   * The asar entries that a copy of the root-level asar options adds to `platform`, whose own asar replaces the root one in v27, as
+   * migrateConfig folds them: unpack lists the root patterns, then those of its asar and its asarUnpack, and the root disableSanityCheckAsar /
+   * disableAsarIntegrity are copied where its asar does not set them. Null when its asar is not `true` or an object literal that no spread or
+   * computed key may add to, or when the patterns to merge are not all string or array literals.
    */
-  private rulePlatformAsar(root: any, platform: any, name: string): void {
+  private rootAsarCopy(root: any, platform: any): Array<{ key: string; entry: string }> | null {
+    const ts = this.ts
+    const asarProp = this.getProp(platform, "asar")
+    const own = asarProp != null && ts.isPropertyAssignment(asarProp) ? this.unwrap(asarProp.initializer) : null
+    const ownIsObject = own != null && ts.isObjectLiteralExpression(own)
+    if (own == null || !(own.kind === ts.SyntaxKind.TrueKeyword || (ownIsObject && !this.hasSpreadOrComputed(own)))) {
+      return null
+    }
+    const options = this.rootAsarOptions(root)
+    const unpackProp = this.getProp(platform, "asarUnpack")
+    const rootUnpack = options.filter(it => it.target === "unpack").map(it => it.prop)
+    const unpack = rootUnpack.length === 0 && unpackProp == null ? [] : [...rootUnpack, ownIsObject ? this.getProp(own, "unpack") : null, unpackProp].filter(it => it != null)
+    const indent = ownIsObject ? this.propIndentFor(own) : this.lineIndentAt(this.start(asarProp.initializer)) + this.indentUnit
+    const entries: Array<{ key: string; entry: string }> = []
+    if (unpack.length === 1) {
+      entries.push({ key: "unpack", entry: this.entryText(unpack[0], indent, "unpack") })
+    } else if (unpack.length > 1) {
+      const values = unpack.map(it => this.memberValue(it))
+      if (!values.every(it => this.isUnpackLiteral(it))) {
+        return null
+      }
+      entries.push({ key: "unpack", entry: `unpack: ${this.mergeArrays(values)}` })
+    }
+    for (const it of options.filter(it => it.target !== "unpack" && !(ownIsObject && this.getProp(own, it.target) != null))) {
+      entries.push({ key: it.target, entry: this.entryText(it.prop, indent, it.target) })
+    }
+    return entries
+  }
+
+  /** Whether `value` holds unpack patterns that mergeArrays can merge: a string or array literal, or a template. */
+  private isUnpackLiteral(value: any): boolean {
+    const ts = this.ts
+    return value != null && (ts.isArrayLiteralExpression(value) || ts.isStringLiteralLike(value) || ts.isTemplateExpression(value))
+  }
+
+  /**
+   * Platform-level `asarUnpack` → `<platform>.asar.unpack`. A platform-level `asar` replaces the root one in v27, so a platform that sets its
+   * own gets a copy of the root-level asar options, which applied to it in v26, when ruleAsar moved them (`rootAsarMoved`). A platform without
+   * one that has an asarUnpack next to root-level asar options, and a platform asarUnpack next to the options of a root asar object, which
+   * migrate-schema cannot tell from root-level ones moved there, are left to the user, with a warning.
+   */
+  private rulePlatformAsar(root: any, platform: any, name: string, rootAsarMoved: boolean): void {
     const ts = this.ts
     const unpackProp = this.getProp(platform, "asarUnpack")
     const asarProp = this.getProp(platform, "asar")
     const asarVal = asarProp != null && ts.isPropertyAssignment(asarProp) ? this.unwrap(asarProp.initializer) : null
     const rootAsarProp = this.getProp(root, "asar")
     const rootAsarVal = rootAsarProp != null && ts.isPropertyAssignment(rootAsarProp) ? this.unwrap(rootAsarProp.initializer) : null
-    const rootHasFlat =
-      ["asar-unpack", "asar-unpack-dir", "asarUnpack", "disableSanityCheckAsar", "disableAsarIntegrity"].some(k => this.getProp(root, k) != null) ||
-      (rootAsarVal != null && ts.isObjectLiteralExpression(rootAsarVal) && this.getProp(rootAsarVal, "unpackDir") != null)
+    const rootHasFlat = this.rootAsarOptions(root).length > 0
     const ownIsNull = asarVal == null || asarVal.kind === ts.SyntaxKind.NullKeyword
 
     const manual = (why: string) =>
@@ -1231,8 +1293,9 @@ class ConfigCodemod {
           " See https://www.electron.build/docs/migration/v27-config-changes#asar-options-asar"
       )
     // Shorthand / non-literal values cannot be reasoned about statically.
-    if ((asarProp != null && !ts.isPropertyAssignment(asarProp)) || (rootAsarProp != null && !ts.isPropertyAssignment(rootAsarProp))) {
-      if (unpackProp != null) {
+    const ownIsShorthand = asarProp != null && !ts.isPropertyAssignment(asarProp)
+    if (ownIsShorthand || (rootAsarProp != null && !ts.isPropertyAssignment(rootAsarProp))) {
+      if (unpackProp != null || (ownIsShorthand && rootHasFlat)) {
         manual("the platform or root asar value is not a literal.")
       }
       return
@@ -1274,11 +1337,61 @@ class ConfigCodemod {
     }
 
     // `asar: true` or an object literal
+    const copy = rootHasFlat && rootAsarMoved ? this.rootAsarCopy(root, platform) : null
+    if (copy != null) {
+      if (copy.length === 0) {
+        // its asar already sets the options, and there are no unpack patterns to merge
+        return
+      }
+      if (asarVal.kind === ts.SyntaxKind.TrueKeyword) {
+        this.replaceValue(
+          asarProp.initializer,
+          this.objectLiteralTextAt(
+            copy.map(it => it.entry),
+            this.lineIndentAt(this.start(asarProp.initializer))
+          )
+        )
+      } else {
+        // the asar.unpack it already has is merged into the copy
+        const inserted: string[] = []
+        for (const { key, entry } of copy) {
+          const existing = this.getProp(asarVal, key)
+          if (existing == null) {
+            inserted.push(entry)
+          } else {
+            this.replaceRange(this.start(existing), existing.end, entry)
+          }
+        }
+        this.insertIntoObject(asarVal, inserted)
+      }
+      this.removeProp(unpackProp)
+      this.changes.push({
+        key: unpackProp != null ? `${name}.asarUnpack` : `${name}.asar`,
+        description: `folded ${copy.map(it => `asar.${it.key}`).join(", ")} into ${name}.asar (a platform-level asar replaces the root one in v27, so the v26 root-level values are copied)`,
+      })
+      return
+    }
     if (rootHasFlat) {
       manual("root-level asarUnpack / disableSanityCheckAsar / disableAsarIntegrity applied to this platform in v26.")
       return
     }
     if (unpackProp == null) {
+      return
+    }
+    // A root asar that sets unpack, disableSanityCheck or disableIntegrity may hold root-level options moved there, which applied to this
+    // platform in v26, or ones set for v27, which do not apply to it; one that is not an object literal, or that a spread may add to, may too.
+    const rootAsarMayHoldOptions =
+      rootAsarVal != null &&
+      !this.isNullish(rootAsarVal) &&
+      rootAsarVal.kind !== ts.SyntaxKind.TrueKeyword &&
+      rootAsarVal.kind !== ts.SyntaxKind.FalseKeyword &&
+      !(
+        ts.isObjectLiteralExpression(rootAsarVal) &&
+        !this.hasSpreadOrComputed(rootAsarVal) &&
+        ["unpack", "disableSanityCheck", "disableIntegrity"].every(key => this.getProp(rootAsarVal, key) == null)
+      )
+    if (rootAsarMayHoldOptions) {
+      manual(`${name}.asarUnpack is set alongside root-level asar options.`)
       return
     }
     if (asarVal.kind === ts.SyntaxKind.TrueKeyword) {

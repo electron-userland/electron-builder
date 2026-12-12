@@ -932,6 +932,78 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
   })
 })
 
+// The root-level asar options applied to every platform in v26, and the asar a platform sets replaces the root one in v27.
+describe("migrateProgrammaticSource — root-level asar options and a platform that sets its own asar", () => {
+  test.each<[string, string]>([
+    ["asar: true", `module.exports = {\n  appId: "a",\n  asarUnpack: ["**/*.node"],\n  mac: { asar: true, asarUnpack: ["Resources/**"] },\n}\n`],
+    [
+      "asar objects",
+      `module.exports = {\n  asar: { smartUnpack: true },\n  asarUnpack: "root/**",\n  disableSanityCheckAsar: true,\n  mac: { asar: true, asarUnpack: ["m/**"] },\n  win: { asar: {}, asarUnpack: "w/**" },\n  linux: { asar: false, asarUnpack: "x" },\n}\n`,
+    ],
+    [
+      "an asar that sets unpack and disableIntegrity",
+      `module.exports = {\n  "asar-unpack": "a",\n  disableAsarIntegrity: true,\n  masDev: { asar: { unpack: ["b"], disableIntegrity: false }, asarUnpack: "c" },\n}\n`,
+    ],
+    ["a root asar: false", `module.exports = {\n  asar: false,\n  asarUnpack: "root/**",\n  mac: { asar: { ordering: "o.txt" } },\n}\n`],
+  ])("%s gets a copy of them, as migrateConfig folds them, and a second run changes nothing", (_name, src) => {
+    const first = expectMigratesLikeMigrateConfig(src)
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+  })
+
+  test("a second run changes nothing where a platform without its own asar is left to the user", () => {
+    const src = `module.exports = {\n  asar: { smartUnpack: true },\n  asarUnpack: "root/**",\n  disableSanityCheckAsar: true,\n  mac: { asar: true, asarUnpack: ["m/**"] },\n  mas: { asarUnpack: ["mas/**"] },\n}\n`
+    const first = run(src, "electron-builder.cjs")
+    const { mas: _mas, ...expected } = migrateConfig(evalCjs(src)).migrated
+    const { mas, ...migrated } = evalCjs(first.code)
+    expect(migrated).toEqual(expected)
+    expect(mas).toEqual({ asarUnpack: ["mas/**"] })
+    expect(first.warnings).toEqual([expect.stringMatching(/^mas\.asar: mas\.asarUnpack is set alongside root-level asar options\. /)])
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.warnings).toEqual(first.warnings)
+  })
+
+  test.each<[string, string]>([
+    [
+      "its asar is not a literal",
+      `const macAsar = { smartUnpack: false }\nmodule.exports = { asarUnpack: ["a"], mac: { asar: macAsar, asarUnpack: ["m"] }, win: { asar: true } }\n`,
+    ],
+    ["the patterns to merge are not literals", `const extra = ["m"]\nmodule.exports = { asarUnpack: ["a"], mac: { asar: true, asarUnpack: extra }, win: { asar: true } }\n`],
+    ["its asar is a shorthand", `const asar = true\nmodule.exports = { asarUnpack: ["a"], mac: { asar }, win: { asar: true } }\n`],
+    ["the root asar is false", `const macAsar = {}\nmodule.exports = { asar: false, disableAsarIntegrity: true, mac: { asar: macAsar }, win: { asar: true } }\n`],
+  ])("they stay in place, and no platform gets a copy, when one cannot take it: %s", (_name, src) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings[0]).toMatch(
+      /^\[(asarUnpack|disableAsarIntegrity)\] were left in place: they applied to mac in v26, and migrate-schema cannot copy them into mac\.asar, which replaces the root asar in v27; move them by hand\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/
+    )
+    expect(result.warnings.slice(1).map(it => it.split(":")[0])).toEqual(["mac.asar", "win.asar"])
+  })
+
+  // An earlier run may have moved the root-level options into asar and left the platform to the user; a root asar may also be set for v27.
+  test.each<[string, string]>([
+    ["asar.unpack", `module.exports = {\n  asar: {\n    unpack: ["**/*.node"],\n  },\n  mac: { asar: true, asarUnpack: ["Resources/**"] },\n}\n`],
+    ["asar.disableSanityCheck", `module.exports = { asar: { disableSanityCheck: true, smartUnpack: true }, win: { asar: {}, asarUnpack: "w/**" } }\n`],
+    ["asar.disableIntegrity", `module.exports = { asar: { disableIntegrity: true }, masDev: { asar: true, asarUnpack: "m/**" } }\n`],
+    ["an asar a spread may add to", `const base = {}\nmodule.exports = { asar: { ...base }, linux: { asar: true, asarUnpack: "l/**" } }\n`],
+    ["an asar that is not a literal", `const shared = { unpack: ["a"] }\nmodule.exports = { asar: shared, mac: { asar: { smartUnpack: false }, asarUnpack: "m/**" } }\n`],
+  ])("a platform asarUnpack next to the root %s is left to the user", (_name, src) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^(mac|win|masDev|linux)\.asar: \1\.asarUnpack is set alongside root-level asar options\. In v27 a platform-level asar replaces the root one/),
+    ])
+  })
+
+  test("a platform asarUnpack next to a root asar without these options is moved", () => {
+    expectMigratesLikeMigrateConfig(`module.exports = { asar: { smartUnpack: false }, mac: { asar: true, asarUnpack: "m/**" } }\n`)
+  })
+})
+
 describe("migrateProgrammaticSource — nsis-web advisory", () => {
   test("nsis-web-only config is a no-op but still emits the advisory (code unchanged)", () => {
     const source = `export default {\n  win: { target: "nsis-web" },\n}\n`
