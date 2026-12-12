@@ -898,8 +898,12 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
     expect(objFromCjs(result.code).mac).toEqual({ asarUnpack: "m/**" })
   })
 
-  test("a platform asarUnpack is not moved when a spread may set the platform asar", () => {
-    const src = `const base = {}\nmodule.exports = { mac: { ...base, asarUnpack: "m/**" } }\n`
+  test.each<[string, string]>([
+    ["no asar of its own", `const base = {}\nmodule.exports = { mac: { ...base, asarUnpack: "m/**" } }\n`],
+    ["after its asar: true", `const base = {}\nmodule.exports = { mac: { asar: true, ...base, asarUnpack: "m/**" } }\n`],
+    ["after its asar: false", `const base = {}\nmodule.exports = { mac: { asar: false, ...base, asarUnpack: "m/**" } }\n`],
+    ["next to a root asar: false", `const base = {}\nmodule.exports = { asar: false, mac: { ...base, asarUnpack: "m/**" } }\n`],
+  ])("a platform asarUnpack is not moved when a spread may set the platform asar: %s", (_name, src) => {
     const result = run(src)
     expect(result.code).toBe(src)
     expect(result.warnings).toEqual([expect.stringMatching(/^mac\.asar: a spread or computed key in mac may set it\./)])
@@ -981,9 +985,62 @@ describe("migrateProgrammaticSource — root-level asar options and a platform t
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
     expect(result.warnings[0]).toMatch(
-      /^\[(asarUnpack|disableAsarIntegrity)\] were left in place: they applied to mac in v26, and migrate-schema cannot copy them into mac\.asar, which replaces the root asar in v27; move them by hand\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/
+      /^\[(asarUnpack|disableAsarIntegrity)\] were left in place: they applied to mac in v26, a platform-level asar replaces the root one in v27, and migrate-schema cannot copy them into mac\.asar; move them by hand\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/
     )
     expect(result.warnings.slice(1).map(it => it.split(":")[0])).toEqual(["mac.asar", "win.asar"])
+  })
+
+  // The asar such a platform may set replaces the root one in v27; moving the root-level options without a copy in it would drop them for good.
+  test.each<[string, string, string, string]>([
+    [
+      "a variable",
+      `const mac = { asar: true }\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  mac,\n}\n`,
+      "mac",
+      "mac is not an object literal and may set its own asar",
+    ],
+    [
+      "a condition",
+      `const portable = process.env.PORTABLE === "1"\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  win: portable ? { asar: { smartUnpack: false } } : { target: "nsis" },\n}\n`,
+      "win",
+      "win is not an object literal and may set its own asar",
+    ],
+    [
+      "a variable, next to a root asar: false",
+      `const winCfg = { asar: true }\nmodule.exports = {\n  npmRebuild: true,\n  asar: false,\n  asarUnpack: ["**/*.node"],\n  disableSanityCheckAsar: true,\n  win: winCfg,\n}\n`,
+      "win",
+      "win is not an object literal and may set its own asar",
+    ],
+    [
+      "a spread",
+      `const base = { asar: { smartUnpack: true } }\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  mac: { ...base, category: "public.app-category.developer-tools" },\n}\n`,
+      "mac",
+      "a spread or computed key may set mac.asar",
+    ],
+    [
+      "a spread after its asar",
+      `const base = { asar: { smartUnpack: false } }\nmodule.exports = {\n  npmRebuild: true,\n  disableAsarIntegrity: true,\n  mas: { asar: true, ...base },\n}\n`,
+      "mas",
+      "a spread or computed key may set mas.asar",
+    ],
+    [
+      "a computed key",
+      `const k = "asar"\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  linux: { [k]: true },\n}\n`,
+      "linux",
+      "a spread or computed key may set linux.asar",
+    ],
+  ])("they stay in place when a platform may set its own asar that migrate-schema cannot read: %s", (_name, src, platform, reason) => {
+    const first = run(src, "electron-builder.cjs")
+    expect(first.status).toBe("migrated")
+    const { npmRebuild, ...rest } = evalCjs(src)
+    expect(evalCjs(first.code)).toEqual({ ...rest, nativeModules: { npmRebuild } })
+    const kept = first.warnings.find(it => it.startsWith("["))
+    expect(kept).toMatch(/^\[[a-zA-Z, ]+\] were left in place: they applied to (\w+) in v26, a platform-level asar replaces the root one in v27, and /)
+    expect(kept).toContain(` they applied to ${platform} in v26, `)
+    expect(kept).toContain(`, and ${reason}; move them by hand. See ${CONFIG_CHANGES_URL}#asar-options-asar`)
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+    expect(second.warnings).toContain(kept)
   })
 
   // An earlier run may have moved the root-level options into asar and left the platform to the user; a root asar may also be set for v27.

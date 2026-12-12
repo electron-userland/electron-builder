@@ -1069,7 +1069,8 @@ class ConfigCodemod {
 
   /**
    * Moves the root-level asar options into `asar`, or removes them where `asar` is false. They applied to every platform in v26, so they move
-   * only when each platform that sets its own asar, which replaces the root one in v27, can take a copy of them (rulePlatformAsar adds it).
+   * only when each platform that may set its own asar, which replaces the root one in v27, can take a copy of them (rulePlatformAsar adds it):
+   * a platform section that is not an object literal, or in which a spread or computed key may set asar, keeps them in place.
    * Returns whether they were moved or removed.
    */
   private ruleAsar(root: any): boolean {
@@ -1082,17 +1083,26 @@ class ConfigCodemod {
     const moved = this.rootAsarOptions(root)
     const link = "See https://www.electron.build/docs/migration/v27-config-changes#asar-options-asar"
     const movedKeys = moved.map(it => it.key).join(", ")
-    // the platforms that set their own asar and cannot take a copy of the root-level options (rulePlatformAsar warns for each that sets one)
-    const uncopied =
-      moved.length === 0
-        ? []
-        : ASAR_PLATFORM_KEYS.filter(name => {
-            const platform = this.getObjectProp(root, name)
-            return platform != null && this.setsOwnAsar(platform) && this.rootAsarCopy(root, platform) == null
-          })
+    // the platforms that may set their own asar and cannot take a copy of the root-level options (rulePlatformAsar warns for each object
+    // literal among them that has an asarUnpack or sets its own asar)
+    const uncopied: Array<{ name: string; reason: string }> = []
+    for (const name of moved.length === 0 ? [] : ASAR_PLATFORM_KEYS) {
+      const section = this.propValue(root, name)
+      if (section === undefined || this.isNullish(section)) {
+        continue
+      }
+      const own = ts.isObjectLiteralExpression(section) ? this.propValue(section, "asar") : undefined
+      if (!ts.isObjectLiteralExpression(section)) {
+        uncopied.push({ name, reason: `${name} is not an object literal and may set its own asar` })
+      } else if (own !== undefined && this.isSpreadOrComputed(own)) {
+        uncopied.push({ name, reason: `a spread or computed key may set ${name}.asar` })
+      } else if (own !== undefined && !this.isNullish(own) && own.kind !== ts.SyntaxKind.FalseKeyword && this.rootAsarCopy(root, section) == null) {
+        uncopied.push({ name, reason: `migrate-schema cannot copy them into ${name}.asar` })
+      }
+    }
     const keptForUncopied =
-      `[${movedKeys}] were left in place: they applied to ${uncopied.join(", ")} in v26, and migrate-schema cannot copy them into ` +
-      `${uncopied.map(name => `${name}.asar`).join(", ")}, which replaces the root asar in v27; move them by hand. ${link}`
+      `[${movedKeys}] were left in place: they applied to ${uncopied.map(it => it.name).join(", ")} in v26, a platform-level asar replaces the root one ` +
+      `in v27, and ${uncopied.map(it => it.reason).join(", and ")}; move them by hand. ${link}`
 
     if (asarIsFalse) {
       const flatKeys = ["asar-unpack", "asar-unpack-dir", "asarUnpack", "disableSanityCheckAsar", "disableAsarIntegrity"].filter(k => this.getProp(root, k) != null)
@@ -1228,14 +1238,6 @@ class ConfigCodemod {
     return options
   }
 
-  /** Whether `platform` sets its own `asar` to anything but `false` or `null`, as rulePlatformAsar reads it. */
-  private setsOwnAsar(platform: any): boolean {
-    const ts = this.ts
-    const prop = this.getProp(platform, "asar")
-    const kind = prop != null && ts.isPropertyAssignment(prop) ? this.unwrap(prop.initializer).kind : null
-    return prop != null && kind !== ts.SyntaxKind.FalseKeyword && kind !== ts.SyntaxKind.NullKeyword
-  }
-
   /**
    * The asar entries that a copy of the root-level asar options adds to `platform`, whose own asar replaces the root one in v27, as
    * migrateConfig folds them: unpack lists the root patterns, then those of its asar and its asarUnpack, and the root disableSanityCheckAsar /
@@ -1280,8 +1282,9 @@ class ConfigCodemod {
   /**
    * Platform-level `asarUnpack` → `<platform>.asar.unpack`. A platform-level `asar` replaces the root one in v27, so a platform that sets its
    * own gets a copy of the root-level asar options, which applied to it in v26, when ruleAsar moved them (`rootAsarMoved`). A platform without
-   * one that has an asarUnpack next to root-level asar options, and a platform asarUnpack next to the options of a root asar object, which
-   * migrate-schema cannot tell from root-level ones moved there, are left to the user, with a warning.
+   * one that has an asarUnpack next to root-level asar options, a platform asarUnpack next to the options of a root asar object, which
+   * migrate-schema cannot tell from root-level ones moved there, and one in a platform whose asar a spread or computed key may set are left
+   * to the user, with a warning.
    */
   private rulePlatformAsar(root: any, platform: any, name: string, rootAsarMoved: boolean): void {
     const ts = this.ts
@@ -1307,6 +1310,14 @@ class ConfigCodemod {
       }
       return
     }
+    // a spread or computed key after its asar (anywhere when it has none) may set it; ruleAsar keeps the root-level options for this platform
+    const unread = this.propValue(platform, "asar")
+    if (unread !== undefined && this.isSpreadOrComputed(unread)) {
+      if (unpackProp != null) {
+        manual(`a spread or computed key in ${name} may set it.`)
+      }
+      return
+    }
 
     if (ownIsNull) {
       if (unpackProp == null) {
@@ -1327,10 +1338,7 @@ class ConfigCodemod {
         return
       }
       // a null asar is replaced by the object moveInto creates
-      if (!this.moveInto(platform, "asar", [{ prop: unpackProp, renameTo: "unpack" }], [], /* treatNullAsAbsent */ true)) {
-        manual(`a spread or computed key in ${name} may set it.`)
-        return
-      }
+      this.moveInto(platform, "asar", [{ prop: unpackProp, renameTo: "unpack" }], [], /* treatNullAsAbsent */ true)
       this.changes.push({ key: `${name}.asarUnpack`, description: `moved ${name}.asarUnpack → ${name}.asar.unpack` })
       return
     }
