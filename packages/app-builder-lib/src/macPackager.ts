@@ -51,7 +51,7 @@ import { isMacOsHighSierra } from "./util/mac/macosVersion.js"
 import { buildSingleArchFilesPattern, collectIdenticalSingleArchMachOFiles, collectSingleArchPackageNames } from "./util/archCompatibility.js"
 import { expandMacro as doExpandMacro } from "./util/macroExpander.js"
 import { resolveFunction } from "./util/resolve.js"
-import { DEVELOPER_CHANGES_URL } from "./util/config/legacyOptions.js"
+import { BUILD_CHANGES_URL, DEVELOPER_CHANGES_URL } from "./util/config/legacyOptions.js"
 import { makeUniversalApp } from "@electron/universal"
 
 export type CustomMacSignOptions = SignOptions
@@ -310,6 +310,18 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     const executableName = this.platformSpecificBuildOptions.executableName ?? this.info.config.executableName
     if (executableName != null) {
       assertSafeHelperName(executableName, "executableName")
+    }
+    const bundleName = macAppInfo.productFilename
+    if (bundleName.normalize("NFD") !== bundleName || macAppInfo.sanitizedProductName.normalize("NFD") !== macAppInfo.sanitizedProductName) {
+      log
+        .once("mac-bundle-name-not-nfd")
+        .warn(
+          { bundle: `${bundleName}.app` },
+          `the .app bundle and, in an unsigned build, the helper bundles and the executable are named with executableName / productName as configured; ` +
+            `electron-builder 26 wrote the NFD (decomposed) form of these file names. A signed build renames the files inside the bundle to NFD before signing, ` +
+            `but not the bundle itself. Update notarization, upload or other tooling that matches the bundle's file name byte for byte. ` +
+            `See ${BUILD_CHANGES_URL}#macos-productname-and-executablename-are-validated-not-sanitized`
+        )
     }
     return macAppInfo
   }

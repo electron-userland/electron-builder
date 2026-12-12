@@ -1,5 +1,6 @@
 import { InvalidConfigurationError } from "builder-util"
 import { sanitizeFileName } from "builder-util/internal"
+import { BUILD_CHANGES_URL } from "../../util/config/legacyOptions.js"
 
 /**
  * At runtime Electron locates its helper apps relative to the main application name, resolving each
@@ -15,7 +16,8 @@ export function assertSafeHelperName(name: string, field: string): void {
   const sanitized = sanitizeFileName(name)
   if (sanitized !== name) {
     throw new InvalidConfigurationError(
-      `${field} "${name}" is not a valid macOS app bundle name (it would be sanitized to "${sanitized}"). Set a ${field} that requires no filename sanitization.`
+      `${field} "${name}" is not a valid macOS app bundle name (it would be sanitized to "${sanitized}"). Set a ${field} that requires no filename sanitization. ` +
+        `See ${BUILD_CHANGES_URL}#macos-productname-and-executablename-are-validated-not-sanitized`
     )
   }
 }
