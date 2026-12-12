@@ -1,5 +1,21 @@
 # electron-forge-maker-nsis-web
 
+## 27.0.0-alpha.18
+### Patch Changes
+
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`2882e00`](https://github.com/electron-userland/electron-builder/commit/2882e00a0daabffab5c69ae7aff4387c50507149) [`86ffee8`](https://github.com/electron-userland/electron-builder/commit/86ffee83e27077bfd5aecc62d227faebbec9382d) [`f7815ba`](https://github.com/electron-userland/electron-builder/commit/f7815bab0f02f5e5b4c7149abac438086c34d5f7) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791) [`77357aa`](https://github.com/electron-userland/electron-builder/commit/77357aa1357e1bd918d381b7d9eaa689cc45ed0f) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.18`
+
+</details>
+
 ## 27.0.0-alpha.17
 ### Patch Changes
 

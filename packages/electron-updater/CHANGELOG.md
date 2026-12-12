@@ -1,5 +1,35 @@
 ## 7.0.0-alpha.13
 
+## 7.0.0-alpha.17
+### Major Changes
+
+- Fix(win)!: inside a quoted value of a Windows `publisherName` or certificate subject, `""` is one quote, as Windows writes it: a `publisherName` matches a value that holds a quote only when it is written with the quote (`CN="Acme ""Corp"""` for the common name `Acme "Corp"`), the `publisherName` derived from a certificate-store certificate keeps the quotes of its common name, and a backslash at the end of a distinguished name is a character of its last value. See https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-value-syntax _[`#10717`](https://github.com/electron-userland/electron-builder/pull/10717) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791)_
+- Fix(updater)!: with `pkexec` or `sudo`, and in an app that runs as root, a deb, rpm or pacman update is installed by a short `/bin/sh` script that root runs: it copies the package into a new directory only root can use as `update.deb`, `update.rpm` or `update.pacman`, after the updater's package type, checks the copy's checksum and installs the copy. The polkit (pkexec) authentication dialog names `/bin/sh`, polkit or sudoers rules that name the package manager do not apply to the install (where `sudo` elevates the install, it asks for the password on the app's terminal), and the `apt-get` / `pacman` repair runs only after the package manager failed. See https://www.electron.build/docs/migration/v27-runtime-changes#linux-update-checked-copy _[`#10686`](https://github.com/electron-userland/electron-builder/pull/10686) [`9bb4b38`](https://github.com/electron-userland/electron-builder/commit/9bb4b385817d52dfff3ac41a51a96868b4258892)_
+- Fix(updater)!: gksudo, kdesudo and beesu are not used to install a deb, rpm or pacman update: `pkexec` elevates the install, else `sudo`, and both run the install of the copy that root checks. Where one of these helpers is installed and `pkexec` is not, `sudo` asks for the password on the app's terminal or, with classic sudo, through an askpass helper, and electron-updater logs a warning once per updater. See https://www.electron.build/docs/migration/v27-runtime-changes#linux-gksudo-kdesudo-and-beesu-are-not-used _[`#10686`](https://github.com/electron-userland/electron-builder/pull/10686) [`9bb4b38`](https://github.com/electron-userland/electron-builder/commit/9bb4b385817d52dfff3ac41a51a96868b4258892)_
+- Fix(updater)!: `sudo` runs each command of a deb, rpm or pacman update install with `-k`: it ignores the credentials it has cached and caches none, so where sudoers requires a password, it asks for it for every command. See https://www.electron.build/docs/migration/v27-runtime-changes#linux-update-checked-copy _[`#10686`](https://github.com/electron-userland/electron-builder/pull/10686) [`9bb4b38`](https://github.com/electron-userland/electron-builder/commit/9bb4b385817d52dfff3ac41a51a96868b4258892)_
+
+### Patch Changes
+
+- Fix(updater): the install on quit gives the deb, rpm or pacman package manager a temp file as stderr and discards its stdout, rather than giving it pipes, so a package manager that is running when the app is killed is not stopped by SIGPIPE half way through the install _[`#10711`](https://github.com/electron-userland/electron-builder/pull/10711) [`a09debc`](https://github.com/electron-userland/electron-builder/commit/a09debc3246229a412b53d77d67c0bb9ff8bab82)_
+- Fix(updater): pick the update file by its name in the update manifest when its download URL does not end with that name, as with a private GitHub repository (whose release assets are downloaded from API URLs), a GitLab release link or a custom provider, instead of taking the first file listed _[`#10698`](https://github.com/electron-userland/electron-builder/pull/10698) [`36294d6`](https://github.com/electron-userland/electron-builder/commit/36294d6d59bb3d1cc876366ff796c87355073121)_
+
+  - An x64 app installs its own installer, not the arm64 or ia32 installer listed before it.
+  - A deb, rpm or pacman app downloads its own package, not the AppImage or another package listed before it, and a mac app downloads its zip, not the dmg listed before it.
+  - An arch in a directory that every file's download URL or URL in the update manifest has (the owner or name of the repository, a release tag, or the feed's base path) does not count as the arch of every file, so an x64 Mac gets its update instead of failing with `ERR_UPDATER_NO_FILES_PROVIDED` when the repository or feed is named for arm64.
+  - A Linux or mac app whose release lists only other package types (such as a deb and an rpm for an AppImage app, or a dmg and a pkg for a mac app) fails with `ERR_UPDATER_UPDATE_FILE_NOT_FOUND` or `ERR_UPDATER_ZIP_FILE_NOT_FOUND` instead of downloading one of them.
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.17`
+
+</details>
+
 ## 7.0.0-alpha.16
 ### Minor Changes
 

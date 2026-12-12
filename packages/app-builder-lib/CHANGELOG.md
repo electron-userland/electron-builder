@@ -1,5 +1,34 @@
 # app-builder-lib
 
+## 27.0.0-alpha.18
+### Major Changes
+
+- Fix(nsis)!: on Windows on ARM, a new per-machine installation by an NSIS installer for `arm64` without `x64` goes to `Program Files` instead of `Program Files (x86)` (an existing installation keeps its folder), and building such an installer with `perMachine: true` or `oneClick: false` warns once about it. See https://www.electron.build/docs/migration/v27-build-changes#nsis-arm64-per-machine-program-files _[`#10699`](https://github.com/electron-userland/electron-builder/pull/10699) [`86ffee8`](https://github.com/electron-userland/electron-builder/commit/86ffee83e27077bfd5aecc62d227faebbec9382d)_
+- Fix(win)!: inside a quoted value of a Windows `publisherName` or certificate subject, `""` is one quote, as Windows writes it: a `publisherName` matches a value that holds a quote only when it is written with the quote (`CN="Acme ""Corp"""` for the common name `Acme "Corp"`), the `publisherName` derived from a certificate-store certificate keeps the quotes of its common name, and a backslash at the end of a distinguished name is a character of its last value. See https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-value-syntax _[`#10717`](https://github.com/electron-userland/electron-builder/pull/10717) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791)_
+
+### Patch Changes
+
+- Fix: a dependency name in a package.json that is not one folder name or `@scope/name` (an empty, `.` or `..` segment, an `@` other than the one that starts the scope, a backslash, a colon or a NUL character) fails the build, naming the key and where it was found, whichever search directory or collector would run next; each key the collection keeps is checked as it is listed: as `npm list` reports it for npm, yarn and yarn berry, as `pnpm list` reports it, and as the pnpm collector or the node_modules traversal reads it from a package.json; each dependency is copied to a folder inside the `node_modules` of the package that depends on it, and a file whose path in app.asar leads outside the archive is refused before anything is written _[`#10715`](https://github.com/electron-userland/electron-builder/pull/10715) [`2882e00`](https://github.com/electron-userland/electron-builder/commit/2882e00a0daabffab5c69ae7aff4387c50507149)_
+- Fix: keep installed peerDependencies of production dependencies when collecting node_modules (#10642). Peers that are not installed, optional peers, and peers that are devDependencies of the app (including its workspace root or project dir) or ignored production dependencies (e.g. `electron`) are still left out. _[`#10680`](https://github.com/electron-userland/electron-builder/pull/10680) [`f7815ba`](https://github.com/electron-userland/electron-builder/commit/f7815bab0f02f5e5b4c7149abac438086c34d5f7)_
+- Fix(deps): require tar ^8.0.2 [security] _[`#10703`](https://github.com/electron-userland/electron-builder/pull/10703) [`77357aa`](https://github.com/electron-userland/electron-builder/commit/77357aa1357e1bd918d381b7d9eaa689cc45ed0f)_
+- Fix(squirrel)!: use `GH_TOKEN` / `GITHUB_TOKEN` for `squirrelWindows.remoteReleases` only when it is `true` or starts with `https://github.com/`; for a repository on another host that needs a token, set `squirrelWindows.remoteToken`. See https://www.electron.build/docs/migration/v27-build-changes#squirrel-remote-releases-token _[`#10718`](https://github.com/electron-userland/electron-builder/pull/10718) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9)_
+
+<details><summary>Updated 5 dependencies</summary>
+
+<small>
+
+[`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.17`
+- `electron-builder-squirrel-windows@27.0.0-alpha.18`
+- `dmg-builder@27.0.0-alpha.18`
+- `builder-util@27.0.0-alpha.18`
+- `electron-publish@27.0.0-alpha.18`
+
+</details>
+
 ## 27.0.0-alpha.17
 ### Patch Changes
 
