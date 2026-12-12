@@ -1,5 +1,6 @@
 import { log } from "builder-util"
 import { promises as fs } from "fs"
+import { createRequire } from "node:module"
 import * as path from "path"
 import { vi } from "vitest"
 import { MANUAL_STEPS, migrateSchema, parentConfigWarnings, quoteShellArgument, TYPESCRIPT_COMPILER_API_NOT_FOUND } from "../../packages/electron-builder/src/cli/migrate-schema"
@@ -17,9 +18,28 @@ test("without the TypeScript compiler API, a JS/TS config is left as it is for t
   await fs.writeFile(path.join(projectDir, "electron-builder.cjs"), source)
   vi.mocked(loadTypeScript).mockReturnValueOnce(null)
   await migrateSchema({ "project-dir": projectDir })
+  expect(loadTypeScript).toHaveBeenLastCalledWith(projectDir)
   expect(await fs.readFile(path.join(projectDir, "electron-builder.cjs"), "utf8")).toBe(source)
   // TypeScript 7 has no compiler API; @typescript/typescript6 provides the TypeScript 6 one next to it
   expect(TYPESCRIPT_COMPILER_API_NOT_FOUND).toContain("`npm i -D @typescript/typescript6`")
+  expect(TYPESCRIPT_COMPILER_API_NOT_FOUND).toContain("found neither in the project nor where electron-builder is installed")
+})
+
+// An electron-builder run with npx, or installed globally, has no TypeScript next to it.
+test("a JS/TS config and the JS/TS config it extends are read with the TypeScript compiler API of the project", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.getTempDir({ prefix: "migrate-schema-cli" })
+  await fs.mkdir(path.join(projectDir, "node_modules", "typescript"), { recursive: true })
+  // the TypeScript of this repository, recording the files it parses
+  await fs.writeFile(
+    path.join(projectDir, "node_modules", "typescript", "index.js"),
+    `const ts = require(${JSON.stringify(createRequire(import.meta.url).resolve("typescript"))})\n` +
+      "const parsed = []\n" +
+      "module.exports = Object.create(ts, { parsed: { value: parsed }, createSourceFile: { value: (fileName, ...rest) => (parsed.push(fileName), ts.createSourceFile(fileName, ...rest)) } })\n"
+  )
+  await fs.writeFile(path.join(projectDir, "electron-builder.cjs"), `module.exports = { extends: "./base.cjs", npmRebuild: true }\n`)
+  await fs.writeFile(path.join(projectDir, "base.cjs"), `module.exports = { nodeGypRebuild: true }\n`)
+  await migrateSchema({ "project-dir": projectDir, "dry-run": true })
+  expect(loadTypeScript(projectDir).parsed).toEqual([path.join(projectDir, "electron-builder.cjs"), path.join(projectDir, "base.cjs")])
 })
 
 test("the manual steps invert npmSkipBuildFromSource and list every key the migration removes", ({ expect }) => {

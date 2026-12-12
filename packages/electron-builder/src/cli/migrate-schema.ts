@@ -1698,7 +1698,7 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
     let needsMigration: boolean
     let parentExtends: unknown
     if (format === "js") {
-      const result = migrateProgrammaticSource(text, abs)
+      const result = migrateProgrammaticSource(text, abs, projectDir)
       if (result.status === "unsupported") {
         warnings.push(cannotRead)
         continue
@@ -1841,17 +1841,18 @@ export async function migrateSchema(args: any): Promise<void> {
 
 /** Logged when the TypeScript 5 or 6 compiler API the JS/TS codemod needs is not installed; the manual steps follow. */
 export const TYPESCRIPT_COMPILER_API_NOT_FOUND =
-  "auto-migration of programmatic configs needs the TypeScript 5 or 6 compiler API, which was not found (the `typescript` package of TypeScript 7 has none). " +
-  "Install `@typescript/typescript6` (e.g. `npm i -D @typescript/typescript6`, which works next to TypeScript 7) or `typescript@6`, or apply these changes manually:"
+  "auto-migration of programmatic configs needs the TypeScript 5 or 6 compiler API, which was found neither in the project nor where electron-builder is installed " +
+  "(the `typescript` package of TypeScript 7 has none). Install `@typescript/typescript6` in the project (e.g. `npm i -D @typescript/typescript6`, which works " +
+  "next to TypeScript 7) or `typescript@6`, or apply these changes manually:"
 
 async function migrateProgrammaticConfigFile(found: FoundConfig, location: string, projectDir: string, dryRun: boolean): Promise<void> {
-  if (loadTypeScript() == null) {
+  if (loadTypeScript(projectDir) == null) {
     log.warn({ file: location }, TYPESCRIPT_COMPILER_API_NOT_FOUND)
     printManualSteps()
     return
   }
 
-  const result = migrateProgrammaticSource(found.rawText, found.configFile!)
+  const result = migrateProgrammaticSource(found.rawText, found.configFile!, projectDir)
   for (const warning of await parentConfigWarnings(projectDir, location, result.extendsSpecs, new Set(found.configFile == null ? [] : [found.configFile]))) {
     log.warn(null, warning)
   }

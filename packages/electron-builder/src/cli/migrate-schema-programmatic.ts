@@ -49,12 +49,18 @@ const _require = createRequire(import.meta.url)
 // `typescript` is intentionally NOT a dependency of electron-builder — it is loaded lazily (same
 // pattern as js-yaml/json5/toml) and the feature degrades to manual steps when it is unavailable.
 // Types are kept loose (`any`) on purpose so no `typescript` types are required at compile time.
-let tsModuleCache: any | null | undefined
-export function loadTypeScript(): any | null {
-  if (tsModuleCache === undefined) {
-    tsModuleCache = findTypeScriptCompilerApi(_require)
+const tsModuleCache = new Map<string, any | null>()
+/**
+ * The TypeScript compiler API the codemod uses: the project's in `projectDir`, else the one where electron-builder is installed (an npx or
+ * global electron-builder has none next to it).
+ */
+export function loadTypeScript(projectDir: string): any | null {
+  let ts = tsModuleCache.get(projectDir)
+  if (ts === undefined) {
+    ts = findTypeScriptCompilerApi(createRequire(path.join(projectDir, "package.json"))) ?? findTypeScriptCompilerApi(_require)
+    tsModuleCache.set(projectDir, ts)
   }
-  return tsModuleCache
+  return ts
 }
 
 /**
@@ -115,11 +121,12 @@ interface ConfigRoot {
  * imports, functions, and formatting are untouched.
  *
  * The exported config object and the `config` of each `build()` call are migrated, also when declared in a variable. Pure: source string in,
- * result out. No file I/O. Returns status "unsupported" (with the source unchanged) when the TypeScript compiler API is not installed or
- * no config reduces to an object literal (a function that builds the object dynamically, spreads, computed keys, …).
+ * result out. No file I/O. Returns status "unsupported" (with the source unchanged) when the TypeScript compiler API is not installed (see
+ * {@link loadTypeScript} for where it is looked up from `projectDir`) or no config reduces to an object literal (a function that builds the
+ * object dynamically, spreads, computed keys, …).
  */
-export function migrateProgrammaticSource(sourceText: string, fileName: string): ProgrammaticMigrationResult {
-  const ts = loadTypeScript()
+export function migrateProgrammaticSource(sourceText: string, fileName: string, projectDir: string): ProgrammaticMigrationResult {
+  const ts = loadTypeScript(projectDir)
   if (ts == null) {
     return { code: sourceText, changes: [], warnings: [], advisories: [], extendsSpecs: [], status: "unsupported", unsupportedReason: "typescript-not-installed" }
   }

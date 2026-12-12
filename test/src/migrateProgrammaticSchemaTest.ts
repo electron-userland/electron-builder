@@ -1,4 +1,7 @@
+import { promises as fs } from "fs"
 import * as vm from "node:vm"
+import * as path from "path"
+import type { TmpDir } from "temp-file"
 import { describe, expect, test } from "vitest"
 import {
   FEED_QUERY_ADVISORY,
@@ -21,14 +24,14 @@ import { findTypeScriptCompilerApi, loadTypeScript, migrateProgrammaticSource } 
 
 /** Migrates `source`, and fails when the output has an object literal that sets a key twice (only its last value counts). */
 function run(source: string, fileName = "electron-builder.ts") {
-  const result = migrateProgrammaticSource(source, fileName)
+  const result = migrateProgrammaticSource(source, fileName, process.cwd())
   expect(duplicateKeys(result.code, fileName)).toEqual([])
   return result
 }
 
 /** The keys an object literal of `code` sets twice; a getter and a setter of one name count once. */
 function duplicateKeys(code: string, fileName: string): string[] {
-  const ts: any = loadTypeScript()
+  const ts: any = loadTypeScript(process.cwd())
   const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, /\.[cm]?ts$/.test(fileName) ? ts.ScriptKind.TS : ts.ScriptKind.JS)
   const duplicates: string[] = []
   const visit = (node: any): void => {
@@ -112,7 +115,7 @@ function literalToValue(ts: any, node: any): any {
 
 /** Parses a pure-literal `module.exports = {...}` source string back into a config object (no eval). */
 function objFromCjs(code: string): Record<string, any> {
-  const ts: any = loadTypeScript()
+  const ts: any = loadTypeScript(process.cwd())
   const sf = ts.createSourceFile("c.cjs", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   let objLit: any = null
   const find = (n: any): void => {
@@ -127,7 +130,7 @@ function objFromCjs(code: string): Record<string, any> {
 
 describe("migrateProgrammaticSource — environment", () => {
   test("typescript is resolvable in the test environment", () => {
-    expect(loadTypeScript()).not.toBeNull()
+    expect(loadTypeScript(process.cwd())).not.toBeNull()
   })
 })
 
@@ -1581,7 +1584,7 @@ export default {
 })
 
 describe("migrateProgrammaticSource — the TypeScript compiler API", () => {
-  const typescript = loadTypeScript()
+  const typescript = loadTypeScript(process.cwd())
   // the main export of the `typescript` package of TypeScript 7
   const typeScript7 = { version: "7.0.2", versionMajorMinor: "7.0" }
   const notInstalled = () => {
@@ -1597,6 +1600,26 @@ describe("migrateProgrammaticSource — the TypeScript compiler API", () => {
   test("@typescript/typescript6 is used next to the typescript package of TypeScript 7", () => {
     expect(findTypeScriptCompilerApi(id => (id === "typescript" ? typeScript7 : id === "@typescript/typescript6" ? typescript : notInstalled()))).toBe(typescript)
     expect(findTypeScriptCompilerApi(id => (id === "@typescript/typescript6" ? typescript : notInstalled()))).toBe(typescript)
+  })
+
+  /** A project directory whose node_modules holds `packages` (name → the source of its index.js). */
+  async function projectWith(tmpDir: TmpDir, packages: Record<string, string>): Promise<string> {
+    const projectDir = await tmpDir.getTempDir({ prefix: "migrate-schema-typescript" })
+    for (const [name, main] of Object.entries(packages)) {
+      await fs.mkdir(path.join(projectDir, "node_modules", name), { recursive: true })
+      await fs.writeFile(path.join(projectDir, "node_modules", name, "index.js"), main)
+    }
+    return projectDir
+  }
+  const compilerApi = (name: string) => `module.exports = { name: "${name}", createSourceFile() {}, ScriptKind: {}, SyntaxKind: {}, ScriptTarget: {} }\n`
+  const mainOfTypeScript7 = `module.exports = ${JSON.stringify(typeScript7)}\n`
+
+  // an electron-builder run with npx, or installed globally, has no TypeScript next to it
+  test("is looked up from the project, then where electron-builder is installed", async ({ tmpDir }) => {
+    expect(loadTypeScript(await projectWith(tmpDir, { typescript: compilerApi("typescript") })).name).toBe("typescript")
+    const nextToTypeScript7 = await projectWith(tmpDir, { typescript: mainOfTypeScript7, "@typescript/typescript6": compilerApi("@typescript/typescript6") })
+    expect(loadTypeScript(nextToTypeScript7).name).toBe("@typescript/typescript6")
+    expect(loadTypeScript(await projectWith(tmpDir, { typescript: mainOfTypeScript7 }))).toBe(typescript)
   })
 })
 
