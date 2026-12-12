@@ -125,6 +125,29 @@ test("static config with only a kept key: warns, is not rewritten, and is not 'a
   }
 })
 
+// Rewriting the file would drop its comments, on every run.
+test("electron-builder.yml whose only v26 options are ones migrate-schema leaves in place is not rewritten", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+  const configPath = path.join(projectDir, "electron-builder.yml")
+  const source = [
+    "# kept keys",
+    "squirrelWindows:",
+    "  customSquirrelVendorDir: ./vendor # vendored Squirrel",
+    "win:",
+    "  sign:",
+    "    type: signtool",
+    "  azureSignOptions:",
+    "    endpoint: https://e",
+    "mac:",
+    "  sign: ./sign.js",
+    "  hardenedRuntime: true",
+    "",
+  ].join("\n")
+  await fs.writeFile(configPath, source)
+  await migrateSchema({ "project-dir": projectDir })
+  expect(await fs.readFile(configPath, "utf8")).toBe(source)
+})
+
 // The build reads electron-builder.json with json5, so comments and trailing commas are valid there.
 test("electron-builder.json with comments and a trailing comma is migrated and written back as plain JSON", async ({ expect, tmpDir }) => {
   const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
