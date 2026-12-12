@@ -934,7 +934,7 @@ class ConfigCodemod {
       const entries = buildEntries(braceIndent + this.indentUnit)
       if (entries.length === 0) {
         this.removeProp(asarProp)
-        this.changes.push({ key: "asar", description: "removed redundant asar: true (asar is enabled by default; the explicit `true` is not needed)" })
+        this.changes.push({ key: "asar", description: "removed redundant asar: true (asar is enabled by default; the explicit `true` is not needed)", validInV27: true })
       } else {
         this.replaceValue(asarProp.initializer, this.objectLiteralTextAt(entries, braceIndent))
         const keys = entries.map(e => e.slice(0, e.indexOf(":")))
@@ -1486,7 +1486,11 @@ class ConfigCodemod {
     if (present.length === 0 && !hasSignIgnore) {
       if (signIsNull) {
         this.removeProp(existingSignProp)
-        this.changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (v26 "no custom signer" = v27 default; sign: null now means skip signing)` })
+        this.changes.push({
+          key: `${name}.sign`,
+          description: `removed ${name}.sign: null (v26 "no custom signer" = v27 default; sign: null now means skip signing)`,
+          validInV27: true,
+        })
       }
       return
     }
