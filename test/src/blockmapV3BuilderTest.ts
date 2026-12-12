@@ -399,7 +399,7 @@ describe("createBlockmap — one .blockmap, in the `blockmap` format", () => {
     expect(await build("platform-json.exe", ">=7", ">=6")).toBe(false)
   })
 
-  it("writes the v3 format by default: one .blockmap artifact, carrying the artifact's size and sha512", async ({ expect, tmpDir }) => {
+  it("writes the v3 format by default: one .blockmap artifact, carrying the artifact's size and sha512, and the map's own sha512", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.createTempDir()
     const data = makeTestData(600_000, 4321)
     const file = path.join(dir, "App Setup 1.0.0.exe")
@@ -410,13 +410,23 @@ describe("createBlockmap — one .blockmap, in the `blockmap` format", () => {
     const target = { name: "nsis" }
     const updateInfo = await createBlockmap(file, target as any, packager as any, "App-Setup-1.0.0.exe", null, { regions })
 
-    expect(updateInfo).toEqual({ size: data.length, sha512: createHash("sha512").update(data).digest("base64") })
+    const fileInfo = { size: data.length, sha512: createHash("sha512").update(data).digest("base64") }
     expect(packager.emitArtifactBuildCompleted).toHaveBeenCalledTimes(1)
     const [event] = packager.emitArtifactBuildCompleted.mock.calls[0]
-    expect(event).toEqual({ file: `${file}${BLOCK_MAP_FILE_SUFFIX}`, safeArtifactName: `App-Setup-1.0.0.exe${BLOCK_MAP_FILE_SUFFIX}`, target, arch: null, packager, updateInfo })
+    // the .blockmap artifact carries the installer's update info, as before
+    expect(event).toEqual({
+      file: `${file}${BLOCK_MAP_FILE_SUFFIX}`,
+      safeArtifactName: `App-Setup-1.0.0.exe${BLOCK_MAP_FILE_SUFFIX}`,
+      target,
+      arch: null,
+      packager,
+      updateInfo: fileInfo,
+    })
 
     // the binary map, with the region at the finer v2 chunker
     const bytes = await readFile(event.file)
+    // the installer's update info gains the SHA-512 of the published map
+    expect(updateInfo).toEqual({ ...fileInfo, blockMapSha512: createHash("sha512").update(bytes).digest("base64") })
     expect(isBlockMapV3(bytes)).toBe(true)
     const map = decodeBlockMapV3(bytes)
     expect(map.header.fileSize).toBe(data.length)
@@ -443,7 +453,12 @@ describe("createBlockmap — one .blockmap, in the `blockmap` format", () => {
     const latest = await build("latest.exe", "latest")
 
     expect(isBlockMapV3(jsonMap.bytes)).toBe(false)
-    expect(jsonMap.updateInfo).toEqual(binaryMap.updateInfo)
+    // the same size and sha512 for the artifact; blockMapSha512 hashes each published map
+    const { blockMapSha512: jsonMapSha512, ...jsonFileInfo } = jsonMap.updateInfo
+    const { blockMapSha512: binaryMapSha512, ...binaryFileInfo } = binaryMap.updateInfo
+    expect(jsonFileInfo).toEqual(binaryFileInfo)
+    expect(jsonMapSha512).toBe(createHash("sha512").update(jsonMap.bytes).digest("base64"))
+    expect(binaryMapSha512).toBe(createHash("sha512").update(binaryMap.bytes).digest("base64"))
     expect(latest.bytes.equals(binaryMap.bytes)).toBe(true)
 
     // the JSON map is buildBlockMap's (STORED_MEMBER_CHUNKER inside the region)
@@ -479,7 +494,7 @@ describe("createBlockmap — one .blockmap, in the `blockmap` format", () => {
     expect(packager.emitArtifactBuildCompleted).not.toHaveBeenCalled()
   })
 
-  it("the files[] entry of latest.yml is the same for either format: url, sha512 and size", async ({ expect, tmpDir }) => {
+  it("the files[] entry of latest.yml carries url, sha512, size and the block map's blockMapSha512", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.createTempDir()
     const file = path.join(dir, "App Setup 1.2.3.exe")
     await writeFile(file, makeTestData(50_000, 3))
@@ -499,11 +514,15 @@ describe("createBlockmap — one .blockmap, in the `blockmap` format", () => {
       [{ provider: "generic", url: "https://example.com/updates" } as GenericServerOptions]
     )
     expect(tasks).toHaveLength(1)
-    expect(tasks[0].info.files).toEqual([{ url: "App Setup 1.2.3.exe", sha512: updateInfo.sha512, size: 50_000 }])
+    const blockMapSha512 = createHash("sha512")
+      .update(await readFile(`${file}${BLOCK_MAP_FILE_SUFFIX}`))
+      .digest("base64")
+    expect(updateInfo.blockMapSha512).toBe(blockMapSha512)
+    expect(tasks[0].info.files).toEqual([{ url: "App Setup 1.2.3.exe", sha512: updateInfo.sha512, size: 50_000, blockMapSha512 }])
 
     await writeUpdateInfoFiles(tasks, { emitArtifactCreated: vi.fn().mockResolvedValue(undefined) } as any)
     const yml: any = yamlLoad(await readFile(path.join(dir, "latest.yml"), "utf-8"))
-    expect(yml.files[0]).toEqual({ url: "App Setup 1.2.3.exe", sha512: updateInfo.sha512, size: 50_000 })
+    expect(yml.files[0]).toEqual({ url: "App Setup 1.2.3.exe", sha512: updateInfo.sha512, size: 50_000, blockMapSha512 })
     expect(yml.path).toBeUndefined()
   })
 })
