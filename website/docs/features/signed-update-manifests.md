@@ -331,7 +331,7 @@ An install trusts the **list** of public keys embedded in its `app-update.yml`, 
 2. **Keep dual-signing** for as long as you want installs that predate the first bridge release to be able to update.
 3. **Drop the old key** from the environment. Manifests are signed by the new key only; every install that took a bridge release keeps verifying. Installs that never did stop updating (`ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`) and must be reinstalled or served from a separate feed still signed with the old key.
 
-Better still, embed the *next* key before you need it: set `updateManifest.publicKey` to `[current, next]` and keep the next private key offline. A compromise of the current key can then be answered by switching to the next key at once, with no bridge release. Note that a trust list does not protect against a leaked key itself while installs still list it — remove it from the list as fast as adoption allows. The full procedure — including compromise handling, key storage advice, and the equivalent steps for Windows, macOS, and Linux code-signing keys — is in the [Key Rotation](./key-rotation.md) runbook.
+Better still, embed the *next* key before you need it: set `updateManifest.publicKey` to `[current, next]` and keep the next private key offline. Replacing the current key is then a switch to the next key at once, with no bridge release. A key verifies every manifest signed with it for as long as installs list it, so remove a key you replace from the list as fast as adoption allows. The full procedure — including replacing a key at once, key storage advice, and the equivalent steps for Windows, macOS, and Linux code-signing keys — is in the [Key Rotation](./key-rotation.md) runbook.
 
 ## Related: Linux package signature enforcement
 
