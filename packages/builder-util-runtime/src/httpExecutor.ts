@@ -308,12 +308,13 @@ Please double check that your authentication token is correct. Due to security r
 
   protected doDownload(requestOptions: RequestOptions, options: DownloadCallOptions, redirectCount: number) {
     const request = this.createRequest(requestOptions, (response: IncomingMessage) => {
-      if (response.statusCode! >= 400) {
-        options.callback(
-          new Error(
-            `Cannot download "${requestOptions.protocol || "https:"}//${requestOptions.hostname}${requestOptions.path}", status ${response.statusCode}: ${response.statusMessage}`
-          )
-        )
+      const code = response.statusCode ?? 0
+      if (code >= 400) {
+        // the body is not used: drain it, so the response ends and releases its socket (see the redirect below)
+        response.resume()
+        // the path without its query, which can carry credentials (e.g. a signed release asset link)
+        const url = `${requestOptions.protocol || "https:"}//${requestOptions.hostname}${(requestOptions.path ?? "").replace(/[?#].*$/s, "")}`
+        options.callback(new HttpError(code, `Cannot download "${url}", status ${code}: ${response.statusMessage}`))
         return
       }
 
@@ -321,13 +322,27 @@ Please double check that your authentication token is correct. Due to security r
       // response stream is in progress. Stop waiting and reject so consumer can catch the error.
       response.on("error", options.callback)
 
-      // this code not relevant for Electron (redirect event instead handled)
-      const redirectUrl = safeGetHeader(response, "location")
+      // Node.js reports a redirect as a 3xx response, Electron's net reports 301/302/303/307/308 as "redirect" events (see
+      // addRedirectHandlers) and any other 3xx as a response: a Location on a response that is not 3xx is ignored
+      const redirectUrl = code >= 300 && code < 400 ? safeGetHeader(response, "location") : null
       if (redirectUrl != null) {
-        if (redirectCount < this.maxRedirects) {
-          this.doDownload(HttpExecutor.prepareRedirectUrlOptions(redirectUrl, requestOptions), options, redirectCount + 1)
-        } else {
+        // the body of the redirect is not used: drain it, so the response ends and releases its socket, whose timeout would otherwise
+        // call back a second time
+        response.resume()
+        if (redirectCount >= this.maxRedirects) {
           options.callback(this.createMaxRedirectError())
+          return
+        }
+        // a response listener: a throw (from preparing the options, or from sending the new request) would escape as an uncaught
+        // exception and the download would never settle
+        try {
+          const redirectOptions = HttpExecutor.prepareRedirectUrlOptions(redirectUrl, requestOptions)
+          if (redirectOptions.protocol !== "http:" && redirectOptions.protocol !== "https:") {
+            throw new Error(`Cannot follow the redirect to the "${redirectOptions.protocol ?? ""}" protocol`)
+          }
+          this.doDownload(redirectOptions, options, redirectCount + 1)
+        } catch (e: unknown) {
+          options.callback(e instanceof Error ? e : new Error(`Cannot follow the redirect: ${String(e)}`))
         }
         return
       }
@@ -351,10 +366,13 @@ Please double check that your authentication token is correct. Due to security r
 
   private addTimeOutHandler(request: any, callback: (error: Error) => void, timeout: number) {
     request.on("socket", (socket: Socket) => {
-      socket.setTimeout(timeout, () => {
+      const onTimeout = () => {
         request.abort()
         callback(new Error("Request timed out"))
-      })
+      }
+      socket.setTimeout(timeout, onTimeout)
+      // a keep-alive agent keeps the socket after the request and sets its own idle timeout on it: that timeout is not this request's
+      request.once("close", () => socket.removeListener("timeout", onTimeout))
     })
   }
 
@@ -362,10 +380,6 @@ Please double check that your authentication token is correct. Due to security r
     const newOptions = configureRequestOptionsFromUrl(redirectUrl, { ...options })
     // the target is hostname and port: Electron's net prefers `host` (where ElectronHttpExecutor moves a `Host` header) over them
     delete newOptions.host
-    const headers = newOptions.headers
-    if (headers == null) {
-      return newOptions
-    }
 
     const originalUrl = HttpExecutor.reconstructOriginalUrl(options)
     const parsedRedirectUrl = parseUrl(redirectUrl, options)
@@ -373,7 +387,15 @@ Please double check that your authentication token is correct. Due to security r
     if (HttpExecutor.isCrossOriginRedirect(originalUrl, parsedRedirectUrl)) {
       if (debug.enabled) {
         debug(`Cross-origin redirect (${originalUrl.host} → ${parsedRedirectUrl.host}): stripping sensitive headers`)
+        if (newOptions.auth != null) {
+          // the origins only: never the credentials
+          debug(`Cross-origin redirect (${originalUrl.origin} → ${parsedRedirectUrl.origin}): dropping the request's auth option`)
+        }
       }
+      // Node's `auth` option becomes a Basic Authorization header on the request, so it is a credential for the original origin: it is
+      // never sent on to another origin, whatever the headers are
+      delete newOptions.auth
+      const headers = newOptions.headers ?? {}
       for (const key of Object.keys(headers)) {
         if (SENSITIVE_REDIRECT_HEADERS.has(normalizeName(key))) {
           delete (headers as Record<string, unknown>)[key]
