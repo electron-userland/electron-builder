@@ -179,7 +179,11 @@ describe("a private key is never a trusted key", () => {
       const error = errorOf(() => parsePublicKey(value))
       expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY" })
       expect(error.message).not.toContain(body)
+      expect(error.message).toMatch(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#unreadable-update-manifest-key$/)
     }
+    // the DER of a private key without its PEM label is read as a public key, which it is not: refused, never derived
+    const der = createPrivateKey(privateKeyPem).export({ type: "pkcs8", format: "der" }).toString("base64")
+    expect(() => parsePublicKey(der)).toThrow()
     expect(parsePublicKey(publicKeyPem).type).toBe("public")
   })
 

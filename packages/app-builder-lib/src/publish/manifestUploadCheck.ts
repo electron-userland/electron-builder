@@ -96,6 +96,10 @@ export async function checkUpdateManifestBeforeUpload(file: string, config: Conf
     log.info({ ...fields, keyId: verification.keyId }, "update manifest verified before upload")
     return
   }
+  // a trust list that electron-updater refuses is not a cutover: no signing key makes it usable
+  if (verification.invalidTrustList === true) {
+    throw new InvalidConfigurationError(`${log.filePath(file)} cannot be checked against updateManifest.publicKey: ${verification.reason}. Nothing was uploaded. See ${DOCS}`)
+  }
   if (updateManifest?.allowSigningKeyOutsideTrustList === true) {
     log.warn(
       { ...fields, reason: verification.reason },

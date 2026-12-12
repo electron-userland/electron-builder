@@ -603,6 +603,8 @@ describe("AppUpdater: updateManifestPublicKey in app-update.yml", () => {
       // the error of its own, which says what the entry is
       expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY", message: expect.stringContaining("is a private key (the value is not shown)") })
       expect((error as Error).message).not.toContain(otherPrivateKeyPem.split("\n")[1])
+      // a hard error from a behaviour change, which links to its migration notes like the others
+      expect((error as Error).message).toMatch(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#unreadable-update-manifest-key$/)
     }
   })
 

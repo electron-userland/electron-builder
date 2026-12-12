@@ -323,8 +323,9 @@ function verifyManifestSignature(manifest: Manifest, apps: Array<PackagedApp>, o
     if (verification.ok) {
       return [result("verified", `signed by ${verification.keyId}, a key in the configuration (no packaged app was found to read the trust list from)`)]
     }
+    // a trust list that electron-updater refuses fails whatever allowSigningKeyOutsideTrustList says, as an embedded one does below
     return [
-      updateManifest?.allowSigningKeyOutsideTrustList === true
+      updateManifest?.allowSigningKeyOutsideTrustList === true && verification.invalidTrustList !== true
         ? cutover(`not signed by a key of updateManifest.publicKey (${verification.reason})`)
         : result("failed", verification.reason),
     ]

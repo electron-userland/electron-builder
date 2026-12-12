@@ -319,7 +319,7 @@ The Bitbucket and Keygen providers now report a manifest they cannot parse (inva
 
 ### An update manifest key that cannot be read fails the update check {#unreadable-update-manifest-key}
 
-**How you'll find out:** **Silent** at build time, except for an entry of `updateManifest.publicKey` that is not an Ed25519 public key, such as a private key, which fails the build with an `InvalidConfigurationError`. On users' machines the update check fails with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY` or `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE`; every error but the one for a private key links here.
+**How you'll find out:** **Silent** at build time, except for an entry of `updateManifest.publicKey` that is not an Ed25519 public key, such as a private key, which fails the build with an `InvalidConfigurationError`. On users' machines the update check fails with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY` or `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE`; every one of these errors links here.
 
 electron-updater verifies the [update manifest signature](../features/signed-update-manifests.md) with the keys of `autoUpdater.updateManifestPublicKey` when it holds a key, otherwise with the `updateManifestPublicKey` of `app-update.yml`, which electron-builder writes from the signing keys. `null` or `undefined`, an empty or blank string, and a list of such strings in `autoUpdater.updateManifestPublicKey` count as not set. Without a key in either, the signature is not verified and a warning is logged.
 

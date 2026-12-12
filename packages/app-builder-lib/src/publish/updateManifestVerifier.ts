@@ -185,14 +185,18 @@ export function updateManifestPlatform(file: string): "mac" | "win" | "linux" {
   return "win"
 }
 
-export type UpdateManifestVerification = { readonly ok: true; readonly keyId: string } | { readonly ok: false; readonly reason: string }
+/**
+ * The outcome of {@link verifyUpdateManifestContent}. `invalidTrustList` marks a trust list that electron-updater refuses as a whole (an entry
+ * that is not an Ed25519 public key): no signing key makes it usable, so `allowSigningKeyOutsideTrustList` does not turn it into a skip.
+ */
+export type UpdateManifestVerification = { readonly ok: true; readonly keyId: string } | { readonly ok: false; readonly reason: string; readonly invalidTrustList?: true }
 
 /**
  * Verifies the bytes of an update manifest (`latest*.yml`) the way electron-updater does: parsed with js-yaml's
- * `load` (as `Provider.parseUpdateInfo`), refused when it carries no signature (`ERR_UPDATER_MANIFEST_NOT_SIGNED`) or
- * when a key of `trustedKeys` given as text is not an Ed25519 public key, even next to one that verifies it
- * (`ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`), and accepted when any of `trustedKeys` validates one of its
- * signatures. Invalid YAML, a manifest of the wrong shape and a malformed key are reported as a failure, never thrown;
+ * `load` (as `Provider.parseUpdateInfo`), refused when a key of `trustedKeys` given as text is not an Ed25519 public key, signed
+ * manifest or not and even next to one that verifies it (`ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`, with `invalidTrustList`
+ * set), or when it carries no signature (`ERR_UPDATER_MANIFEST_NOT_SIGNED`), and accepted when any of `trustedKeys` validates one of
+ * its signatures. Invalid YAML, a manifest of the wrong shape and a malformed key are reported as a failure, never thrown;
  * a key is named by its position, never by its value.
  */
 export function verifyUpdateManifestContent(content: string, trustedKeys: Array<string | KeyObject>): UpdateManifestVerification {
@@ -206,14 +210,8 @@ export function verifyUpdateManifestContent(content: string, trustedKeys: Array<
   } catch (e: any) {
     return { ok: false, reason: `the manifest is not valid YAML: ${e.message || e}` }
   }
-  if (collectManifestSignatures(info).length === 0) {
-    return { ok: false, reason: "the manifest is not signed" }
-  }
-  if (trustedKeys.length === 0) {
-    return { ok: false, reason: "no trusted public key to verify the manifest with" }
-  }
-  // as electron-updater does, every entry is parsed before a signature is tried; a trust list reaches here as normalizePublicKeyList
-  // returns it, so the position is the one electron-updater names
+  // as electron-updater does, every entry is parsed before the manifest's signatures are looked at; a trust list reaches here as
+  // normalizePublicKeyList returns it, so the position is the one electron-updater names
   const keys: Array<KeyObject> = []
   for (const [index, key] of trustedKeys.entries()) {
     if (typeof key !== "string") {
@@ -227,8 +225,15 @@ export function verifyUpdateManifestContent(content: string, trustedKeys: Array<
       return {
         ok: false,
         reason: `entry #${index + 1} of ${trustedKeys.length} of the trust list is not an Ed25519 public key, which electron-updater requires of every entry: ${e.message || e}`,
+        invalidTrustList: true,
       }
     }
+  }
+  if (collectManifestSignatures(info).length === 0) {
+    return { ok: false, reason: "the manifest is not signed" }
+  }
+  if (keys.length === 0) {
+    return { ok: false, reason: "no trusted public key to verify the manifest with" }
   }
   try {
     const result = verifyManifestSignatures(info, keys)

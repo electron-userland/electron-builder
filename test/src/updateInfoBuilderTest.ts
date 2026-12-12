@@ -654,7 +654,7 @@ test(`loadUpdateSigningKeys takes at most ${MAX_MANIFEST_SIGNATURES} keys, the s
   expect(loadUpdateSigningKeys({ signingKey: keys.slice(1) })).toHaveLength(MAX_MANIFEST_SIGNATURES)
   expect(() => loadUpdateSigningKeys({ signingKey: keys })).toThrow(
     new InvalidConfigurationError(
-      "17 update manifest signing keys from updateManifest.signingKey: a manifest carries at most 16 signatures, and electron-updater rejects one with more. Sign with at most 16 keys."
+      "17 update manifest signing keys from updateManifest.signingKey: a manifest carries at most 16 signatures, and electron-updater rejects one with more. Sign with at most 16 keys. See https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
     )
   )
   // the same limit for the keys of one PEM value or of the environment variable

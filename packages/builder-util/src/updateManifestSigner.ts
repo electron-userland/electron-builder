@@ -185,7 +185,7 @@ function validateSigningKeys(pems: Array<string>, source: string): Array<string>
   if (pems.length > MAX_MANIFEST_SIGNATURES) {
     throw new InvalidConfigurationError(
       `${pems.length} update manifest signing keys from ${source}: a manifest carries at most ${MAX_MANIFEST_SIGNATURES} signatures, and electron-updater rejects one with more. ` +
-        `Sign with at most ${MAX_MANIFEST_SIGNATURES} keys.`
+        `Sign with at most ${MAX_MANIFEST_SIGNATURES} keys. See https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required`
     )
   }
   const seen = new Map<string, number>()

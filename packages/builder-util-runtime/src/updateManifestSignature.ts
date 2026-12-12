@@ -17,6 +17,9 @@ export const UPDATE_MANIFEST_SIGNATURE_VERSION = "EBUM1"
  */
 export const MAX_MANIFEST_SIGNATURES = 16
 
+/** The migration notes on update manifest keys that cannot be used, which the error for a private key links to. */
+const UNREADABLE_MANIFEST_KEY_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key"
+
 /** The length of an Ed25519 signature, in bytes. */
 const ED25519_SIGNATURE_LENGTH = 64
 
@@ -261,7 +264,8 @@ export function parsePublicKey(value: string): KeyObject {
   // with PRIVATE KEY (PRIVATE KEY, ENCRYPTED PRIVATE KEY, EC PRIVATE KEY, ...)
   if (trimmed.includes("PRIVATE KEY")) {
     throw newError(
-      "An update manifest public key is a private key (the value is not shown). Configure its public key, which `electron-builder create-update-key` prints, and keep the private key secret",
+      "An update manifest public key is a private key (the value is not shown). Configure the public key of the pair, which `electron-builder create-update-key` prints " +
+        `when it creates the key (\`openssl pkey -pubout -in <private key file>\` derives it), and keep the private key secret. See ${UNREADABLE_MANIFEST_KEY_DOCS}`,
       "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY"
     )
   }
