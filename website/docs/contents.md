@@ -167,7 +167,7 @@ Use `extraResources` for native binaries, CLI tools, or data files that need to 
 
 ## Symbolic Links {#symbolic-links}
 
-Only the build configuration is trusted. The files electron-builder copies (the app directory, `node_modules`, and the `extraResources` / `extraFiles` / `extraDistFiles` sources) and the symlinks among them are not: a symlink planted in a dependency or a copied directory could otherwise make the build package files from elsewhere on the build machine (SSH keys, credentials), or write outside the output directory. electron-builder therefore checks packaged files, copied symlinks and write destinations by their real path.
+Only the build configuration is trusted. The files electron-builder copies (the app directory, `node_modules`, and the `extraResources` / `extraFiles` / `extraDistFiles` sources) and the symlinks among them are checked by their real path: a packaged file has to resolve inside the workspace or the package-manager store, a copied symlink has to stay inside the app (with the exceptions below), and every destination electron-builder writes has to stay inside the output directory.
 
 ### Linked files must resolve inside the workspace {#linked-files-must-resolve-inside-the-workspace}
 
