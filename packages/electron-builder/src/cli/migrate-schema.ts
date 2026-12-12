@@ -28,6 +28,11 @@ const _require = createRequire(import.meta.url)
 export interface MigrationChange {
   readonly key: string
   readonly description: string
+  /**
+   * Set on a change that rewrites a value a v27 config can have as well: the redundant root `asar: true`, and a bare `mac`/`mas`/`masDev`
+   * `sign: null`, which v26 read as "no custom signer" and v27 reads as "do not sign". Such a change alone does not show v26 options.
+   */
+  readonly validInV27?: true
 }
 
 export interface MigrationResult {
@@ -511,7 +516,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
         changes.push({ key: "asar", description: `replaced asar: true with an asar object carrying ${Object.keys(asarSub).join(", ")}` })
       } else {
         delete c.asar
-        changes.push({ key: "asar", description: "removed redundant asar: true (asar is enabled by default; the explicit `true` is not needed)" })
+        changes.push({ key: "asar", description: "removed redundant asar: true (asar is enabled by default; the explicit `true` is not needed)", validInV27: true })
       }
     } else if (Object.keys(asarSub).length > 0) {
       c.asar = asarSub
@@ -1040,7 +1045,11 @@ function migrateMacSigning(platform: Record<string, any>, name: string, changes:
     // Only thing to fix is a semantically-flipped bare null
     if (existingSign === null) {
       delete platform.sign
-      changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (v26 "no custom signer" = v27 default; sign: null now means skip signing)` })
+      changes.push({
+        key: `${name}.sign`,
+        description: `removed ${name}.sign: null (v26 "no custom signer" = v27 default; sign: null now means skip signing)`,
+        validInV27: true,
+      })
     }
     return
   }
@@ -1566,9 +1575,11 @@ export function quoteShellArgument(arg: string, platform: NodeJS.Platform = proc
 /**
  * Warnings for the config files of the project that `extendsValue` (the `extends` of `child`) names, and the ones those extend in turn,
  * that `migrate-schema` would rewrite or cannot read: it rewrites only the config it loaded, while the build checks the config merged with
- * them. A file with only advisories (a valid v27 config can have them) or only keys that migrate-schema leaves in place and reports is not
- * named. An entry is resolved against the project directory, as the build does; one with no file there (a package path, which the build
- * resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS config's own `extends` is not followed.
+ * them. A file with only advisories (a valid v27 config can have them), only keys that migrate-schema leaves in place and reports, or only
+ * rewrites of values a v27 config can have as well ({@link MigrationChange.validInV27}) is not named: on a v27 file, a bare `mac.sign: null`
+ * means "do not sign", and the build warns when it skips signing for one. An entry is resolved against the project directory, as the build
+ * does; one with no file there (a package path, which the build resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS
+ * config's own `extends` is not followed.
  */
 export async function parentConfigWarnings(projectDir: string, child: string, extendsValue: unknown, seen: Set<string>): Promise<string[]> {
   const warnings: string[] = []
@@ -1608,9 +1619,9 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
         warnings.push(cannotRead)
         continue
       }
-      needsMigration = result.status === "migrated"
+      needsMigration = result.status === "migrated" && result.changes.some(change => change.validInV27 !== true)
     } else if (isPlainObject(parsed)) {
-      needsMigration = migrateConfig(parsed).changes.length > 0
+      needsMigration = migrateConfig(parsed).changes.some(change => change.validInV27 !== true)
     } else {
       warnings.push(cannotRead)
       continue

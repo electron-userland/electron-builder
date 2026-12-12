@@ -491,7 +491,7 @@ All macOS code-signing options live inside a single `sign` object on `mac` (and 
 
 To skip signing, use `mac.sign.identity: null` (or `mac.sign: null`); on the command line, `-c.mac.sign.identity=null`. The same structure applies to `mas` and `masDev`.
 
-In v26, `mac.sign: null` meant "no custom signer" and the app was still signed; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev`; a build that still has it skips signing with a warning that links here.
+In v26, `mac.sign: null` meant "no custom signer" and the app was still signed; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev` in the config it rewrites, but does not name a file your config `extends` for one, because a v27 file can set it to skip signing. A build whose configuration has it skips signing with a warning that links here.
 
 A few of these accepted `null` in v26 as "unset" but do not in v27 (`type`, `provisioningProfile`, `binaries`, `signIgnore`, `singleArchFiles`, `x64ArchFiles`); `migrate-schema` drops those `null`s and does not move them. `identity: null` is kept — it means "skip signing".
 

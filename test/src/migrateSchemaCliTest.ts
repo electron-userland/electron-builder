@@ -241,6 +241,25 @@ describe("parentConfigWarnings", () => {
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./nsis.json", "./squirrel.json", "./squirrel.cjs"], new Set())).toEqual([])
   })
 
+  // migrate-schema drops the redundant asar: true, which means the same in v26 and v27
+  test("a valid v27 parent with asar: true is not named, unless it has a v26 option too", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "asar.json"), JSON.stringify({ asar: true, nativeModules: { npmRebuild: false } }))
+    await fs.writeFile(path.join(projectDir, "asar.cjs"), `module.exports = { asar: true, nativeModules: { npmRebuild: false } }\n`)
+    await fs.writeFile(path.join(projectDir, "asar-v26.json"), JSON.stringify({ asar: true, npmRebuild: false }))
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", ["./asar.json", "./asar.cjs", "./asar-v26.json"], new Set())
+    expect(warnings.map(it => it.split(",")[0])).toEqual(["electron-builder.yml extends ./asar-v26.json"])
+  })
+
+  // In v27, a bare sign: null means "do not sign": following the advice on a v27 parent would turn signing on. A v26 parent's sign: null
+  // ("no custom signer") is not named either; the build warns when a sign: null skips signing.
+  test("a parent with a bare mac.sign: null is not named", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "unsigned.json"), JSON.stringify({ mac: { sign: null }, mas: { sign: null } }))
+    await fs.writeFile(path.join(projectDir, "unsigned.cjs"), `module.exports = { mac: { sign: null }, masDev: { sign: null } }\n`)
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./unsigned.json", "./unsigned.cjs"], new Set())).toEqual([])
+  })
+
   test.for([
     ["a file that does not parse", "bad.yml", "mac: [unclosed\n"],
     ["a file that is not an object", "scalar.yml", "just a string\n"],
