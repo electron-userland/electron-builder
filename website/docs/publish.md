@@ -163,7 +163,7 @@ Whatever is detected here becomes the publish/update destination and, for auto-u
   source=.git/config provider=github owner=my-org repo=my-app
 ```
 
-Check that it is the repository you expect, and keep control of it. GitHub releases an owner or repository name for re-registration once it is renamed, transferred or deleted, so anyone who then claims that name can publish releases that already-installed copies of your app will download. Set `owner` and `repo` explicitly to avoid depending on detection at all:
+Check that it is the repository you expect, and keep control of it: already-installed copies of your app download the releases of that owner and repository for as long as they run, also after it is renamed, transferred or deleted and GitHub frees the name for re-registration. Set `owner` and `repo` explicitly to avoid depending on detection at all:
 
 ```json5
 {
