@@ -22,7 +22,7 @@ export function isRemoveStageDirEvenIfDebug() {
 }
 
 /**
- * Only `true` or `1` count: unlike the other boolean flags, an empty value does not. Offline mode drops
+ * Only `true` or `1` count: like PUBLISH_FOR_PULL_REQUEST, and unlike the other boolean flags, an empty value does not. Offline mode drops
  * the timestamp from Windows signatures, and a CI template that maps an unset variable into the
  * environment exports an empty value — that must not silently ship untimestamped release binaries.
  */
@@ -33,8 +33,12 @@ export function isOfflineModeEnabled() {
 
 // ─── Publishing ───────────────────────────────────────────────────────────────
 
+/**
+ * Only `true` publishes a pull-request build: an empty value, which a CI template that maps an unset variable into the environment
+ * exports, leaves the build unpublished, so that it does not publish with the release credentials.
+ */
 export function isPublishForPullRequest() {
-  return isEnvTrue(process.env.PUBLISH_FOR_PULL_REQUEST)
+  return process.env.PUBLISH_FOR_PULL_REQUEST?.trim() === "true"
 }
 
 // ─── Package metadata / dependencies ─────────────────────────────────────────

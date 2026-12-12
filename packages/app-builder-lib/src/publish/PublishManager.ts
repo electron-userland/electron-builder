@@ -77,8 +77,8 @@ import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 
 const publishForPrWarning =
-  "There are serious security concerns with PUBLISH_FOR_PULL_REQUEST=true (see the  CircleCI documentation (https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests) for details)" +
-  "\nIf you have SSH keys, sensitive env vars or AWS credentials stored in your project settings and untrusted forks can make pull requests against your repo, then this option isn't for you."
+  "PUBLISH_FOR_PULL_REQUEST=true gives pull-request builds your publish credentials: set it only if untrusted forks cannot open pull requests against the repository " +
+  "(https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests)"
 
 const debug = _debug("electron-builder:publish")
 
@@ -281,7 +281,7 @@ export class PublishManager implements PublishContext {
       log.info(
         {
           reason: "current build is a part of pull request",
-          solution: `set env PUBLISH_FOR_PULL_REQUEST to true to force code signing\n${publishForPrWarning}`,
+          solution: `set PUBLISH_FOR_PULL_REQUEST=true to publish pull-request builds\n${publishForPrWarning}`,
         },
         "publishing will be skipped"
       )
