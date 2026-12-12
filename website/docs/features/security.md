@@ -88,7 +88,7 @@ When a GitHub or Bitbucket publish configuration omits `owner`/`repo`, electron-
   source=.git/config provider=github owner=my-org repo=my-app
 ```
 
-That name has to stay yours. GitHub frees an owner or repository name for re-registration as soon as it is renamed, transferred or deleted, and whoever claims it next can publish a release that installed copies of your app will download and run. Set `owner` and `repo` explicitly rather than relying on detection, and do not retire the namespace while builds are still in the field.
+Installed copies keep downloading the releases of that owner and repository for as long as they run, also after it is renamed, transferred or deleted and GitHub frees the name for re-registration. Set `owner` and `repo` explicitly rather than relying on detection, and keep the namespace while builds are still in the field.
 
 **See also:** [GitHub repository detection](../publish.md#github-repository-and-bintray-package)
 
