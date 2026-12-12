@@ -167,6 +167,34 @@ test.ifMac("mac updates", async ({ expect, tmpDir }) => {
   }
 })
 
+test.ifMac("mac update proxy server answers a request without a URL with 404", async ({ expect, tmpDir }) => {
+  const mockNativeUpdater = new TestNativeUpdater()
+  mockForNodeRequire("electron", { autoUpdater: mockNativeUpdater })
+
+  const { port, close } = await serveMacUpdate(tmpDir, "mac-updater-no-url-test")
+  const updater = new MacUpdater(undefined, await createTestAppAdapter())
+  try {
+    updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+      provider: "generic",
+      url: `http://127.0.0.1:${port}`,
+    })
+    tuneTestUpdater(updater)
+    ;(updater as any)._testOnlyOptions.platform = process.platform
+    const updateCheckResult = await updater.checkForUpdates()
+    await updateCheckResult?.downloadPromise
+
+    // http.Server always sets the URL; the proxy must not depend on it. With valid credentials, so that the request gets past the auth check
+    const statusCodes: Array<number> = []
+    const response = { writeHead: (statusCode: number) => statusCodes.push(statusCode), end: () => {} }
+    const request = { url: undefined, method: "GET", headers: { authorization: mockNativeUpdater.feedHeaders.Authorization } }
+    ;(updater as any).server.emit("request", request, response)
+    expect(statusCodes).toEqual([404])
+  } finally {
+    ;(updater as any).closeServerIfExists()
+    close()
+  }
+})
+
 test.ifMac("mac updates abort when verifyUpdateFile rejects the downloaded temp zip", async ({ expect, tmpDir }) => {
   const mockNativeUpdater = new TestNativeUpdater()
 
