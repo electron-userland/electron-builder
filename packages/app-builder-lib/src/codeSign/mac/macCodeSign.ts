@@ -38,8 +38,8 @@ export function isSignAllowed(isPrintWarn = true): boolean {
 
   if (isPullRequest()) {
     const buildForPrWarning =
-      "There are serious security concerns with CSC_FOR_PULL_REQUEST=true (see the  CircleCI documentation (https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests) for details)" +
-      "\nIf you have SSH keys, sensitive env vars or AWS credentials stored in your project settings and untrusted forks can make pull requests against your repo, then this option isn't for you."
+      "CSC_FOR_PULL_REQUEST=true gives pull-request builds your signing credentials: set it only if untrusted forks cannot open pull requests against the repository " +
+      "(https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests)"
 
     if (isCscForPullRequest()) {
       if (isPrintWarn) {
@@ -49,7 +49,7 @@ export function isSignAllowed(isPrintWarn = true): boolean {
       if (isPrintWarn) {
         // https://github.com/electron-userland/electron-builder/issues/1524
         log.warn(
-          "Current build is a part of pull request, code signing will be skipped." + "\nSet env CSC_FOR_PULL_REQUEST to true to force code signing." + `\n${buildForPrWarning}`
+          "Current build is a part of pull request, code signing will be skipped." + "\nSet CSC_FOR_PULL_REQUEST=true to sign pull-request builds." + `\n${buildForPrWarning}`
         )
       }
       return false
