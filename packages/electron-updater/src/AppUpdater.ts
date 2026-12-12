@@ -317,9 +317,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * Meant for development and local test servers: set it to `!app.isPackaged` so that it never ships enabled. A packaged app with it set
    * logs a warning once, the first time it loads update info (an update check, or the validation of an update pending install). Set it to
    * `true` in a packaged app only for a feed that cannot be served over `https`:
-   * anyone on the network path can then tamper with the update information and files, so only a
-   * [signed update manifest](https://www.electron.build/docs/features/signed-update-manifests) and the code signature of the update
-   * protect it. A server's authentication challenge on a request that is not `https` and not to a loopback
+   * over `http`, the update information and files are checked only by a
+   * [signed update manifest](https://www.electron.build/docs/features/signed-update-manifests) and the code signature of the update.
+   * A server's authentication challenge on a request that is not `https` and not to a loopback
    * host is then cancelled without emitting `login`, as its authenticity cannot be determined: serve the feed over `https` for the app's
    * `login` handler to answer it.
    *
