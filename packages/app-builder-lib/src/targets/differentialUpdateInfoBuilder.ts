@@ -30,7 +30,7 @@ export const LATEST_BLOCK_MAP_FORMAT: BlockMapFormat = "v3"
  * The format of the `.blockmap` files of a build. The map is read by the updater already installed in the users' apps, which
  * `electronUpdaterCompatibility` describes, so:
  *
- * - unset: the binary format when the range allows only electron-updater 7 and later, else the JSON format (with a warning);
+ * - unset: the binary format when the range allows only electron-updater versions that read it (6.9.0 and later), else the JSON format (with a warning);
  * - `"latest"`: the newest format the range allows (today the same; unlike unset, it follows future formats);
  * - `"v2"`: the JSON format;
  * - `"v3"`: the binary format, which fails the build when the range includes electron-updater versions that cannot read it.

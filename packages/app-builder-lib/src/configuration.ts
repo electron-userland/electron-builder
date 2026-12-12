@@ -109,11 +109,11 @@ export interface CommonConfiguration {
    * differential downloads. The map is read by the updater already installed in your users' apps, so the format follows
    * `electronUpdaterCompatibility` (default `">=7"`):
    *
-   * - unset: `"v3"` when `electronUpdaterCompatibility` includes only electron-updater 7 and later, else `"v2"`, with a build
+   * - unset: `"v3"` when `electronUpdaterCompatibility` includes only electron-updater 6.9.0 and later, else `"v2"`, with a build
    *   warning.
    * - `"v3"`: a binary block map that electron-updater fetches in parts with HTTP `Range` requests (only the parts that changed
    *   since the installed version), with finer blocks for stored members such as an uncompressed `app.asar`. Needs electron-updater
-   *   7 or later: with an `electronUpdaterCompatibility` that includes earlier versions, the build fails.
+   *   6.9.0 or later: with an `electronUpdaterCompatibility` that includes earlier versions, the build fails.
    * - `"v2"`: the gzipped JSON block map every electron-updater version reads, downloaded in full on every update; the package and
    *   block map are the same as electron-builder 26 wrote.
    * - `"latest"`: the newest format the `electronUpdaterCompatibility` range supports (currently the same as unset). A future
