@@ -1661,8 +1661,8 @@ export function quoteShellArgument(arg: string, platform: NodeJS.Platform = proc
  * them. A file with only advisories (a valid v27 config can have them), only keys that migrate-schema leaves in place and reports, or only
  * rewrites of values a v27 config can have as well ({@link MigrationChange.validInV27}) is not named: on a v27 file, a bare `mac.sign: null`
  * means "do not sign", and the build warns when it skips signing for one. An entry is resolved against the project directory, as the build
- * does; one with no file there (a package path, which the build resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS
- * config's own `extends` is not followed.
+ * does; one with no file there (a package path, which the build resolves from node_modules) and the `react-cra` preset are skipped. The
+ * `extends` of a JS/TS config is read where it is a string literal, or an array literal of them.
  */
 export async function parentConfigWarnings(projectDir: string, child: string, extendsValue: unknown, seen: Set<string>): Promise<string[]> {
   const warnings: string[] = []
@@ -1696,6 +1696,7 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
     }
 
     let needsMigration: boolean
+    let parentExtends: unknown
     if (format === "js") {
       const result = migrateProgrammaticSource(text, abs)
       if (result.status === "unsupported") {
@@ -1703,8 +1704,10 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
         continue
       }
       needsMigration = result.status === "migrated" && result.changes.some(change => change.validInV27 !== true)
+      parentExtends = result.extendsSpecs
     } else if (isPlainObject(parsed)) {
       needsMigration = migrateConfig(parsed).changes.some(change => change.validInV27 !== true)
+      parentExtends = parsed.extends
     } else {
       warnings.push(cannotRead)
       continue
@@ -1712,9 +1715,7 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
     if (needsMigration) {
       warnings.push(`${child} extends ${file}, which uses v26 options: migrate-schema rewrites only ${child}. Run \`${command}\` as well. ${link}`)
     }
-    if (isPlainObject(parsed)) {
-      warnings.push(...(await parentConfigWarnings(projectDir, file, parsed.extends, seen)))
-    }
+    warnings.push(...(await parentConfigWarnings(projectDir, file, parentExtends, seen)))
   }
   return warnings
 }
@@ -1771,7 +1772,8 @@ export async function migrateSchema(args: any): Promise<void> {
       log.error(
         { projectDir },
         `no config found — checked the "build" key of package.json and electron-builder.{${CONFIG_FILE_EXTENSIONS.join(",")}}. ` +
-          "If your config file has another name (e.g. one you pass to `electron-builder --config`), run `electron-builder migrate-schema --config <path>`"
+          "If your config file has another name (e.g. one you pass to `electron-builder --config`), run `electron-builder migrate-schema --config <path>`, " +
+          "or, for a build script that passes `config` to `build()`, `electron-builder migrate-schema --config <script>`"
       )
     }
     process.exit(1)
@@ -1785,7 +1787,7 @@ export async function migrateSchema(args: any): Promise<void> {
 
   // Programmatic formats (JS/TS) are rewritten surgically via an AST-located text codemod.
   if (found.format === "js") {
-    await migrateProgrammaticConfigFile(found, location, dryRun)
+    await migrateProgrammaticConfigFile(found, location, projectDir, dryRun)
     return
   }
 
@@ -1837,17 +1839,22 @@ export async function migrateSchema(args: any): Promise<void> {
   log.info({ file: written }, "wrote migrated config")
 }
 
-async function migrateProgrammaticConfigFile(found: FoundConfig, location: string, dryRun: boolean): Promise<void> {
+/** Logged when the TypeScript 5 or 6 compiler API the JS/TS codemod needs is not installed; the manual steps follow. */
+export const TYPESCRIPT_COMPILER_API_NOT_FOUND =
+  "auto-migration of programmatic configs needs the TypeScript 5 or 6 compiler API, which was not found (the `typescript` package of TypeScript 7 has none). " +
+  "Install `@typescript/typescript6` (e.g. `npm i -D @typescript/typescript6`, which works next to TypeScript 7) or `typescript@6`, or apply these changes manually:"
+
+async function migrateProgrammaticConfigFile(found: FoundConfig, location: string, projectDir: string, dryRun: boolean): Promise<void> {
   if (loadTypeScript() == null) {
-    log.warn(
-      { file: location },
-      "auto-migration of programmatic configs requires the 'typescript' package, which was not found. Install it (e.g. `npm i -D typescript`) or apply these changes manually:"
-    )
+    log.warn({ file: location }, TYPESCRIPT_COMPILER_API_NOT_FOUND)
     printManualSteps()
     return
   }
 
   const result = migrateProgrammaticSource(found.rawText, found.configFile!)
+  for (const warning of await parentConfigWarnings(projectDir, location, result.extendsSpecs, new Set(found.configFile == null ? [] : [found.configFile]))) {
+    log.warn(null, warning)
+  }
 
   const printAdvisories = () => {
     for (const advisory of result.advisories) {
@@ -1891,43 +1898,47 @@ async function migrateProgrammaticConfigFile(found: FoundConfig, location: strin
   log.info({ file: location }, "wrote migrated config")
 }
 
+/** The changes to make by hand, printed when a programmatic config cannot be migrated automatically. */
+export const MANUAL_STEPS: ReadonlyArray<string> = [
+  "",
+  "• Remove electronCompile",
+  "• Remove framework, nodeVersion, launchUiVersion",
+  "• Remove disableDefaultIgnoredFiles (root and mac/mas/masDev/win/linux); include a default-excluded file with an explicit fileOptions.files glob instead",
+  "• Replace npmSkipBuildFromSource with buildDependenciesFromSource, inverting the value (npmSkipBuildFromSource: true → buildDependenciesFromSource: false)",
+  '• Move buildDependenciesFromSource, nodeGypRebuild, npmRebuild, nativeRebuilder into nativeModules (rename nativeRebuilder → rebuildMode; drop a "legacy" value)',
+  "• Rename asar-unpack / asar-unpack-dir / asar.unpackDir → asarUnpack; then move asarUnpack → asar.unpack",
+  "• Move mac/mas/masDev/win/linux asarUnpack → <platform>.asar.unpack (a platform-level asar replaces the root one, so copy the root asar options into it)",
+  "• Move disableSanityCheckAsar → asar.disableSanityCheck",
+  "• Move disableAsarIntegrity → asar.disableIntegrity",
+  "• asar: true stays valid; replace it with an asar object only to hold the moved asar options",
+  "• Remove appImage.systemIntegration",
+  "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",
+  "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20), keeping artifactName and publish on snapcraft; if snapcraft is already set, delete snap (v26 ignored it)",
+  '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and remove vPrefixedTagName: true (tagNamePrefix defaults to "v", and a non-empty tagNamePrefix wins over vPrefixedTagName); an empty tagNamePrefix tags releases without a prefix',
+  "• Move win.signtoolOptions → win.sign: { type: 'signtool', ...fields }",
+  "• Move win.azureSignOptions → win.sign: { type: 'azure', ...fields }; move untyped extra keys into win.sign.additionalMetadata",
+  "• Remove win.signExecutable and win.signAndEditExecutable; where either was false, set win.sign: false (resource editing always runs in v27)",
+  "• Move helper-bundle-id → mac.helperBundleId",
+  "• Replace squirrelWindows.noMsi with squirrelWindows.msi (inverted)",
+  "• Replace squirrelWindows.customSquirrelVendorDir with a toolsets.squirrel custom bundle (it must contain an electron-winstaller/vendor/ subtree)",
+  "• Move nsis/nsisWeb customNsisBinary.debugLogging → installerDebugLogging (it needs a log-enabled NSIS: the default toolsets.nsis or a log-enabled custom bundle); remove customNsisBinary and customNsisResources; for a custom NSIS, set toolsets.nsis to a custom bundle built from the default NSIS bundle (makensis, the NSIS plugins under plugins/ or windows/Plugins/, and elevate.exe at the bundle root), with the checksum of that bundle archive (SHA-256 hex or base64 SHA-512): https://www.electron.build/docs/migration/v26-to-v27#step-4-custom-nsis-migration-guide",
+  "• Move mac/mas/masDev signing fields (identity, entitlements, entitlementsInherit, entitlementsLoginHelper, hardenedRuntime, type, requirements, timestamp, binaries, strictVerify, preAutoEntitlements, provisioningProfile, additionalArguments) into the `sign` object; rename signIgnore → sign.ignore; remove gatekeeperAssess",
+  "• Remove mac/mas/masDev sign: null (in v27 it skips signing) and the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+  "• Move mac/mas/masDev mergeASARs / singleArchFiles / x64ArchFiles into the `universal` object",
+  "• Rename electronDownload → electronGet (mirror → mirrorOptions.mirror; isVerifyChecksum:false → unsafelyDisableChecksums:true; drop cache/customDir/customFilename/strictSSL/platform/arch/version/force)",
+  '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"; remove toolsets.linuxToolsMac (replaced by toolsets.archive)',
+  "• Move root-level package.json directories → build.directories",
+  "• Move files / extraResources / extraFiles → fileOptions.files / fileOptions.extraResources / fileOptions.extraFiles, at the root and in mac/mas/masDev/win/linux",
+  '• Replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] (and add "!pdb" to a mac/mas/masDev/win/linux fileOptions.excludedExts that lists "default"); replace includePdb: false with fileOptions.excludedExts: ["default"]',
+  "",
+  "• Run migrate-schema with --config for each config file your config extends",
+  "• For programmatic configs (JS/TS/MJS/CJS), apply the above changes manually to your config object",
+  "• For additional guidance, check the migration walkthrough: https://www.electron.build/docs/migration/v26-to-v27",
+  "• Full list of breaking changes: https://www.electron.build/docs/migration/v27-breaking-changes",
+]
+
 function printManualSteps() {
-  const steps = [
-    "",
-    "• Remove electronCompile",
-    "• Remove framework, nodeVersion, launchUiVersion",
-    "• Rename npmSkipBuildFromSource → buildDependenciesFromSource",
-    '• Move buildDependenciesFromSource, nodeGypRebuild, npmRebuild, nativeRebuilder into nativeModules (rename nativeRebuilder → rebuildMode; drop a "legacy" value)',
-    "• Rename asar-unpack / asar-unpack-dir / asar.unpackDir → asarUnpack; then move asarUnpack → asar.unpack",
-    "• Move mac/mas/masDev/win/linux asarUnpack → <platform>.asar.unpack (a platform-level asar replaces the root one, so copy the root asar options into it)",
-    "• Move disableSanityCheckAsar → asar.disableSanityCheck",
-    "• Move disableAsarIntegrity → asar.disableIntegrity",
-    "• Replace asar: true with an asar object (e.g. asar: {} or omit entirely - asar is enabled by default)",
-    "• Remove appImage.systemIntegration",
-    "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",
-    "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20), keeping artifactName and publish on snapcraft; if snapcraft is already set, delete snap (v26 ignored it)",
-    '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and remove vPrefixedTagName: true (tagNamePrefix defaults to "v", and a non-empty tagNamePrefix wins over vPrefixedTagName); an empty tagNamePrefix tags releases without a prefix',
-    "• Move win.signtoolOptions → win.sign: { type: 'signtool', ...fields }",
-    "• Move win.azureSignOptions → win.sign: { type: 'azure', ...fields }; move untyped extra keys into win.sign.additionalMetadata",
-    "• Remove win.signAndEditExecutable (resource editing always runs in v27); replace win.signExecutable: false with win.sign: false",
-    "• Move helper-bundle-id → mac.helperBundleId",
-    "• Replace squirrelWindows.noMsi with squirrelWindows.msi (inverted)",
-    "• Replace squirrelWindows.customSquirrelVendorDir with a toolsets.squirrel custom bundle (it must contain an electron-winstaller/vendor/ subtree)",
-    "• Move nsis/nsisWeb customNsisBinary.debugLogging → installerDebugLogging (it needs a log-enabled NSIS: the default toolsets.nsis or a log-enabled custom bundle); remove customNsisBinary and customNsisResources; for a custom NSIS, set toolsets.nsis to a custom bundle built from the default NSIS bundle (makensis, the NSIS plugins under plugins/ or windows/Plugins/, and elevate.exe at the bundle root), with the checksum of that bundle archive (SHA-256 hex or base64 SHA-512): https://www.electron.build/docs/migration/v26-to-v27#step-4-custom-nsis-migration-guide",
-    "• Move mac/mas/masDev signing fields (identity, entitlements, entitlementsInherit, entitlementsLoginHelper, hardenedRuntime, type, requirements, timestamp, binaries, strictVerify, preAutoEntitlements, provisioningProfile, additionalArguments) into the `sign` object; rename signIgnore → sign.ignore; remove gatekeeperAssess",
-    "• Move mac/mas/masDev mergeASARs / singleArchFiles / x64ArchFiles into the `universal` object",
-    "• Rename electronDownload → electronGet (mirror → mirrorOptions.mirror; isVerifyChecksum:false → unsafelyDisableChecksums:true; drop cache/customDir/customFilename/strictSSL/platform/arch/version/force)",
-    '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"; remove toolsets.linuxToolsMac (replaced by toolsets.archive)',
-    "• Move root-level package.json directories → build.directories",
-    "• Move files / extraResources / extraFiles → fileOptions.files / fileOptions.extraResources / fileOptions.extraFiles, at the root and in mac/mas/masDev/win/linux",
-    '• Replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] (and add "!pdb" to a mac/mas/masDev/win/linux fileOptions.excludedExts that lists "default"); replace includePdb: false with fileOptions.excludedExts: ["default"]',
-    "",
-    "• Run migrate-schema with --config for each config file your config extends",
-    "• For programmatic configs (JS/TS/MJS/CJS), apply the above changes manually to your config object",
-    "• For additional guidance, check the migration walkthrough: https://www.electron.build/docs/migration/v26-to-v27",
-    "• Full list of breaking changes: https://www.electron.build/docs/migration/v27-breaking-changes",
-  ]
-  for (const step of steps) {
+  for (const step of MANUAL_STEPS) {
     process.stdout.write(`  ${step}\n`)
   }
 }
