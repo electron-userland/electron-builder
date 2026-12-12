@@ -1911,6 +1911,7 @@ export const MANUAL_STEPS: ReadonlyArray<string> = [
   "• Move mac/mas/masDev/win/linux asarUnpack → <platform>.asar.unpack (a platform-level asar replaces the root one, so copy the root asar options into it)",
   "• Move disableSanityCheckAsar → asar.disableSanityCheck",
   "• Move disableAsarIntegrity → asar.disableIntegrity",
+  "• Copy the root asarUnpack / disableSanityCheckAsar / disableAsarIntegrity (as unpack / disableSanityCheck / disableIntegrity) into the asar of each mac/mas/masDev/win/linux that sets its own asar (true or an object), whether or not it has an asarUnpack: a platform-level asar replaces the root one",
   "• asar: true stays valid; replace it with an asar object only to hold the moved asar options",
   "• Remove appImage.systemIntegration",
   "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",

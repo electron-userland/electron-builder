@@ -49,6 +49,8 @@ test("the manual steps invert npmSkipBuildFromSource and list every key the migr
       "• Remove win.signExecutable and win.signAndEditExecutable; where either was false, set win.sign: false (resource editing always runs in v27)",
       "• Remove disableDefaultIgnoredFiles (root and mac/mas/masDev/win/linux); include a default-excluded file with an explicit fileOptions.files glob instead",
       "• Remove mac/mas/masDev sign: null (in v27 it skips signing) and the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+      // a platform asar: true next to a root asarUnpack, without an asarUnpack of its own, needs the copy as well
+      "• Copy the root asarUnpack / disableSanityCheckAsar / disableAsarIntegrity (as unpack / disableSanityCheck / disableIntegrity) into the asar of each mac/mas/masDev/win/linux that sets its own asar (true or an object), whether or not it has an asarUnpack: a platform-level asar replaces the root one",
     ])
   )
   expect(MANUAL_STEPS.filter(step => step.includes("npmSkipBuildFromSource"))).toHaveLength(1)
