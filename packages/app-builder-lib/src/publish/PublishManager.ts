@@ -33,6 +33,7 @@ import {
   SnapStoreOptions,
 } from "builder-util-runtime"
 import { queryParameterNamesForLog } from "builder-util-runtime/internal"
+import { isCI } from "ci-info"
 import type { KeyObject } from "crypto"
 import _debug from "debug"
 import {
@@ -70,6 +71,7 @@ import { findUpdaterSettingsMentions, UpdaterSettingsMentions, warnAboutUpdaterS
 import { resolveModule } from "../util/resolve.js"
 import { expandMacro } from "../util/macroExpander.js"
 import { safeStringifyConfig } from "../util/config/config.js"
+import { isPlainObject } from "../util/config/fileOptions.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
@@ -171,32 +173,70 @@ export function warnAboutInsecureFeed(publishConfig: PublishConfiguration): void
     )
 }
 
+// the variables resolvePublishConfigurations selects a provider by when no level configures `publish`
+const PROVIDER_BY_TOKEN: ReadonlyArray<[string, PublishProvider]> = [
+  ["GH_TOKEN", "github"],
+  ["GITHUB_TOKEN", "github"],
+  ["GITLAB_TOKEN", "gitlab"],
+  ["KEYGEN_TOKEN", "keygen"],
+  ["BITBUCKET_TOKEN", "bitbucket"],
+]
+
 /**
- * v26 published implicitly when it detected a CI tag; v27 requires an explicit `--publish` policy.
- * Without a signal, a tagged release pipeline goes green and uploads nothing — the build looks
- * identical to a successful publish. Only warns when the project actually looks like it wanted to
- * publish (a tag is present and a publish target is configured), so ordinary local builds stay quiet.
+ * Why a build that is given no publish policy looks like a release that is meant to publish: a CI tag, an npm script named `release`,
+ * or a CI build with a GitHub or Bitbucket provider (`onTagOrDraft` uploads to those without a tag). `null` when none applies, or when
+ * the build has no provider that uploads: the providers are the `publish` of the root, platform and target sections (a `generic`
+ * server receives no uploads), or, when no section configures `publish` and the root does not set it to `null`, the one a token
+ * variable selects.
+ *
+ * @internal exported for tests. `onCi` is ci-info's `isCI`, which ci-info reads from the environment when it is loaded.
  */
-function warnIfImplicitPublishExpected(packager: Packager): void {
+export function implicitPublishTrigger(config: Configuration, onCi: boolean): string | null {
+  const sections: Array<{ publish?: unknown }> = [
+    config,
+    ...Object.entries(config)
+      .filter(([key, value]) => key !== "extraMetadata" && isPlainObject(value))
+      .map(([, value]) => value),
+  ]
+  const configured = sections.flatMap(section => (section.publish == null ? [] : asArray(section.publish)))
+  let providers: Array<unknown>
+  if (configured.length > 0 || config.publish === null) {
+    providers = configured.map(it => (isPlainObject(it) ? it.provider : it))
+  } else {
+    const inferred = PROVIDER_BY_TOKEN.find(([name]) => !isEmptyOrSpaces(process.env[name]))
+    providers = inferred == null ? [] : [inferred[1]]
+  }
+  providers = providers.filter(it => typeof it === "string" && it !== "generic")
+  if (providers.length === 0) {
+    return null
+  }
+
   const tag = getCiTag()
-  if (tag == null) {
+  if (tag != null) {
+    return `CI tag ${tag}`
+  }
+  if (process.env.npm_lifecycle_event === "release") {
+    return 'npm script "release"'
+  }
+  return onCi && providers.some(it => it === "github" || it === "bitbucket") ? "CI build" : null
+}
+
+/** Called at build start, once the configuration is loaded, for a build that is given no publish policy and is not skipped as a pull-request build. */
+function warnIfImplicitPublishExpected(packager: Packager): void {
+  const trigger = implicitPublishTrigger(packager.config, isCI)
+  if (trigger == null) {
     return
   }
-  const config = packager.config
-  const hasPublishConfig =
-    config.publish != null ||
-    (["mac", "win", "linux"] as const).some(platform => {
-      const platformConfig = config[platform] as { publish?: unknown } | Nullish
-      return platformConfig != null && platformConfig.publish != null
-    })
-  if (!hasPublishConfig) {
-    return
-  }
-  log.warn(
-    { tag, solution: "pass --publish <always|onTag|onTagOrDraft|never>, or set the `publish` policy in your build configuration" },
-    "a publish configuration and a CI tag are present, but no publish policy was given — nothing will be uploaded. " +
-      "electron-builder v27 removed implicit publishing (v26 auto-published when it detected a CI tag). " +
-      "See https://www.electron.build/docs/migration/v27-build-changes#implicit-publish-removed"
+  log.once("implicit-publish").warn(
+    {
+      trigger,
+      solution:
+        "pass --publish onTag, onTagOrDraft or always (or the publish option of build()) to publish, or --publish never to build without publishing; " +
+        "the publish key of the configuration only selects the providers",
+    },
+    "the build has a publish provider (`publish` in the configuration, or a token such as GH_TOKEN) but no publish policy, so nothing is uploaded: " +
+      "electron-builder publishes only when --publish on the command line or the publish option of build() asks for it, " +
+      `not because of a CI tag, a CI build or an npm script named release. See ${BUILD_CHANGES_URL}#implicit-publish-removed`
   )
 }
 
@@ -227,15 +267,16 @@ export class PublishManager implements PublishContext {
     this.taskManager = new AsyncTaskManager(cancellationToken)
 
     const forcePublishForPr = isPublishForPullRequest()
+    // the configuration is loaded when the build starts, so the check runs once the targets are planned (the publish command, which
+    // uploads without a policy, plans none)
+    let checkImplicitPublish = false
     if (!isPullRequest() || forcePublishForPr) {
       const publishPolicy = publishOptions.publish
       this.isPublish = publishPolicy != null && publishOptions.publish !== "never" && (publishPolicy !== "onTag" || getCiTag() != null)
       if (this.isPublish && forcePublishForPr) {
         log.warn(publishForPrWarning)
       }
-      if (publishPolicy == null) {
-        warnIfImplicitPublishExpected(packager)
-      }
+      checkImplicitPublish = publishPolicy == null
     } else if (publishOptions.publish !== "never") {
       log.info(
         {
@@ -247,6 +288,9 @@ export class PublishManager implements PublishContext {
     }
 
     packager.onTargetsCreated(async plan => {
+      if (checkImplicitPublish) {
+        warnIfImplicitPublishExpected(packager)
+      }
       // the files that afterAllArtifactBuild returns are uploaded after packaging, with the root `publish` (getGlobalPublishConfigurations):
       // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
       if (this.isPublish && packager.config.afterAllArtifactBuild != null) {
@@ -958,6 +1002,12 @@ async function requireProviderClass(provider: string, packager: { buildResources
       return BitbucketPublisher
 
     default: {
+      if (provider === "always" || provider === "onTag" || provider === "onTagOrDraft" || provider === "never") {
+        throw new InvalidConfigurationError(
+          `"${provider}" is a publish policy, not a publish provider: pass --publish ${provider} on the command line, or the publish option of build(). ` +
+            `The publish key of the configuration selects the providers. See ${BUILD_CHANGES_URL}#implicit-publish-removed`
+        )
+      }
       const extensions = ["mjs", "js", "cjs"]
       const template = `electron-publisher-${provider}`
       const name = (ext: string) => `${template}.${ext}`
