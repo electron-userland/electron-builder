@@ -187,11 +187,12 @@ const PROVIDER_BY_TOKEN: ReadonlyArray<[string, PublishProvider]> = [
  * or a CI build with a GitHub or Bitbucket provider (`onTagOrDraft` uploads to those without a tag). `null` when none applies, or when
  * the build has no provider that uploads: the providers are the `publish` of the root, platform and target sections (a `generic`
  * server receives no uploads), or, when no section configures `publish` and the root does not set it to `null`, the one a token
- * variable selects.
+ * variable selects. Without any of them, a planned snap target still uploads, to the Snap Store, its default.
  *
- * @internal exported for tests. `onCi` is ci-info's `isCI`, which ci-info reads from the environment when it is loaded.
+ * @internal exported for tests. `onCi` is ci-info's `isCI`, which ci-info reads from the environment when it is loaded. `plansSnap` is
+ * whether the build plans a snap target.
  */
-export function implicitPublishTrigger(config: Configuration, onCi: boolean): string | null {
+export function implicitPublishTrigger(config: Configuration, onCi: boolean, plansSnap: boolean): string | null {
   const sections: Array<{ publish?: unknown }> = [
     config,
     ...Object.entries(config)
@@ -207,7 +208,9 @@ export function implicitPublishTrigger(config: Configuration, onCi: boolean): st
     providers = inferred == null ? [] : [inferred[1]]
   }
   providers = providers.filter(it => typeof it === "string" && it !== "generic")
-  if (providers.length === 0) {
+  // the Snap Store is the fallback of SnapTarget.findSnapPublishConfig; onTagOrDraft skips it without a tag, like every provider other
+  // than GitHub and Bitbucket
+  if (providers.length === 0 && !plansSnap) {
     return null
   }
 
@@ -222,8 +225,12 @@ export function implicitPublishTrigger(config: Configuration, onCi: boolean): st
 }
 
 /** Called at build start, once the configuration is loaded, for a build that is given no publish policy and is not skipped as a pull-request build. */
-function warnIfImplicitPublishExpected(packager: Packager): void {
-  const trigger = implicitPublishTrigger(packager.config, isCI)
+function warnIfImplicitPublishExpected(packager: Packager, plan: ReadonlyArray<PlannedTargets>): void {
+  const trigger = implicitPublishTrigger(
+    packager.config,
+    isCI,
+    plan.some(it => it.targets.some(target => target.name === "snap"))
+  )
   if (trigger == null) {
     return
   }
@@ -234,7 +241,8 @@ function warnIfImplicitPublishExpected(packager: Packager): void {
         "pass --publish onTag, onTagOrDraft or always (or the publish option of build()) to publish, or --publish never to build without publishing; " +
         "the publish key of the configuration only selects the providers",
     },
-    "the build has a publish provider (`publish` in the configuration, or a token such as GH_TOKEN) but no publish policy, so nothing is uploaded: " +
+    "the build has a publish provider (`publish` in the configuration, a token such as GH_TOKEN, or a snap target, which publishes to the Snap Store by default) " +
+      "but no publish policy, so nothing is uploaded: " +
       "electron-builder publishes only when --publish on the command line or the publish option of build() asks for it, " +
       `not because of a CI tag, a CI build or an npm script named release. See ${BUILD_CHANGES_URL}#implicit-publish-removed`
   )
@@ -289,7 +297,7 @@ export class PublishManager implements PublishContext {
 
     packager.onTargetsCreated(async plan => {
       if (checkImplicitPublish) {
-        warnIfImplicitPublishExpected(packager)
+        warnIfImplicitPublishExpected(packager, plan)
       }
       // the files that afterAllArtifactBuild returns are uploaded after packaging, with the root `publish` (getGlobalPublishConfigurations):
       // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
