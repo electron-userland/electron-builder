@@ -347,25 +347,51 @@ class ConfigCodemod {
     return this.ts.isSpreadAssignment(prop) || (prop.name != null && this.ts.isComputedPropertyName(prop.name))
   }
 
-  /** The initializer of the variable `name` declared in the nearest block, case clause or file around `from`, or null. */
+  /**
+   * The initializer of the variable `name` declared in the nearest block, case clause or file around `from`. Null when that declaration has
+   * no initializer or destructures, or when a parameter, a loop variable or a catch binding of an enclosing scope declares `name` first.
+   */
   private findVariableInitializer(name: string, from: any): any | null {
     const ts = this.ts
     for (let scope = from.parent; scope != null; scope = scope.parent) {
-      if (!(ts.isBlock(scope) || ts.isModuleBlock(scope) || ts.isSourceFile(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope))) {
-        continue
-      }
-      for (const stmt of scope.statements) {
-        if (!ts.isVariableStatement(stmt)) {
-          continue
+      if (ts.isFunctionLike(scope)) {
+        if (scope.parameters.some((p: any) => this.bindsName(p.name, name))) {
+          return null
         }
-        for (const decl of stmt.declarationList.declarations) {
-          if (ts.isIdentifier(decl.name) && decl.name.text === name && decl.initializer != null) {
-            return decl.initializer
+      } else if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
+        const list = scope.initializer
+        if (list != null && ts.isVariableDeclarationList(list) && list.declarations.some((d: any) => this.bindsName(d.name, name))) {
+          return null
+        }
+      } else if (ts.isCatchClause(scope)) {
+        if (scope.variableDeclaration != null && this.bindsName(scope.variableDeclaration.name, name)) {
+          return null
+        }
+      } else if (ts.isBlock(scope) || ts.isModuleBlock(scope) || ts.isSourceFile(scope) || ts.isCaseClause(scope) || ts.isDefaultClause(scope)) {
+        for (const stmt of scope.statements) {
+          if (!ts.isVariableStatement(stmt)) {
+            continue
+          }
+          for (const decl of stmt.declarationList.declarations) {
+            if (this.bindsName(decl.name, name)) {
+              return ts.isIdentifier(decl.name) ? (decl.initializer ?? null) : null
+            }
           }
         }
       }
     }
     return null
+  }
+
+  /** True when a binding name (an identifier, or an object or array destructuring pattern) declares `name`. */
+  private bindsName(binding: any, name: string): boolean {
+    const ts = this.ts
+    if (ts.isIdentifier(binding)) {
+      return binding.text === name
+    }
+    return (
+      (ts.isObjectBindingPattern(binding) || ts.isArrayBindingPattern(binding)) && binding.elements.some((el: any) => !ts.isOmittedExpression(el) && this.bindsName(el.name, name))
+    )
   }
 
   /** Returns the single object-literal expression a function-like trivially yields, or null. */
@@ -431,7 +457,7 @@ class ConfigCodemod {
       }
     }
     for (const it of unread) {
-      this.warnings.push(`${it.label} was not migrated: ${it.reason}`)
+      this.warnings.push(`${it.label} was not migrated: ${it.reason}. See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator`)
     }
     this.warnAboutLaterAssignments(new Set(roots.flatMap(it => it.names)))
     const advisories = [...new Set(this.advisories)]
@@ -1093,7 +1119,11 @@ class ConfigCodemod {
     const movedUnpack = moved.filter(it => it.target === "unpack").map(it => it.prop)
     const unpackValues = movedUnpack.length === 0 ? [] : [existingUnpack, ...movedUnpack].filter(it => it != null).map(it => this.memberValue(it))
     const mergeable = (value: any) => value != null && (ts.isArrayLiteralExpression(value) || ts.isStringLiteralLike(value) || ts.isTemplateExpression(value))
-    if (moved.some(it => this.memberValue(it.prop) == null) || (unpackValues.length > 1 && !unpackValues.every(mergeable))) {
+    if (moved.some(it => this.memberValue(it.prop) == null)) {
+      this.warnings.push(`[${movedKeys}] were left in place: migrate-schema does not move a method or accessor into asar; move them into asar by hand. ${link}`)
+      return
+    }
+    if (unpackValues.length > 1 && !unpackValues.every(mergeable)) {
       this.warnings.push(
         `[${movedKeys}] were left in place: the unpack patterns of ${existingUnpack == null ? "" : "asar.unpack and "}these keys are not all string or array literals, ` +
           `so they cannot be merged into asar.unpack; move them into asar by hand. ${link}`
@@ -1197,7 +1227,8 @@ class ConfigCodemod {
     const manual = (why: string) =>
       this.warnings.push(
         `${name}.asar: ${why} In v27 a platform-level asar replaces the root one, so copy the root asar options into ${name}.asar` +
-          (unpackProp != null ? ` and move ${name}.asarUnpack there manually.` : " manually.")
+          (unpackProp != null ? ` and move ${name}.asarUnpack there manually.` : " manually.") +
+          " See https://www.electron.build/docs/migration/v27-config-changes#asar-options-asar"
       )
     // Shorthand / non-literal values cannot be reasoned about statically.
     if ((asarProp != null && !ts.isPropertyAssignment(asarProp)) || (rootAsarProp != null && !ts.isPropertyAssignment(rootAsarProp))) {
@@ -1961,7 +1992,10 @@ class ConfigCodemod {
     const state = this.childState(holder, "fileOptions")
     if (state === "unreadable") {
       const reason = this.getProp(holder, "fileOptions") != null && existing == null ? "is not an object literal" : "may be set by a spread or computed key"
-      this.warnings.push(`${prefix}fileOptions ${reason}; move ${present.map(key => prefix + key).join(", ")} into it manually.`)
+      this.warnings.push(
+        `${prefix}fileOptions ${reason}; move ${present.map(key => prefix + key).join(", ")} into it manually. ` +
+          "See https://www.electron.build/docs/migration/v27-config-changes#file-options-fileoptions"
+      )
       return
     }
 

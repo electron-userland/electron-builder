@@ -873,6 +873,7 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
     const result = run(src)
     expect(result.code).toBe(src)
     expect(result.warnings).toEqual([expect.stringMatching(/^mac\.asar: a spread or computed key in mac may set it\./)])
+    expect(result.warnings[0]).toMatch(/ and move mac\.asarUnpack there manually\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/)
   })
 
   test("shorthand or non-literal asar values are never rewritten", () => {
@@ -1468,7 +1469,7 @@ export default {
     const src = `const base = {}\nmodule.exports = { win: { ...base, files: ["dist/**"] } }\n`
     const result = run(src, "electron-builder.cjs")
     expect(result.code).toBe(src)
-    expect(result.warnings).toEqual(["win.fileOptions may be set by a spread or computed key; move win.files into it manually."])
+    expect(result.warnings).toEqual([`win.fileOptions may be set by a spread or computed key; move win.files into it manually. See ${CONFIG_CHANGES_URL}#file-options-fileoptions`])
   })
 
   test("a fileOptions that is not an object literal is not rewritten", () => {
@@ -1476,7 +1477,7 @@ export default {
     const result = run(src, "electron-builder.cjs")
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
-    expect(result.warnings).toEqual(["fileOptions is not an object literal; move extraFiles into it manually."])
+    expect(result.warnings).toEqual([`fileOptions is not an object literal; move extraFiles into it manually. See ${CONFIG_CHANGES_URL}#file-options-fileoptions`])
   })
 })
 
@@ -1768,6 +1769,30 @@ describe("migrateProgrammaticSource — sections the codemod cannot read", () =>
     expect(result.warnings[0]).toContain(CONFIG_CHANGES_URL)
   })
 
+  test.each<[string, string, string]>([
+    ["get asarUnpack()", `module.exports = { get asarUnpack() { return ["a"] } }\n`, "#asar-options-asar"],
+    ["mac()", `module.exports = { mac() { return {} } }\n`, "#macos-signing-macsign"],
+    ["get publish()", `module.exports = { get publish() { return null } }\n`, "#githuboptions-gitlaboptions-vprefixedtagname"],
+    ["get snap()", `module.exports = { get snap() { return {} } }\n`, "#snap-snapcraft"],
+    ["win.azureSignOptions get X()", `module.exports = { win: { azureSignOptions: { endpoint: "e", get X() { return "x" } } } }\n`, "#windows-signing-winsign"],
+    ["get electronDownload()", `module.exports = { get electronDownload() { return {} } }\n`, "#electrondownload-electronget"],
+    ["get electronGet()", `module.exports = { get electronGet() { return {} } }\n`, "#electrondownload-electronget"],
+    ["win get signExecutable()", `module.exports = { win: { get signExecutable() { return false } } }\n`, "#winsignexecutable-winsignandeditexecutable-removed"],
+  ])("a member written as a method or accessor is left in place with a warning: %s", (_name, src, anchor) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(`${CONFIG_CHANGES_URL}${anchor}`)
+  })
+
+  test("an asar option written as a method is named as one", () => {
+    const result = run(`module.exports = { disableAsarIntegrity() { return true } }\n`, "electron-builder.cjs")
+    expect(result.warnings).toEqual([
+      `[disableAsarIntegrity] were left in place: migrate-schema does not move a method or accessor into asar; move them into asar by hand. See ${CONFIG_CHANGES_URL}#asar-options-asar`,
+    ])
+  })
+
   test("options assigned to the config after its declaration are reported", () => {
     const result = run(
       `const config = { appId: "a" }\nconfig.mac = { identity: "X" }\nconfig.win.sign = null\nObject.assign(config, { npmRebuild: false })\nmodule.exports = config\n`,
@@ -1824,7 +1849,30 @@ describe("migrateProgrammaticSource — build() calls", () => {
   test("a build() config that is not an object literal is reported next to one that is migrated", () => {
     const result = run(`${prelude}await build({ config: {\n  npmRebuild: true,\n} })\nawait build({ config: makeConfig() })\n`, "build.mjs")
     expect(result.status).toBe("migrated")
-    expect(result.warnings).toEqual(["build() at line 5 was not migrated: config is not an object literal — migrate it manually"])
+    expect(result.warnings).toEqual([
+      "build() at line 5 was not migrated: config is not an object literal — migrate it manually. See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator",
+    ])
+  })
+
+  // the nearest declaration of the name is the one a build() call passes
+  test.each<[string, string]>([
+    ["a declaration without an initializer", `async function main() {\n  let config\n  config = { nodeGypRebuild: true }\n  await build({ config })\n}\n`],
+    ["a destructuring declaration", `async function main() {\n  const { config } = await import("./options.mjs")\n  await build({ config })\n}\n`],
+    ["a parameter", `export async function release(config) {\n  await build({ config })\n}\n`],
+    ["a destructured parameter", `export async function release({ targets, config }) {\n  await build({ targets, config })\n}\n`],
+    ["a for-of variable", `for (const config of [{ nodeGypRebuild: true }]) {\n  await build({ config })\n}\n`],
+    ["a for-in variable", `for (const config in { "electron-builder.yml": true }) {\n  await build({ config })\n}\n`],
+    ["a for variable", `for (let config = { nodeGypRebuild: true }; config != null; config = null) {\n  await build({ config })\n}\n`],
+    ["a catch binding", `try {\n  await main()\n} catch (config) {\n  await build({ config })\n}\n`],
+  ])("a config held in %s of the same name as the exported one is reported as not migrated", (_name, body) => {
+    const result = run(`${prelude}const config = {\n  npmRebuild: true,\n}\nexport default config\n${body}`, "build.mjs")
+    expect(result.changes).toEqual([{ key: "npmRebuild", description: "moved npmRebuild → nativeModules.npmRebuild" }])
+    expect(result.code.endsWith(`export default config\n${body}`)).toBe(true)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(
+        /^build\(\) at line \d+ was not migrated: config references "config", which is not an object literal declared in this file\. See https:\/\/www\.electron\.build\/docs\/migration\/v26-to-v27#step-1-run-the-automated-migrator$/
+      ),
+    ])
   })
 })
 
