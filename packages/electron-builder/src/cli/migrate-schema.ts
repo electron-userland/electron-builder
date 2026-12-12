@@ -449,12 +449,16 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
     changes.push({ key: "squirrelWindows.noMsi", description: "replaced squirrelWindows.noMsi → squirrelWindows.msi (inverted boolean)" })
   }
 
+  // Kept keys are reported only after `modified` is computed: a key that is merely kept must not re-serialize the file
+  // (dropping YAML/JSON5 comments) when nothing else changed. The build then rejects the key.
+  const keptKeyWarnings: string[] = []
+
   // ── 10b. squirrelWindows.customSquirrelVendorDir removed (not auto-migrated) ──
   // The v27 replacement (a toolsets.squirrel ToolsetCustom bundle) needs a different directory layout, so the
   // key is left in place: the build then fails with a targeted message instead of silently switching the
   // vendored Squirrel binaries back to the default bundle.
   if (isPlainObject(c.squirrelWindows) && "customSquirrelVendorDir" in c.squirrelWindows) {
-    warnings.push(
+    keptKeyWarnings.push(
       "squirrelWindows.customSquirrelVendorDir was removed in v27 and cannot be migrated automatically. " +
         'Supply the custom bundle via toolsets.squirrel: { url: "file:///abs/path" } — the bundle must contain an electron-winstaller/vendor/ subtree ' +
         "(customSquirrelVendorDir pointed at the vendor files directly) — or remove the key to use the default Squirrel bundle."
@@ -582,7 +586,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
       const signAlreadySet = "sign" in win && win.sign !== null && win.sign !== undefined
 
       if (signAlreadySet) {
-        warnings.push(
+        keptKeyWarnings.push(
           "win.sign is already set alongside " +
             (hasAzure ? "win.azureSignOptions" : "win.signtoolOptions") +
             ". Remove the legacy key manually after verifying win.sign is correct."
@@ -646,7 +650,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
   // Signing fields (incl. identity) move into `sign`; mergeASARs/singleArchFiles/x64ArchFiles into `universal`.
   for (const platform of ["mac", "mas", "masDev"] as const) {
     if (c[platform] != null && typeof c[platform] === "object") {
-      migrateMacSigning(c[platform], platform, changes, warnings)
+      migrateMacSigning(c[platform], platform, changes, keptKeyWarnings)
       migrateMacUniversal(c[platform], platform, changes)
     }
   }
@@ -663,10 +667,6 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
   if (isPlainObject(c.toolsets)) {
     migrateToolsets(c.toolsets, changes, advisories)
   }
-
-  // Kept keys are reported only after `modified` is computed: a key that is merely kept must not re-serialize the file
-  // (dropping YAML/JSON5 comments) when nothing else changed. The build then fails with the same targeted message.
-  const keptKeyWarnings: string[] = []
 
   // ── 16. files / extraResources / extraFiles → fileOptions (root + platform configs) ──
   migrateFileOptions(c, "", changes, warnings, keptKeyWarnings)
@@ -1021,7 +1021,7 @@ function migrateCustomNsis(c: Record<string, any>, changes: MigrationChange[], w
  * so a non-object `sign` cannot absorb these options — that case is warned about, not clobbered.
  * A bare `sign: null` (v26 "no custom signer") is dropped so it does not flip to v27's "skip signing".
  */
-function migrateMacSigning(platform: Record<string, any>, name: string, changes: MigrationChange[], warnings: string[]) {
+function migrateMacSigning(platform: Record<string, any>, name: string, changes: MigrationChange[], keptKeyWarnings: string[]) {
   const present = MAC_SIGN_FIELDS.filter(f => f in platform)
   const hasSignIgnore = "signIgnore" in platform
   const existingSign = platform.sign
@@ -1047,7 +1047,7 @@ function migrateMacSigning(platform: Record<string, any>, name: string, changes:
 
   if (signIsCustom) {
     const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])].join(", ")
-    warnings.push(
+    keptKeyWarnings.push(
       `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
     )
     return
