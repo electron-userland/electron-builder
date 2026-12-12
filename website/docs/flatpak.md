@@ -144,7 +144,7 @@ Quote the versions in a YAML configuration. An unquoted `6.10` is read as the nu
 
 ## Finish Args (Permissions)
 
-`finishArgs` are the permissions of the sandboxed app: everything it may reach outside its sandbox. Each one is a grant, not a requirement. It widens what code running in the app can do, including code that should not run there, such as a compromised dependency or a script injected into a window, so grant what the app uses. Flatpak's [sandbox permissions guide](https://docs.flatpak.org/en/latest/sandbox-permissions.html) describes them all.
+`finishArgs` are the permissions of the sandboxed app: everything it may reach outside its sandbox. Each one is a grant, not a requirement: it widens what code running in the app can do, so grant what the app uses. Flatpak's [sandbox permissions guide](https://docs.flatpak.org/en/latest/sandbox-permissions.html) describes them all.
 
 Without `finishArgs`, electron-builder uses this default list, and says so in the build log:
 
@@ -160,7 +160,7 @@ flatpak:
     - "--share=network"
 ```
 
-With the Electron base app before `23.08` (`baseVersion`), the default list also has `--talk-name=org.freedesktop.Notifications`. Setting `finishArgs` replaces the whole list instead of adding to it, so name every permission the app needs. Since v27 the default list grants the Downloads folder instead of the whole home directory (`--filesystem=home`), and the notifications talk-name only to those older base apps — see the [migration guide](migration/v27-runtime-changes.md#flatpak-default-permissions).
+With the Electron base app before `23.08` (`baseVersion`), the default list also has `--talk-name=org.freedesktop.Notifications`. Setting `finishArgs` replaces the whole list instead of adding to it, so name every permission the app needs. The default list grants the Downloads folder, not the whole home directory (`--filesystem=home`) — see [Narrowing Permissions](#narrowing-permissions) and the [migration guide](migration/v27-runtime-changes.md#flatpak-default-permissions).
 
 ### What the Permissions Grant
 
@@ -176,7 +176,7 @@ With the Electron base app before `23.08` (`baseVersion`), the default list also
 | `--talk-name=org.freedesktop.Notifications` | Direct access to the desktop's notification daemon. libnotify 0.8 and later, in the base app since `23.08`, send notifications through the notification portal instead, so it is only needed on desktops without a portal backend for notifications | Only for the Electron base app before `23.08` |
 | `--talk-name=org.kde.StatusNotifierWatcher` | Tray icons | No |
 | `--talk-name=com.canonical.AppMenu.Registrar` | The global menu bar of desktops that have one | No |
-| `--filesystem=home` | The whole home directory, read/write, dotfiles included — see [Narrowing Permissions](#narrowing-permissions) | No (it was until v26) |
+| `--filesystem=home` | The whole home directory, read/write, dotfiles included — see [Narrowing Permissions](#narrowing-permissions) | No |
 
 ### Files Without Filesystem Permissions
 
@@ -187,7 +187,7 @@ The app always has its own directory, `~/.var/app/<id>`: inside the sandbox `XDG
 
 ### Narrowing Permissions
 
-`--filesystem=home` gives the app read/write access to the whole home directory, dotfiles included: shell startup files such as `~/.bashrc` and `~/.profile`, `~/.config/autostart` and `~/.config/systemd/user`, `~/.ssh` and `~/.gnupg`. Only other apps' data under `~/.var/app` and the flatpak installation are hidden. Code running in the app can then leave the sandbox with a single file write: an entry in `~/.config/autostart`, for example, is started by the desktop outside the sandbox at the next login. That is why it is no longer a default. Grant it only if the app has to open arbitrary paths on its own, and prefer narrower grants:
+`--filesystem=home` gives the app read/write access to the whole home directory, dotfiles included: shell startup files such as `~/.bashrc` and `~/.profile`, `~/.config/autostart` and `~/.config/systemd/user`, `~/.ssh` and `~/.gnupg`. Only other apps' data under `~/.var/app` and the flatpak installation are hidden. The desktop and the shell run some of these files outside the sandbox, such as an entry in `~/.config/autostart` at the next login. Grant it only if the app has to open arbitrary paths on its own, and prefer narrower grants:
 
 | Arg | Grants |
 |---|---|
