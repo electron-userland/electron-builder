@@ -1294,7 +1294,7 @@ class ConfigCodemod {
     const rootAsarProp = this.getProp(root, "asar")
     const rootAsarVal = rootAsarProp != null && ts.isPropertyAssignment(rootAsarProp) ? this.unwrap(rootAsarProp.initializer) : null
     const rootHasFlat = this.rootAsarOptions(root).length > 0
-    const ownIsNull = asarVal == null || asarVal.kind === ts.SyntaxKind.NullKeyword
+    const ownIsNull = asarVal == null || this.isNullish(asarVal)
 
     const manual = (why: string) =>
       this.warnings.push(
@@ -1331,7 +1331,7 @@ class ConfigCodemod {
       const rootAsarIsTrivial =
         rootAsarVal == null ||
         rootAsarVal.kind === ts.SyntaxKind.TrueKeyword ||
-        rootAsarVal.kind === ts.SyntaxKind.NullKeyword ||
+        this.isNullish(rootAsarVal) ||
         (ts.isObjectLiteralExpression(rootAsarVal) && rootAsarVal.properties.length === 0)
       if (rootHasFlat || !rootAsarIsTrivial) {
         manual(`${name}.asarUnpack is set alongside root-level asar options.`)

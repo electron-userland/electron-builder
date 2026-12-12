@@ -1043,6 +1043,20 @@ describe("migrateProgrammaticSource — root-level asar options and a platform t
     expect(second.warnings).toContain(kept)
   })
 
+  // v27 reads an asar set to null or undefined as unset: a platform takes the root asar
+  test.each<[string, string]>([
+    ["a platform asar: null next to root-level options", `module.exports = {\n  asarUnpack: ["r/**"],\n  linux: { asar: null },\n}\n`],
+    ["a platform asar: undefined next to root-level options", `module.exports = {\n  asarUnpack: ["r/**"],\n  mac: { asar: undefined },\n}\n`],
+    ["a platform asar: undefined next to a platform asarUnpack", `module.exports = {\n  mac: { asar: undefined, asarUnpack: ["m/**"] },\n}\n`],
+    ["the root asar: undefined next to a platform asarUnpack", `module.exports = {\n  asar: undefined,\n  win: { asarUnpack: ["w/**"] },\n}\n`],
+  ])("an asar set to null or undefined is read as unset: %s", (_name, src) => {
+    const first = expectMigratesLikeMigrateConfig(src)
+    expect(first.warnings).toEqual([])
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+  })
+
   // An earlier run may have moved the root-level options into asar and left the platform to the user; a root asar may also be set for v27.
   test.each<[string, string]>([
     ["asar.unpack", `module.exports = {\n  asar: {\n    unpack: ["**/*.node"],\n  },\n  mac: { asar: true, asarUnpack: ["Resources/**"] },\n}\n`],
