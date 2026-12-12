@@ -76,8 +76,9 @@ VM-based isolation. The default choice for local development on macOS and Window
 
 Builds directly on the host without any VM or container (`snapcraft --destructive-mode`).
 
-!!! warning
-    **Not recommended for production builds.** Destructive mode pollutes the host environment — any library present on the host at build time can end up in the snap, making builds difficult to reproduce. Prefer `useLXD` or `useMultipass` for clean builds.
+:::warning
+**Not recommended for production builds.** Destructive mode pollutes the host environment — any library present on the host at build time can end up in the snap, making builds difficult to reproduce. Prefer `useLXD` or `useMultipass` for clean builds.
+:::
 
 Valid reason(s) to use this mode:
 
@@ -116,8 +117,9 @@ Builds on [Canonical's Launchpad](https://launchpad.net/) infrastructure. Works 
 }
 ```
 
-!!! note
-    Unless `privateProject` is set, your source code is uploaded to a **public** Launchpad repository. Set `acceptPublicUpload: true` to suppress the interactive consent prompt in CI.
+:::note
+Unless `privateProject` is set, your source code is uploaded to a **public** Launchpad repository. Set `acceptPublicUpload: true` to suppress the interactive consent prompt in CI.
+:::
 
 ##### Authentication
 
