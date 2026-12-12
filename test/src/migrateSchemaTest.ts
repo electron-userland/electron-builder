@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest"
 import {
   FEED_QUERY_ADVISORY,
   FORCE_CODE_SIGNING_ADVISORY,
+  GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
   INSECURE_FEED_ADVISORY,
   INCLUDE_PDB_CHANGES,
   includePdbManualStep,
@@ -1555,10 +1556,37 @@ describe("migrateConfig — GitHub tag prefix semantics", () => {
     expect(result.migrated.publish).toEqual({ provider: "github", tagNamePrefix: "release-" })
   })
 
-  test('an empty tagNamePrefix was ignored by v26 (tags stayed "v…"), so it is rewritten to "v" with a warning', () => {
-    const result = migrateConfig({ publish: [{ provider: "github", tagNamePrefix: "" }] })
-    expect(result.migrated.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
-    expect(result.warnings.some(w => w.includes("tagNamePrefix"))).toBe(true)
+  // v26 ignored an empty tagNamePrefix and tagged "v…", but migrate-schema cannot tell such a value from one set for v27
+  test("an empty tagNamePrefix is left as it is, with an advisory", () => {
+    const input = { publish: { provider: "github", tagNamePrefix: "" } }
+    const result = migrateConfig(structuredClone(input))
+    expect(result.migrated).toEqual(input)
+    expect(result.changes).toEqual([])
+    expect(result.warnings).toEqual([])
+    expect(result.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
+    expect(result.modified).toBe(false)
+  })
+
+  test("the advisory for an empty tagNamePrefix is given once", () => {
+    const result = migrateConfig({ publish: [{ provider: "github", tagNamePrefix: "" }], nsis: { publish: { provider: "github", tagNamePrefix: "" } } })
+    expect(result.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
+  })
+
+  test("a second run keeps the empty prefix that vPrefixedTagName: false migrates to, in every section", () => {
+    const entry = () => ({ provider: "github", vPrefixedTagName: false })
+    const first = migrateConfig({ publish: entry(), win: { publish: [entry()] }, snapcraft: { base: "core22", core22: { publish: entry() } } })
+    const expected = {
+      publish: { provider: "github", tagNamePrefix: "" },
+      win: { publish: [{ provider: "github", tagNamePrefix: "" }] },
+      snapcraft: { base: "core22", core22: { publish: { provider: "github", tagNamePrefix: "" } } },
+    }
+    expect(first.migrated).toEqual(expected)
+    expect(first.advisories).toEqual([])
+    const second = migrateConfig(first.migrated)
+    expect(second.migrated).toEqual(expected)
+    expect(second.changes).toEqual([])
+    expect(second.modified).toBe(false)
+    expect(second.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
   })
 
   test("an empty tagNamePrefix with vPrefixedTagName: false keeps no prefix", () => {

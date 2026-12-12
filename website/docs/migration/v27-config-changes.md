@@ -135,7 +135,7 @@ The `vPrefixedTagName` boolean on `GithubOptions` is removed. Use `tagNamePrefix
 
 To keep the default `v` prefix, simply remove `vPrefixedTagName` — `tagNamePrefix` defaults to `"v"`.
 
-**An empty `tagNamePrefix` is now honored.** v26 ignored `tagNamePrefix: ""` and still tagged `v1.2.3` (unless `vPrefixedTagName: false`); v27 uses it as-is and tags `1.2.3`. `migrate-schema` rewrites a GitHub `tagNamePrefix: ""` without `vPrefixedTagName: false` to `"v"` — keeping your existing tag names — and warns so you can set it back if unprefixed tags are what you wanted. A non-empty `tagNamePrefix` always won in v26 and is kept. The migrator applies to GitHub publish entries anywhere in the config (root, `mac`/`win`/`linux`, target sections such as `nsis.publish`, and `snapcraft.<base>.publish`).
+**An empty `tagNamePrefix` is honored.** v26 ignored `tagNamePrefix: ""` and tagged `v1.2.3` (unless `vPrefixedTagName: false`); v27 uses it as-is and tags `1.2.3`. `migrate-schema` leaves a GitHub `tagNamePrefix: ""` as it is, because it cannot tell one that v26 ignored from one set for v27 or written for `vPrefixedTagName: false`, and prints an advisory: to keep `v`-prefixed tags, set `tagNamePrefix: "v"`. A non-empty `tagNamePrefix` always won in v26 and is kept. The migrator applies to GitHub publish entries anywhere in the config (root, `mac`/`win`/`linux`, target sections such as `nsis.publish`, and `snapcraft.<base>.publish`).
 
 Publishing to GitHub with `tagNamePrefix: ""` warns once, with a link to this section, when the CI tag is `v<version>`, or when the repository has releases tagged `v<version>` and none tagged with a bare version. A release or draft tagged `v<version>` is not reused.
 

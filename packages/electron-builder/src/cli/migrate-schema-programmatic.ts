@@ -12,6 +12,7 @@ import {
   isInsecureFeedEntry,
   fileOptionsChange,
   fileOptionsConflictWarning,
+  GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
   INCLUDE_PDB_CHANGES,
   INCLUDE_PDB_NOT_BOOLEAN,
   includePdbManualStep,
@@ -1098,13 +1099,8 @@ class ConfigCodemod {
         }
         changed = true
       } else if (prefixText === "") {
-        // v26 ignored an empty tagNamePrefix and still tagged "v1.2.3"; v27 honors it and would tag "1.2.3".
-        this.replaceValue(tagNamePrefix.initializer, '"v"')
-        changed = true
-        this.warnings.push(
-          'A GitHub publish entry set tagNamePrefix: "". v26 ignored an empty prefix and tagged releases "v<version>"; v27 honors it. ' +
-            'It was rewritten to tagNamePrefix: "v" to keep your existing tag names — set it back to "" if you want unprefixed tags from now on.'
-        )
+        // v26 ignored an empty tagNamePrefix and tagged "v1.2.3"; v27 tags "1.2.3". It is left as it is, as migrateConfig leaves it.
+        this.adviseEmptyTagNamePrefix()
       }
     }
     if (changed) {
@@ -1112,6 +1108,13 @@ class ConfigCodemod {
         key: `${prefix}${key}[].vPrefixedTagName`,
         description: "replaced vPrefixedTagName with tagNamePrefix on GitHub publish entries",
       })
+    }
+  }
+
+  // Advisory only, given once, as migrateConfig gives it.
+  private adviseEmptyTagNamePrefix(): void {
+    if (!this.advisories.includes(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)) {
+      this.advisories.push(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)
     }
   }
 
@@ -1130,10 +1133,21 @@ class ConfigCodemod {
 
     // snap's properties are re-emitted verbatim below, so rulePublish skipped it — flag what it would have rewritten.
     const snapPublish = this.getProp(snap, "publish")
-    if (snapPublish != null && /\bvPrefixedTagName\b|\btagNamePrefix\s*:\s*(""|'')/.test(this.text.slice(this.start(snapPublish), snapPublish.end))) {
-      this.warnings.push(
-        "snap.publish sets vPrefixedTagName or an empty tagNamePrefix; after the move, apply the GitHub tagNamePrefix change under snapcraft.<base>.publish manually."
-      )
+    if (snapPublish != null && /\bvPrefixedTagName\b/.test(this.text.slice(this.start(snapPublish), snapPublish.end))) {
+      this.warnings.push("snap.publish sets vPrefixedTagName; after the move, apply the GitHub tagNamePrefix change under snapcraft.<base>.publish manually.")
+    }
+    // an empty GitHub tagNamePrefix there is left as it is, as rulePublish leaves it in the other sections
+    const snapPublishValue = snapPublish != null && ts.isPropertyAssignment(snapPublish) ? this.unwrap(snapPublish.initializer) : null
+    for (const entry of snapPublishValue != null && ts.isArrayLiteralExpression(snapPublishValue) ? snapPublishValue.elements : [snapPublishValue]) {
+      const obj = entry == null ? null : this.objectLiteral(this.unwrap(entry))
+      if (
+        obj != null &&
+        this.stringLiteralValue(this.getProp(obj, "provider")) === "github" &&
+        this.getProp(obj, "vPrefixedTagName") == null &&
+        this.stringLiteralValue(this.getProp(obj, "tagNamePrefix")) === ""
+      ) {
+        this.adviseEmptyTagNamePrefix()
+      }
     }
 
     const baseProp = this.getProp(snap, "base")
