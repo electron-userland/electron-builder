@@ -539,7 +539,7 @@ class ConfigCodemod {
     this.ruleAppImageSystemIntegration(root)
     this.rulePublish(root, "publish")
     // publish nested in any platform/target section (mac, win, nsis, dmg, …). `snap` is skipped: ruleSnap
-    // re-emits its properties verbatim, which would overlap an edit made inside it.
+    // re-emits its properties, which would overlap an edit made inside it, and applies this rule's edits to the publish it moves.
     for (const prop of root.properties) {
       const name = this.propName(prop)
       const obj = name != null && name !== "snap" ? this.getObjectProp(root, name) : null
@@ -1569,24 +1569,15 @@ class ConfigCodemod {
       return
     }
 
-    // snap's properties are re-emitted verbatim below, so rulePublish skipped it — flag what it would have rewritten.
+    // snap's properties are re-emitted below, so rulePublish skipped snap: the edits it makes in snap.publish are applied to the text that moves
     const snapPublish = this.getProp(snap, "publish")
-    if (snapPublish != null && /\bvPrefixedTagName\b/.test(this.text.slice(this.start(snapPublish), snapPublish.end))) {
-      this.warnings.push("snap.publish sets vPrefixedTagName; after the move, apply the GitHub tagNamePrefix change under snapcraft.publish manually.")
-    }
-    // an empty GitHub tagNamePrefix there is left as it is, as rulePublish leaves it in the other sections
-    const snapPublishValue = snapPublish != null && ts.isPropertyAssignment(snapPublish) ? this.unwrap(snapPublish.initializer) : null
-    for (const entry of snapPublishValue != null && ts.isArrayLiteralExpression(snapPublishValue) ? snapPublishValue.elements : [snapPublishValue]) {
-      const obj = entry == null ? null : this.objectLiteral(this.unwrap(entry))
-      if (
-        obj != null &&
-        this.stringLiteralValue(this.getProp(obj, "provider")) === "github" &&
-        this.getProp(obj, "vPrefixedTagName") == null &&
-        this.stringLiteralValue(this.getProp(obj, "tagNamePrefix")) === ""
-      ) {
-        this.adviseEmptyTagNamePrefix()
-      }
-    }
+    const editCount = this.edits.length
+    this.rulePublish(snap, "publish", "snap.")
+    const publishEdits = this.edits.splice(editCount)
+    const movedEntryText = (prop: any, targetIndent: string): string =>
+      prop === snapPublish && publishEdits.length > 0
+        ? this.reindent(this.applyEdits(publishEdits, this.start(prop), prop.end), this.lineIndentAt(this.start(prop)), targetIndent)
+        : this.entryText(prop, targetIndent)
 
     let base = baseValue != null && ts.isStringLiteral(baseValue) ? baseValue.text : undefined
     const restProps = snap.properties.filter((p: any) => p !== baseProp)
@@ -1599,7 +1590,7 @@ class ConfigCodemod {
     }
 
     if (base === "custom") {
-      moveToSnapcraft(['base: "custom"', ...restProps.map((p: any) => this.entryText(p, childIndent))])
+      moveToSnapcraft(['base: "custom"', ...restProps.map((p: any) => movedEntryText(p, childIndent))])
       this.changes.push({ key: "snap", description: "moved snap (base: custom) → snapcraft verbatim" })
       return
     }
@@ -1631,7 +1622,7 @@ class ConfigCodemod {
     const baseChildIndent = childIndent + this.indentUnit
     const nestedEntries = nestedProps.map((p: any) => this.entryText(p, baseChildIndent))
     const nestedObject = nestedEntries.length > 0 ? this.objectLiteralTextAt(nestedEntries, childIndent) : "{}"
-    moveToSnapcraft([`base: "${base}"`, ...snapcraftLevel.map(key => this.entryText(this.getProp(snap, key), childIndent)), `${base}: ${nestedObject}`])
+    moveToSnapcraft([`base: "${base}"`, ...snapcraftLevel.map(key => movedEntryText(this.getProp(snap, key), childIndent)), `${base}: ${nestedObject}`])
     this.changes.push({
       key: "snap",
       description:
@@ -2801,17 +2792,22 @@ class ConfigCodemod {
   }
 
   apply(): string {
-    const edits = [...this.edits].sort((a, b) => a.start - b.start || a.end - b.end)
+    return this.applyEdits(this.edits, 0, this.text.length)
+  }
+
+  /** The source text from `start` to `end` with `edits`, which lie in that range, applied. */
+  private applyEdits(edits: Edit[], start: number, end: number): string {
+    const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end)
     let out = ""
-    let cursor = 0
-    for (const e of edits) {
+    let cursor = start
+    for (const e of sorted) {
       if (e.start < cursor) {
         throw new Error(`overlapping edits at ${e.start} (cursor ${cursor})`)
       }
       out += this.text.slice(cursor, e.start) + e.text
       cursor = e.end
     }
-    out += this.text.slice(cursor)
+    out += this.text.slice(cursor, end)
     return out
   }
 }

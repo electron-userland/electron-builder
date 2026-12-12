@@ -752,6 +752,9 @@ describe("migrateProgrammaticSource — per-rule coverage (CJS, drift-checked vs
     snapNextToSnapcraft: `module.exports = { snap: { confinement: "classic" }, snapcraft: { base: "core22", core22: { grade: "stable" } } }\n`,
     snapNextToSnapcraftNull: `module.exports = { snap: { base: "core22", grade: "devel" }, snapcraft: null }\n`,
     snapArtifactNameAndPublish: `module.exports = { snap: { base: "core22", artifactName: "x.snap", publish: { provider: "snapStore", channels: ["edge"] }, grade: "stable" } }\n`,
+    // the GitHub tag options of a snap.publish are replaced as it moves to snapcraft.publish, whatever the base
+    snapPublishTagOptions: `module.exports = { snap: { publish: [{ provider: "github", vPrefixedTagName: true }, { provider: "github", tagNamePrefix: "", vPrefixedTagName: false }, "snapStore"] } }\n`,
+    snapCustomPublishTagOptions: `module.exports = { snap: { base: "custom", publish: { provider: "github", vPrefixedTagName: false }, grade: "devel" } }\n`,
     snapBaseNull: `module.exports = { snap: { base: null, confinement: "strict" } }\n`,
     snapString: `module.exports = { appId: "a", snap: "x" }\n`,
     winSigningNulls: `module.exports = { win: { signtoolOptions: null, azureSignOptions: null } }\n`,
@@ -879,14 +882,30 @@ describe("migrateProgrammaticSource — empty GitHub tagNamePrefix", () => {
     expect(second.advisories).toContain(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)
   })
 
-  // snap's properties are moved verbatim, so a vPrefixedTagName there is left to the user
-  test("in a v26 snap.publish it gives the advisory and no warning, while vPrefixedTagName there gives the warning", () => {
+  test("in a v26 snap.publish it gives the advisory, and a vPrefixedTagName there is replaced as snap moves, so a second run keeps the empty prefix", () => {
     const empty = run(`module.exports = { snap: { base: "core22", publish: { provider: "github", tagNamePrefix: "" } } }\n`)
     expect(empty.warnings).toEqual([])
     expect(empty.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
-    const vPrefixed = run(`module.exports = { snap: { base: "core22", publish: { provider: "github", vPrefixedTagName: false } } }\n`)
-    expect(vPrefixed.warnings).toEqual(["snap.publish sets vPrefixedTagName; after the move, apply the GitHub tagNamePrefix change under snapcraft.publish manually."])
-    expect(vPrefixed.advisories).toEqual([])
+    const src = `module.exports = {\n  snap: {\n    base: "core22",\n    publish: [\n      {\n        provider: "github",\n        vPrefixedTagName: false,\n      },\n    ],\n  },\n}\n`
+    const first = run(src)
+    expect(first.code).toBe(
+      `module.exports = {\n  snapcraft: {\n    base: "core22",\n    publish: [\n      {\n        provider: "github",\n        tagNamePrefix: "",\n      },\n    ],\n    core22: {},\n  },\n}\n`
+    )
+    expect(objFromCjs(first.code)).toEqual(migrateConfig(objFromCjs(src)).migrated)
+    expect(first.warnings).toEqual([])
+    expect(first.advisories).toEqual([])
+    const second = run(first.code)
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+    expect(second.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
+  })
+
+  test("a v26 snap.publish that migrate-schema cannot read moves as it is, with the warning the other sections get", () => {
+    const result = run(`const publish = { provider: "github", vPrefixedTagName: false }\nmodule.exports = { snap: { base: "core22", publish } }\n`, "electron-builder.cjs")
+    expect(evalCjs(result.code)).toEqual({ snapcraft: { base: "core22", publish: { provider: "github", vPrefixedTagName: false }, core22: {} } })
+    expect(result.warnings).toEqual([
+      `snap.publish is not an object or array literal, or has an entry that is not one, so migrate-schema cannot read it; if a GitHub entry there sets vPrefixedTagName, replace it with tagNamePrefix by hand ("v", or "" for vPrefixedTagName: false). See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+    ])
   })
 })
 
