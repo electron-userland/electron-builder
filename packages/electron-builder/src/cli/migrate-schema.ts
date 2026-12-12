@@ -133,6 +133,14 @@ export const INSECURE_FEED_ADVISORY =
   "unless the app sets autoUpdater.allowInsecureFeed (meant for dev runs: autoUpdater.allowInsecureFeed = !app.isPackaged). Serve the updates over https. " +
   "See https://www.electron.build/docs/migration/v27-runtime-changes#update-requests-require-https"
 
+// Advisory surfaced for a GitHub publish entry that sets tagNamePrefix: "" without vPrefixedTagName. The value is left as it is: migrate-schema
+// cannot tell an empty prefix that v26 ignored from one set for v27, or from the one it writes for vPrefixedTagName: false. Shared with the
+// JS/TS codemod.
+export const GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY =
+  'GitHub publish tagNamePrefix: "" detected. An empty tagNamePrefix gives unprefixed release tags ("<version>"); v26 ignored it and tagged "v<version>" ' +
+  'unless the entry also set vPrefixedTagName: false. To keep v-prefixed tags, set tagNamePrefix: "v". ' +
+  "See https://www.electron.build/docs/migration/v27-config-changes#githuboptions-gitlaboptions-vprefixedtagname"
+
 /**
  * Whether electron-updater requests the feed of the publish entry `entry` over plain http to a host that is not loopback, as the build
  * warns for it (see PublishManager's warnAboutInsecureFeed): a generic or custom `url`, a github `protocol: "http"` (the `host`, github.com
@@ -397,12 +405,12 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
 
   // ── 7. GithubOptions.vPrefixedTagName → tagNamePrefix ─────────────────────
   if (c.publish != null) {
-    migratePublishEntries(c, "publish", changes, warnings)
+    migratePublishEntries(c, "publish", changes, advisories)
   }
   // Also handle publish nested inside any platform/target section (mac, win, nsis, dmg, snap, …)
   for (const value of Object.values(c)) {
     if (isPlainObject(value) && value.publish != null) {
-      migratePublishEntries(value, "publish", changes, warnings)
+      migratePublishEntries(value, "publish", changes, advisories)
     }
   }
   // snapcraft.<base>.publish: accepted by the v26 and v27 schemas, though the snap target reads only snapcraft.publish
@@ -410,7 +418,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
     for (const base of ["core18", "core20", "core22", "core24"] as const) {
       const options = c.snapcraft[base]
       if (isPlainObject(options) && options.publish != null) {
-        migratePublishEntries(options, "publish", changes, warnings)
+        migratePublishEntries(options, "publish", changes, advisories)
       }
     }
   }
@@ -1313,7 +1321,7 @@ function mergeAsarUnpack(existing: string | string[] | undefined, incoming: stri
   return arr.length === 1 ? arr[0] : arr
 }
 
-function migratePublishEntries(parent: Record<string, any>, key: string, changes: MigrationChange[], warnings: string[]) {
+function migratePublishEntries(parent: Record<string, any>, key: string, changes: MigrationChange[], advisories: string[]) {
   const entries: any[] = Array.isArray(parent[key]) ? parent[key] : [parent[key]]
   let changed = false
   for (const entry of entries) {
@@ -1325,14 +1333,10 @@ function migratePublishEntries(parent: Record<string, any>, key: string, changes
       entry.tagNamePrefix = entry.tagNamePrefix ? entry.tagNamePrefix : entry.vPrefixedTagName === false ? "" : "v"
       delete entry.vPrefixedTagName
       changed = true
-    } else if (entry.tagNamePrefix === "") {
-      // v26 ignored an empty tagNamePrefix and still tagged "v1.2.3"; v27 honors it and would tag "1.2.3".
-      entry.tagNamePrefix = "v"
-      changed = true
-      warnings.push(
-        'A GitHub publish entry set tagNamePrefix: "". v26 ignored an empty prefix and tagged releases "v<version>"; v27 honors it. ' +
-          'It was rewritten to tagNamePrefix: "v" to keep your existing tag names — set it back to "" if you want unprefixed tags from now on.'
-      )
+    } else if (entry.tagNamePrefix === "" && !advisories.includes(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)) {
+      // v26 ignored an empty tagNamePrefix and tagged "v1.2.3"; v27 tags "1.2.3". It is left as it is, so a second run keeps the empty
+      // prefix that a vPrefixedTagName: false migrates to.
+      advisories.push(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)
     }
     // GitLab keeps vPrefixedTagName in v27 — it remains in the type, scheme, and runtime
     // (gitlabPublisher honors it) and has no tagNamePrefix equivalent, so leave it untouched.
