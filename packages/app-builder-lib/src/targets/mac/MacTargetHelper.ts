@@ -12,7 +12,7 @@ import { SigningResult } from "../../codeSign/signResult.js"
 import type { MacPackager } from "../../macPackager.js"
 import { ElectronSignOptions, MasConfiguration } from "../../options/macOptions.js"
 import { parsePlistFile, savePlistFile, PlistObject, PlistValue } from "../../util/mac/plist.js"
-import { BUILD_CHANGES_URL } from "../../util/config/legacyOptions.js"
+import { BUILD_CHANGES_URL, RUNTIME_CHANGES_URL } from "../../util/config/legacyOptions.js"
 import { getTemplatePath } from "../../util/pathManager.js"
 
 export type MasPlatformType = "mas" | "mas-dev"
@@ -20,6 +20,7 @@ export type PlatformType = MasPlatformType | "mac"
 
 const DISABLE_LIBRARY_VALIDATION = "com.apple.security.cs.disable-library-validation"
 const APP_SANDBOX = "com.apple.security.app-sandbox"
+const DEFAULT_ENTITLEMENTS_MIGRATION_URL = `${RUNTIME_CHANGES_URL}#macos-default-entitlements-tightened`
 
 /** How to produce a base64 `APPLE_API_KEY`; ends each of its format errors, which never include the value. */
 const APPLE_API_KEY_HINT =
@@ -453,12 +454,15 @@ export class MacTargetHelper {
       })
       const foreign = checked.filter((it): it is string => it != null).sort()
       if (foreign.length > 0) {
-        log.warn(
-          { files: foreign.join(", "), teamId },
-          `libraries in app.asar.unpacked or Contents/PlugIns are unsigned or signed by another team — under the hardened runtime they will fail library validation when loaded. ` +
-            `Sign them with the same identity, or grant ${DISABLE_LIBRARY_VALIDATION} in build/entitlements.mac.plist ` +
-            `(and in build/entitlements.mac.inherit.plist if a helper process such as a utilityProcess or a nodeIntegration renderer loads them)`
-        )
+        // once per list of libraries: a build that signs an app for each architecture finds the same ones in each
+        log
+          .once(`foreign-signed-libraries:${foreign.join(",")}`)
+          .warn(
+            { files: foreign.join(", "), teamId },
+            `libraries in app.asar.unpacked or Contents/PlugIns are unsigned or signed by another team — under the hardened runtime they will fail library validation when loaded. ` +
+              `Sign them with the same identity, or grant ${DISABLE_LIBRARY_VALIDATION} in build/entitlements.mac.plist ` +
+              `(and in build/entitlements.mac.inherit.plist if a helper process such as a utilityProcess or a nodeIntegration renderer loads them). See ${DEFAULT_ENTITLEMENTS_MIGRATION_URL}`
+          )
       }
     } catch (e: any) {
       log.debug({ error: e.message }, "cannot inspect app.asar.unpacked and Contents/PlugIns for foreign-signed binaries")
@@ -530,6 +534,24 @@ export class MacTargetHelper {
     const adHoc = MacTargetHelper.isAdHocIdentity(identity)
     const appEntitlements = await this.getAppEntitlements(targetPlatform, customSignOptions, adHoc)
     const inheritEntitlements = await this.getInheritEntitlements(targetPlatform, customSignOptions, adHoc)
+    if (isMas && appEntitlements == null) {
+      log
+        .once("default-mas-entitlements")
+        .info(
+          { reason: "no sign.entitlements and no build/entitlements.mas.plist" },
+          `signing the MAS app with @electron/osx-sign's sandboxed default entitlements (default.mas.plist). See ${DEFAULT_ENTITLEMENTS_MIGRATION_URL}`
+        )
+    } else if (!isMas && !adHoc && appEntitlements === getTemplatePath("entitlements.mac.plist")) {
+      log
+        .once("default-mac-entitlements")
+        .info(
+          { reason: "no mac.sign.entitlements and no build/entitlements.mac.plist" },
+          `signing the app with the bundled default entitlements, which grant com.apple.security.cs.allow-jit only; nested code gets @electron/osx-sign's per-file defaults ` +
+            `unless mac.sign.entitlementsInherit or build/entitlements.mac.inherit.plist sets its entitlements. An app that needs ` +
+            `com.apple.security.cs.allow-unsigned-executable-memory or com.apple.security.cs.disable-library-validation grants it in build/entitlements.mac.plist. ` +
+            `See ${DEFAULT_ENTITLEMENTS_MIGRATION_URL}`
+        )
+    }
 
     const getEntitlements = (filePath: string) => {
       if (filePath === appPath) {
