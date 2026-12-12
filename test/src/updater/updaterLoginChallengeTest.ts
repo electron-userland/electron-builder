@@ -3,6 +3,7 @@ import { ElectronHttpExecutor, type LoginCallback } from "electron-updater/src/e
 import type { AuthInfo } from "electron"
 import { EventEmitter } from "events"
 import Module from "node:module"
+import * as path from "path"
 import type { TmpDir } from "temp-file"
 import { describe, test, vi } from "vitest"
 import { FakeElectronHttpExecutor, makeLogger, tuneTestUpdater } from "../helpers/updaterTestUtil.js"
@@ -25,6 +26,8 @@ function challenge(host: string, port: number, isProxy = false): AuthInfo {
 
 async function createUpdater(tmpDir: TmpDir) {
   const updater = new NsisUpdater(null, new TestAppAdapter("1.0.0", await tmpDir.getTempDir({ prefix: "login-challenge-app" })))
+  // the feed comes from setFeedURL, and the app has no app-update.yml
+  updater.updateConfigPath = path.join(await tmpDir.getTempDir({ prefix: "login-challenge-config" }), "app-update.yml")
   tuneTestUpdater(updater)
   updater.logger = makeLogger()
   return updater

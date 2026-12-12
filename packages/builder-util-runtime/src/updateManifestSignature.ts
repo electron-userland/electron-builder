@@ -1,4 +1,5 @@
 import { createHash, createPublicKey, KeyObject, verify as cryptoVerify } from "crypto"
+import { newError } from "./error.js"
 import { PackageFileInfo, UpdateFileInfo, UpdateInfo, UpdateManifestSignature, WindowsUpdateInfo } from "./updateInfo.js"
 
 /**
@@ -11,13 +12,27 @@ import { PackageFileInfo, UpdateFileInfo, UpdateInfo, UpdateManifestSignature, W
 export const UPDATE_MANIFEST_SIGNATURE_VERSION = "EBUM1"
 
 /**
+ * The most distinct signatures a manifest may carry: one per signing key. Verifying a signature hashes the whole signed payload once per
+ * trusted key, so a manifest with more is rejected before any signature is tried, and a build with more signing keys fails.
+ */
+export const MAX_MANIFEST_SIGNATURES = 16
+
+/** The migration notes on update manifest keys that cannot be used, which the error for a private key links to. */
+const UNREADABLE_MANIFEST_KEY_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key"
+
+/** The length of an Ed25519 signature, in bytes. */
+const ED25519_SIGNATURE_LENGTH = 64
+
+/**
  * Encodes one field value for the canonical payload. Strings are JSON-quoted, which escapes `"`, `\`,
  * newlines, tabs and every other control character, so a value can never contain the record separator
  * (`\n`), the field separator (`\t`) or masquerade as a `label:` line. Numbers/booleans are emitted bare
  * (`25`), so they can never collide with a string (`"25"`). `null`/`undefined` become the empty string,
  * which no JSON encoding produces — an absent field is therefore distinct from every present one,
  * including the empty string (`""`). Together this makes {@link canonicalizeForSigning} injective over the
- * fields it covers: two manifests produce the same bytes only if every signed field is identical.
+ * fields it covers: two manifests produce the same bytes only if every signed field is identical. The exception,
+ * `NaN` and `±Infinity`, which `JSON.stringify` writes as `null`, never verifies: {@link validateSignedManifestShape}
+ * admits finite numbers only.
  */
 function encodeField(value: unknown): string {
   if (value === undefined || value === null) {
@@ -157,12 +172,12 @@ function isNonEmptyString(value: unknown): value is string {
  * Enforced by {@link verifyManifestSignatures} before any signature is checked, and by the build-time signer
  * so that a manifest the updater would reject is never signed in the first place:
  *   - `version` is a non-empty string
- *   - `files` is a non-empty array whose entries have a non-empty string `url` and `sha512` (and a numeric
+ *   - `files` is a non-empty array whose entries have a non-empty string `url` and `sha512` (and a finite numeric
  *     `size` and a non-empty string `blockMapUrl` when present) — a signed manifest must describe its own files, so the updater never consults the
  *     unsigned legacy top-level `path`/`sha512` for it
- *   - `stagingPercentage` is a number when present, `minimumSystemVersion` a string when present, `allowCatalogSignature`
+ *   - `stagingPercentage` is a finite number when present, `minimumSystemVersion` a string when present, `allowCatalogSignature`
  *     a boolean when present
- *   - every `packages` entry (NSIS web installer) has a non-empty string `path` and `sha512`, numeric
+ *   - every `packages` entry (NSIS web installer) has a non-empty string `path` and `sha512`, finite numeric
  *     `size`/`blockMapSize` when present, and a boolean `isAdminRightsRequired` when present
  *   - no signed string field (including package arch keys) contains a control character (U+0000–U+001F, U+007F)
  *
@@ -175,8 +190,8 @@ export function validateSignedManifestShape(info: UpdateInfo): string | null {
     return "version must be a non-empty string"
   }
   const strings: Array<[string, string]> = [["version", info.version]]
-  if (info.stagingPercentage != null && typeof info.stagingPercentage !== "number") {
-    return "stagingPercentage must be a number"
+  if (info.stagingPercentage != null && !Number.isFinite(info.stagingPercentage)) {
+    return "stagingPercentage must be a finite number"
   }
   if (info.minimumSystemVersion != null) {
     if (typeof info.minimumSystemVersion !== "string") {
@@ -198,8 +213,8 @@ export function validateSignedManifestShape(info: UpdateInfo): string | null {
     if (file == null || !isNonEmptyString(file.url) || !isNonEmptyString(file.sha512)) {
       return `files[${i}] must have a non-empty string url and sha512`
     }
-    if (file.size != null && typeof file.size !== "number") {
-      return `files[${i}].size must be a number`
+    if (file.size != null && !Number.isFinite(file.size)) {
+      return `files[${i}].size must be a finite number`
     }
     strings.push([`files[${i}].url`, file.url], [`files[${i}].sha512`, file.sha512])
     if (file.blockMapUrl != null) {
@@ -220,8 +235,8 @@ export function validateSignedManifestShape(info: UpdateInfo): string | null {
       if (p == null || !isNonEmptyString(p.path) || !isNonEmptyString(p.sha512)) {
         return `packages.${arch} must have a non-empty string path and sha512`
       }
-      if ((p.size != null && typeof p.size !== "number") || (p.blockMapSize != null && typeof p.blockMapSize !== "number")) {
-        return `packages.${arch} size and blockMapSize must be numbers`
+      if ((p.size != null && !Number.isFinite(p.size)) || (p.blockMapSize != null && !Number.isFinite(p.blockMapSize))) {
+        return `packages.${arch} size and blockMapSize must be finite numbers`
       }
       if (p.isAdminRightsRequired != null && typeof p.isAdminRightsRequired !== "boolean") {
         return `packages.${arch}.isAdminRightsRequired must be a boolean`
@@ -240,10 +255,20 @@ export function validateSignedManifestShape(info: UpdateInfo): string | null {
 
 /**
  * Accepts an Ed25519 public key as PEM (`-----BEGIN PUBLIC KEY-----`) or as raw base64-encoded SPKI,
- * and returns a normalized {@link KeyObject}. Throws if the value is not a usable Ed25519 public key.
+ * and returns a normalized {@link KeyObject}. Throws if the value is not a usable Ed25519 public key, and
+ * `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY` for a private key.
  */
 export function parsePublicKey(value: string): KeyObject {
   const trimmed = value.trim()
+  // createPublicKey derives the public key from a private one, which must never become a trusted key; every PEM label of a private key ends
+  // with PRIVATE KEY (PRIVATE KEY, ENCRYPTED PRIVATE KEY, EC PRIVATE KEY, ...)
+  if (trimmed.includes("PRIVATE KEY")) {
+    throw newError(
+      "An update manifest public key is a private key (the value is not shown). Configure the public key of the pair, which `electron-builder create-update-key` prints " +
+        `when it creates the key (\`openssl pkey -pubout -in <private key file>\` derives it), and keep the private key secret. See ${UNREADABLE_MANIFEST_KEY_DOCS}`,
+      "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY"
+    )
+  }
   const pem = trimmed.includes("-----BEGIN") ? trimmed : `-----BEGIN PUBLIC KEY-----\n${trimmed.replace(/\s+/g, "")}\n-----END PUBLIC KEY-----`
   const key = createPublicKey({ key: pem, format: "pem" })
   if (key.asymmetricKeyType !== "ed25519") {
@@ -373,13 +398,21 @@ export function computeUpdateManifestKeyId(publicKey: string | KeyObject): strin
  * Every signature carried by a manifest, as candidates for verification: the entries of
  * `info.signatures` (each tagged with the id of the key that produced it) plus the legacy
  * top-level `info.signature` (untagged) when it is set and not already present in the list.
- * Blank entries are dropped. An empty result means the manifest is unsigned.
+ * Blank entries are dropped, an entry repeated with the same `keyId` is listed once, and `signatures`
+ * is read only when it is a list. An empty result means the manifest is unsigned.
  */
 export function collectManifestSignatures(info: UpdateInfo): Array<{ readonly keyId?: string; readonly signature: string }> {
   const result: Array<{ readonly keyId?: string; readonly signature: string }> = []
-  for (const entry of info.signatures ?? []) {
+  const listed = new Set<string>()
+  // a parsed manifest may hold anything here
+  for (const entry of Array.isArray(info.signatures) ? info.signatures : []) {
     if (entry != null && typeof entry.signature === "string" && entry.signature.length > 0) {
-      result.push({ keyId: typeof entry.keyId === "string" && entry.keyId.length > 0 ? entry.keyId : undefined, signature: entry.signature })
+      const keyId = typeof entry.keyId === "string" && entry.keyId.length > 0 ? entry.keyId : undefined
+      const pair = JSON.stringify([keyId ?? null, entry.signature])
+      if (!listed.has(pair)) {
+        listed.add(pair)
+        result.push({ keyId, signature: entry.signature })
+      }
     }
   }
   if (typeof info.signature === "string" && info.signature.length > 0 && !result.some(it => it.signature === info.signature)) {
@@ -410,17 +443,26 @@ function verifySignatureBytes(data: Buffer, key: KeyObject, signature: string): 
  * what lets a release be dual-signed during key rotation and an install trust `[old, new]`.
  *
  * For each trusted key, signatures tagged with that key's {@link computeUpdateManifestKeyId} are tried
- * first, then untagged (legacy `signature`) entries — so a stale or foreign `keyId` never prevents a
- * legitimately signed manifest from verifying. Never throws on a bad signature; malformed *keys* still
- * throw, since that is a configuration error. Returns the id of the trusted key that verified, if any.
+ * first, then every other signature: a `keyId` is not signed, so a stale or foreign one never prevents a
+ * legitimately signed manifest from verifying. Each distinct signature is tried once per key. Never throws on a
+ * bad signature; malformed *keys* throw, since that is a configuration error. Returns the id of the
+ * trusted key that verified, if any.
  *
- * Before any signature is tried the manifest must pass {@link validateSignedManifestShape}; a manifest that
- * does not is rejected with `reason` set, regardless of what it is signed with.
+ * Before any key is parsed, a manifest with more than {@link MAX_MANIFEST_SIGNATURES} distinct signatures is
+ * rejected with `reason` set; a value that does not decode to the 64 bytes of an Ed25519 signature is neither
+ * counted nor tried. Before any signature is tried the manifest must pass {@link validateSignedManifestShape};
+ * a manifest that does not is rejected with `reason` set, regardless of what it is signed with.
  */
 export function verifyManifestSignatures(info: UpdateInfo, publicKeys: Array<string | KeyObject>): { ok: boolean; keyId?: string; reason?: string } {
   const candidates = collectManifestSignatures(info)
   if (candidates.length === 0 || publicKeys.length === 0) {
     return { ok: false }
+  }
+  // each distinct signature costs a hash of the whole signed payload per trusted key
+  const wellFormed = candidates.filter(it => Buffer.from(it.signature, "base64").length === ED25519_SIGNATURE_LENGTH)
+  const distinct = new Set(wellFormed.map(it => it.signature)).size
+  if (distinct > MAX_MANIFEST_SIGNATURES) {
+    return { ok: false, reason: `${distinct} distinct signatures, more than the ${MAX_MANIFEST_SIGNATURES} a manifest may carry` }
   }
   // A signed manifest must have the shape the signature is meant to protect (non-empty files, plain string
   // fields, ...) — checked before any cryptography so that a structurally hostile manifest is rejected even
@@ -438,11 +480,13 @@ export function verifyManifestSignatures(info: UpdateInfo, publicKeys: Array<str
       continue
     }
     seen.add(keyId)
-    const tagged = candidates.filter(it => it.keyId === keyId)
-    const untagged = candidates.filter(it => it.keyId == null)
-    for (const candidate of [...tagged, ...untagged]) {
-      if (verifySignatureBytes(data, key, candidate.signature)) {
-        return { ok: true, keyId }
+    const tried = new Set<string>()
+    for (const { signature } of [...wellFormed.filter(it => it.keyId === keyId), ...wellFormed]) {
+      if (!tried.has(signature)) {
+        tried.add(signature)
+        if (verifySignatureBytes(data, key, signature)) {
+          return { ok: true, keyId }
+        }
       }
     }
   }
