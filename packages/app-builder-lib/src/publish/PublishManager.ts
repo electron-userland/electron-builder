@@ -614,7 +614,42 @@ async function resolvePackAppUpdatePublishConfigs(
     // would silently ship installs that poll a feed without their manifest
     return { publishConfigs: null, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
   }
-  return { publishConfigs: writers[0].publishConfigs, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
+
+  const source = writers[0]
+  if (isAppUpdateFeedMovedFromPlatformPublish(source.target.options?.publish, packager.platformOptions.publish, packager.config.publish)) {
+    const key = packager.platform.buildConfigurationKey
+    const feed = source.publishConfigs[0].provider
+    // once per target and feed: afterPack, the build-start preflight and the targets that write app-update.yml themselves resolve the same pack
+    log
+      .once(`app-update-feed-moved:${source.target.name}:${embedded}`)
+      .warn(
+        { target: source.target.name, feed },
+        `app-update.yml embeds ${feed}, the first provider in the publish settings of the ${source.target.name} target that receives the update manifest, and installed apps poll this feed. ` +
+          `electron-builder 26 embedded the first provider of ${key}.publish (else of the root publish), also one with publishAutoUpdate: false, and did not read target-level publish for app-update.yml. ` +
+          `To make the feed explicit, configure publish at the platform level, with the provider that receives the manifest first. See ${BUILD_CHANGES_URL}#app-updateyml-feed-follows-the-update-writing-targets`
+      )
+  }
+  return { publishConfigs: source.publishConfigs, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
+}
+
+/**
+ * Whether the app-update.yml feed of a target that writes update info - the first provider of its publish settings (target-level
+ * `publish`, else platform-level, else root) that receives the update manifest - differs from the first provider of the platform-level
+ * `publish`, else the root one, as embedded when neither target-level `publish` nor `publishAutoUpdate: false` decides the feed. The
+ * values are compared as written: nothing is resolved (no repository info, no credentials), and nothing throws.
+ *
+ * @internal exported for tests
+ */
+export function isAppUpdateFeedMovedFromPlatformPublish(targetPublish: unknown, platformPublish: unknown, rootPublish: unknown): boolean {
+  const platformLevel = platformPublish !== undefined ? platformPublish : rootPublish
+  const receiving = asArray(targetPublish != null ? targetPublish : platformLevel).find(it => !(isPlainObject(it) && it.publishAutoUpdate === false))
+  const writtenFeed = (entry: unknown) =>
+    typeof entry === "string"
+      ? appUpdateFeedIdentity({ provider: entry } as PublishConfiguration)
+      : isPlainObject(entry)
+        ? appUpdateFeedIdentity(entry as PublishConfiguration)
+        : "none"
+  return writtenFeed(receiving) !== writtenFeed(asArray(platformLevel)[0])
 }
 
 /**
