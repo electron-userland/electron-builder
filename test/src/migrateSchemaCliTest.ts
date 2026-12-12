@@ -2,7 +2,7 @@ import { log } from "builder-util"
 import { promises as fs } from "fs"
 import * as path from "path"
 import { vi } from "vitest"
-import { migrateSchema, parentConfigWarnings } from "../../packages/electron-builder/src/cli/migrate-schema"
+import { migrateSchema, parentConfigWarnings, quoteShellArgument } from "../../packages/electron-builder/src/cli/migrate-schema"
 
 // The returned-object tests in migrateProgrammaticSchemaTest cannot see what the CLI prints; a warning dropped on
 // the "no-op" path left the user with "already up to date" and a build that then failed on the kept key.
@@ -141,11 +141,23 @@ describe("parentConfigWarnings", () => {
   test("names a parent config that still uses v26 options, with the command that migrates it", async ({ expect, tmpDir }) => {
     const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
     await fs.writeFile(path.join(projectDir, "electron-builder.base.yml"), "mac:\n  identity: Dev\n")
-    const command = `electron-builder migrate-schema --config ./electron-builder.base.yml --project-dir ${projectDir}`
+    // the temp directory has no space on CI, but may have one elsewhere
+    const command = `electron-builder migrate-schema --config ./electron-builder.base.yml --project-dir ${quoteShellArgument(projectDir)}`
     const expected = `electron-builder.yml extends ./electron-builder.base.yml, which still uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", "./electron-builder.base.yml", new Set())).toEqual([expected])
     // a file: entry is the same file
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["file:./electron-builder.base.yml"], new Set())).toEqual([expected])
+  })
+
+  test("quotes a file and a project directory with a space in the command", async ({ expect, tmpDir }) => {
+    const projectDir = path.join(await tmpDir.createTempDir({ prefix: "migrate-schema-cli" }), "my project")
+    await fs.mkdir(projectDir)
+    await fs.writeFile(path.join(projectDir, "my base.yml"), "npmRebuild: false\n")
+    const quote = (arg: string) => (process.platform === "win32" ? `"${arg}"` : `'${arg}'`)
+    const command = `electron-builder migrate-schema --config ${quote("./my base.yml")} --project-dir ${quote(projectDir)}`
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", "./my base.yml", new Set())).toEqual([
+      `electron-builder.yml extends ./my base.yml, which still uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`,
+    ])
   })
 
   test("leaves out --project-dir when the project is the current directory", async ({ expect, tmpDir }) => {
@@ -216,5 +228,32 @@ describe("parentConfigWarnings", () => {
     const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", `./${file}`, new Set())
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain(`electron-builder.yml extends ./${file}, which migrate-schema cannot read: run \`electron-builder migrate-schema --config ./${file}`)
+  })
+})
+
+// The command parentConfigWarnings prints is for the user's shell: cmd.exe and PowerShell on Windows, a POSIX shell elsewhere.
+describe("quoteShellArgument", () => {
+  test.for([
+    ["./electron-builder.base.yml", "./electron-builder.base.yml"],
+    ["/home/me/app_1/config@2,x=y:z+%.yml", "/home/me/app_1/config@2,x=y:z+%.yml"],
+    ["/home/me/my app", "'/home/me/my app'"],
+    ["./$HOME/`id`.yml", "'./$HOME/`id`.yml'"],
+    ["./a;b&c|d.yml", "'./a;b&c|d.yml'"],
+    ["~/base.yml", "'~/base.yml'"],
+    ["./it's.yml", "'./it'\\''s.yml'"],
+    ["", "''"],
+  ])("%j on Linux and macOS", ([arg, expected], { expect }) => {
+    expect(quoteShellArgument(arg, "linux")).toBe(expected)
+    expect(quoteShellArgument(arg, "darwin")).toBe(expected)
+  })
+
+  test.for([
+    ["C:\\Users\\me\\app", "C:\\Users\\me\\app"],
+    ["C:\\Users\\RUNNER~1\\app", "C:\\Users\\RUNNER~1\\app"],
+    ["C:\\Users\\John Doe\\app", '"C:\\Users\\John Doe\\app"'],
+    [".\\a&b.yml", '".\\a&b.yml"'],
+    ["", '""'],
+  ])("%j on Windows", ([arg, expected], { expect }) => {
+    expect(quoteShellArgument(arg, "win32")).toBe(expected)
   })
 })

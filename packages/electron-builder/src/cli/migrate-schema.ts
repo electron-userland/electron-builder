@@ -1553,6 +1553,17 @@ async function readFileSafe(p: string): Promise<string | null> {
 }
 
 /**
+ * `arg` as one argument of a command printed for the user to run: as it is when it has only letters, digits and `_@%+=:,./-` (and `\`
+ * and `~` on Windows), otherwise quoted, in double quotes on Windows (cmd.exe and PowerShell) and in single quotes elsewhere.
+ */
+export function quoteShellArgument(arg: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    return /^[\w@%+=:,./\\~-]+$/.test(arg) ? arg : `"${arg}"`
+  }
+  return /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, "'\\''")}'`
+}
+
+/**
  * Warnings for the config files of the project that `extendsValue` (the `extends` of `child`) names, and the ones those extend in turn,
  * that `migrate-schema` would rewrite or cannot read: it rewrites only the config it loaded, while the build checks the config merged with
  * them. A file with only advisories (a valid v27 config can have them) or only keys that migrate-schema leaves in place and reports is not
@@ -1571,7 +1582,7 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
       continue
     }
     seen.add(abs)
-    const command = `electron-builder migrate-schema --config ${file}${projectDir === process.cwd() ? "" : ` --project-dir ${projectDir}`}`
+    const command = `electron-builder migrate-schema --config ${quoteShellArgument(file)}${projectDir === process.cwd() ? "" : ` --project-dir ${quoteShellArgument(projectDir)}`}`
     const link = "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator"
     const cannotRead = `${child} extends ${file}, which migrate-schema cannot read: run \`${command}\` for it as well. ${link}`
     const format = formatFromPath(abs)
