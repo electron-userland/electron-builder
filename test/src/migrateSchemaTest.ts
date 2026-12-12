@@ -1636,6 +1636,26 @@ describe("migrateConfig — squirrelWindows.customSquirrelVendorDir", () => {
   })
 })
 
+// A key left in place is reported, but the file is not re-serialized for it: that would drop YAML / JSON5 comments on every run.
+describe("migrateConfig — a key left in place does not mark the config modified", () => {
+  test.each<[string, Record<string, any>, string]>([
+    ["squirrelWindows.customSquirrelVendorDir", { squirrelWindows: { customSquirrelVendorDir: "./vendor" } }, "squirrelWindows.customSquirrelVendorDir was removed in v27"],
+    [
+      "win.azureSignOptions next to win.sign",
+      { win: { sign: { type: "signtool" }, azureSignOptions: { endpoint: "https://e" } } },
+      "win.sign is already set alongside win.azureSignOptions",
+    ],
+    ["a signing option next to a custom mac.sign signer", { mac: { sign: "./sign.js", hardenedRuntime: true } }, "mac.sign is a custom signing function/path"],
+  ])("%s", (_name, input, warning) => {
+    const result = migrateConfig(structuredClone(input))
+    expect(result.modified).toBe(false)
+    expect(result.changes).toEqual([])
+    expect(result.migrated).toEqual(input)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(warning)
+  })
+})
+
 describe("migrateConfig — electronGet leftovers", () => {
   test("drops electronDownload.force (no @electron/get v5 equivalent)", () => {
     const result = migrateConfig({ electronDownload: { force: true, mirrorOptions: { mirror: "https://m/" } } })
