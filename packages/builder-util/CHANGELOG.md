@@ -1,5 +1,21 @@
 # builder-util
 
+## 27.0.0-alpha.18
+### Patch Changes
+
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.17`
+
+</details>
+
 ## 27.0.0-alpha.17
 ### Patch Changes
 
