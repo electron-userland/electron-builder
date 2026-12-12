@@ -18,6 +18,14 @@
 
       ${StdUtils.GetParameter} $packageFile "package-file" ""
       ${if} $packageFile == ""
+        # electron-updater starts a web installer with --updated and passes the package it verified with --package-file. An update without
+        # one (the web installer was published as a full installer, with no package in the update info) is aborted: the package is not
+        # downloaded from the URL built into the installer.
+        ${if} ${isUpdated}
+          MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted." /SD IDOK
+          SetErrorLevel 2
+          Quit
+        ${endIf}
         !insertmacro selectWebPackage $packageFile $1
         StrCpy $4 "$packageFile"
         StrCpy $packageFile "$EXEDIR/$packageFile"
@@ -27,11 +35,13 @@
         StrCpy $isPackageFileExplicitlySpecified "true"
       ${endIf}
 
+      # An explicit --package-file is always copied: one that does not exist fails the copy, which aborts the installation below.
       # An explicit --package-file (electron-updater passes the package it verified against the update manifest) must match one of the
       # packages built with this installer. Any arch is accepted: electron-updater selects the package by its process arch, this installer
       # by the native machine arch. nsisWeb.allowUnverifiedAppPackage (ALLOW_UNVERIFIED_APP_PACKAGE) skips this for a deliberately foreign
       # package (use case - one installer suitable for any app version).
-      ${if} ${FileExists} "$packageFile"
+      ${if} $isPackageFileExplicitlySpecified == "true"
+      ${orIf} ${FileExists} "$packageFile"
         # A local package ($4) is copied into the installer's own temporary directory first. The copy is what is verified and
         # extracted. It isn't named package.7z, which a download resumes into.
         Push "$PLUGINSDIR\package-staged.7z"
@@ -41,7 +51,7 @@
           # An explicit --package-file that cannot be copied aborts the installation. A package found next to the installer is ignored
           # and the package is downloaded instead, as when its checksum doesn't match.
           ${if} $isPackageFileExplicitlySpecified == "true"
-            MessageBox MB_OK|MB_ICONSTOP "Package file $4 cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK
+            MessageBox MB_OK|MB_ICONSTOP "Package file $4 does not exist or cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK
             SetErrorLevel 2
             Quit
           ${endIf}
@@ -144,6 +154,10 @@
 !macro registryAddInstallInfo
   WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation "$INSTDIR"
   WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts "true"
+  !ifdef UNELEVATED_PER_MACHINE_UPDATE
+    # the uninstaller of this version decides about elevation itself (checkUnelevatedPerMachineUpdate)
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" UnelevatedUpdate "true"
+  !endif
   WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" ShortcutName "${SHORTCUT_NAME}"
   !ifdef MENU_FILENAME
     WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" MenuDirectory "${MENU_FILENAME}"

@@ -9,13 +9,14 @@ import {
   GitlabReleaseInfo,
   GitlabReleaseAsset,
 } from "builder-util-runtime"
+import { urlWithoutQuery } from "builder-util-runtime/internal"
 import { OutgoingHttpHeaders, RequestOptions } from "http"
 import { URL } from "url"
 import escapeRegExp from "lodash.escaperegexp"
 import { AppUpdater } from "../AppUpdater.js"
 import { ResolvedUpdateFileInfo } from "../types.js"
 import { getChannelFilename, newBaseUrl, newUrlFromBase } from "../util.js"
-import { channelFileNotFoundError, getFileList, parseUpdateInfo, Provider, ProviderRuntimeOptions } from "./Provider.js"
+import { attachPackageInfo, channelFileNotFoundError, getFileList, parseUpdateInfo, Provider, ProviderRuntimeOptions } from "./Provider.js"
 
 interface GitlabUpdateInfo extends UpdateInfo {
   tag: string
@@ -88,7 +89,7 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
     try {
       releaseResponse = await this.httpRequest(latestReleaseUrl, header, cancellationToken)
     } catch (e: any) {
-      throw newError(`Unable to find latest release on GitLab (${latestReleaseUrl}): ${e.stack || e.message}`, "ERR_UPDATER_LATEST_VERSION_NOT_FOUND")
+      throw newError(`Unable to find latest release on GitLab (${urlWithoutQuery(latestReleaseUrl)}): ${e.stack || e.message}`, "ERR_UPDATER_LATEST_VERSION_NOT_FOUND")
     }
 
     if (!releaseResponse) {
@@ -100,7 +101,7 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
       latestRelease = JSON.parse(releaseResponse)
     } catch (e: any) {
       throw newError(
-        `Unable to parse latest release response from GitLab (${latestReleaseUrl}): response was not valid JSON: ${e.stack || e.message}`,
+        `Unable to parse latest release response from GitLab (${urlWithoutQuery(latestReleaseUrl)}): response was not valid JSON: ${e.stack || e.message}`,
         "ERR_UPDATER_LATEST_VERSION_NOT_FOUND"
       )
     }
@@ -112,12 +113,8 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
     const tag = latestRelease.tag_name
 
     // Look for channel file in release assets
-    let rawData: string | null = null
-    let channelFile = ""
-    let channelFileUrl: URL | null = null
-
-    const fetchChannelData = async (channelName: string): Promise<string> => {
-      channelFile = getChannelFilename(channelName)
+    const fetchChannelData = async (channelName: string): Promise<{ rawData: string; channelFile: string; channelFileUrl: URL }> => {
+      const channelFile = getChannelFilename(channelName)
 
       // Find the channel file in GitLab release assets
       const channelAsset = latestRelease.assets.links.find(asset => asset.name === channelFile)
@@ -126,17 +123,17 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
         throw newError(`Cannot find ${channelFile} in the latest release assets`, "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND")
       }
 
-      channelFileUrl = new URL(channelAsset.direct_asset_url)
+      const channelFileUrl = new URL(channelAsset.direct_asset_url)
+      // on another origin than the API (the feed), the token goes only where the app's crossOriginHeaders keeps it
       const authHeaders = getGitlabAuthHeaders(this.options.token || null)
-      const isSameOriginAsApi = channelFileUrl.protocol === this.baseApiUrl.protocol && channelFileUrl.host === this.baseApiUrl.host
-      const headers = isSameOriginAsApi && Object.keys(authHeaders).length ? authHeaders : undefined
+      const headers = Object.keys(authHeaders).length ? authHeaders : undefined
 
       try {
-        const result = await this.httpRequest(channelFileUrl, headers, cancellationToken)
+        const result = await this.channelFileRequest(channelFileUrl, headers, cancellationToken)
         if (!result) {
-          throw newError(`Empty response from ${channelFileUrl}`, "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND")
+          throw newError(`Empty response from ${urlWithoutQuery(channelFileUrl)}`, "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND")
         }
-        return result
+        return { rawData: result, channelFile, channelFileUrl }
       } catch (e: any) {
         if (e instanceof HttpError && e.statusCode === 404) {
           throw channelFileNotFoundError(channelFile, channelFileUrl, e)
@@ -145,22 +142,24 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
       }
     }
 
+    let channelData: { rawData: string; channelFile: string; channelFileUrl: URL }
     try {
-      rawData = await fetchChannelData(this.channel)
+      channelData = await fetchChannelData(this.channel)
     } catch (e: any) {
       // If custom channel fails, try default channel as fallback
       if (this.channel !== this.getDefaultChannelName()) {
-        rawData = await fetchChannelData(this.getDefaultChannelName())
+        channelData = await fetchChannelData(this.getDefaultChannelName())
       } else {
         throw e
       }
     }
+    const { rawData, channelFile, channelFileUrl } = channelData
 
     if (!rawData) {
       throw newError(`Unable to parse channel data from ${channelFile}`, "ERR_UPDATER_INVALID_UPDATE_INFO")
     }
 
-    const result = parseUpdateInfo(rawData, channelFile, channelFileUrl!)
+    const result = parseUpdateInfo(rawData, channelFile, channelFileUrl)
 
     // Set release name from GitLab if not present
     if (result.releaseName == null) {
@@ -234,7 +233,7 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
           continue
         }
         // For other errors, throw immediately
-        throw newError(`Unable to find release ${releaseId} on GitLab (${releaseUrl}): ${e.stack || e.message}`, "ERR_UPDATER_RELEASE_NOT_FOUND")
+        throw newError(`Unable to find release ${releaseId} on GitLab (${urlWithoutQuery(releaseUrl)}): ${e.stack || e.message}`, "ERR_UPDATER_RELEASE_NOT_FOUND")
       }
     }
 
@@ -309,28 +308,23 @@ export class GitLabProvider extends Provider<GitlabUpdateInfo> {
   }
 
   resolveFiles(updateInfo: GitlabUpdateInfo): Array<ResolvedUpdateFileInfo> {
-    return getFileList(updateInfo).map((fileInfo: UpdateFileInfo) => {
-      // Try both original and normalized filename formats
-      const possibleNames = [
-        fileInfo.url, // Original filename
-        this.normalizeFilename(fileInfo.url), // Normalized filename (spaces/underscores → dashes)
-      ]
+    const files = getFileList(updateInfo).map((fileInfo: UpdateFileInfo) => ({
+      url: this.findAssetUrl(updateInfo, fileInfo.url),
+      info: fileInfo,
+    }))
+    return attachPackageInfo(files, updateInfo, packagePath => this.findAssetUrl(updateInfo, packagePath))
+  }
 
-      const matchingAssetName = possibleNames.find(name => updateInfo.assets.has(name))
-      const assetUrl = matchingAssetName ? updateInfo.assets.get(matchingAssetName) : undefined
-
-      if (!assetUrl) {
-        throw newError(
-          `Cannot find asset "${fileInfo.url}" in GitLab release assets. Available assets: ${Array.from(updateInfo.assets.keys()).join(", ")}`,
-          "ERR_UPDATER_ASSET_NOT_FOUND"
-        )
-      }
-
-      return {
-        url: new URL(assetUrl),
-        info: fileInfo,
-      }
-    })
+  // the release asset named `fileName` (the original or the normalized filename)
+  private findAssetUrl(updateInfo: GitlabUpdateInfo, fileName: string): URL {
+    const assetUrl = updateInfo.assets.get(fileName) ?? updateInfo.assets.get(this.normalizeFilename(fileName))
+    if (!assetUrl) {
+      throw newError(
+        `Cannot find asset "${fileName}" in GitLab release assets. Available assets: ${Array.from(updateInfo.assets.keys()).join(", ")}`,
+        "ERR_UPDATER_ASSET_NOT_FOUND"
+      )
+    }
+    return new URL(assetUrl)
   }
 
   toString(): string {

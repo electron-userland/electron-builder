@@ -24,15 +24,23 @@ on:
         type: boolean
         default: true
 
-# concurrency:
-# group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-# cancel-in-progress: true
+# One run per pull request: a new push (or a Renovate rebase) cancels the run of the commit it replaces. Every other run (a
+# push to master or release/v*, a manual run) has a group of its own, so every commit on a branch is tested and nothing
+# replaces a manual run's inputs. Jobs that run after failed upstream jobs use `!cancelled()`, not `always()`, so a cancelled
+# PR run releases their runners too.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
   TEST_IMAGE_NODE_MAJOR_VERSION: 22
+  # The tests run in the Docker Hub images until the first deploy to ghcr.io/electron-userland/builder (deploy-docker.yml)
+  # is public; a follow-up switches them to GHCR. A rebuilt image (run-docker-build, which tags ghcr.io/…) is tagged with
+  # this name after it is loaded, so run-tests.sh and flatpak-docker.sh find it locally and do not pull
+  TEST_IMAGE: electronuserland/builder
 
 jobs:
   check-if-docker-build:
@@ -42,13 +50,13 @@ jobs:
     outputs:
       force-docker-build: ${{ steps.changes.outputs.docker == 'true' || steps.changes.outputs.workflow == 'true' }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Determine if Dockerfiles changed
-        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: changes
         with:
           filters: |
@@ -61,7 +69,7 @@ jobs:
   run-docker-build:
     needs: check-if-docker-build
     if: |
-      always() &&
+      !cancelled() &&
       (needs.check-if-docker-build.outputs.force-docker-build == 'true' ||
       inputs.rebuild-docker-images == 'true' || inputs.rebuild-docker-images == true)
     uses: $/.github/workflows/docker-build.yml
@@ -82,7 +90,7 @@ jobs:
       # in-job plan matches the matrix (resolving "latest" per job can pick a different cache).
       smart-cache-source: ${{ steps.pretest.outputs.smart-cache-source }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -137,7 +145,7 @@ jobs:
     name: Test Linux (Shard ${{ matrix.shard }})
     needs: [check-if-docker-build, run-docker-build, validate-and-shard]
     if: |
-      always() &&
+      !cancelled() &&
       needs.check-if-docker-build.result == 'success' &&
       (needs.run-docker-build.result == 'success' || needs.run-docker-build.result == 'skipped')
     strategy:
@@ -150,9 +158,9 @@ jobs:
             cache-path: ~/.cache/electron
             cache-key: v-42.4.0-linux-electron
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -171,7 +179,7 @@ jobs:
 
       - name: Download test-runner if exists
         if: needs.run-docker-build.result == 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: electron-builder-all-${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}
           path: ${{ runner.temp }}
@@ -180,6 +188,7 @@ jobs:
         if: needs.run-docker-build.result == 'success'
         run: |
           docker image load --input "$RUNNER_TEMP/electron-builder-all-$TEST_IMAGE_NODE_MAJOR_VERSION.tar"
+          docker image tag "ghcr.io/electron-userland/builder:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono" "$TEST_IMAGE:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono"
           docker image ls -a
 
       - name: Write Docker secrets env file
@@ -195,7 +204,7 @@ jobs:
           pnpm test:linux
         env:
           ADDITIONAL_DOCKER_ARGS: "--env-file ${{ runner.temp }}/docker-secrets.env -e VITEST_SHARD_INDEX=${{ matrix.shard }} -e VITEST_EXPECTED_SHARD_COUNT=${{ strategy.job-total }} -e VITEST_SMART_CACHE_SOURCE=${{ needs.validate-and-shard.outputs.smart-cache-source }} -e VITEST_SMART_CACHE_FILE=./test/vitest-scripts/vitest-config/_vitest-smart-cache.json -e RESET_VITEST_SHARD_CACHE=${{ inputs.reset-vitest-smart-cache }} -e VITEST_COVERAGE=${{ inputs.collect-coverage }}"
-          TEST_RUNNER_IMAGE_TAG: electronuserland/builder:${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}-wine-mono
+          TEST_RUNNER_IMAGE_TAG: ${{ env.TEST_IMAGE }}:${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}-wine-mono
 
       - name: Upload test artifacts
         if: always()
@@ -216,9 +225,9 @@ jobs:
             cache-path: ~\AppData\Local\electron\Cache
             cache-key: v-42.4.0-windows-electron
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -268,9 +277,9 @@ jobs:
             cache-path: ~/Library/Caches/electron
             cache-key: v-42.4.0-macos-electron
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -340,13 +349,13 @@ jobs:
     name: Test Updater
     needs: [check-if-docker-build, run-docker-build]
     if: |
-      always() &&
+      !cancelled() &&
       needs.check-if-docker-build.result == 'success' &&
       (needs.run-docker-build.result == 'success' || needs.run-docker-build.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -369,7 +378,7 @@ jobs:
 
       - name: Download test-runner if exists
         if: needs.run-docker-build.result == 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: electron-builder-all-${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}
           path: ${{ runner.temp }}
@@ -378,6 +387,7 @@ jobs:
         if: needs.run-docker-build.result == 'success'
         run: |
           docker image load --input "$RUNNER_TEMP/electron-builder-all-$TEST_IMAGE_NODE_MAJOR_VERSION.tar"
+          docker image tag "ghcr.io/electron-userland/builder:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono" "$TEST_IMAGE:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono"
           docker image ls -a
 
       # The updater tests no longer hit live provider endpoints, so no provider tokens are injected.
@@ -409,7 +419,7 @@ jobs:
           pnpm test:linux
         env:
           TEST_FILES: nsisUpdaterTest,PublishManager,differentialUpdateTest,GitlabPublisherTest,R2PublisherTest
-          TEST_RUNNER_IMAGE_TAG: electronuserland/builder:${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}-wine-mono
+          TEST_RUNNER_IMAGE_TAG: ${{ env.TEST_IMAGE }}:${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}-wine-mono
           ADDITIONAL_DOCKER_ARGS: "--env-file ${{ runner.temp }}/docker-secrets.env -e VITEST_SMART_CACHE_FILE=./test/vitest-scripts/vitest-config/_vitest-smart-cache.json -e RESET_VITEST_SHARD_CACHE=${{ inputs.reset-vitest-smart-cache }} -e VITEST_COVERAGE=${{ inputs.collect-coverage }}"
 
       - name: Upload test artifacts
@@ -427,7 +437,7 @@ jobs:
       matrix:
         core: [core18, core20, core22, core24]
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -501,7 +511,7 @@ jobs:
     name: Test Flatpak
     needs: [check-if-docker-build, run-docker-build]
     if: |
-      always() &&
+      !cancelled() &&
       needs.check-if-docker-build.result == 'success' &&
       (needs.run-docker-build.result == 'success' || needs.run-docker-build.result == 'skipped')
     runs-on: ubuntu-24.04
@@ -518,7 +528,7 @@ jobs:
         org.freedesktop.Sdk//25.08
         org.electronjs.Electron2.BaseApp//25.08
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -536,7 +546,7 @@ jobs:
 
       - name: Download test-runner if exists
         if: needs.run-docker-build.result == 'success'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: electron-builder-all-${{ env.TEST_IMAGE_NODE_MAJOR_VERSION }}
           path: ${{ runner.temp }}
@@ -545,13 +555,14 @@ jobs:
         if: needs.run-docker-build.result == 'success'
         run: |
           docker image load --input "$RUNNER_TEMP/electron-builder-all-$TEST_IMAGE_NODE_MAJOR_VERSION.tar"
+          docker image tag "ghcr.io/electron-userland/builder:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-chrome" "$TEST_IMAGE:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-chrome"
           docker image ls -a
 
       # The tests run in the container as the runner's user, whose bubblewrap needs the unprivileged user namespaces that
       # Ubuntu 24.04 restricts via AppArmor: lift that on the host. See test/src/linux/flatpak-docker.sh.
       - name: Prepare flatpak test image
         run: |
-          IMAGE="electronuserland/builder:${TEST_IMAGE_NODE_MAJOR_VERSION}-wine-chrome"
+          IMAGE="$TEST_IMAGE:${TEST_IMAGE_NODE_MAJOR_VERSION}-wine-chrome"
           echo "FLATPAK_TEST_IMAGE=$IMAGE" >> "$GITHUB_ENV"
           if ! docker image inspect "$IMAGE" > /dev/null 2>&1; then
             for i in 1 2 3; do
@@ -671,9 +682,15 @@ jobs:
             test_files: blackboxLinux__appimage
             env:
               RUN_APP_IMAGE_TEST: true
+          # its own job, so appimage-update stays under the 60-minute cap
+          - id: appimage-update-rules
+            stem: appimage
+            test_files: blackboxUpdateAppImageRules
+            env:
+              RUN_APP_IMAGE_TEST: true
     steps:
       - name: Checkout code repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -715,18 +732,18 @@ jobs:
   merge-smart-cache:
     name: Merge smart cache and test reports
     needs: [test-linux, test-windows, test-macos, test-e2e, test-updater, test-snap, test-flatpak]
-    if: always()
+    if: "!cancelled()"
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: $/.github/actions/pnpm
 
       - name: Download all smart cache artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vitest-smart-cache-*
           path: smart-cache-artifacts
@@ -741,7 +758,7 @@ jobs:
 
       - name: Download all test report artifacts
         if: always()
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: vitest-report-*
           path: report-artifacts
@@ -778,7 +795,7 @@ jobs:
 
       - name: Upload combined test report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: vitest-combined-report
           path: |
@@ -815,7 +832,7 @@ jobs:
           fi
 
       - name: Upload vitest smart cache artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: vitest-smart-cache-${{ env.VITEST_CACHE_REF }}

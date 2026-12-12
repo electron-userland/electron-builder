@@ -77,18 +77,20 @@ The Ed25519 private key that signs `latest*.yml`, required on publishing builds 
 
 Publish providers read their credentials from the environment. Publishing is **never** automatic — you must pass `--publish` explicitly (see [Publish](./publish.md)).
 
+These publish credentials and the update-manifest signing key are not passed to the Windows signing tools (signtool, osslsigncode) or to makensis, including the `!finalize` / `!uninstfinalize` commands makensis runs: `GH_TOKEN`, `GITHUB_TOKEN`, `GITHUB_RELEASE_TOKEN`, `GITLAB_TOKEN`, `BITBUCKET_TOKEN`, `BT_TOKEN`, `KEYGEN_TOKEN`, `CF_R2_ACCESS_KEY_ID`, `CF_R2_SECRET_ACCESS_KEY`, `DO_KEY_ID`, `DO_SECRET_KEY`, `SNAP_CSC_LINK`, `SNAPCRAFT_STORE_CREDENTIALS`, `SNAPCRAFT_STORE_AUTH` and `ELECTRON_BUILDER_UPDATE_SIGN_KEY`. Names match case-insensitively. All other variables are passed, including `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` (a path, not the key), the code-signing variables (`CSC_*`, `WIN_CSC_*`) and the variables a signing provider reads to authenticate. This includes the S3 variables `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, because an AWS KMS signing module reads the same names, and `AZURE_*` for a cloud key store.
+
 ### GitHub
 
 | Variable | Description |
 |---|---|
-| `GH_TOKEN` / `GITHUB_TOKEN` | GitHub token. If either is defined, publishing defaults to `[{ provider: "github" }]`. |
-| `GITHUB_RELEASE_TOKEN` | If defined, used **instead of** `GH_TOKEN`/`GITHUB_TOKEN` to publish the release (so you can keep a read-only token for update checks and a read-write token for releasing). |
+| `GH_TOKEN` / `GITHUB_TOKEN` | GitHub token. If either is defined, publishing defaults to `[{ provider: "github" }]`. When `github.host` is set, publishing sends the token to that host. Also used for `squirrelWindows.remoteReleases` on github.com when [`squirrelWindows.remoteToken`](./squirrel-windows.md#remotetoken) is not set. |
+| `GITHUB_RELEASE_TOKEN` | If defined, used **instead of** `GH_TOKEN`/`GITHUB_TOKEN` to publish the release (so you can keep a read-only token for update checks and a read-write token for releasing). When `github.host` is set, publishing sends it to that host. |
 
 ### GitLab
 
 | Variable | Description |
 |---|---|
-| `GITLAB_TOKEN` | GitLab token. Required to publish to the `gitlab` provider. |
+| `GITLAB_TOKEN` | GitLab token. Required to publish to the `gitlab` provider. When `gitlab.host` is set, publishing sends the token to that host. |
 
 ### Bitbucket
 
@@ -110,7 +112,7 @@ If `BITBUCKET_TOKEN` holds an app password or API token, you **must** also set `
 
 | Variable | Description |
 |---|---|
-| `KEYGEN_TOKEN` | Keygen token. If defined (and no GitHub token is), publishing defaults to `[{ provider: "keygen" }]`. |
+| `KEYGEN_TOKEN` | Keygen token. If defined (and no GitHub token is), publishing defaults to `[{ provider: "keygen" }]`. When `keygen.host` is set, publishing sends the token to that host. |
 
 ### Cloudflare R2
 
@@ -220,7 +222,7 @@ The environment variables that pointed electron-builder at custom build-tool bun
 | `USE_SYSTEM_OSSLSIGNCODE` | Forced host `osslsigncode`. |
 | `USE_SYSTEM_FPM` | Forced host-installed `fpm`. |
 | `APPIMAGE_TOOLS_PATH` | AppImage build tools (`mksquashfs`, runtime). |
-| `LINUX_TOOLS_MAC_PATH` | Linux-tools-mac bundle (`ar`, `lzip`, `gtar`). |
+| `LINUX_TOOLS_MAC_PATH` | Linux-tools-mac bundle (`ar`, `lzip`, `gtar`). Replaced by `toolsets.archive`. |
 | `CUSTOM_FPM_PATH` | FPM executable. |
 | `ELECTRON_BUILDER_NSIS_DIR` | NSIS compiler bundle directory. |
 | `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` | NSIS resources/plugins directory. |

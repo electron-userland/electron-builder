@@ -4,6 +4,8 @@ export { _testingOnly, readCertInfo } from "./codeSign/certInfo.js"
 export { createKeychain, findIdentity, isSignAllowed, macSigningUnavailableError, removeKeychain } from "./codeSign/mac/macCodeSign.js"
 export type { Identity } from "./codeSign/mac/macCodeSign.js"
 export { verifyMacCodeSignature } from "./codeSign/mac/macSignatureVerifier.js"
+export { normalizeFileNamesToNfd } from "./codeSign/mac/unicodeFileNames.js"
+export type { NfdNormalizationResult } from "./codeSign/mac/unicodeFileNames.js"
 export { forceCodeSigningError, forceCodeSigningOverrideHint, VERIFICATION_FAILED_ERROR_CODE } from "./codeSign/forceCodeSigning.js"
 export { CustomWindowsSign, WindowsSignTaskConfiguration } from "./codeSign/win/windowsSignToolManager.js"
 export { Configuration, DEFAULT_IGNORED_PRODUCTION_DEPENDENCIES, ToolsetConfig, ToolsetCustom } from "./configuration.js"
@@ -36,7 +38,7 @@ export {
 export { PM } from "./node-module-collector/packageManager.js"
 export type { NodeModuleInfo } from "./node-module-collector/types.js"
 export { computeSafeArtifactNameIfNeeded, DoPackOptions, trackPackWork, waitForPackWork } from "./platformPackager.js"
-export { createPublisher } from "./publish/PublishManager.js"
+export { checkUpdateSigningKeysTrusted, createPublisher, normalizeExplicitPublicKeys } from "./publish/PublishManager.js"
 export { createUpdateInfoTasks, UpdateInfoFileTask, writeUpdateInfoFiles } from "./publish/updateInfoBuilder.js"
 export { buildBlockMap } from "./targets/blockmap/blockmap.js"
 export { createBlockmap } from "./targets/differentialUpdateInfoBuilder.js"
@@ -51,7 +53,7 @@ export { nsisEscapeString, NsisScriptGenerator } from "./targets/win/nsis/nsisSc
 export { ProgIdMaker } from "./targets/win/nsis/progId.js"
 export { checkMakensisOutput, verifyInstallerSize } from "./targets/win/nsis/nsisValidation.js"
 export { configureWebInstallerAppPackageUrl } from "./targets/win/nsis/WebInstallerTarget.js"
-export { getLinuxToolsMacToolset, getLinuxToolsPath } from "./toolsets/linuxToolsMac.js"
+export { getArchiveToolsetBinDir } from "./toolsets/archive.js"
 export { getCustomToolsetPath } from "./toolsets/custom.js"
 export { resolveToolsetVersion } from "./toolsets/version.js"
 export { getRceditBundle, getWindowsKitsBundle } from "./toolsets/winCodeSign.js"
@@ -92,8 +94,17 @@ export {
   getCacheDirectoryInternal,
   resolveBuilderBinaryUrl,
 } from "./util/electronGet.js"
-export { checkUpdateManifestBeforeUpload } from "./publish/manifestUploadCheck.js"
+export { checkUpdateManifestBeforeUpload, warnAboutUpdateFilesBeforeUpload } from "./publish/manifestUploadCheck.js"
 export { verifyBuildOutput } from "./util/buildOutputVerifier.js"
+export {
+  compareListedFilesInOutput,
+  listedFileFolders,
+  readUpdateInfo,
+  UPDATE_INFO_ALIASES_MESSAGE,
+  updateManifestPlatform,
+  verifyUpdateManifestContent,
+} from "./publish/updateManifestVerifier.js"
+export type { UpdateManifestVerification } from "./publish/updateManifestVerifier.js"
 export type { VerificationResult, VerificationStatus, VerifyBuildOutputOptions } from "./util/buildOutputVerifier.js"
 export { buildSourceCandidates, convertIcon, getPngSize } from "./util/iconConverter.js"
 export { getLicenseAssets, getLicenseFiles } from "./util/license.js"

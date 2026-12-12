@@ -1,6 +1,7 @@
 import type { FuseConfig, FuseV1Config } from "@electron/fuses"
 import { dynamicImport } from "./util/dynamicImport.js"
 import { CONTENT_ALIGNMENT_WARN_THRESHOLD, validateContentAlignment } from "./asar/asarAlign.js"
+import { resolveStableLayoutPrevious, validateStableLayoutOptions } from "./asar/asarStableLayout.js"
 import {
   Arch,
   asArray,
@@ -35,7 +36,8 @@ import type { ArtifactBuildStarted, ArtifactCreated } from "./packagerApi.js"
 import { AppInfo } from "./appInfo.js"
 import { isSignResultSigned, SigningResult } from "./codeSign/signResult.js"
 import { FORCE_CODE_SIGNING_DOCS, forceCodeSigningOverrideHint } from "./codeSign/forceCodeSigning.js"
-import { checkFileInArchive } from "./asar/asarFileChecker.js"
+import { BUILD_CHANGES_URL } from "./util/config/legacyOptions.js"
+import { checkFilesInArchive } from "./asar/asarFileChecker.js"
 import { AsarPackager } from "./asar/asarUtil.js"
 import { AsarIntegrity, computeData } from "./asar/integrity.js"
 import { FuseOptionsV1 } from "./options/FuseOptionsV1.js"
@@ -206,14 +208,14 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
     const forced = !required && this.forceCodeSigning
     if (!optedOut && (required || forced)) {
       throw new InvalidConfigurationError(
-        `auto-update manifests must be signed${forced ? " because forceCodeSigning is enabled (also for builds that do not publish, including pull-request builds)" : ""}, ` +
+        `auto-update manifests must be signed ${forced ? "because forceCodeSigning is enabled (also for builds that do not publish, including pull-request builds)" : "when publishing"}, ` +
           `but no Ed25519 signing key was found for ${this.platform.name}. ` +
           "Generate one with `electron-builder create-update-key`, then supply it via the ELECTRON_BUILDER_UPDATE_SIGN_KEY (base64-encoded PEM file) " +
           "or ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE (path) environment variable, or via updateManifest.signingKey / " +
-          "updateManifest.signingKeyFile in the build configuration. To publish unsigned manifests anyway, opt out explicitly with " +
+          "updateManifest.signingKeyFile in the build configuration. To publish unsigned manifests anyway, opt out explicitly with `updateManifest: false`" +
           (forced
-            ? `\`updateManifest: false\`, or pass ${forceCodeSigningOverrideHint(this)} to build without forceCodeSigning. See ${FORCE_CODE_SIGNING_DOCS}`
-            : "`updateManifest: false`. See https://www.electron.build/features/signed-update-manifests")
+            ? `, or pass ${forceCodeSigningOverrideHint(this)} to build without forceCodeSigning. See ${FORCE_CODE_SIGNING_DOCS}`
+            : `. See ${BUILD_CHANGES_URL}#signed-update-manifests-are-required`)
       )
     }
 
@@ -225,11 +227,12 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
           : "no Ed25519 signing key is configured",
       },
       "auto-update manifests will be unsigned: anyone who can overwrite latest*.yml on your update server can point installs at an arbitrary payload. " +
-        (optedOut
-          ? "Remove `updateManifest: false` and provide a key with `electron-builder create-update-key` to enable signing. "
-          : "Publishing this configuration will fail (and so will a build with forceCodeSigning) until you provide a key with `electron-builder create-update-key`, or opt out explicitly with `updateManifest: false`. ") +
         "Note that installs which already embed a public key reject unsigned manifests (ERR_UPDATER_MANIFEST_NOT_SIGNED). " +
-        "See https://www.electron.build/features/signed-update-manifests"
+        (optedOut
+          ? "Remove `updateManifest: false` and provide a key with `electron-builder create-update-key` to enable signing. " +
+            "See https://www.electron.build/docs/features/signed-update-manifests"
+          : "Publishing this configuration will fail (and so will a build with forceCodeSigning) until you provide a key with `electron-builder create-update-key`, " +
+            `or opt out explicitly with \`updateManifest: false\`. See ${BUILD_CHANGES_URL}#signed-update-manifests-are-required`)
     )
     return keys
   }
@@ -815,6 +818,11 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
           fileMatcher = null
         }
       }
+      // `previous` may name the archive per arch (`${arch}`); it must not be one this build overwrites
+      const stableLayoutPrevious =
+        asarOptions.stableLayout == null
+          ? null
+          : resolveStableLayoutPrevious(this.expandMacro(asarOptions.stableLayout.previous, Arch[packContext.arch]), this.projectDir, [packContext.outDir, packContext.appOutDir])
       taskManager.addTask(
         _computeFileSets(mainMatchers).then(async fileSets => {
           for (const fileSet of fileSets) {
@@ -826,6 +834,7 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
             resourcePath,
             options: asarOptions,
             unpackPattern: fileMatcher?.createFilter(),
+            stableLayoutPrevious,
           }).pack(fileSets)
         })
       )
@@ -879,6 +888,9 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
         )
       }
     }
+    if (asarOptions.stableLayout != null) {
+      validateStableLayoutOptions(asarOptions.stableLayout)
+    }
     return asarOptions
   }
 
@@ -908,16 +920,8 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
     return path.join(appOutDir, `${this.appInfo.productFilename}.app`, "Contents", "Resources")
   }
 
-  private async checkFileInPackage(resourcesDir: string, file: string, messagePrefix: string, isAsar: boolean, disableSanityCheckAsar: boolean) {
-    if (isAsar && disableSanityCheckAsar) {
-      return
-    }
-    const relativeFile = path.relative(this.info.appDir, path.resolve(this.info.appDir, file))
-    if (isAsar) {
-      checkFileInArchive(path.join(resourcesDir, "app.asar"), relativeFile, messagePrefix)
-      return
-    }
-
+  private async checkFileInPackage(resourcesDir: string, file: string, messagePrefix: string) {
+    const relativeFile = this.relativeToAppDir(file)
     const pathParsed = path.parse(file)
     // Even when packaging to asar is disabled, it does not imply that the main file can not be inside an .asar archive.
     // This may occur when the packaging is done manually before processing with electron-builder.
@@ -934,7 +938,7 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
       const asarPath = path.join(...pathSplit.slice(0, partWithAsarIndex + 1))
       let mainPath = pathSplit.length > partWithAsarIndex + 1 ? path.join.apply(pathSplit.slice(partWithAsarIndex + 1)) : ""
       mainPath += path.join(mainPath, pathParsed.base)
-      checkFileInArchive(path.join(resourcesDir, "app", asarPath), mainPath, messagePrefix)
+      await checkFilesInArchive(path.join(resourcesDir, "app", asarPath), [{ file: mainPath, messagePrefix }])
     } else {
       const fullPath = path.join(resourcesDir, "app", relativeFile)
       const outStat = await statOrNull(fullPath)
@@ -962,8 +966,20 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
 
     const resourcesDir = this.getResourcesDir(appOutDir)
     const mainFile = (framework.getMainFile == null ? null : framework.getMainFile(this.platform)) || this.info.metadata.main || "index.js"
-    await this.checkFileInPackage(resourcesDir, mainFile, "Application entry file", isAsar, disableSanityCheckAsar)
-    await this.checkFileInPackage(resourcesDir, "package.json", "Application", isAsar, disableSanityCheckAsar)
+    if (!isAsar) {
+      await this.checkFileInPackage(resourcesDir, mainFile, "Application entry file")
+      await this.checkFileInPackage(resourcesDir, "package.json", "Application")
+    } else if (!disableSanityCheckAsar) {
+      // one call per archive, so its header is read once
+      await checkFilesInArchive(path.join(resourcesDir, "app.asar"), [
+        { file: this.relativeToAppDir(mainFile), messagePrefix: "Application entry file" },
+        { file: this.relativeToAppDir("package.json"), messagePrefix: "Application" },
+      ])
+    }
+  }
+
+  private relativeToAppDir(file: string): string {
+    return path.relative(this.info.appDir, path.resolve(this.info.appDir, file))
   }
 
   // tslint:disable-next-line:no-invalid-template-strings

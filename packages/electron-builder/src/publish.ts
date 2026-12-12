@@ -1,8 +1,8 @@
 #! /usr/bin/env node
 
 import { fileURLToPath } from "node:url"
-import { AppInfo, CancellationToken, Packager, PackagerOptions, PublishManager, PublishOptions, UploadTask, checkBuildRequestOptions } from "app-builder-lib"
-import { Publish, checkUpdateManifestBeforeUpload, computeSafeArtifactNameIfNeeded, getConfig } from "app-builder-lib/internal"
+import { AppInfo, CancellationToken, Configuration, Packager, PackagerOptions, PublishManager, PublishOptions, UploadTask, checkBuildRequestOptions } from "app-builder-lib"
+import { Publish, checkUpdateManifestBeforeUpload, computeSafeArtifactNameIfNeeded, warnAboutUpdateFilesBeforeUpload } from "app-builder-lib/internal"
 import { Executables, InvalidConfigurationError, archFromString, log, printErrorAndExit } from "builder-util"
 import type { PublishPolicy } from "electron-publish"
 import chalk from "chalk"
@@ -56,6 +56,27 @@ export async function publish(args: { files: string[]; version: string | undefin
   return publishArtifactsWithOptions(uploadTasks, args.version, args.configurationFilePath, undefined, { publish: args.policy })
 }
 
+/**
+ * The `publish` command: exits with code 1 when publishing fails. publish() resolves `null` then, so that a library call leaves the
+ * exit code of its host process alone.
+ * @internal
+ */
+export async function publishCommand(args: Parameters<typeof publish>[0]): Promise<void> {
+  if ((await publish(args)) != null) {
+    return
+  }
+  process.exitCode = 1
+  // https://github.com/electron-userland/electron-builder/issues/2940
+  process.on("exit", () => (process.exitCode = 1))
+  log
+    .once("publish-command-exit-code")
+    .warn(
+      "Since electron-builder v27, `electron-builder publish` exits with code 1 when publishing fails (v26 logged the error and exited with code 0). " +
+        "If a pipeline relied on exit code 0, fix the failure logged above, or let that step fail without stopping the pipeline (e.g. `|| true`). " +
+        "See https://www.electron.build/docs/migration/v27-build-changes#publish-command-exits-with-code-1"
+    )
+}
+
 export async function publishArtifactsWithOptions(
   uploadOptions: { file: string; arch: string | null }[],
   buildVersion?: string,
@@ -63,8 +84,17 @@ export async function publishArtifactsWithOptions(
   publishConfiguration?: Publish,
   publishOptions?: PublishOptions
 ) {
-  const projectDir = process.cwd()
-  const config = await getConfig(projectDir, configurationFilePath || null, { publish: publishConfiguration, detectUpdateChannel: false })
+  // the overrides only, a config file path in `extends`: the Packager loads the configuration itself. Given the configuration getConfig
+  // had loaded, it merged the file into itself, so a `publish` list failed validation (JSON, YAML) or contained itself (a JS config, the
+  // same required object both times). The path is absolute so that the Packager reads it as the config file even without a dot
+  // (`-c ci/ebconfig`), instead of a parent of the default configuration
+  const config: Configuration = { detectUpdateChannel: false }
+  if (publishConfiguration !== undefined) {
+    config.publish = publishConfiguration
+  }
+  if (configurationFilePath) {
+    config.extends = path.resolve(configurationFilePath)
+  }
 
   const buildOptions: BuildOptions = normalizeOptions({ config, publish: publishOptions?.publish })
   checkBuildRequestOptions(buildOptions)
@@ -101,12 +131,16 @@ export async function publishPackageWithTasks(
   packager: Packager = new Packager(options, cancellationToken)
 ) {
   await packager.validateConfig()
+  // only warns, before the checks that can fail the command, so that its warnings are shown either way
+  await warnAboutUpdateFilesBeforeUpload(uploadTasks)
   // every update manifest is checked before anything is uploaded, as a build checks it before writing it; outside the upload's
   // error handling, so that a manifest that fails the check fails the command
   for (const { file } of uploadTasks) {
     await checkUpdateManifestBeforeUpload(file, packager.config)
   }
+  // a Packager that does not build has no AppInfo of its own; custom publishers read it as `context.packager.appInfo`
   const appInfo = new AppInfo(packager, buildVersion)
+  packager._appInfo = appInfo
   const publishManager = new PublishManager(packager, options, cancellationToken)
 
   const sigIntHandler = () => {
@@ -153,7 +187,7 @@ export async function withPublishSigIntHandler<T>(handler: () => void, task: () 
 }
 
 function main() {
-  return publish(configurePublishCommand(createYargs()).argv as any)
+  return publishCommand(configurePublishCommand(createYargs()).argv as any)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

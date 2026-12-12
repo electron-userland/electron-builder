@@ -4,6 +4,7 @@ import { hasFlatFileOption, isPlainObject } from "./fileOptions.js"
 import {
   ALL_PLATFORM_KEYS,
   BREAKING_CHANGES_URL,
+  BUILD_CHANGES_URL,
   CONFIG_CHANGES_URL,
   FILE_OPTION_KEYS,
   FILE_OPTIONS_ANCHOR,
@@ -20,8 +21,9 @@ import {
  * aggregates every legacy key into a single error: a config with a dozen moved mac options should
  * not take a dozen build attempts to fix.
  *
- * Nothing here rejects a value a valid v27 config can contain — every guarded path is covered by a
- * test asserting the v27 schema rejects it too.
+ * Apart from `extraMetadata.build` / `extraMetadata.directories` (`checkExtraMetadata`: the schema accepts
+ * any `extraMetadata`, so this pass is what rejects those two keys), nothing here rejects a value the schema
+ * accepts — every other guarded path is covered by a test asserting the schema rejects it too.
  */
 
 const PLATFORMS_WITH_PUBLISH = ["mac", "win", "linux"] as const
@@ -218,13 +220,39 @@ function checkFileOptionsShape(config: Record<string, any>, errors: string[]): v
 }
 
 /**
- * Throws a single aggregated {@link InvalidConfigurationError} naming every v26 option found, and
- * warns about the ones that are merely discouraged. Runs before schema validation.
+ * `extraMetadata` is merged into the packaged app's `package.json`, so a `build` or `directories` key there (the keys
+ * the removed `--em.build` / `--em.directories` flags used to set) never configures the build: `build` is stripped from the packaged package.json
+ * and `directories` is shipped in it. Both are rejected so that neither is silently ignored.
+ */
+function checkExtraMetadata(config: Record<string, any>, unsupported: string[]): void {
+  const extraMetadata = config.extraMetadata
+  if (!isPlainObject(extraMetadata)) {
+    return
+  }
+  const replacements: Array<[key: string, effect: string, replacement: string]> = [
+    ["build", "it is stripped from the packaged app's package.json", "your electron-builder config file, or pass it with `-c`"],
+    ["directories", "it is copied into the packaged app's package.json", "`directories` in your electron-builder config, or pass it with `-c.directories`"],
+  ]
+  for (const [key, effect, replacement] of replacements) {
+    if (extraMetadata[key] != null) {
+      unsupported.push(
+        `\`extraMetadata.${key}\` is not supported: ${effect} and does not configure the build.\n` +
+          `  Put that configuration in ${replacement} instead.\n` +
+          `  ${BUILD_CHANGES_URL}#removed-flags-embuild-emdirectories`
+      )
+    }
+  }
+}
+
+/**
+ * Throws a single aggregated {@link InvalidConfigurationError} naming every v26 option found and every
+ * unsupported `extraMetadata` key, and warns about the ones that are merely discouraged. Runs before schema validation.
  */
 export function checkLegacyConfiguration(config: Configuration): void {
   const raw = config as unknown as Record<string, any>
   const errors: string[] = []
   const warnings: string[] = []
+  const unsupported: string[] = []
 
   collectLegacyKeys(raw, errors, warnings)
   checkMacCustomSigner(raw, errors)
@@ -232,20 +260,26 @@ export function checkLegacyConfiguration(config: Configuration): void {
   checkSnapcraftShape(raw, errors)
   checkPublishEntries(raw, errors)
   checkFileOptionsShape(raw, errors)
+  checkExtraMetadata(raw, unsupported)
 
   for (const warning of warnings) {
     log.warn(warning)
   }
 
-  if (errors.length === 0) {
+  if (errors.length === 0 && unsupported.length === 0) {
     return
   }
 
-  const header =
-    errors.length === 1
-      ? "Your configuration uses an option that was removed in electron-builder v27:"
-      : `Your configuration uses ${errors.length} options that were removed in electron-builder v27:`
-  const message = [header, "", ...errors.map(e => `• ${e}`), "", `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n")
+  const sections: string[] = []
+  if (errors.length > 0) {
+    const header =
+      errors.length === 1
+        ? "Your configuration uses an option that was removed in electron-builder v27:"
+        : `Your configuration uses ${errors.length} options that were removed in electron-builder v27:`
+    sections.push([header, "", ...errors.map(e => `• ${e}`), "", `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n"))
+  }
+  // v26 rejected these extraMetadata keys too, so they stay out of the "removed in v27" list
+  sections.push(...unsupported)
   log.error(null, "invalid configuration")
-  throw new InvalidConfigurationError(message)
+  throw new InvalidConfigurationError(sections.join("\n\n"))
 }

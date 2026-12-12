@@ -1,5 +1,5 @@
 import { isPathWithin } from "builder-util"
-import { asArray, matchPublisherName, normalizePublicKeyList, UpdateInfo } from "builder-util-runtime"
+import { asArray, matchPublisherName, normalizePublicKeyList, parsePublicKey, UpdateInfo } from "builder-util-runtime"
 import { readdir, readFile, realpath, stat } from "fs/promises"
 import { load } from "js-yaml"
 import * as path from "path"
@@ -13,8 +13,14 @@ import {
 } from "../codeSign/win/authenticodeSignature.js"
 import type { Configuration } from "../configuration.js"
 import { shouldSignWindowsFile } from "../options/winOptions.js"
-import { updateManifestPlatform, verifyUpdateManifestContent } from "../publish/updateManifestVerifier.js"
-import { hashFile } from "./hash.js"
+import {
+  compareListedFilesInOutput,
+  mayBeUpdateInfo,
+  readUpdateInfo,
+  UPDATE_INFO_ALIASES_MESSAGE,
+  updateManifestPlatform,
+  verifyUpdateManifestContent,
+} from "../publish/updateManifestVerifier.js"
 
 /**
  * - `verified` — the check passed
@@ -60,8 +66,11 @@ interface PackagedApp {
   /** The configuration blocks of a macOS app, in the order they cascade (`mac`, then `mas`, then `masDev`); empty for other platforms. */
   readonly macConfigKeys: ReadonlyArray<MacConfigKey>
   readonly updateConfigFile: string
-  /** The parsed `app-update.yml`, or null when the app has none (it does not auto-update) or it cannot be read. */
-  readonly updateConfig: { readonly trustedKeys: Array<string>; readonly publisherNames: Array<string> | null } | null
+  /**
+   * The parsed `app-update.yml`, or null when the app has none (it does not auto-update) or it cannot be read. `trustListProblem` says
+   * what makes electron-updater refuse its `updateManifestPublicKey`, never the value, or is null.
+   */
+  readonly updateConfig: { readonly trustedKeys: Array<string>; readonly trustListProblem: string | null; readonly publisherNames: Array<string> | null } | null
   /** Why `app-update.yml` cannot be read, or null. */
   readonly updateConfigProblem: string | null
 }
@@ -73,13 +82,12 @@ interface Manifest {
   readonly info: UpdateInfo
 }
 
-const NOT_MANIFESTS = new Set(["app-update.yml", "builder-debug.yml", "builder-effective-config.yaml"])
-
 /**
  * Verifies the built artifacts in an output directory, the checks `forceCodeSigning` makes during a build plus what can
  * only be seen afterwards:
  * - every update manifest (`latest*.yml`, found by its shape) is signed by a key in the trust list (`updateManifestPublicKey`)
- *   of every packaged app of its platform, and each file it lists matches an artifact (sha512 and size);
+ *   of every packaged app of its platform, uses no YAML aliases, and each file it lists (nsis-web `packages` included) matches an
+ *   artifact (sha512 and size); a `.yml` that is not valid YAML fails;
  * - macOS (on macOS only): every `.app` has a valid code signature and, outside the Mac App Store, a stapled notarization
  *   ticket; a `.pkg` is signed (and notarized); a DMG with `dmg.sign: true` is signed;
  * - Windows: every installer, package and app executable carries a valid Authenticode signature (whose hash only Windows
@@ -102,28 +110,33 @@ export async function verifyBuildOutput(options: VerifyBuildOutputOptions): Prom
   }
 
   const manifests: Array<Manifest> = []
-  for (const file of files.filter(it => /\.ya?ml$/.test(it) && !NOT_MANIFESTS.has(path.basename(it)))) {
-    const manifest = await readManifest(file)
-    if (manifest != null) {
-      manifests.push(manifest)
+  for (const file of files.filter(mayBeUpdateInfo)) {
+    const content = await readFile(file, "utf8")
+    let updateInfo: ReturnType<typeof readUpdateInfo>
+    try {
+      updateInfo = readUpdateInfo(content)
+    } catch (e: any) {
+      // the reason only: the message of a YAML error quotes the content
+      const message = `not valid YAML (${e.reason ?? "cannot be parsed"}): if it is update info, electron-updater rejects it`
+      results.push({ status: "failed", check: "update manifest YAML", file, message })
+      continue
     }
+    if (updateInfo == null) {
+      continue
+    }
+    if (updateInfo.hasAliases) {
+      results.push({ status: "failed", check: "update manifest YAML", file, message: UPDATE_INFO_ALIASES_MESSAGE })
+    }
+    manifests.push({ file, platform: updateManifestPlatform(file), content, info: updateInfo.info })
   }
 
-  const hashes = new Map<string, Promise<string>>()
-  const sha512Of = (file: string) => {
-    let hash = hashes.get(file)
-    if (hash == null) {
-      hash = hashFile(file)
-      hashes.set(file, hash)
-    }
-    return hash
-  }
+  const hashes = new Map<string, Promise<string | null>>()
   // the local files the Windows manifests point electron-updater at: their signer must match the embedded publisherName
   const windowsUpdateInstallers = new Set<string>()
 
   for (const manifest of manifests) {
     results.push(...verifyManifestSignature(manifest, apps, options))
-    for (const { result, artifact } of await verifyManifestFiles(manifest, files, outDir, sha512Of)) {
+    for (const { result, artifact } of await verifyManifestFiles(manifest, files, outDir, hashes)) {
       results.push(result)
       if (artifact != null && manifest.platform === "win") {
         windowsUpdateInstallers.add(artifact)
@@ -244,25 +257,29 @@ async function readApp(platform: PlatformKey, appPath: string, isMas: boolean, m
     updateConfig.verifyUpdateCodeSignature === false || updateConfig.publisherName == null
       ? null
       : asArray(updateConfig.publisherName).filter((it): it is string => typeof it === "string")
+  // electron-updater (AppUpdater.verifyManifestSignature) fails every update check for an updateManifestPublicKey that is set but is not a
+  // string or a list of strings, holds no key, or holds an entry that is not an Ed25519 public key
+  const embeddedKey = updateConfig.updateManifestPublicKey
+  const isKeyText = typeof embeddedKey === "string" || (Array.isArray(embeddedKey) && embeddedKey.every((it: unknown) => typeof it === "string"))
+  const trustedKeys = isKeyText ? normalizePublicKeyList(embeddedKey) : []
+  let trustListProblem: string | null = null
+  if (embeddedKey != null && trustedKeys.length === 0) {
+    trustListProblem = isKeyText ? "it is empty" : Array.isArray(embeddedKey) ? "it is a list with an entry that is not a string" : `it is of type ${typeof embeddedKey}`
+  }
+  for (const [index, key] of trustedKeys.entries()) {
+    try {
+      parsePublicKey(key)
+    } catch (e: any) {
+      // the errors of parsePublicKey never contain the value; the position is the one electron-updater names
+      trustListProblem = `entry #${index + 1} of ${trustedKeys.length} is not an Ed25519 public key (${e.message || e})`
+      break
+    }
+  }
   return {
     ...app,
-    updateConfig: { trustedKeys: normalizePublicKeyList(updateConfig.updateManifestPublicKey as Parameters<typeof normalizePublicKeyList>[0]), publisherNames },
+    updateConfig: { trustedKeys, trustListProblem, publisherNames },
     updateConfigProblem: null,
   }
-}
-
-async function readManifest(file: string): Promise<Manifest | null> {
-  const content = await readFile(file, "utf8")
-  let info: any
-  try {
-    info = load(content)
-  } catch {
-    return null
-  }
-  if (info == null || typeof info !== "object" || typeof info.version !== "string" || !Array.isArray(info.files)) {
-    return null
-  }
-  return { file, platform: updateManifestPlatform(file), content, info }
 }
 
 /** A platform-level value wins over the root one, as in the build (`PlatformPackager.updateManifestOptions`). */
@@ -286,10 +303,10 @@ function verifyManifestSignature(manifest: Manifest, apps: Array<PackagedApp>, o
   const cutover = (reason: string): VerificationResult =>
     result("skipped", `${reason}, which updateManifest.allowSigningKeyOutsideTrustList allows for a cutover release signed with a key outside the trust list`)
 
-  const trustingApps: Array<{ app: PackagedApp; trustedKeys: Array<string> }> = []
+  const trustingApps: Array<{ app: PackagedApp; trustedKeys: Array<string>; trustListProblem: string | null }> = []
   for (const app of apps) {
     if (app.platform === manifest.platform && !app.isMas && app.updateConfig != null) {
-      trustingApps.push({ app, trustedKeys: app.updateConfig.trustedKeys })
+      trustingApps.push({ app, trustedKeys: app.updateConfig.trustedKeys, trustListProblem: app.updateConfig.trustListProblem })
     }
   }
   if (trustingApps.length === 0) {
@@ -306,14 +323,22 @@ function verifyManifestSignature(manifest: Manifest, apps: Array<PackagedApp>, o
     if (verification.ok) {
       return [result("verified", `signed by ${verification.keyId}, a key in the configuration (no packaged app was found to read the trust list from)`)]
     }
+    // a trust list that electron-updater refuses fails whatever allowSigningKeyOutsideTrustList says, as an embedded one does below
     return [
-      updateManifest?.allowSigningKeyOutsideTrustList === true
+      updateManifest?.allowSigningKeyOutsideTrustList === true && verification.invalidTrustList !== true
         ? cutover(`not signed by a key of updateManifest.publicKey (${verification.reason})`)
         : result("failed", verification.reason),
     ]
   }
 
-  return trustingApps.map(({ app, trustedKeys }) => {
+  return trustingApps.map(({ app, trustedKeys, trustListProblem }) => {
+    // whatever allowSigningKeyOutsideTrustList says: no signing key makes such a trust list usable
+    if (trustListProblem != null) {
+      return result(
+        "failed",
+        `${path.relative(options.outDir, app.updateConfigFile)} embeds an updateManifestPublicKey that electron-updater refuses, so installs of this build fail every update check (ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY): ${trustListProblem}`
+      )
+    }
     if (trustedKeys.length === 0) {
       return result("failed", `${path.relative(options.outDir, app.updateConfigFile)} embeds no updateManifestPublicKey, so installs of this build accept any update manifest`)
     }
@@ -330,44 +355,28 @@ async function verifyManifestFiles(
   manifest: Manifest,
   files: Array<string>,
   outDir: string,
-  sha512Of: (file: string) => Promise<string>
+  hashes: Map<string, Promise<string | null>>
 ): Promise<Array<{ result: VerificationResult; artifact: string | null }>> {
   const check = "update manifest file"
-  // the artifacts of a target with its own folder (nsis-web/) are there, also for the manifest of a further provider (nsis-web/<provider>/)
-  const parts = path.relative(outDir, manifest.file).split(path.sep)
-  const targetDir = parts.length > 1 ? path.join(outDir, parts[0]) : outDir
-  const dirs = new Set([path.dirname(manifest.file), targetDir, outDir])
-  const candidates = files.filter(it => dirs.has(path.dirname(it)) && !/\.(ya?ml|blockmap)$/.test(it))
   const verified: Array<{ result: VerificationResult; artifact: string | null }> = []
-  for (const entry of manifest.info.files as Array<any>) {
-    const name = typeof entry?.url === "string" ? entry.url : "(no url)"
-    if (typeof entry?.sha512 !== "string") {
-      verified.push({ result: { status: "failed", check, file: manifest.file, message: `files entry ${name} has no sha512` }, artifact: null })
-      continue
+  // also matched by safe name and by hash, not only by name: a GitHub manifest lists the safe artifact name, which can differ from the local file name
+  for (const { entry, comparison } of await compareListedFilesInOutput(manifest.info, manifest.file, outDir, files, hashes)) {
+    const name = entry.location ?? (entry.field === "files" ? "(no url)" : "(no path)")
+    const failed = (message: string) => verified.push({ result: { status: "failed", check, file: manifest.file, message }, artifact: null })
+    if (entry.sha512 == null) {
+      failed(`${entry.field} entry ${name} has no sha512`)
+    } else if (comparison.status === "matches") {
+      verified.push({ result: { status: "verified", check, file: manifest.file, message: `${name} matches ${path.relative(outDir, comparison.file)}` }, artifact: comparison.file })
+    } else if (comparison.status === "not found") {
+      failed(`no artifact matches the sha512${entry.size == null ? "" : " and size"} of ${name}: it is missing, or it was changed after the manifest was written`)
+    } else if (comparison.mismatched.includes("sha512")) {
+      const differ = comparison.mismatched.length === 1 ? "its sha512 differs" : "its size and sha512 differ"
+      failed(`${path.relative(outDir, comparison.file)} was changed after the manifest was written: ${differ} from what ${name} declares`)
+    } else {
+      failed(
+        `${path.relative(outDir, comparison.file)} has the sha512 ${name} declares, but not its size: the manifest's size is stale, and electron-updater stops a full download at the declared size. Regenerate the manifest and sign it again`
+      )
     }
-    // matched by hash, not by name: a GitHub manifest lists the safe artifact name, which can differ from the local file name
-    let artifact: string | null = null
-    for (const candidate of candidates) {
-      if (typeof entry.size === "number" && (await stat(candidate)).size !== entry.size) {
-        continue
-      }
-      if ((await sha512Of(candidate)) === entry.sha512) {
-        artifact = candidate
-        break
-      }
-    }
-    verified.push({
-      result:
-        artifact == null
-          ? {
-              status: "failed",
-              check,
-              file: manifest.file,
-              message: `no artifact matches the sha512${typeof entry.size === "number" ? " and size" : ""} of ${name}: it is missing, or it was changed after the manifest was written`,
-            }
-          : { status: "verified", check, file: manifest.file, message: `${name} matches ${path.relative(outDir, artifact)}` },
-      artifact,
-    })
   }
   return verified
 }

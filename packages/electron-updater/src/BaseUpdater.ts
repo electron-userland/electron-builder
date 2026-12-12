@@ -1,6 +1,7 @@
 import { createRequire } from "node:module"
 import { AllPublishOptions, newError } from "builder-util-runtime"
 import { spawn, SpawnOptions, spawnSync, StdioOptions } from "child_process"
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "fs"
 import { mkdtemp, open, rm } from "fs/promises"
 import type { FileHandle } from "fs/promises"
 import { tmpdir } from "os"
@@ -8,13 +9,24 @@ import * as path from "path"
 import { eq as isVersionsEqual, gt as isVersionGreaterThan, parse as parseVersion } from "semver"
 import { AppAdapter, CancellableQuitEvent } from "./AppAdapter.js"
 import { AppUpdater, DownloadExecutorTask, UpdateInfoAndProvider } from "./AppUpdater.js"
-import type { Logger, VerifyUpdateFileResult } from "./types.js"
-import { QuitAndInstallOptions, DownloadExecutorResult, verificationFailureMessage } from "./types.js"
+import { DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
+import type { Logger, ResolvedUpdateFileInfo, VerifyUpdateFileResult } from "./types.js"
+import { InstallPendingUpdateOptions, QuitAndInstallOptions, DownloadExecutorResult, verificationFailureMessage } from "./types.js"
 
-const require = createRequire(import.meta.url)
+// import.meta is empty when a bundler inlines this module into a CommonJS bundle; Electron resolves "electron" from any base path
+const require = createRequire(import.meta.url ?? process.execPath)
 
 /** How much of a failed command's stderr goes into the error message, at most: its end, where the error is. */
 const STDERR_MESSAGE_BYTES = 8 * 1024
+
+/** Where the web-installer rules (`disableWebInstaller`, package checksums) are described. */
+export const WEB_INSTALLER_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#disablewebinstaller-defaults-to-true"
+
+/** Ends every ERR_UPDATER_WEB_INSTALLER_DISABLED message: how to opt in. */
+export const WEB_INSTALLER_DISABLED_HINT = `Set autoUpdater.disableWebInstaller to false to allow web-installer updates. See ${WEB_INSTALLER_DOCS}`
+
+/** Where the rule that a pending update must be the file `findUpdateFile` picks is described. */
+const PENDING_FILE_RULE_DOCS = "See https://www.electron.build/docs/migration/v27-runtime-changes#downloaded-updates-are-checked-again-before-they-are-installed"
 
 /**
  * The command line a shell runs for `cmd` and `args`. Given `shell: true` and an argv array, Node joins them with spaces
@@ -23,6 +35,17 @@ const STDERR_MESSAGE_BYTES = 8 * 1024
  */
 function shellCommandLine(cmd: string, args: readonly string[]): string {
   return [cmd, ...args].join(" ")
+}
+
+/** `args` as the "Executing:" log line shows them: an argument of several lines, such as a script, by its first line. */
+export function loggedArgs(args: readonly unknown[]): string {
+  return args
+    .map(arg => {
+      const text = String(arg)
+      const lineEnd = text.indexOf("\n")
+      return lineEnd === -1 ? text : `${text.slice(0, lineEnd)} …`
+    })
+    .join(",")
 }
 
 /**
@@ -42,6 +65,19 @@ export class CommandExitError extends Error {
     super(message)
     this.name = "CommandExitError"
   }
+}
+
+/** What a command wrote to stderr, from its last bytes, `buffer`'s first `bytesRead`, trimmed; `truncated` when it wrote more than those. */
+function stderrTail(buffer: Buffer, bytesRead: number, truncated: boolean): string {
+  let start = 0
+  if (truncated) {
+    // the cut can fall inside a multi-byte character: skip its continuation bytes
+    while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
+      start++
+    }
+  }
+  const text = buffer.toString("utf8", start, bytesRead).trim()
+  return truncated && text.length !== 0 ? `…${text}` : text
 }
 
 async function removeQuietly(file: string): Promise<void> {
@@ -70,8 +106,11 @@ class StderrCapture {
     return this.handle.fd
   }
 
-  /** Never throws: resolves to `null` when no temp file can be created, and the command's stderr is then discarded. */
-  static async open(parentDir: string, logger: Logger): Promise<StderrCapture | null> {
+  /**
+   * Never throws: resolves to `null` when no temp file can be created, and the command's stderr is then discarded. `logger`
+   * reports that, unless it is `null`.
+   */
+  static async open(parentDir: string, logger: Logger | null): Promise<StderrCapture | null> {
     let dir: string | null = null
     try {
       dir = await mkdtemp(path.join(parentDir, "electron-updater-stderr-"))
@@ -83,7 +122,7 @@ class StderrCapture {
       if (dir != null) {
         await removeQuietly(dir)
       }
-      logger.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      logger?.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
       return null
     }
   }
@@ -95,15 +134,7 @@ class StderrCapture {
       const length = Math.min(size, STDERR_MESSAGE_BYTES)
       const buffer = Buffer.alloc(length)
       const { bytesRead } = await this.handle.read(buffer, 0, length, size - length)
-      let start = 0
-      if (length < size) {
-        // the cut can fall inside a multi-byte character: skip its continuation bytes
-        while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
-          start++
-        }
-      }
-      const text = buffer.toString("utf8", start, bytesRead).trim()
-      return length < size && text.length !== 0 ? `…${text}` : text
+      return stderrTail(buffer, bytesRead, length < size)
     } catch (_ignored) {
       return ""
     }
@@ -117,6 +148,63 @@ class StderrCapture {
       // already closed, nothing else to release
     }
     await removeQuietly(this.dir)
+  }
+}
+
+function removeQuietlySync(file: string): void {
+  try {
+    rmSync(file, { recursive: true, force: true })
+  } catch (_ignored) {
+    // a temp file left behind must not change how the install ends
+  }
+}
+
+/** {@link StderrCapture} for {@link BaseUpdater.spawnSyncLog}: the same temp file, created, read and removed synchronously. */
+class SyncStderrCapture {
+  private constructor(
+    private readonly dir: string,
+    readonly fd: number
+  ) {}
+
+  /** Never throws: returns `null` when no temp file can be created, and the command's stderr is then discarded. `logger` reports that, unless it is `null`. */
+  static open(parentDir: string, logger: Logger | null): SyncStderrCapture | null {
+    let dir: string | null = null
+    try {
+      dir = mkdtempSync(path.join(parentDir, "electron-updater-stderr-"))
+      const fd = openSync(path.join(dir, "stderr.log"), "w+", 0o600)
+      // on Windows an open file may not be removable yet; dispose() tries again
+      removeQuietlySync(dir)
+      return new SyncStderrCapture(dir, fd)
+    } catch (error: unknown) {
+      if (dir != null) {
+        removeQuietlySync(dir)
+      }
+      logger?.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /** The last {@link STDERR_MESSAGE_BYTES} the command wrote, trimmed. Never throws: returns "" when it cannot be read. */
+  read(): string {
+    try {
+      const { size } = fstatSync(this.fd)
+      const length = Math.min(size, STDERR_MESSAGE_BYTES)
+      const buffer = Buffer.alloc(length)
+      const bytesRead = readSync(this.fd, buffer, 0, length, size - length)
+      return stderrTail(buffer, bytesRead, length < size)
+    } catch (_ignored) {
+      return ""
+    }
+  }
+
+  /** Never throws. */
+  dispose(): void {
+    try {
+      closeSync(this.fd)
+    } catch (_ignored) {
+      // already closed, nothing else to release
+    }
+    removeQuietlySync(this.dir)
   }
 }
 
@@ -168,6 +256,11 @@ export abstract class BaseUpdater extends AppUpdater {
    * cached by an earlier launch that the app's `verifyUpdateFile` has not accepted yet, so the quit handler must not install it.
    */
   private isDownloadInProgress = false
+  /** The install of an update marked for install on next launch that runs, if any: they run one at a time, see {@link runPendingInstall}. */
+  private pendingInstall: Promise<unknown> = Promise.resolve()
+
+  /** Set once a command's stderr could not be captured: that is reported once per updater, not for every command. */
+  private isStderrCaptureFailureReported = false
 
   /**
    * Whether an install started in this session: it runs, or it handed the update off (installed it, started its
@@ -187,12 +280,63 @@ export abstract class BaseUpdater extends AppUpdater {
 
   protected constructor(options?: AllPublishOptions | null, app?: AppAdapter) {
     super(options, app)
-    void this.app.whenReady().then(() => {
-      if (this.autoInstallEvent === "onNextLaunch") {
-        return this.installPendingUpdate(true).catch((e: any) => this.log.warn(`Cannot install pending update on launch: ${e.message || e}`))
+    void this.app
+      .whenReady()
+      // a tick later, so that what the app configures in its own ready handler (autoInstallEvent, the feed, its headers) applies
+      .then(() => new Promise<void>(resolve => setImmediate(resolve)))
+      .then(() => this.installPendingUpdateOnLaunch())
+      .catch((e: unknown) => this.log.warn(`Cannot install pending update on launch: ${e instanceof Error ? e.message : String(e)}`))
+  }
+
+  /**
+   * The automatic install at launch of an update that a previous launch marked for it: its quit with `autoInstallEvent:
+   * "onNextLaunch"`, or its `quitAndInstall({ waitUntilNextLaunch: true })` whatever `autoInstallEvent` was. The marker
+   * records what that launch asked for, so it is installed with any `autoInstallEvent` but `"manual"`, which never installs
+   * automatically: the app calls `installPendingUpdateIfAvailable()` then.
+   */
+  private installPendingUpdateOnLaunch(): Promise<boolean> {
+    return this.runPendingInstall(async () => {
+      if (this.autoInstallEvent === "manual" || !(await this.isPendingInstallMarked())) {
+        return false
       }
-      return Promise.resolve(false)
+      return this.installPendingUpdate(true)
     })
+  }
+
+  /**
+   * Runs `install` once the install of the marked update that runs settled: the install at launch and the app's own
+   * `installPendingUpdateIfAvailable()` must not both validate the update and install it. The second one finds no marker
+   * when the first one installed the update (or rejected it), and installs it when the first one skipped it.
+   */
+  private runPendingInstall(install: () => Promise<boolean>): Promise<boolean> {
+    const result = this.pendingInstall.then(install)
+    this.pendingInstall = result.catch(() => false)
+    return result
+  }
+
+  /**
+   * Whether a previous launch marked an update for install on next launch. Without a marker nothing happens at launch:
+   * nothing is logged, and the download helper is not created, which would fix the cache directory before the app had a
+   * chance to set updateConfigPath.
+   */
+  private async isPendingInstallMarked(): Promise<boolean> {
+    // like isUpdaterActive, without its log line: nothing is cached for an unpackaged app
+    if (!this.app.isPackaged && !this.forceDevUpdateConfig) {
+      return false
+    }
+    let downloadedUpdateHelper = this.downloadedUpdateHelper
+    if (downloadedUpdateHelper == null) {
+      let dirName: string | null | undefined
+      try {
+        dirName = (await this.configOnDisk.value).updaterCacheDirName
+      } catch (e: unknown) {
+        // no readable app-update.yml: nothing was downloaded with it, and the update check reports it
+        this.log.debug(`Cannot look for an update marked for install on launch: ${e instanceof Error ? e.message : String(e)}`)
+        return false
+      }
+      downloadedUpdateHelper = new DownloadedUpdateHelper(path.join(this.app.baseCachePath, dirName || this.app.name), this.log)
+    }
+    return (await downloadedUpdateHelper.getPendingInstallInfo()) != null
   }
 
   quitAndInstall(options: QuitAndInstallOptions | boolean = {}, legacyIsForceRunAfter?: boolean): void {
@@ -226,17 +370,29 @@ export abstract class BaseUpdater extends AppUpdater {
       })
   }
 
-  installPendingUpdateIfAvailable(): Promise<boolean> {
-    return this.installPendingUpdate(false)
+  installPendingUpdateIfAvailable(options: InstallPendingUpdateOptions = {}): Promise<boolean> {
+    return this.runPendingInstall(() => this.installPendingUpdate(false, options))
   }
 
   /**
-   * Whether this target supports the automatic `autoInstallEvent: "onNextLaunch"` install at startup. Targets whose install
-   * always requires elevation (deb/rpm/pacman via pkexec/sudo) must not show an authentication prompt at app launch,
-   * so they keep the pending update for an explicit `installPendingUpdateIfAvailable()` call instead.
+   * Whether this target supports the automatic install at launch of an update marked for the next launch (see
+   * {@link installPendingUpdateOnLaunch}). Targets whose install always requires elevation (deb/rpm/pacman via pkexec/sudo)
+   * must not show an authentication prompt at app launch, so they keep the pending update for an explicit
+   * `installPendingUpdateIfAvailable()` call.
    */
   protected get isAutoInstallOnNextLaunchSupported(): boolean {
     return false
+  }
+
+  /**
+   * The file of the update info that this target downloads and installs, out of the files the provider resolved. An update
+   * marked for install on next launch is installed only when it is the file this picks from the latest update info, so the
+   * pending cache cannot choose another file of that update info. Each built-in target overrides it with its own rule. The
+   * default picks the first file: a subclass whose `doDownloadUpdate` downloads another file, whether it extends `BaseUpdater`
+   * or a built-in target, must override this to return that file, or its pending update is not installed on next launch.
+   */
+  protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
+    return files[0]
   }
 
   /**
@@ -272,6 +428,35 @@ export abstract class BaseUpdater extends AppUpdater {
 
   protected get installerPath(): string | null {
     return this.downloadedUpdateHelper == null ? null : this.downloadedUpdateHelper.file
+  }
+
+  /**
+   * Called by {@link doInstall} right before it starts the installer: hashes the downloaded update again (see
+   * `DownloadedUpdateHelper.verifyDownloadedFilesSync`). Synchronous, so that the install on quit can call it. When the
+   * update changed since it was verified, it is not installed: it is removed, so that the next update check downloads it
+   * again, and an `error` event is emitted.
+   */
+  protected verifyDownloadedUpdateBeforeInstall(): boolean {
+    const downloadedUpdateHelper = this.downloadedUpdateHelper
+    const failure = downloadedUpdateHelper == null ? "no update was downloaded" : downloadedUpdateHelper.verifyDownloadedFilesSync()
+    if (failure == null) {
+      return true
+    }
+    this.rejectDownloadedUpdate(
+      newError(
+        `The downloaded update is not installed: ${failure}. It is removed and will be downloaded again on the next update check. ` +
+          "A downloaded update is hashed again right before it is installed. " +
+          "See https://www.electron.build/docs/migration/v27-runtime-changes#downloaded-updates-are-checked-again-before-they-are-installed",
+        "ERR_UPDATER_UPDATE_FILE_CHANGED"
+      )
+    )
+    return false
+  }
+
+  /** Removes the downloaded update, which must not be installed, and emits `error`. Synchronous, for the install on quit. */
+  protected rejectDownloadedUpdate(error: Error): void {
+    this.downloadedUpdateHelper?.clearSync()
+    this.dispatchError(error)
   }
 
   // must be sync
@@ -411,11 +596,11 @@ export abstract class BaseUpdater extends AppUpdater {
   /**
    * Validates a pending update marked for install on next launch and installs it. Never trusts the cached installer
    * alone: fresh update info is fetched first and the cached file is validated against it. `isAutomatic` (the
-   * `autoInstallEvent: "onNextLaunch"` startup path) is additionally restricted to targets that can install without an
+   * automatic install at launch, see {@link installPendingUpdateOnLaunch}) is additionally restricted to targets that can install without an
    * elevation prompt (`isAutoInstallOnNextLaunchSupported`) and to per-user installs, because an unattended
    * elevation prompt at startup is not acceptable.
    */
-  private async installPendingUpdate(isAutomatic: boolean): Promise<boolean> {
+  private async installPendingUpdate(isAutomatic: boolean, options: InstallPendingUpdateOptions = {}): Promise<boolean> {
     if (!this.isUpdaterActive()) {
       return false
     }
@@ -436,6 +621,8 @@ export abstract class BaseUpdater extends AppUpdater {
       return false
     }
 
+    // the pending cache, which the user can write to, can only make the automatic install skip an update here, which spares
+    // the request for the latest update info; an update it marks per-user is checked against the latest update info below
     if (isAutomatic && pendingInfo.isAdminRightsRequired) {
       this.log.info(
         "Skipping automatic install of the pending update on launch: it is a per-machine installation (isAdminRightsRequired is true). Call installPendingUpdateIfAvailable() explicitly to install it."
@@ -461,18 +648,39 @@ export abstract class BaseUpdater extends AppUpdater {
       return false
     }
 
-    const fileInfo = updateInfoAndProvider.provider.resolveFiles(latestInfo).find(it => it.info.sha512 === pendingInfo.sha512)
-    if (fileInfo == null) {
+    // the file this target installs, picked from the latest update info as a download picks it: the pending cache only says
+    // which checksum it saved, and must not choose another file of that update info
+    const files = updateInfoAndProvider.provider.resolveFiles(latestInfo)
+    const fileInfo = this.findUpdateFile(files)
+    if (fileInfo == null || fileInfo.info.sha512 !== pendingInfo.sha512) {
       this.log.warn(
-        `Pending update doesn't match any file of the latest update info (version ${latestInfo.version}), clearing install-on-next-launch state. The new update must be downloaded again.`
+        `Pending update doesn't match the update file of the latest update info (version ${latestInfo.version}), clearing install-on-next-launch state. The new update must be downloaded again.`
       )
+      // another file of the update info has the cached checksum: most likely a subclass downloads a file its findUpdateFile does not pick
+      if (files.some(it => it.info.sha512 === pendingInfo.sha512)) {
+        this.limitedLogger("pending-update-file-not-picked").warn(
+          `An update pending for the next launch is installed only when it is the file findUpdateFile picks from the latest update info. ` +
+            `The pending update ${latestInfo.version} was downloaded from another file of that update info, so it is not installed. ` +
+            `An updater subclass whose doDownloadUpdate downloads another file must override findUpdateFile to return that file. ${PENDING_FILE_RULE_DOCS}`
+        )
+      }
       await downloadedUpdateHelper.clearPendingInstallMarker(this.log)
+      return false
+    }
+
+    // read from the latest update info, not from the pending cache, which the user can write to
+    if (isAutomatic && fileInfo.info.isAdminRightsRequired === true) {
+      this.log.info(
+        "Skipping automatic install of the pending update on launch: the latest update info marks it as a per-machine installation (isAdminRightsRequired is true). Call installPendingUpdateIfAvailable() explicitly to install it."
+      )
       return false
     }
 
     if (fileInfo.packageInfo != null && this.disableWebInstaller) {
       await downloadedUpdateHelper.clearPendingInstallMarker(this.log)
-      this.dispatchError(newError(`Unable to install pending update ${latestInfo.version}. Web Installers are disabled`, "ERR_UPDATER_WEB_INSTALLER_DISABLED"))
+      this.dispatchError(
+        newError(`Unable to install pending update ${latestInfo.version}. Web Installers are disabled. ${WEB_INSTALLER_DISABLED_HINT}`, "ERR_UPDATER_WEB_INSTALLER_DISABLED")
+      )
       return false
     }
 
@@ -488,7 +696,16 @@ export abstract class BaseUpdater extends AppUpdater {
         // ignore
       })
 
-    const signatureFailure = verificationFailureMessage(await this.verifyInstallerSignatureOnLaunch(installerPath, updateInfoAndProvider))
+    let signatureResult: VerifyUpdateFileResult
+    try {
+      signatureResult = await this.verifyInstallerSignatureOnLaunch(installerPath, updateInfoAndProvider)
+    } catch (e: unknown) {
+      // a verification that cannot decide (e.g. ERR_UPDATER_NO_PUBLISHER_NAME) rejects the pending update like a failed one
+      await clearPendingCache()
+      this.dispatchError(e instanceof Error ? e : new Error(String(e)))
+      return false
+    }
+    const signatureFailure = verificationFailureMessage(signatureResult)
     if (signatureFailure != null) {
       await clearPendingCache()
       this.dispatchError(newError(`Pending update ${latestInfo.version} is not signed by the application owner: ${signatureFailure}`, "ERR_UPDATER_INVALID_SIGNATURE"))
@@ -514,11 +731,13 @@ export abstract class BaseUpdater extends AppUpdater {
     // clear the marker before spawning the installer so a silently failing install cannot produce an endless
     // spawn-and-quit loop on every launch
     await downloadedUpdateHelper.clearPendingInstallMarker(this.log)
+    downloadedUpdateHelper.setVerifiedUpdateInfoAndProvider(updateInfoAndProvider)
     this.updateInfoAndProvider = updateInfoAndProvider
     this.log.info(`Installing pending update ${latestInfo.version} on launch`)
     // a failed install returns to idle (see endInstall): with the pending marker cleared above, autoInstallEvent: "onQuit"
     // or an explicit quitAndInstall can still install the cached update
-    const isInstalled = await this.runInstallAsync(true, true, "launch")
+    const { isSilent = true, isForceRunAfter = true } = options
+    const isInstalled = await this.runInstallAsync(isSilent, isForceRunAfter, "launch")
     if (isInstalled) {
       setImmediate(() => this.app.quit())
     }
@@ -794,33 +1013,41 @@ export abstract class BaseUpdater extends AppUpdater {
   }
 
   /**
-   * Runs a command and returns its trimmed stdout; throws when it cannot be spawned, or a {@link CommandExitError} when it
-   * exits with a non-zero code or is killed by a signal.
+   * Runs a command; throws when it cannot be spawned, or a {@link CommandExitError} when it exits with a non-zero code or is
+   * killed by a signal.
    *
    * With `useShell` (the default), the shell gets the command line Node would have joined from `cmd` and `args` (see
    * {@link shellCommandLine}), so the caller escapes them. Without it, the arguments are passed as an argv array and
-   * nothing has to be escaped.
+   * nothing has to be escaped. `stdin`, a file descriptor, becomes the command's stdin; without it stdin is a pipe that is
+   * closed at once.
+   *
+   * Neither stdout nor stderr is a pipe, so a command still running when the app is killed is not killed by SIGPIPE on its
+   * next write: stdout is not read (nothing uses it) and is discarded, stderr goes to a temp file (see
+   * {@link SyncStderrCapture}) that is read once the command exited.
    */
-  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true): string {
-    this.log.info(`Executing: ${cmd} with args: ${args}`)
+  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): void {
+    this.log.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const response = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
-      env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
-      encoding: "utf-8",
-      shell: useShell,
-    })
+    const stderr = SyncStderrCapture.open(this.commandStderrDir(), this.isStderrCaptureFailureReported ? null : this.log)
+    this.isStderrCaptureFailureReported ||= stderr == null
+    try {
+      const { error, status, signal } = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
+        env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
+        shell: useShell,
+        stdio: [stdin ?? "pipe", "ignore", stderr == null ? "ignore" : stderr.fd],
+      })
 
-    const { error, status, signal, stdout, stderr } = response
-    if (error != null) {
-      this.log.error(stderr)
-      throw error
-    } else if (status !== 0) {
-      // a command killed by a signal has no exit code, and did not succeed either
-      this.log.error(stderr)
-      throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      if (error != null) {
+        this.log.error(stderr?.read() ?? "")
+        throw error
+      } else if (status !== 0) {
+        // a command killed by a signal has no exit code, and did not succeed either
+        this.log.error(stderr?.read() ?? "")
+        throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      }
+    } finally {
+      stderr?.dispose()
     }
-
-    return stdout.trim()
   }
 
   /**
@@ -860,19 +1087,21 @@ export abstract class BaseUpdater extends AppUpdater {
    *
    * `useShell` is opt-out: without a shell the arguments are passed as an argv array, so nothing has to be
    * escaped. With a shell, the shell gets the command line Node would have joined from them (see {@link shellCommandLine}).
+   * `stdin`, a file descriptor, becomes the command's stdin; without it the command gets none.
    */
-  protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true): Promise<void> {
+  protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): Promise<void> {
     // logging runs in child-process callbacks, where a throwing logger would escape as an uncaught exception
     const logger = this.log
-    logger.info(`Executing: ${cmd} with args: ${args}`)
+    logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const stderr = await StderrCapture.open(this.commandStderrDir(), logger)
+    const stderr = await StderrCapture.open(this.commandStderrDir(), this.isStderrCaptureFailureReported ? null : logger)
+    this.isStderrCaptureFailureReported ||= stderr == null
     try {
       const { status, signal } = await new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
         const child = spawn(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
           env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
           shell: useShell,
-          stdio: ["ignore", "ignore", stderr == null ? "ignore" : stderr.fd],
+          stdio: [stdin ?? "ignore", "ignore", stderr == null ? "ignore" : stderr.fd],
         })
         child.on("error", error => reject(error))
         child.on("close", (status, signal) => resolve({ status, signal }))
@@ -892,7 +1121,7 @@ export abstract class BaseUpdater extends AppUpdater {
     }
   }
 
-  /** Where {@link spawnAsyncLog} creates the temp file that captures a command's stderr. */
+  /** Where {@link spawnSyncLog} and {@link spawnAsyncLog} create the temp file that captures a command's stderr. */
   protected commandStderrDir(): string {
     return tmpdir()
   }
