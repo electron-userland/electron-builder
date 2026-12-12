@@ -189,14 +189,21 @@ describe("parentConfigWarnings", () => {
     expect(warnings[0]).toContain("electron-builder.yml extends ./base.cjs, which still uses v26 options")
   })
 
-  // a key that migrate-schema reports without rewriting it still fails the build
-  test("a parent whose only v26 option is one migrate-schema keeps and reports is named too", async ({ expect, tmpDir }) => {
+  // migrate-schema leaves the value as it is, so following the advice would change nothing
+  test("a valid v27 parent with an empty GitHub tagNamePrefix is not named", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "release.json"), JSON.stringify({ publish: { provider: "github", owner: "a", repo: "b", tagNamePrefix: "" } }))
+    await fs.writeFile(path.join(projectDir, "release.cjs"), `module.exports = { publish: { provider: "github", owner: "a", repo: "b", tagNamePrefix: "" } }\n`)
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./release.json", "./release.cjs"], new Set())).toEqual([])
+  })
+
+  // running migrate-schema on such a parent changes nothing; the build names the files a configuration extends when it rejects one of these keys
+  test("a parent whose only v26 options are ones migrate-schema leaves in place and reports is not named", async ({ expect, tmpDir }) => {
     const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
     await fs.writeFile(path.join(projectDir, "nsis.json"), JSON.stringify({ nsis: { customNsisBinary: { url: "https://example.com/nsis.7z" } } }))
+    await fs.writeFile(path.join(projectDir, "squirrel.json"), JSON.stringify({ squirrelWindows: { customSquirrelVendorDir: "./vendor" } }))
     await fs.writeFile(path.join(projectDir, "squirrel.cjs"), `module.exports = { squirrelWindows: { customSquirrelVendorDir: "./vendor" } }\n`)
-    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", ["./nsis.json", "./squirrel.cjs"], new Set())
-    expect(warnings.map(it => it.split(",")[0])).toEqual(["electron-builder.yml extends ./nsis.json", "electron-builder.yml extends ./squirrel.cjs"])
-    expect(warnings.every(it => it.includes("which still uses v26 options"))).toBe(true)
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./nsis.json", "./squirrel.json", "./squirrel.cjs"], new Set())).toEqual([])
   })
 
   test.for([

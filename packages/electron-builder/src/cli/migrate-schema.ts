@@ -1554,9 +1554,10 @@ async function readFileSafe(p: string): Promise<string | null> {
 
 /**
  * Warnings for the config files of the project that `extendsValue` (the `extends` of `child`) names, and the ones those extend in turn,
- * that still use v26 options or cannot be read: `migrate-schema` rewrites only the config it loaded, while the build checks the config
- * merged with them. An entry is resolved against the project directory, as the build does; one with no file there (a package path, which
- * the build resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS config's own `extends` is not followed.
+ * that `migrate-schema` would rewrite or cannot read: it rewrites only the config it loaded, while the build checks the config merged with
+ * them. A file with only advisories (a valid v27 config can have them) or only keys that migrate-schema leaves in place and reports is not
+ * named. An entry is resolved against the project directory, as the build does; one with no file there (a package path, which the build
+ * resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS config's own `extends` is not followed.
  */
 export async function parentConfigWarnings(projectDir: string, child: string, extendsValue: unknown, seen: Set<string>): Promise<string[]> {
   const warnings: string[] = []
@@ -1596,10 +1597,9 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
         warnings.push(cannotRead)
         continue
       }
-      needsMigration = result.status === "migrated" || result.warnings.length > 0
+      needsMigration = result.status === "migrated"
     } else if (isPlainObject(parsed)) {
-      const result = migrateConfig(parsed)
-      needsMigration = result.modified || result.warnings.length > 0
+      needsMigration = migrateConfig(parsed).changes.length > 0
     } else {
       warnings.push(cannotRead)
       continue
