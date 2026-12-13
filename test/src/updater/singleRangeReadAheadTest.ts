@@ -295,4 +295,16 @@ describe("single-range host: DOWNLOAD ranges are read ahead", { concurrent: fals
     const transferred = events.map(it => it.transferred)
     expect(transferred).toEqual([...transferred].sort((a, b) => a - b))
   })
+
+  test("progress counts every range read ahead also when the ranges are larger than the stream buffers", async ({ tmpDir }) => {
+    // each range is followed by a COPY: a range that reaches the progress transform only after the COPY began is not counted
+    const files = layout(new Array(12).fill(READ_AHEAD_MAX_RANGE_BYTES))
+    // the ranges arrive faster than the new file is written
+    latencyMs = 0
+    const events: Array<ProgressInfo> = []
+    await download(await tmpDir.createTempDir({ prefix: "read-ahead" }), files, await startHost(files.newContent), it => events.push(it))
+    const last = events[events.length - 1]
+    expect(last.percent).toBe(100)
+    expect(last.transferred).toBe(12 * READ_AHEAD_MAX_RANGE_BYTES)
+  })
 })

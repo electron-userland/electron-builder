@@ -248,27 +248,6 @@ export abstract class DifferentialDownloader {
     return this.options.cancellationToken.createPromise<void>((resolve, reject, onCancel) => {
       onCancel(() => this.abortRequestsInFlight())
 
-      // Every byte of the new file passes this first. The plan adds up to the declared size (see doDownload), so a range answer that
-      // carries more than its range would write past it: the download fails at the first byte past that size, before it is written.
-      let writtenSize = 0
-      streams.push(
-        new Transform({
-          transform(chunk: Buffer, _encoding, callback) {
-            writtenSize += chunk.length
-            if (writtenSize > newSize) {
-              callback(
-                newError(
-                  `A range answer carries more data than its range: the differential download stops at the ${newSize} bytes declared for the update`,
-                  "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED"
-                )
-              )
-              return
-            }
-            callback(null, chunk)
-          },
-        })
-      )
-
       // Create our download info transformer if we have one
       let downloadInfoTransform: ProgressDifferentialDownloadCallbackTransform | undefined = undefined
       if (!this.isUseMultipleRangeRequest && this.options.onProgress) {
@@ -290,6 +269,29 @@ export abstract class DifferentialDownloader {
         downloadInfoTransform = new ProgressDifferentialDownloadCallbackTransform(progressDifferentialDownloadInfo, this.options.cancellationToken, this.options.onProgress)
         streams.push(downloadInfoTransform)
       }
+
+      // Every byte of the new file passes this before it is hashed and written. The plan adds up to the declared size (see doDownload), so a
+      // range answer that carries more than its range would write past it: the download fails at the first byte past that size, before it is
+      // written. The progress transform stays in front of it: the writer starts the next operation from the callback of writing a range read
+      // ahead to the first stream, and the progress transform must have counted the range by then.
+      let writtenSize = 0
+      streams.push(
+        new Transform({
+          transform(chunk: Buffer, _encoding, callback) {
+            writtenSize += chunk.length
+            if (writtenSize > newSize) {
+              callback(
+                newError(
+                  `A range answer carries more data than its range: the differential download stops at the ${newSize} bytes declared for the update`,
+                  "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED"
+                )
+              )
+              return
+            }
+            callback(null, chunk)
+          },
+        })
+      )
 
       // like the full download, accept the legacy hex encoding of the manifest's sha512
       const sha512 = this.blockAwareFileInfo.sha512
