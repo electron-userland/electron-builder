@@ -63,7 +63,7 @@ import type {
 } from "./index.js"
 import type { PlatformType } from "./targets/mac/MacTargetHelper.js"
 import { computeFileSets, computeNodeModuleFileSets, copyAppFiles, transformFiles } from "./util/appFileCopier.js"
-import { verifyNativeBinaries } from "./util/nativeBinaryVerifier.js"
+import { verifyNativeBinaries, warnAboutUnusedAppFiles } from "./util/nativeBinaryVerifier.js"
 import { getTrustedSourceRoots, resolveAllowExternalLinks } from "./util/trustedSourceRoots.js"
 import { convertIcon, IconFormat, IconInfo } from "./util/iconConverter.js"
 import { expandMacro as doExpandMacro } from "./util/macroExpander.js"
@@ -621,6 +621,7 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
       arch,
       mode: this.config.nativeModules?.verifyNativeBinaries,
     })
+    await warnAboutUnusedAppFiles({ resourcesDir: this.getResourcesDir(appOutDir), platform: this.platform.nodeName, arch })
 
     if (!options?.disableAsarIntegrity) {
       await this.doAddAsarIntegrityDigest(packContext, platformSpecificBuildOptions, asarOptions)

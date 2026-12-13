@@ -2965,7 +2965,7 @@
               "type": "string"
             }
           ],
-          "description": "The electron locales to keep. By default, all Electron locales used as-is."
+          "description": "The Electron locales to keep, e.g. `[\"en-US\", \"de\"]`: the others (`locales/*.pak`, or `*.lproj` on macOS) are left out, which makes\nthe installer and every update smaller. By default, all Electron locales are kept."
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
@@ -3559,7 +3559,7 @@
               "type": "string"
             }
           ],
-          "description": "The electron locales to keep. By default, all Electron locales used as-is."
+          "description": "The Electron locales to keep, e.g. `[\"en-US\", \"de\"]`: the others (`locales/*.pak`, or `*.lproj` on macOS) are left out, which makes\nthe installer and every update smaller. By default, all Electron locales are kept."
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
@@ -3990,7 +3990,7 @@
               "type": "string"
             }
           ],
-          "description": "The electron locales to keep. By default, all Electron locales used as-is."
+          "description": "The Electron locales to keep, e.g. `[\"en-US\", \"de\"]`: the others (`locales/*.pak`, or `*.lproj` on macOS) are left out, which makes\nthe installer and every update smaller. By default, all Electron locales are kept."
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
@@ -9448,7 +9448,7 @@
               "type": "string"
             }
           ],
-          "description": "The electron locales to keep. By default, all Electron locales used as-is."
+          "description": "The Electron locales to keep, e.g. `[\"en-US\", \"de\"]`: the others (`locales/*.pak`, or `*.lproj` on macOS) are left out, which makes\nthe installer and every update smaller. By default, all Electron locales are kept."
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
@@ -10411,7 +10411,7 @@
           "type": "string"
         }
       ],
-      "description": "The electron locales to keep. By default, all Electron locales used as-is."
+      "description": "The Electron locales to keep, e.g. `[\"en-US\", \"de\"]`: the others (`locales/*.pak`, or `*.lproj` on macOS) are left out, which makes\nthe installer and every update smaller. By default, all Electron locales are kept."
     },
     "electronUpdaterCompatibility": {
       "default": ">=7",

@@ -1,5 +1,5 @@
 import { Arch, log } from "builder-util"
-import { open, readdir, readFile } from "fs/promises"
+import { open, readdir, readFile, stat } from "fs/promises"
 import * as path from "path"
 import { AsarFilesystem, Node, readAsar } from "../asar/asar.js"
 import { archToNodeCpu, isPackageCompatible, PackagePlatformFields } from "./archCompatibility.js"
@@ -195,6 +195,8 @@ interface NativeBinarySource {
   list(): Promise<Array<string>>
   readHead(relativePath: string): Promise<Buffer | null>
   readPackageJson(packageRoot: string): Promise<PackagePlatformFields | null>
+  /** The file's size in bytes, or `null` when it cannot be read. */
+  size(relativePath: string): Promise<number | null>
 }
 
 export type NativeBinaryKind = "addon" | "library"
@@ -271,6 +273,11 @@ export function directorySource(dir: string, label: string): NativeBinarySource 
     list: () => listFiles(dir),
     readHead: rel => readFileHead(path.join(dir, rel)),
     readPackageJson: root => readJsonOrNull(path.join(dir, root, "package.json")),
+    size: rel =>
+      stat(path.join(dir, rel)).then(
+        it => it.size,
+        () => null
+      ),
   }
 }
 
@@ -318,6 +325,7 @@ async function asarSource(archivePath: string, label: string): Promise<NativeBin
       return Promise.resolve(files)
     },
     readHead: rel => readAsarFileHead(archive, rel),
+    size: rel => Promise.resolve(archive.getNode(rel.split("/").join(path.sep))?.size ?? null),
     readPackageJson: async root => {
       const onDisk = await readJsonOrNull(path.join(`${archivePath}.unpacked`, root, "package.json"))
       if (onDisk != null) {
@@ -446,6 +454,129 @@ export async function verifyNativeBinaries({ resourcesDir, platform, arch, mode 
         "because the native rebuild was skipped or reused a cached result. Rebuild native dependencies for the target, " +
         'or set `nativeModules.verifyNativeBinaries` to "warn" (or false) to package anyway. ' +
         `See ${BUILD_CHANGES_URL}#native-binaries-are-verified-against-the-target`
+    )
+  }
+}
+
+/** A file the packed app ships but never loads. */
+export interface UnusedAppFile {
+  /** Path inside the packaged app, e.g. `app.asar.unpacked/node_modules/foo/prebuilds/darwin-arm64/foo.node`. */
+  readonly file: string
+  readonly size: number
+}
+
+export interface UnusedAppFiles {
+  /** Native addons and libraries whose directory or package (`package.json` `os`/`cpu`) names another platform or arch. */
+  readonly otherTargetBinaries: ReadonlyArray<UnusedAppFile>
+  /** JavaScript and CSS source maps. */
+  readonly sourceMaps: ReadonlyArray<UnusedAppFile>
+}
+
+const SOURCE_MAP_PATTERN = /\.(?:[cm]?js|css)\.map$/i
+
+/** Files in the packed app that are never loaded for `platform`/`cpu`: native binaries for another target, and source maps. */
+export async function findUnusedAppFiles(sources: ReadonlyArray<NativeBinarySource>, platform: NodeJS.Platform, cpu: string): Promise<UnusedAppFiles> {
+  const otherTargetBinaries: UnusedAppFile[] = []
+  const sourceMaps: UnusedAppFile[] = []
+  for (const source of sources) {
+    const packageCompatibility = new Map<string, Promise<boolean>>()
+    const isOtherTarget = async (rel: string): Promise<boolean> => {
+      const declared = platformDeclaredByPath(rel)
+      if ((declared.platform != null && declared.platform !== platform) || (declared.cpu != null && declared.cpu !== cpu && declared.cpu !== "universal")) {
+        return true
+      }
+      const root = packageRootOf(rel)
+      if (root == null) {
+        return false
+      }
+      if (!packageCompatibility.has(root)) {
+        packageCompatibility.set(
+          root,
+          source.readPackageJson(root).then(pkg => pkg == null || isPackageCompatible(pkg, cpu, platform))
+        )
+      }
+      return !(await packageCompatibility.get(root))
+    }
+    for (const rel of await source.list()) {
+      // extensionless files are not considered: whether one is a native binary needs its header, and a mislabelled one is not waste
+      const list = SOURCE_MAP_PATTERN.test(rel) ? sourceMaps : classify(rel, false) != null && (await isOtherTarget(rel)) ? otherTargetBinaries : null
+      if (list == null) {
+        continue
+      }
+      const size = await source.size(rel)
+      if (size != null && size > 0) {
+        list.push({ file: `${source.label}/${rel}`, size })
+      }
+    }
+  }
+  return { otherTargetBinaries, sourceMaps }
+}
+
+/** Below this many bytes in one category, files the app never loads are not worth a warning. */
+export const UNUSED_APP_FILES_WARNING_THRESHOLD = 1024 * 1024
+
+const UNUSED_APP_FILES_DOCS_URL = "https://www.electron.build/docs/file-patterns#files-the-app-never-loads"
+
+function formatSize(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+/** The largest entries, grouped by package (or by file outside node_modules). */
+function largest(files: ReadonlyArray<UnusedAppFile>, count = 5): Array<string> {
+  const groups = new Map<string, number>()
+  for (const { file, size } of files) {
+    const rel = file.slice(file.indexOf("/") + 1)
+    const key = packageRootOf(rel) ?? rel
+    groups.set(key, (groups.get(key) ?? 0) + size)
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, count)
+    .map(([key, size]) => `${key} (${formatSize(size)})`)
+}
+
+/**
+ * Warns, once per category and process, when the packed app (`app.asar`, `app.asar.unpacked`, or the `app` directory) ships at least
+ * `UNUSED_APP_FILES_WARNING_THRESHOLD` bytes it never loads: native binaries for another platform or arch, or source maps. They make
+ * every installer and update larger.
+ */
+export async function warnAboutUnusedAppFiles({ resourcesDir, platform, arch }: Omit<VerifyNativeBinariesOptions, "mode">): Promise<void> {
+  const cpu = archToNodeCpu(arch)
+  if (cpu == null) {
+    return // e.g. `universal`: each slice is checked before the merge
+  }
+  const sources: NativeBinarySource[] = []
+  const archive = await asarSource(path.join(resourcesDir, "app.asar"), "app.asar")
+  if (archive != null) {
+    sources.push(archive)
+  }
+  sources.push(directorySource(path.join(resourcesDir, "app.asar.unpacked"), "app.asar.unpacked"), directorySource(path.join(resourcesDir, "app"), "app"))
+  const { otherTargetBinaries, sourceMaps } = await findUnusedAppFiles(sources, platform, cpu)
+
+  const binariesSize = otherTargetBinaries.reduce((sum, it) => sum + it.size, 0)
+  if (binariesSize >= UNUSED_APP_FILES_WARNING_THRESHOLD) {
+    log.once("unused-app-files-binaries").warn(
+      {
+        size: formatSize(binariesSize),
+        files: otherTargetBinaries.length,
+        largest: largest(otherTargetBinaries),
+        solution: "exclude them with `files` patterns (e.g. `!**/prebuilds/{darwin,win32}-*/**` in a Linux build) or install only the target's optional dependencies",
+        docs: UNUSED_APP_FILES_DOCS_URL,
+      },
+      `the packaged app ships native binaries built for another platform or arch than ${platform} ${cpu}; they are never loaded and make every installer and update larger`
+    )
+  }
+  const mapsSize = sourceMaps.reduce((sum, it) => sum + it.size, 0)
+  if (mapsSize >= UNUSED_APP_FILES_WARNING_THRESHOLD) {
+    log.once("unused-app-files-source-maps").warn(
+      {
+        size: formatSize(mapsSize),
+        files: sourceMaps.length,
+        largest: largest(sourceMaps),
+        solution: 'exclude them with `fileOptions.excludedExts: ["default", "map"]`, unless the app loads them at runtime (e.g. for stack traces)',
+        docs: UNUSED_APP_FILES_DOCS_URL,
+      },
+      "the packaged app ships source maps; they make every installer and update larger"
     )
   }
 }

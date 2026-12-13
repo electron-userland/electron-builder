@@ -80,6 +80,17 @@ A single entry may be written as a string (`"excludedExts": "default"` is `["def
 
 See [v27 Breaking Changes → `includePdb` → `fileOptions.excludedExts`](./migration/v27-config-changes.md#includepdb-fileoptionsexcludedexts).
 
+## Files the app never loads
+
+After packing, electron-builder warns when the app ships at least 1 MB of files it never loads, because they make every installer and update larger:
+
+* **Native binaries for another platform or arch.** A `.node`, `.dll`, `.dylib` or `.so` file whose directory names another target (such as prebuildify's `prebuilds/darwin-arm64/` in a Windows x64 build), or whose package declares another platform in its `package.json` `os`/`cpu`. These are usually prebuilt binaries a package ships for every platform, or optional platform packages that were installed for another target. Exclude them with a `files` pattern, for example `"!**/prebuilds/{darwin,linux}-*/**"` in a Windows build, or install the dependencies for the target platform only.
+* **Source maps** (`.js.map`, `.mjs.map`, `.cjs.map`, `.css.map`). Unless the app reads them at runtime (for example to symbolicate stack traces), exclude them with `"excludedExts": ["default", "map"]`, as in the example above.
+
+Electron itself also ships a locale file (`locales/*.pak` on Windows and Linux, `*.lproj` on macOS) for every language it supports, about 50 in all. If the app is only localized into a few, keep just those with `electronLanguages`, for example `"electronLanguages": ["en-US", "de", "fr"]`.
+
+The warning names the largest packages or files and their sizes. It is a warning only: nothing is removed, and the build continues. Native binaries that would be loaded but were built for the wrong target are a different problem, which `nativeModules.verifyNativeBinaries` checks.
+
 ## File Macros
 
 You can use macros in the file patterns, artifact file name patterns and publish configuration url:
