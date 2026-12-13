@@ -7,7 +7,7 @@ import { load as yamlLoad } from "js-yaml"
 import { afterEach, vi } from "vitest"
 import { generateKeyPairSync, KeyObject } from "crypto"
 import { derivePublicKeyPem, generateUpdateSigningKeypair, InvalidConfigurationError, loadUpdateSigningKeys, log, parsePrivateKey } from "builder-util"
-import { computeUpdateManifestKeyId, verifyManifestSignature, verifyManifestSignatures } from "builder-util-runtime"
+import { computeUpdateManifestKeyId, MAX_MANIFEST_SIGNATURES, verifyManifestSignature, verifyManifestSignatures } from "builder-util-runtime"
 import { getAppUpdatePublishConfiguration } from "app-builder-lib/src/publish/PublishManager"
 import { PlatformPackager } from "app-builder-lib/src/platformPackager"
 import { SigntoolSignManager } from "app-builder-lib/src/codeSign/win/signtoolBaseSignManager"
@@ -648,6 +648,21 @@ test("loadUpdateSigningKeys rejects duplicate keys and non-Ed25519 keys with a c
   expect(() => loadUpdateSigningKeys()).toThrow(/key #1 from ELECTRON_BUILDER_UPDATE_SIGN_KEY is not a valid Ed25519/)
 })
 
+test(`loadUpdateSigningKeys takes at most ${MAX_MANIFEST_SIGNATURES} keys, the signatures a manifest may carry`, async ({ expect }) => {
+  stubSigningEnv({})
+  const keys = Array.from({ length: MAX_MANIFEST_SIGNATURES + 1 }, () => generateUpdateSigningKeypair().privateKeyPem)
+  expect(loadUpdateSigningKeys({ signingKey: keys.slice(1) })).toHaveLength(MAX_MANIFEST_SIGNATURES)
+  expect(() => loadUpdateSigningKeys({ signingKey: keys })).toThrow(
+    new InvalidConfigurationError(
+      "17 update manifest signing keys from updateManifest.signingKey: a manifest carries at most 16 signatures, and electron-updater rejects one with more. Sign with at most 16 keys. See https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
+    )
+  )
+  // the same limit for the keys of one PEM value or of the environment variable
+  expect(() => loadUpdateSigningKeys({ signingKey: keys.join("\n") })).toThrow(InvalidConfigurationError)
+  stubSigningEnv({ ELECTRON_BUILDER_UPDATE_SIGN_KEY: encodeSigningKeys(...keys) })
+  expect(() => loadUpdateSigningKeys()).toThrow(/^17 update manifest signing keys from ELECTRON_BUILDER_UPDATE_SIGN_KEY:/)
+})
+
 // ── ELECTRON_BUILDER_UPDATE_SIGN_KEY format: the PEM file base64-encoded, so CI systems can mask it ──────────
 
 function loadSigningKeysError(): Error | null {
@@ -840,6 +855,19 @@ test("app-update.yml rejects duplicate or non-Ed25519 entries in an explicit pub
   )
   const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "pem" }).toString()
   await expect(getAppUpdatePublishConfiguration(makeAppUpdateConfigPackager([], { publicKey: rsa }), null, Arch.x64, false)).rejects.toThrow(/publicKey #1 is not a valid Ed25519/)
+})
+
+test("app-update.yml refuses a private key in updateManifest.publicKey and never shows it", async ({ expect }) => {
+  const { publicKeyPem, privateKeyPem } = generateUpdateSigningKeypair()
+  const body = privateKeyPem.split("\n")[1]
+  // the private key of the signing key, next to its public key, as a list entry and as a second PEM block of one string
+  for (const publicKey of [privateKeyPem, [publicKeyPem, privateKeyPem], `${publicKeyPem}\n${privateKeyPem}`]) {
+    const packager = makeAppUpdateConfigPackager([parsePrivateKey(privateKeyPem)], { publicKey })
+    const error = await getAppUpdatePublishConfiguration(packager, null, Arch.x64, false).catch((e: Error) => e)
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect((error as Error).message).toMatch(/^updateManifest\.publicKey #\d is not a valid Ed25519 public key: /)
+    expect((error as Error).message).not.toContain(body)
+  }
 })
 
 test("app-update.yml prefers an explicitly configured publicKey over the derived one", async ({ expect }) => {

@@ -25,6 +25,9 @@ import { CancellationToken, type GenericServerOptions } from "builder-util-runti
 const DEFAULT_SUBJECT = "CN=Test Publisher, O=Test Org, C=US"
 const DN_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name"
 const MISSING_PUBLISHER_NAME_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#missing-publishername-fails-update-verification"
+const VALUE_SYNTAX_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-value-syntax"
+// a subject whose CN holds quotes, as Windows reports it: the value is quoted and each of its quotes doubled
+const QUOTED_SUBJECT = 'CN="Acme ""Corp""", O=Acme Corporation, C=US'
 // the environment variable that carries the update path into the PowerShell script
 const FILE_ENV = "ELECTRON_BUILDER_AUTHENTICODE_FILE"
 const UNVERIFIABLE_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#windows-update-signature-verification-fails-closed"
@@ -441,6 +444,45 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       expectVerificationSuccess(await verifySignature(["CN=Acme\\+Bolt Caf\\C3\\A9, O=Acme, C=FR"], defaultFile, logger))
     })
 
+    test("a quote in the subject's CN, doubled inside its quoted value, is compared: a publisherName without it fails, and the failure states the quote rule", async ({
+      tmpDir,
+    }) => {
+      const { defaultFile, logger, makeJson } = await setup(tmpDir)
+      const subject = QUOTED_SUBJECT
+      mockPsSuccess(makeJson({ subject }))
+      const message = expectVerificationFailure(await verifySignature(["CN=Acme Corp, O=Acme Corporation, C=US"], defaultFile, logger))
+      // on its own line, after the Get-AuthenticodeSignature output
+      expect(message.slice(message.lastIndexOf("\n") + 1)).toBe(
+        `Inside a quoted value of a certificate subject, "" is one quote, and a publisherName matches a value that holds a quote only when it holds the quote too, ` +
+          `for example written as the subject shows it: CN="Acme ""Corp""" for the common name Acme "Corp". ${VALUE_SYNTAX_DOCS}`
+      )
+      mockPsSuccess(makeJson({ subject }))
+      expectVerificationSuccess(await verifySignature([subject], defaultFile, logger))
+    })
+
+    test.for([
+      ["the subject holds no quote", { subject: "CN=Acme Corp, O=Acme Corporation, C=US" }],
+      ["a value of the subject is quoted only for its comma", { subject: 'CN=Acme Corp, O="Acme, Inc.", C=US' }],
+      ['a value of the subject is empty, which Windows writes as ""', { subject: 'CN=Acme Corp, OU="", O=Acme Corporation, C=US' }],
+      ["the signature is not valid", { subject: QUOTED_SUBJECT, status: 4 }],
+    ] as const)("a failure states no quote rule when %s", async ([, json], { tmpDir }) => {
+      const { defaultFile, logger, makeJson } = await setup(tmpDir)
+      mockPsSuccess(makeJson(json))
+      const message = expectVerificationFailure(await verifySignature(["CN=Other Corp, O=Acme Corporation, C=US"], defaultFile, logger))
+      expect(message).not.toContain(VALUE_SYNTAX_DOCS)
+    })
+
+    test.for([
+      ["at the start of a value", 'CN="""Acme", O=Acme Corporation, C=US'],
+      ["at the end of a value", 'CN="Acme""", O=Acme Corporation, C=US'],
+      ["in a value after an empty value", 'CN=Acme Corp, OU="", O="Acme ""Labs""", C=US'],
+    ] as const)("a failure states the quote rule when the subject holds a quote %s", async ([, subject], { tmpDir }) => {
+      const { defaultFile, logger, makeJson } = await setup(tmpDir)
+      mockPsSuccess(makeJson({ subject }))
+      const message = expectVerificationFailure(await verifySignature(["CN=Other Corp, O=Acme Corporation, C=US"], defaultFile, logger))
+      expect(message).toContain(VALUE_SYNTAX_DOCS)
+    })
+
     test("single-byte hex escapes that are not UTF-8 in a publisherName DN are decoded as Latin-1", async ({ tmpDir }) => {
       const { defaultFile, logger, makeJson } = await setup(tmpDir)
       mockPsSuccess(makeJson({ subject: "CN=Müller Café, O=Acme, C=DE" }))
@@ -523,6 +565,17 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
           .mock.calls.map(call => String(call[0]))
           .filter(it => it.includes(CATALOG_ACCEPTED))
       ).toHaveLength(0)
+    })
+
+    test("a failure states the quote rule for a catalog signer whose subject holds a quote only when that signer is compared with publisherName", async ({ tmpDir }) => {
+      const { defaultFile, logger, makeJson } = await setup(tmpDir)
+      const publisherNames = ["CN=Acme Corp, O=Acme Corporation, C=US"]
+      // rejected by default, before its signer is compared
+      mockPsSuccess(makeJson({ signatureType: 2, subject: QUOTED_SUBJECT }))
+      expect(expectVerificationFailure(await verifySignature(publisherNames, defaultFile, logger))).not.toContain(VALUE_SYNTAX_DOCS)
+      // allowed, and its signer does not match
+      mockPsSuccess(makeJson({ signatureType: 2, subject: QUOTED_SUBJECT }))
+      expect(expectVerificationFailure(await verifySignature(publisherNames, defaultFile, logger, { allowCatalogSignature: true }))).toContain(VALUE_SYNTAX_DOCS)
     })
 
     test("with allowCatalogSignature, a catalog signature is still bound to the update file (LiteralPath) and to a Valid status", async ({ tmpDir }) => {

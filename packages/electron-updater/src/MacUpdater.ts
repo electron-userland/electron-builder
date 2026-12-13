@@ -12,7 +12,7 @@ import { AppAdapter } from "./AppAdapter.js"
 import { AppUpdater, DownloadUpdateOptions } from "./AppUpdater.js"
 import { QuitAndInstallOptions, ResolvedUpdateFileInfo, DownloadExecutorResult } from "./types.js"
 import { UpdateDownloadedEvent } from "./types.js"
-import { findFile } from "./providers/Provider.js"
+import { findFile, namesArchOf } from "./providers/Provider.js"
 type AutoUpdater = Electron.AutoUpdater
 import { execFileSync } from "child_process"
 import { randomBytes, timingSafeEqual } from "crypto"
@@ -41,7 +41,9 @@ export class MacUpdater extends AppUpdater {
    * On arm64 Macs (including Rosetta), arm64 files are preferred when available.
    * On x64 Macs, arm64 files are excluded. */
   protected static filterFilesForArch(files: ResolvedUpdateFileInfo[], isArm64Mac: boolean): ResolvedUpdateFileInfo[] {
-    const isArm64File = (file: ResolvedUpdateFileInfo) => file.url.pathname.includes("arm64") || file.info.url?.includes("arm64")
+    // as in findFile: a directory that every file is in (a private GitHub repository, a feed's base path) may be named for arm64
+    const namesArch = namesArchOf(files)
+    const isArm64File = (file: ResolvedUpdateFileInfo) => namesArch(file, "arm64")
     if (isArm64Mac && files.some(isArm64File)) {
       return files.filter(file => isArm64Mac === isArm64File(file))
     }
@@ -106,7 +108,7 @@ export class MacUpdater extends AppUpdater {
       fileInfo: zipFileInfo,
       downloadUpdateOptions,
       task: async (destinationFile, downloadOptions) => {
-        const cachedUpdateFilePath = path.join(this.downloadedUpdateHelper!.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
+        const cachedUpdateFilePath = path.join((await this.getOrCreateDownloadHelper()).cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
         const canDifferentialDownload = () => {
           if (!fsExtra.pathExistsSync(cachedUpdateFilePath)) {
             this.log.info("Unable to locate previous update.zip for differential download (is this first install?), falling back to full download")
@@ -128,7 +130,7 @@ export class MacUpdater extends AppUpdater {
       done: async event => {
         if (!downloadUpdateOptions.disableDifferentialDownload) {
           try {
-            const cachedUpdateFilePath = path.join(this.downloadedUpdateHelper!.cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
+            const cachedUpdateFilePath = path.join((await this.getOrCreateDownloadHelper()).cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
             await fsExtra.copyFile(event.downloadedFile, cachedUpdateFilePath)
           } catch (error: any) {
             this.log.warn(`Unable to copy file for caching for future differential downloads: ${error.message}`)

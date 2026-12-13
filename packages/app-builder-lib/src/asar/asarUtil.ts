@@ -7,12 +7,20 @@ import * as path from "path"
 import { AsarOptions } from "../options/PlatformSpecificBuildOptions.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { ResolvedFileSet, getDestinationPath } from "../util/appFileCopier.js"
+import { isOutsidePath } from "../util/AppFileWalker.js"
+import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 import { detectUnpackedDirs } from "./unpackDetector.js"
 import { alignAsarContent } from "./asarAlign.js"
 import { applyStableLayoutOption } from "./asarStableLayout.js"
 import { assertSourceFileInTrustedRoots, getTrustedSourceRoots } from "../util/trustedSourceRoots.js"
 import { Readable } from "stream"
 const { readlink } = fs
+
+/** Where the rule that every file packed into app.asar has its path inside the archive is documented. */
+export const ASAR_DESTINATIONS_DOCS_URL = "https://www.electron.build/docs/contents#destinations-inside-app-asar"
+
+/** The migration section of that rule: the error of a file whose path in the archive leads outside it ends with it. */
+export const ASAR_DESTINATIONS_MIGRATION_URL = `${BUILD_CHANGES_URL}#files-destinations-stay-inside-app-asar`
 
 /** @internal */
 export function isPathInside(root: string, target: string): boolean {
@@ -230,6 +238,12 @@ export class AsarPackager {
         const transformedData = fileSet.transformedFiles?.get(index)
         const stat = fileSet.metadata.get(file)!
         const destination = path.relative(this.config.defaultDestination, getDestinationPath(file, fileSet))
+        // a file is packed only at a path inside the archive: one that leads outside, or is absolute (between Windows drives), is refused before anything is written
+        if (isOutsidePath(destination)) {
+          throw new InvalidConfigurationError(
+            `refusing to pack "${log.filePath(file)}" into app.asar: its path in the archive, ${JSON.stringify(destination)}, leads outside the archive. See ${ASAR_DESTINATIONS_DOCS_URL} and ${ASAR_DESTINATIONS_MIGRATION_URL}`
+          )
+        }
 
         // Ensure parent directories exist before processing file
         this.ensureParentDirectories(destination, resultsMap, streamOrdering)

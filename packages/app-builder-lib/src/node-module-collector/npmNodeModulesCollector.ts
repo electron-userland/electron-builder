@@ -1,4 +1,4 @@
-import { LogMessageByKey } from "./moduleManager.js"
+import { assertValidDependencyName, LogMessageByKey } from "./moduleManager.js"
 import { NodeModulesCollector } from "./nodeModulesCollector.js"
 import { PM } from "./packageManager.js"
 import { NpmDependency } from "./types.js"
@@ -60,6 +60,8 @@ export class NpmNodeModulesCollector extends NodeModulesCollector<NpmDependency,
         if (Object.keys(dependency).length === 0) {
           continue
         }
+        // the key as listed: a graph id is `${key}@${version}`, and the name read back from it ends at its first "@" after a scope
+        assertValidDependencyName(packageName, targetTree.path)
         const { id: childDependencyId, pkgOverride } = this.normalizePackageVersion(packageName, dependency)
         await this.extractProductionDependencyGraph(pkgOverride, childDependencyId)
         collectedDependencies.push(childDependencyId)
