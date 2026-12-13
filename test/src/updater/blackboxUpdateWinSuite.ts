@@ -229,21 +229,8 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
       await runCorruptedPendingUpdateTest(context, "nsis", "", Arch.x64, toolsets)
     })
 
-    // Full per-machine update cycle: install old → trigger update → verify new version.
-    // Requires native Windows AND the RUN_PER_MACHINE_UPDATE_TEST=true env var because the
-    // detached NSIS update installer needs to write to C:\Program Files, which requires UAC
-    // elevation that most CI runners cannot provide reliably without a pre-elevated session.
-    test.ifEnv(process.env.RUN_PER_MACHINE_UPDATE_TEST === "true")("nsis - per-machine full update cycle", optionsForFlakyE2E, async (context: TestContext) => {
-      if (process.platform !== "win32") {
-        context.skip()
-      }
-      const { expect } = context
-      await runTest(context, "nsis", "", Arch.x64, toolsets, { nsis: { perMachine: true } }, stdout => {
-        // the update info of a per-machine build has isAdminRightsRequired, so the update installer is started through elevate.exe
-        expect(stdout).toContain("isAdminRightsRequired is set to true, run installer using elevate.exe")
-        expect(stdout).toMatch(/Executing: .*\\resources\\elevate\.exe with args: .*\\pending\\TestApp Setup\.exe,--updated,\/S/i)
-      })
-    })
+    // The per-machine update cycle (install, two update hops, HKLM registration) is "nsis - per-machine update cycle with a differential
+    // second update" in blackboxUpdateWinChecksSuite.ts: one generated file, native Windows in an elevated session.
 
     // Same regression test for the per-machine (INSTALL_MODE_PER_ALL_USERS) code path.
     // That path previously used nsProcess::FindProcess which performs prefix/partial matching

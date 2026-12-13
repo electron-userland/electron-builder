@@ -247,6 +247,8 @@ describe("updater knobs of the test app fixture", () => {
     allowInsecureFeed: boolean | null
     publisherName: string | null
     autoInstallEvent: string | null
+    channel: string | null
+    allowDowngrade: boolean | null
     authenticodeStub: { response: string } | null
     checkedForUpdates: boolean
     waitUntilNextLaunch: boolean | null
@@ -258,6 +260,8 @@ describe("updater knobs of the test app fixture", () => {
     allowInsecureFeed: null,
     publisherName: null,
     autoInstallEvent: "onQuit",
+    channel: null,
+    allowDowngrade: null,
     authenticodeStub: null,
     checkedForUpdates: true,
     waitUntilNextLaunch: false,
@@ -293,6 +297,7 @@ describe("updater knobs of the test app fixture", () => {
         autoInstallEvent: "manual",
         nextLaunch: true,
         debugLog: true,
+        channel: "beta",
       })
     )
     expect(updater).toEqual({
@@ -301,12 +306,20 @@ describe("updater knobs of the test app fixture", () => {
       allowInsecureFeed: true,
       publisherName: "CN=EB Test Code Signing",
       autoInstallEvent: "manual",
+      channel: "beta",
+      // turned on by the channel
+      allowDowngrade: true,
       authenticodeStub: { response: "success" },
       checkedForUpdates: true,
       waitUntilNextLaunch: true,
     })
     expect(authenticodeStubCalls(stdout)).toEqual([{ publisherNames: ["CN=Stub"] }])
     expect(countOf(stdout, "[updater debug] stub debug line")).toBe(1)
+  })
+
+  test("allowDowngrade is assigned after the channel, so false refuses the downgrade that the channel allows", async ({ expect }) => {
+    expect((await runFixture(fixtureEnv({ allowDowngrade: true }))).updater).toEqual({ ...DEFAULT_UPDATER, allowDowngrade: true })
+    expect((await runFixture(fixtureEnv({ channel: "latest", allowDowngrade: false }))).updater).toEqual({ ...DEFAULT_UPDATER, channel: "latest", allowDowngrade: false })
   })
 
   test("pendingOnlyQuitAfterMs checks for no update and quits after its timeout, with the default autoInstallEvent", async ({ expect }) => {
@@ -325,6 +338,7 @@ describe("updater knobs of the test app fixture", () => {
     { knob: "AUTO_UPDATER_TEST_AUTO_INSTALL_EVENT", value: "never" },
     { knob: "AUTO_UPDATER_TEST_PENDING_ONLY_QUIT_AFTER_MS", value: "15s" },
     { knob: "AUTO_UPDATER_TEST_DEBUG_LOG", value: "false" },
+    { knob: "AUTO_UPDATER_TEST_ALLOW_DOWNGRADE", value: "yes" },
   ])("$knob=$value quits before electron-updater is loaded", async ({ knob, value }, { expect }) => {
     const { stdout, updater } = await runFixture({ [knob]: value })
     expect(stdout).toContain(`INVALID_FIXTURE_KNOB: ${knob} is ${JSON.stringify(value)}, not `)

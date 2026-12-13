@@ -140,8 +140,10 @@ describe("Generated toolset test filenames", () => {
     const expected = versions(WINE_VERSIONS).flatMap(wine => [
       `blackboxNsisAuthenticode__${toolsets}__wine-${wine}.win.e2e.ts`,
       `blackboxNsisDebugLogging__${toolsets}__wine-${wine}__e2e.ts`,
+      `blackboxNsisDowngrade__${toolsets}__wine-${wine}__e2e.ts`,
       `blackboxNsisInstallerChecks__${toolsets}__wine-${wine}__e2e.ts`,
       `blackboxNsisNextLaunchModes__${toolsets}__wine-${wine}__e2e.ts`,
+      `blackboxNsisPerMachine__${toolsets}__wine-${wine}.win.e2e.ts`,
     ])
     expect(files.map(f => path.basename(f)).sort()).toEqual(expected.sort())
 
@@ -155,9 +157,10 @@ describe("Generated toolset test filenames", () => {
           .replace(/\.ts$/, ".js.snap")
       )
       expect(fs.existsSync(snapshot), `hand-written snapshot of ${path.basename(file)}: ${snapshot}`).toBe(true)
-      // the old and the new build of the single test of the file
+      // the builds of the single test of the file: the old and the new one, and a third one of the multi-hop cases
       const entries = [...fs.readFileSync(snapshot, "utf8").matchAll(/^exports\[`blackboxWin > windows > nsis - [^`]+ (\d+)`\]/gm)].map(it => it[1])
-      expect(entries, `the entries of ${path.basename(snapshot)}`).toEqual(["1", "2"])
+      const isThreeBuilds = /^blackboxNsis(Downgrade|PerMachine)__/.test(path.basename(file))
+      expect(entries, `the entries of ${path.basename(snapshot)}`).toEqual(isThreeBuilds ? ["1", "2", "3"] : ["1", "2"])
     }
   })
 
