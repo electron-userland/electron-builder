@@ -21,6 +21,15 @@
     <Property Id="WixAppFolder" Value="WixPerUserFolder"/>
     <Property Id="DISABLEADVTSHORTCUTS" Value="1"/>
 
+    <!--
+    The install directory on the command line: msiexec /i app.msi INSTALLDIR="an absolute path". APPLICATIONFOLDER, the id of the directory, works too; INSTALLDIR wins.
+    Both are secure properties, so they also reach the elevated part of an installation that a non-administrator starts.
+    Sequence="first": with UI, the action runs in the UI sequence only, so it doesn't replace a directory chosen in InstallDirDlg.
+    -->
+    <Property Id="INSTALLDIR" Secure="yes"/>
+    <Property Id="APPLICATIONFOLDER" Secure="yes"/>
+    <SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR</SetProperty>
+
     {{ if (iconPath) { }}
     <Icon Id="${iconId}" SourceFile="${iconPath}"/>
     <Property Id="ARPPRODUCTICON" Value="${iconId}"/>

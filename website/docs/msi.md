@@ -121,24 +121,43 @@ WiX compiler warnings are treated as errors by default. Set to `false` if you're
 
 ## Silent Installation
 
-MSI packages support standard Windows Installer command-line flags for silent deployment:
+MSI packages take the standard Windows Installer (`msiexec`) command line:
 
 ```cmd
-# Silent install (no UI)
-MyApp-Setup.msi /quiet
+rem Silent install (no UI); /quiet is the same as /qn
+msiexec /i "MyApp 1.0.0.msi" /qn
 
-# Passive install (progress bar only)
-MyApp-Setup.msi /passive
+rem Passive install (progress bar only)
+msiexec /i "MyApp 1.0.0.msi" /passive
 
-# Silent uninstall
-msiexec /x {PRODUCT-CODE} /quiet
+rem Silent install with a verbose log
+msiexec /i "MyApp 1.0.0.msi" /qn /l*v "%TEMP%\MyApp-install.log"
 
-# Install per-machine
-MyApp-Setup.msi /quiet ALLUSERS=1
+rem Install per-machine
+msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1
 
-# Install to custom path
-MyApp-Setup.msi /quiet INSTALLDIR="C:\MyCustomPath\MyApp"
+rem Install to a custom directory
+msiexec /i "MyApp 1.0.0.msi" /qn INSTALLDIR="C:\MyCustomPath\MyApp"
+
+rem Silent uninstall, with the .msi that was installed
+msiexec /x "MyApp 1.0.0.msi" /qn
 ```
+
+### Install directory
+
+`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
+
+`INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`.
+
+The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
+
+### Upgrades, downgrades and detection
+
+- **Upgrades are major upgrades.** Every build gets a new product code, and the [`upgradeCode`](#upgrade-code) ties the versions together: installing a newer MSI removes the installed version and installs the new one. Installing an MSI of the same version replaces the installed one too.
+- **Downgrades are blocked.** Installing an older MSI over a newer one fails with `A newer version of "<product name>" is already installed.` Uninstall the newer version first.
+- **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that every version matches, such as the main executable and its file version, or look the product up by its `upgradeCode`.
+- **Uninstall.** `msiexec /x` takes the `.msi` that was installed, or its product code (`msiexec /x {PRODUCT-CODE} /qn`).
+- **Auto-update.** `electron-updater` does not update an MSI installation, and the `msi` target writes no update metadata (`latest.yml`). Deploy a new version by installing its MSI.
 
 ## Complete Example
 
