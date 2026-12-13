@@ -579,6 +579,79 @@ electron-updater also downloads through small gaps between changed ranges (copy 
 
 A block map may be at most 1/16 of the update's size, no less than 8 MiB and no more than 64 MiB (64 MiB when the update's size is not known); a `"v2"` map, or one embedded in an artifact, is measured unzipped, and a block map's download stops as soon as it passes the limit. With a larger map, or a `"v3"` map that describes a file of another size than the update, the update is downloaded in full.
 
+#### Which electron-updater updates differentially from which format {#blockmap-compatibility}
+
+The rows are the electron-updater of the installed app, the one that downloads the update. The columns are the format of the installed release's `.blockmap` and of the update's. *Differential* means only the changed blocks are downloaded; *full download* means the differential attempt is abandoned and the whole update file is downloaded and installed. No combination fails the update. The numbers refer to the notes below the table.
+
+| Installed electron-updater | `"v2"` → `"v2"` | `"v3"` → `"v3"` | `"v2"` → `"v3"` | `"v3"` → `"v2"` |
+| --- | --- | --- | --- | --- |
+| 6.x, and 7.0.0-alpha.0 to 7.0.0-alpha.12 | Differential | Not built (1) | Full download, once (2) | Not built (1) |
+| 7.0.0-alpha.13 | Differential | Differential, the map fetched in parts | Full download, once (3) | Full download, once (3) |
+| 7.0.0-alpha.14 and later | Differential | Differential, the map fetched in parts | Differential (4) | Differential (4) |
+
+1. These versions read only the JSON map, and a build that writes binary `.blockmap` files fails when the app's own electron-updater is older than 7.0.0-alpha.13 (see [Compatibility](#compatibility)), so a release with a `"v3"` map does not ship one of them. The build does not check an electron-updater whose version it cannot read (a `catalog:` specifier, a dist-tag); such an app would download every update in full.
+2. The binary map is not gzipped JSON, so reading it fails and the update is downloaded in full ("Cannot download differentially, fallback to full download"). The release it installs ships an electron-updater that reads the binary map; the paragraph on compatibility above says when the update after it is differential.
+3. 7.0.0-alpha.13 reads both formats but compares only maps of one format: `ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED`, logged once at `info`, then a full download. The new map is cached, so the next update is differential.
+4. The blocks are compared by the 8-byte hash both formats carry, and the new map is downloaded whole that once. A `"v2"` map whose checksums are not the blake2b digests electron-builder writes cannot be compared: that update is downloaded in full (`ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED`, at `info`), and the next one is differential.
+
+The table is about the format only. A *differential* cell still needs what every differential update needs: the previous installer or zip in the updater's cache, a server that answers `Range` requests, and a block map within the size limit above. Two format-specific cases:
+
+* With a cached `"v3"` map, a failed `Range` fetch of the new map (a host or CDN that mishandles `Range`) makes electron-updater download the new map whole, and the update stays differential.
+* Without a cached map (for example the first update after an install), both maps are downloaded whole, the new one first, whatever their formats.
+
+The formats above are those of the separate `.blockmap` file of an NSIS installer and of a macOS update zip. A block map embedded in an artifact (AppImage, the NSIS web installer's app package) is always `"v2"`, which every version in the table reads.
+
+Where the boundaries come from: 7.0.0-alpha.13 is `BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE` in `packages/app-builder-lib/src/util/electronUpdaterCompatibility.ts`, the release the build check and `test/src/packageMetadataTest.ts` hold the app's electron-updater to; the cross-format comparison is in the 7.0.0-alpha.14 entry of the electron-updater changelog. The cells of the electron-updater 7 rows are the cases of `test/src/updater/blockmapFormatTest.ts` (run against the current electron-updater; the 7.0.0-alpha.13 behavior is read from that release's source). The first row is read from the sources of electron-updater 6.0.0, 6.6.5, 6.8.12 and 7.0.0-alpha.12, which parse every block map as gzipped JSON; it was not run against those releases.
+
+#### Measured download sizes {#blockmap-measurements}
+
+What a client downloads for one small change in `app.asar`, per `blockmap` format, package layout and asar layout. Bytes are the changed data ranges plus the block map bytes the updater fetches (the whole map for `"v2"`, the changed parts for `"v3"`), without HTTP headers.
+
+| `blockmap` | `nsis.differentialPackage` | asar layout | One line edited, same length | One line, +7 bytes | One line, +600 bytes | New 2 KB file |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `"v2"` | `true` (compressed) | default | 1,106,667 | 2,866,631 | 2,952,059 | 6,706,425 |
+| `"v3"` | `true` (compressed) | default | 1,099,559 | 2,860,801 | 2,946,273 | 6,701,595 |
+| `"v2"` | `"store-asar"` | default | 100,563 | 413,961 | 450,074 | 444,549 |
+| `"v3"` | `"store-asar"` | default | 7,817 | 328,745 | 329,278 | 354,615 |
+| `"v2"` | `"store-asar"` | `contentAlignment: 512` | 101,304 | 138,585 | 452,450 | 447,004 |
+| `"v3"` | `"store-asar"` | `contentAlignment: 512` | 7,243 | 8,167 | 331,609 | 355,915 |
+| `"v2"` | `"store-asar"` | `stableLayout` + `contentAlignment: 512` | 101,304 | 138,585 | 170,888 | 108,452 |
+| `"v3"` | `"store-asar"` | `stableLayout` + `contentAlignment: 512` | 7,243 | 8,167 | 25,991 | 12,840 |
+
+The block map itself, for the same packages:
+
+| `nsis.differentialPackage` | Package (full download) | `"v2"` map: blocks, file size | `"v3"` map: blocks, file size | `"v3"` map bytes fetched per update |
+| --- | ---: | ---: | ---: | ---: |
+| `true` (compressed) | 8,328,153 | 395, 9,141 | 396, 4,242 | 3,188 to 4,246 |
+| `"store-asar"` | 36,103,374 | 3,367, 74,103 | 28,148, 294,078 | 4,652 to 6,532 |
+| `"store-asar"`, `contentAlignment: 512` | 36,874,225 | 3,410, 74,714 | 28,363, 296,196 | 4,888 to 8,848 |
+
+Reading the numbers:
+
+* Storing the asar is what makes an app-code update small; the format then decides how small. Compressed, a one-line edit re-downloads 1.1 to 6.7 MB of this 8.3 MB package in either format, and the binary format saves 5 to 7 KB.
+* A `"v2"` map is downloaded whole on every update, so the 74 KB map of the stored package is most of the 100 KB a same-length edit costs. The `"v3"` map of the same package is four times larger as a file (294 KB, for 512 B to 2 KiB blocks in the asar), but an update fetches 5 to 9 KB of it.
+* Without `contentAlignment` or `stableLayout`, an edit that changes a file's length moves every later file, and more than 320 KB of the 789 KB asar header is downloaded again in both formats. `contentAlignment: 512` absorbs growth inside a file's padding (+7 bytes); `stableLayout` also keeps the other files in place when a file outgrows its slot or a file is added.
+* The price of `"store-asar"` is the full download: 36.1 MB instead of 8.3 MB here, paid by a new install and by every update that falls back to a full download. `contentAlignment: 512` adds 2.2 % to this asar.
+* An update without a cached map downloads the old and the new map whole: 2 × 294 KB for the stored package with `"v3"`, 2 × 74 KB with `"v2"`.
+
+A second benchmark changes several files at once and measures the stored asar alone with the `"v3"` map (a 25 MB asar with 1,962 files; ten consecutive releases that each grow 5 files, add 4, remove 2 and edit 3, every release laid out against the previous one). Bytes include 120 B per `Range` request:
+
+| asar layout | Mean download per update | Largest update | asar size after 10 releases |
+| --- | ---: | ---: | ---: |
+| default | 567.1 KB | 572.7 KB | +0.09 % |
+| `contentAlignment: 512` | 554.1 KB | 576.1 KB | +2.03 % |
+| `stableLayout` | 93.8 KB | 106.6 KB | +0.87 % |
+| `stableLayout` + `contentAlignment: 512` | 84.4 KB | 94.1 KB | +2.32 % |
+
+Method and input, so the numbers are not read as more than they are:
+
+* Measured on Linux with Node.js 22 at commit `0a27562a4` of the repository (electron-updater 7.0.0-alpha.16). The benchmarks are deterministic (seeded input), so a rerun gives the same bytes.
+* The input is synthetic: 3,001 generated JavaScript-like text files packed with `@electron/asar` into a 34,433,411 B asar (789,216 B of it the header), plus about 2 MB of other files (a 1.5 MB incompressible stand-in for the executable, a 400 KB and a 64 KB text file). A real installer also carries Electron itself, which this input leaves out: its block map is larger in proportion, which adds to every `"v2"` update and not to a `"v3"` one, and its full download is larger.
+* The four edits are made to one mid-sized file in the middle of the asar; the new file is added next to it. Nothing else changes between the two releases: a real build also changes the executable's version resource and whatever else the release touches.
+* What is measured is the 7z app package as the NSIS target builds it for a differential installer, which the installer embeds as is, not a finished installer. The package sizes are those of the `"v3"` build; the `"v2"` one is about 150 B smaller. A `"v2"` build compresses the 7z header and cuts the stored asar into 4/8/16 KiB blocks; a `"v3"` build stores the header and cuts the stored asar into 512 B/1 KiB/2 KiB blocks with a boundary at every packed file.
+* Nothing is sent over a network. The download plan is electron-updater's own (`computeOperations` and its gap coalescing), and the `"v3"` map bytes are what its fetcher plans to request (`planSuperStage`, `planRecordStage`) against the cached map of the previous release. Request and response headers are not counted in the first two tables; the edits take 2 to 7 data ranges and, for `"v3"`, 2 to 7 map ranges.
+* `test/src/differentialOneLineBenchTest.ts` (`BENCH=1 TEST_FILES=differentialOneLineBenchTest pnpm ci:test`, and the same with `BENCH_ASAR_ALIGN=512`) prints the `"v3"` `"store-asar"` rows for the default and the aligned layout, with 120 B added per range. It stores the 7z header for both formats, so its `"v2"` rows differ from the `"v2"` rows here, as do the `"v2"` values in the figure above, which also take the best of several block sizes for each edit. The compressed `"v3"` row and the `stableLayout` rows come from the same benchmark with the package options of each configuration and are not printed by it. The last table is the release chain of `test/src/asarLayoutBenchTest.ts` (`BENCH=1 TEST_FILES=asarLayoutBenchTest pnpm ci:test`).
+
 ## Private GitHub Update Repo
 
 You can use a private repository for updates with electron-updater by setting the `GH_TOKEN` environment variable (on user machine) and `private` option.
