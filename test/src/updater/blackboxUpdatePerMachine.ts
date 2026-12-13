@@ -63,7 +63,11 @@ function expectPerMachineInstallation(expect: ExpectStatic, appPath: string, ver
  * administrator rights and UAC never prompts. There the app can modify its own install folder, so electron-updater does not use
  * elevate.exe (NsisUpdater.elevationRefusal) and starts the installer directly, with the rights of the app. NOT covered: the
  * standard-user path, where the update info's isAdminRightsRequired makes electron-updater start the installer through elevate.exe
- * and Windows shows a UAC prompt that somebody has to answer.
+ * and Windows shows a UAC prompt that somebody has to answer. Also NOT covered: an install by another account than the one that runs
+ * the app (another administrator, or SYSTEM as deployment tools use). The installer keeps its copy for differential updates in the
+ * profile of the account it runs as (seen on the runner: `%LOCALAPPDATA%\testapp-updater\installer.exe` of the installing administrator,
+ * `C:\Windows\SysWOW64\config\systemprofile\AppData\Local\testapp-updater\installer.exe` for SYSTEM), so the account that runs the app
+ * has none; here both are the same account.
  */
 export async function runNsisPerMachineUpdateTest(context: TestContext, toolsets: ToolsetConfig): Promise<void> {
   if (!(await isElevatedWindowsSession())) {
