@@ -160,6 +160,19 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
       await runInstallOnNextLaunchTest(context, "nsis", "", Arch.x64, toolsets, "automatic")
     })
 
+    // `nsis.differentialPackageBlockSize` at its smallest value: every file of the app package over 64 KiB is a run of
+    // independent LZMA2 blocks (thousands of them for the Electron executable) that the installer's 7z decoder has to read.
+    // Both versions are built with it, so the installed app also updates differentially between two such packages, the
+    // updated app launches, and the cleanup uninstalls it. The toolsets take no part in the block size, except that the
+    // decoder ships with NSIS: once per NSIS version.
+    test.ifEnv(isLatestToolsetExceptNsis(toolsets))("nsis - 64 KiB LZMA2 blocks in the app package", optionsForFlakyE2E, async (context: TestContext) => {
+      const vm = await windowsVmPromise
+      if (process.platform !== "win32" && vm == null) {
+        context.skip()
+      }
+      await runTest(context, "nsis", "", Arch.x64, toolsets, { nsis: { differentialPackageBlockSize: 64 } })
+    })
+
     // Regression test for https://github.com/electron-userland/electron-builder/issues/10258: with an uninstaller icon that
     // differs from the installer icon, makensis patches that icon into the uninstaller's exehead. The uninstaller that
     // electron-builder extracts from the installer must carry the patch, or it fails its own integrity check ("Installer

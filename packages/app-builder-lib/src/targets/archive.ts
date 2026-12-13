@@ -90,11 +90,11 @@ export interface ArchiveOptions {
   dictSize?: number
 
   /**
-   * 7z only: LZMA2 block size in MB. Without it, 7-Zip splits LZMA2 into independent blocks only when it compresses with
+   * 7z only: LZMA2 block size in KiB. Without it, 7-Zip splits LZMA2 into independent blocks only when it compresses with
    * several block threads, so the archive bytes depend on the build host's CPU count. A fixed size makes them identical
    * on any host. Ignored when storing, and when `method` names another codec.
    */
-  blockSize?: number
+  blockSizeKiB?: number
 
   excluded?: Array<string> | null
 
@@ -191,15 +191,17 @@ export function compute7zCompressArgs(format: string, options: ArchiveOptions = 
     }
   }
 
-  const { blockSize } = options
+  const { blockSizeKiB } = options
   const is7z = format === "7z" || format.endsWith(".7z")
   // -mx=0 with an explicit -m0=LZMA2 would compress instead of store, so the block size is only pinned when compressing
-  const pinBlockSize = is7z && typeof blockSize === "number" && !storeOnly && compressionLevel !== "0" && (options.method == null || options.method === "DEFAULT")
+  const pinBlockSize = is7z && typeof blockSizeKiB === "number" && !storeOnly && compressionLevel !== "0" && (options.method == null || options.method === "DEFAULT")
   if (pinBlockSize) {
-    if (!Number.isInteger(blockSize) || blockSize <= 0) {
-      throw new Error(`blockSize must be a positive integer (MB), got ${blockSize}`)
+    if (!Number.isInteger(blockSizeKiB) || blockSizeKiB <= 0) {
+      throw new Error(`blockSizeKiB must be a positive integer, got ${blockSizeKiB}`)
     }
-    args.push(`-m0=LZMA2${options.dictSize != null ? `:d=${options.dictSize}m` : ""}:c=${blockSize}m`)
+    // whole MiB as `<n>m`, so the default 4 MiB keeps the argument earlier versions passed
+    const chunk = blockSizeKiB % 1024 === 0 ? `${blockSizeKiB / 1024}m` : `${blockSizeKiB}k`
+    args.push(`-m0=LZMA2${options.dictSize != null ? `:d=${options.dictSize}m` : ""}:c=${chunk}`)
   } else if (options.dictSize != null) {
     args.push(`-md=${options.dictSize}m`)
   }

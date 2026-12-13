@@ -226,6 +226,24 @@ export interface NsisOptions extends CommonNsisOptions, CommonWindowsInstallerCo
   readonly differentialPackage?: boolean | "compressed" | "store-asar"
 
   /**
+   * The LZMA2 block size of the differential-aware app package, in KiB: `64`, `128`, `256`, `512`, `1024`, `2048` or
+   * `4096` (4 MiB, the default). 7-Zip compresses each file of the package in independent blocks of this size, and a
+   * change inside a block alters its compressed bytes up to the block's end. Every release changes a few bytes at
+   * both ends of the main executable (PE checksum, version resource, signature), which with 4 MiB blocks re-downloads
+   * megabytes of an otherwise unchanged Electron binary. Smaller blocks make differential updates smaller and the
+   * package larger: measured on one app, `1024` cut an update from 2.0 MB to 0.74 MB for a 2.5% larger package and
+   * `256` to 0.32 MB for 8.3% (see [LZMA2 block size](https://www.electron.build/docs/features/auto-update#differential-package-block-size)).
+   *
+   * Applies to the app package of the `nsis` and `nsis-web` targets. The build fails if it is set together with
+   * `differentialPackage: false`, which has no such package. A different value changes the compressed bytes of every
+   * file larger than the smaller of the two block sizes, so the first update between releases built with different
+   * values downloads those files (most of an Electron app) in full once. Needs no particular electron-updater version:
+   * the updater compares block maps and never reads the 7z, which the installer of the new release extracts.
+   * @default 4096
+   */
+  readonly differentialPackageBlockSize?: 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | null
+
+  /**
    * Whether to display a language selection dialog. Not recommended (by default will be detected using OS language).
    * @default false
    */

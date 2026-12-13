@@ -396,11 +396,22 @@ export function createNsisWebDifferentialUpdateInfo(artifactPath: string, packag
   return { packages }
 }
 
+/** The LZMA2 block sizes, in KiB, that `nsis.differentialPackageBlockSize` accepts. */
+export const DIFFERENTIAL_PACKAGE_BLOCK_SIZES = [64, 128, 256, 512, 1024, 2048, 4096] as const
+
+/** 4 MiB: the block size 7-Zip picks by itself for these settings with 4+ threads. */
+export const DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE = 4096
+
 /**
  * `storeArchiveHeader`: whether the 7z header is stored as is, for a build whose block map chunks it finely (the binary format,
  * see `locateArchiveHeaderRegions`). With the JSON format the package stays byte-for-byte what earlier versions wrote.
+ * `blockSizeKiB`: `nsis.differentialPackageBlockSize`.
  */
-export function configureDifferentialAwareArchiveOptions(archiveOptions: ArchiveOptions, storeArchiveHeader: boolean): ArchiveOptions {
+export function configureDifferentialAwareArchiveOptions(
+  archiveOptions: ArchiveOptions,
+  storeArchiveHeader: boolean,
+  blockSizeKiB: number = DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE
+): ArchiveOptions {
   /*
    * dict size 64 MB: Full: 33,744.88 KB, To download: 17,630.3 KB (52%)
    * dict size 16 MB: Full: 33,936.84 KB, To download: 16,175.9 KB (48%)
@@ -425,8 +436,10 @@ export function configureDifferentialAwareArchiveOptions(archiveOptions: Archive
   archiveOptions.dictSize = 1
   // At these settings 7-Zip splits LZMA2 into 4 MB blocks only with 4+ threads and writes one solid stream with fewer,
   // where any change rewrites everything after it (measured: a 6.7 MB update became 74 MB on a 2-thread host).
-  // Pinning the size it picks with 4+ threads keeps the bytes identical on every host.
-  archiveOptions.blockSize = 4
+  // Pinning the size it picks with 4+ threads keeps the bytes identical on every host. A change inside a block alters its
+  // compressed bytes up to the block's end, so a smaller size (`nsis.differentialPackageBlockSize`) trades package size
+  // for smaller updates of large files.
+  archiveOptions.blockSizeKiB = blockSizeKiB
   // solid compression leads to a lot of changed blocks
   archiveOptions.solid = false
   // do not allow to change compression level to avoid different packages

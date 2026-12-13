@@ -4973,6 +4973,27 @@
             true
           ]
         },
+        "differentialPackageBlockSize": {
+          "anyOf": [
+            {
+              "enum": [
+                1024,
+                128,
+                2048,
+                256,
+                4096,
+                512,
+                64
+              ],
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 4096,
+          "description": "The LZMA2 block size of the differential-aware app package, in KiB: `64`, `128`, `256`, `512`, `1024`, `2048` or\n`4096` (4 MiB, the default). 7-Zip compresses each file of the package in independent blocks of this size, and a\nchange inside a block alters its compressed bytes up to the block's end. Every release changes a few bytes at\nboth ends of the main executable (PE checksum, version resource, signature), which with 4 MiB blocks re-downloads\nmegabytes of an otherwise unchanged Electron binary. Smaller blocks make differential updates smaller and the\npackage larger: measured on one app, `1024` cut an update from 2.0 MB to 0.74 MB for a 2.5% larger package and\n`256` to 0.32 MB for 8.3% (see [LZMA2 block size](https://www.electron.build/docs/features/auto-update#differential-package-block-size)).\n\nApplies to the app package of the `nsis` and `nsis-web` targets. The build fails if it is set together with\n`differentialPackage: false`, which has no such package. A different value changes the compressed bytes of every\nfile larger than the smaller of the two block sizes, so the first update between releases built with different\nvalues downloads those files (most of an Electron app) in full once. Needs no particular electron-updater version:\nthe updater compares block maps and never reads the 7z, which the installer of the new release extracts."
+        },
         "displayLanguageSelector": {
           "default": false,
           "description": "Whether to display a language selection dialog. Not recommended (by default will be detected using OS language).",
@@ -5337,6 +5358,27 @@
             "store-asar",
             true
           ]
+        },
+        "differentialPackageBlockSize": {
+          "anyOf": [
+            {
+              "enum": [
+                1024,
+                128,
+                2048,
+                256,
+                4096,
+                512,
+                64
+              ],
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 4096,
+          "description": "The LZMA2 block size of the differential-aware app package, in KiB: `64`, `128`, `256`, `512`, `1024`, `2048` or\n`4096` (4 MiB, the default). 7-Zip compresses each file of the package in independent blocks of this size, and a\nchange inside a block alters its compressed bytes up to the block's end. Every release changes a few bytes at\nboth ends of the main executable (PE checksum, version resource, signature), which with 4 MiB blocks re-downloads\nmegabytes of an otherwise unchanged Electron binary. Smaller blocks make differential updates smaller and the\npackage larger: measured on one app, `1024` cut an update from 2.0 MB to 0.74 MB for a 2.5% larger package and\n`256` to 0.32 MB for 8.3% (see [LZMA2 block size](https://www.electron.build/docs/features/auto-update#differential-package-block-size)).\n\nApplies to the app package of the `nsis` and `nsis-web` targets. The build fails if it is set together with\n`differentialPackage: false`, which has no such package. A different value changes the compressed bytes of every\nfile larger than the smaller of the two block sizes, so the first update between releases built with different\nvalues downloads those files (most of an Electron app) in full once. Needs no particular electron-updater version:\nthe updater compares block maps and never reads the 7z, which the installer of the new release extracts."
         },
         "displayLanguageSelector": {
           "default": false,

@@ -549,7 +549,7 @@ Compatibility: electron-updater tells the two formats apart by the file's first 
 
 Switching formats between two releases (for example raising `electronUpdaterCompatibility` to `>=7` in an app that wrote `"v2"` maps, or going back to `"blockmap": "v2"`) does not cost a full download with electron-updater 7.0.0-alpha.14 and later. Both formats come from the same content-defined chunker and the same blake2b block digest: a `"v2"` map stores the whole digest and a `"v3"` map its first 8 bytes, so electron-updater compares a cached map of one format with the new map of the other by those 8 bytes, without reading or re-hashing the installed file ("Block map format changed (old: v2, new: v3): comparing the blocks by the v3 block hashes both maps carry", at `info`). The new map is downloaded whole that once, and the next update fetches it in parts. Blocks are cut the same way in both formats except inside a stored member: with `nsis.differentialPackage: "store-asar"`, `"v3"` cuts the stored `app.asar` into 512 B to 2 KiB blocks where `"v2"` used 4 to 16 KiB ones, so that first update downloads the stored asar whole and copies everything else. A `"v2"` map whose checksums are not the digests electron-builder writes is not compared, and that update is downloaded in full ("…cannot be compared with a v3 map…: downloading this update in full"). Earlier electron-updater 7 prereleases download the first update after a format change in full. A future format under `"latest"` may cost one full download as well.
 
-Compressed artifacts: a differential NSIS package (7z, non-solid, 1 MB dictionary) and a macOS zip (each file deflated on its own) are cut into the same 8/16/32 KiB blocks in both formats; only stored bytes get finer `"v3"` blocks. Compressed bytes change from the edit to the end of the compressed stream they belong to (one file of a zip, one 4 MB LZMA2 block of the package, or the whole deflated `app.asar` of a macOS zip), whatever the block size, so `"v3"` downloads the same data for them as `"v2"`. What it changes is the map: about 10 bytes per block instead of about 22 for incompressible content, and only its changed parts are fetched. That is why `"latest"` and the default write `"v3"` for compressed artifacts too. To make app-code updates small, store the asar (below) rather than changing the block map format.
+Compressed artifacts: a differential NSIS package (7z, non-solid, 1 MB dictionary) and a macOS zip (each file deflated on its own) are cut into the same 8/16/32 KiB blocks in both formats; only stored bytes get finer `"v3"` blocks. Compressed bytes change from the edit to the end of the compressed stream they belong to (one file of a zip, one LZMA2 block of the package (4 MiB unless [`nsis.differentialPackageBlockSize`](#differential-package-block-size) says otherwise), or the whole deflated `app.asar` of a macOS zip), whatever the block size, so `"v3"` downloads the same data for them as `"v2"`. What it changes is the map: about 10 bytes per block instead of about 22 for incompressible content, and only its changed parts are fetched. That is why `"latest"` and the default write `"v3"` for compressed artifacts too. To make app-code updates small, store the asar (below) rather than changing the block map format.
 
 ```json
 {
@@ -568,6 +568,31 @@ The `"v3"` format pays off most for app-code changes when the asar is stored unc
 ```
 
 `nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about ten kilobytes on the wire.
+
+#### LZMA2 block size of the NSIS package {#differential-package-block-size}
+
+Every release changes the main executable even when Electron itself is unchanged: the PE checksum in its header, the version and asar-integrity resources near its end, and the signature after them. 7-Zip compresses each file of the differential package in independent LZMA2 blocks, 4 MiB by default, and a change inside a block alters the compressed bytes up to the end of that block. A few hundred changed bytes in a 230 MB executable therefore cost megabytes of download. `nsis.differentialPackageBlockSize` sets the block size in KiB (`64`, `128`, `256`, `512`, `1024`, `2048` or `4096`, the default) for the app package of the `nsis` and `nsis-web` targets:
+
+```json
+{
+  "nsis": { "differentialPackage": "store-asar", "differentialPackageBlockSize": 1024 }
+}
+```
+
+| `app.asar` | block size | update download | package size | extraction |
+|---|---|---:|---:|---:|
+| stored (`"store-asar"`) | 4096 (default) | 2.01 MB | 115.8 MB | 3.9 s |
+| stored (`"store-asar"`) | 1024 | 0.74 MB | 118.6 MB (+2.5%) | 4.0 s |
+| stored (`"store-asar"`) | 256 | 0.32 MB | 125.4 MB (+8.3%) | 4.3 s |
+| compressed | 4096 (default) | 3.24 MB | 111.0 MB | 3.9 s |
+| compressed | 1024 | 2.01 MB | 113.8 MB (+2.6%) | 4.0 s |
+| compressed | 256 | 1.50 MB | 120.6 MB (+8.7%) | 4.2 s |
+
+Method: two releases of one x64 app on Electron 42.4.0 (a 232 MB executable and a 6 MB asar; the second release bumps the version, edits about 3 KB of JavaScript in three files and re-signs the executable) were packaged on Linux with the options electron-builder uses for the package, and the download is the data electron-updater's plan fetches between their `"v3"` block maps. Extraction is single-threaded `7za x` of the package on the build machine, as a stand-in for the installer; the two 256 KiB extraction times were taken while the machine was busy.
+
+What the numbers do not cover: they come from one app and one Electron version, and the executable was signed with a self-signed certificate without a timestamp (a timestamp adds a few kilobytes to the last block). A release that moves to another Electron version rewrites the executable and its DLLs, and no block size helps there. A build that compresses the asar keeps paying for the whole asar on every change, which is why the gain is larger with `"store-asar"`. Below 256 KiB the package grows faster than the update shrinks (64 KiB: 0.25 MB download for a 16.8% larger package with a stored asar).
+
+A different block size changes the compressed bytes of every file larger than the smaller of the two sizes, so the first update between a release built with one value and a release built with another downloads those files, which is most of an Electron app, in full; updates between releases built with the same value are small again. The option needs no particular electron-updater version and is not tied to `electronUpdaterCompatibility`: electron-updater compares block maps and never reads the 7z, the blocks are part of the LZMA2 stream that any LZMA2 decoder reads, and the installer of the new release extracts it with the same decoder as before, which already reads the multi-block streams the default writes for every file over 4 MiB. With `differentialPackage: false` there is no such package and the build fails if the option is set; the `portable` target does not use it.
 
 ![What electron-updater fetches for a "v3" block map: header and super-group table, the entries and records of what changed, then the changed data ranges; any failure falls back to a full download](/img/blockmap-v3-update-flow.svg)
 

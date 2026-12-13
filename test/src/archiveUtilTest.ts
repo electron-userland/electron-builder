@@ -1,5 +1,14 @@
 import { archive, ArchiveOptions, compute7zCompressArgs, shouldPreserveSymlinks } from "app-builder-lib/src/targets/archive"
-import { configureDifferentialAwareArchiveOptions } from "app-builder-lib/src/targets/differentialUpdateInfoBuilder"
+import { buildBlockMapV3 } from "app-builder-lib/src/targets/blockmap/blockmapV3"
+import {
+  configureDifferentialAwareArchiveOptions,
+  DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE,
+  DIFFERENTIAL_PACKAGE_BLOCK_SIZES,
+  installerBlockMapOptions,
+  toV3Regions,
+} from "app-builder-lib/src/targets/differentialUpdateInfoBuilder"
+import { decodeBlockMapV3, toBlockMap } from "builder-util-runtime/internal"
+import { coalesceDownloadGaps, computeOperations, downloadGapCoalesceThreshold, OperationKind } from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
 import { Platform } from "app-builder-lib/src/core"
 import * as fs from "fs/promises"
 import * as path from "path"
@@ -185,20 +194,20 @@ describe("compute7zCompressArgs", { concurrent: false }, () => {
   })
 
   test("blockSize pins the LZMA2 block size in place of -md", ({ expect }) => {
-    const args = compute7zCompressArgs("7z", { dictSize: 1, blockSize: 4 })
+    const args = compute7zCompressArgs("7z", { dictSize: 1, blockSizeKiB: 4096 })
     expect(args).toContain("-m0=LZMA2:d=1m:c=4m")
     expect(args.some((a: string) => a.startsWith("-md="))).toBe(false)
   })
 
   test("blockSize without dictSize leaves the dictionary at the level default", ({ expect }) => {
-    expect(compute7zCompressArgs("7z", { blockSize: 4 })).toContain("-m0=LZMA2:c=4m")
+    expect(compute7zCompressArgs("7z", { blockSizeKiB: 4096 })).toContain("-m0=LZMA2:c=4m")
   })
 
   test("blockSize is ignored when storing (an explicit LZMA2 method would compress)", ({ expect }) => {
     const args = compute7zCompressArgs("7z", {
       compression: "store",
       dictSize: 1,
-      blockSize: 4,
+      blockSizeKiB: 4096,
     })
     expect(args.some((a: string) => a.startsWith("-m0="))).toBe(false)
     expect(args).toContain("-mx=0")
@@ -206,21 +215,54 @@ describe("compute7zCompressArgs", { concurrent: false }, () => {
 
   test("blockSize is ignored at ELECTRON_BUILDER_COMPRESSION_LEVEL=0", ({ expect }) => {
     vi.stubEnv("ELECTRON_BUILDER_COMPRESSION_LEVEL", "0")
-    const args = compute7zCompressArgs("7z", { dictSize: 1, blockSize: 4 })
+    const args = compute7zCompressArgs("7z", { dictSize: 1, blockSizeKiB: 4096 })
     expect(args.some((a: string) => a.startsWith("-m0="))).toBe(false)
     expect(args).toContain("-md=1m")
   })
 
   test("blockSize is ignored for non-7z formats and for another method", ({ expect }) => {
-    expect(compute7zCompressArgs("zip", { blockSize: 4 }).some((a: string) => a.startsWith("-m0="))).toBe(false)
-    const lzma = compute7zCompressArgs("7z", { blockSize: 4, method: "LZMA" })
+    expect(compute7zCompressArgs("zip", { blockSizeKiB: 4096 }).some((a: string) => a.startsWith("-m0="))).toBe(false)
+    const lzma = compute7zCompressArgs("7z", { blockSizeKiB: 4096, method: "LZMA" })
     expect(lzma.some((a: string) => a.startsWith("-m0="))).toBe(false)
     expect(lzma).toContain("-mm=LZMA")
   })
 
   test("invalid blockSize throws", ({ expect }) => {
-    expect(() => compute7zCompressArgs("7z", { blockSize: 0 })).toThrow("blockSize must be a positive integer")
-    expect(() => compute7zCompressArgs("7z", { blockSize: 1.5 })).toThrow("blockSize must be a positive integer")
+    expect(() => compute7zCompressArgs("7z", { blockSizeKiB: 0 })).toThrow("blockSizeKiB must be a positive integer")
+    expect(() => compute7zCompressArgs("7z", { blockSizeKiB: 1.5 })).toThrow("blockSizeKiB must be a positive integer")
+  })
+
+  test("blockSizeKiB below a whole MiB is passed in KiB", ({ expect }) => {
+    expect(compute7zCompressArgs("7z", { dictSize: 1, blockSizeKiB: 256 })).toContain("-m0=LZMA2:d=1m:c=256k")
+    expect(compute7zCompressArgs("7z", { blockSizeKiB: 1536 })).toContain("-m0=LZMA2:c=1536k")
+  })
+
+  test("differential-aware archives without a block size get exactly the arguments of the fixed 4 MB pin", ({ expect }) => {
+    expect(DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE).toBe(4096)
+    for (const options of [
+      configureDifferentialAwareArchiveOptions({ installTimeDecodable: true }, true),
+      configureDifferentialAwareArchiveOptions({ installTimeDecodable: true }, true, 4096),
+    ]) {
+      expect(compute7zCompressArgs("7z", options)).toEqual(["a", "-bd", "-mx=9", "-m0=LZMA2:d=1m:c=4m", "-mtc=off", "-ms=off", "-mhc=off", "-mf=BCJ", "-mtm=off", "-mta=off"])
+    }
+  })
+
+  test.for([
+    [64, "64k"],
+    [128, "128k"],
+    [256, "256k"],
+    [512, "512k"],
+    [1024, "1m"],
+    [2048, "2m"],
+    [4096, "4m"],
+  ] as const)("differential-aware archives with a block size of %i KiB pass c=%s", ([blockSize, chunk], { expect }) => {
+    const args = compute7zCompressArgs("7z", configureDifferentialAwareArchiveOptions({ installTimeDecodable: true }, true, blockSize))
+    expect(args.filter((a: string) => a.startsWith("-m0="))).toEqual([`-m0=LZMA2:d=1m:c=${chunk}`])
+    expect(args).toContain("-mf=BCJ")
+  })
+
+  test("every allowed nsis.differentialPackageBlockSize has its argument tested above", ({ expect }) => {
+    expect([...DIFFERENTIAL_PACKAGE_BLOCK_SIZES]).toEqual([64, 128, 256, 512, 1024, 2048, 4096])
   })
 
   test("differential-aware archives pin a 4 MB LZMA2 block and keep the BCJ filter", ({ expect }) => {
@@ -669,7 +711,7 @@ describe("archive() LZMA2 block size", () => {
       },
       true
     )
-    const unpinned: ArchiveOptions = { ...pinned, blockSize: undefined }
+    const unpinned: ArchiveOptions = { ...pinned, blockSizeKiB: undefined }
     const pinned1 = await pack7z(src, path.join(tmpDirPath, "pinned-1.7z"), pinned, 1)
     const pinned4 = await pack7z(src, path.join(tmpDirPath, "pinned-4.7z"), pinned, 4)
     const unpinned4 = await pack7z(src, path.join(tmpDirPath, "unpinned-4.7z"), unpinned, 4)
@@ -680,5 +722,52 @@ describe("archive() LZMA2 block size", () => {
     expect(pinned1.equals(pinned4)).toBe(true)
     // the pin chooses the split 7-Zip already makes with 4+ threads, so those hosts see no change
     expect(pinned4.equals(unpinned4)).toBe(true)
+  })
+
+  // A release changes a few bytes at both ends of the main executable. Whatever shares an LZMA2 block with them is
+  // re-downloaded, so the block size bounds the cost: this is what `nsis.differentialPackageBlockSize` is for.
+  test("a smaller block size shrinks the differential download of a small change in a large member", async ({ expect, tmpDir }) => {
+    const tmpDirPath = await tmpDir.createTempDir({ prefix: "lzma2-block-plan" })
+    // 6 MiB of 6-bit noise: compresses by a quarter and has no long-range repetition, like machine code
+    const oldMember = Buffer.allocUnsafe(6 * 1024 * 1024)
+    let x = 7
+    for (let i = 0; i < oldMember.length; i++) {
+      x = (Math.imul(x, 1664525) + 1013904223) >>> 0
+      oldMember[i] = x >>> 26
+    }
+    const newMember = Buffer.from(oldMember)
+    newMember.write("CHANGED!", 300)
+    newMember.write("CHANGED!", newMember.length - 300)
+
+    async function build(name: string, member: Buffer, blockSize: number | undefined): Promise<{ map: ReturnType<typeof toBlockMap>; size: number }> {
+      const src = path.join(tmpDirPath, `${name}-src`)
+      await fs.mkdir(src, { recursive: true })
+      await fs.writeFile(path.join(src, "app.bin"), member)
+      const out = path.join(tmpDirPath, `${name}.7z`)
+      await archive("7z", out, src, configureDifferentialAwareArchiveOptions({ withoutDir: true, compression: "normal", installTimeDecodable: true }, true, blockSize))
+      // the block map of a production build: the stored 7z header is chunked on its own
+      const options = await installerBlockMapOptions(out, [], [out], "v3")
+      await buildBlockMapV3(out, `${out}.blockmap`, { regions: toV3Regions(options?.regions), boundaries: options?.v3Boundaries })
+      return { map: toBlockMap(decodeBlockMapV3(await fs.readFile(`${out}.blockmap`))), size: (await fs.stat(out)).size }
+    }
+
+    async function measure(blockSize: number | undefined): Promise<{ download: number; size: number }> {
+      const oldPackage = await build(`old-${blockSize}`, oldMember, blockSize)
+      const newPackage = await build(`new-${blockSize}`, newMember, blockSize)
+      const quiet = { info: () => undefined, warn: () => undefined, error: () => undefined }
+      const operations = coalesceDownloadGaps(computeOperations(oldPackage.map, newPackage.map, quiet), downloadGapCoalesceThreshold(true))
+      const download = operations.filter(it => it.kind === OperationKind.DOWNLOAD).reduce((sum, it) => sum + it.end - it.start, 0)
+      return { download, size: newPackage.size }
+    }
+
+    const byDefault = await measure(undefined)
+    const small = await measure(256)
+    // the first 4 MiB block and the last one against two 256 KiB blocks
+    // what follows each change up to the end of its block: of two 4 MiB blocks by default, of two 256 KiB blocks here
+    expect(byDefault.download).toBeGreaterThan(512 * 1024)
+    expect(small.download * 3).toBeLessThan(byDefault.download)
+    // the price is package size (little for this input, which has nothing to gain from a dictionary kept across blocks)
+    expect(small.size).toBeGreaterThanOrEqual(byDefault.size)
+    expect(small.size).toBeLessThan(byDefault.size * 1.05)
   })
 })

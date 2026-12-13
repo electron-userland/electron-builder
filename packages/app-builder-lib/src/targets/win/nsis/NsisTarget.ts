@@ -32,6 +32,8 @@ import {
   appendBlockmap,
   BINARY_BLOCK_MAP_FORMAT,
   configureDifferentialAwareArchiveOptions,
+  DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE,
+  DIFFERENTIAL_PACKAGE_BLOCK_SIZES,
   createBlockmap,
   createNsisWebDifferentialUpdateInfo,
   getBlockMapFormat,
@@ -127,6 +129,20 @@ export class NsisTarget extends Target {
       assertInstallerDebugLoggingSupported(this.packager.config.toolsets?.nsis, this.name)
     }
 
+    const blockSize = this.options.differentialPackageBlockSize
+    if (blockSize != null) {
+      if (!(DIFFERENTIAL_PACKAGE_BLOCK_SIZES as ReadonlyArray<unknown>).includes(blockSize)) {
+        throw new InvalidConfigurationError(
+          `${this.name}: differentialPackageBlockSize must be one of ${DIFFERENTIAL_PACKAGE_BLOCK_SIZES.join(", ")} (KiB), got ${JSON.stringify(blockSize)}`
+        )
+      }
+      if (!this.isBuildDifferentialAware) {
+        throw new InvalidConfigurationError(
+          `${this.name}: differentialPackageBlockSize applies to the differential-aware app package only, remove it or do not set differentialPackage to false`
+        )
+      }
+    }
+
     const deps = packager.metadata.dependencies
     if (deps != null && deps["electron-squirrel-startup"] != null) {
       log.warn('"electron-squirrel-startup" dependency is not required for NSIS')
@@ -184,6 +200,7 @@ export class NsisTarget extends Target {
       format: this.isZipPayload ? "zip" : "7z",
       differentialAware: this.isBuildDifferentialAware,
       storeAsar: this.isStoreAsar,
+      blockSize: this.isBuildDifferentialAware ? (options.differentialPackageBlockSize ?? DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE) : null,
       excluded: this.getPreCompressedFileExtensions(),
       // mirrors CopyElevateHelper's per-target packElevateHelper / perMachine resolution
       elevate: options.packElevateHelper !== false || options.perMachine === true,
@@ -241,7 +258,14 @@ export class NsisTarget extends Target {
     archiveOptions.externalLinks = await packager.getExternalLinkPolicy()
 
     const timer = time(`nsis package, ${Arch[arch]}`)
-    await archive(format, archiveFile, appOutDir, isBuildDifferentialAware ? configureDifferentialAwareArchiveOptions(archiveOptions, isBinaryBlockMap) : archiveOptions)
+    await archive(
+      format,
+      archiveFile,
+      appOutDir,
+      isBuildDifferentialAware
+        ? configureDifferentialAwareArchiveOptions(archiveOptions, isBinaryBlockMap, this.options.differentialPackageBlockSize ?? DEFAULT_DIFFERENTIAL_PACKAGE_BLOCK_SIZE)
+        : archiveOptions
+    )
     timer.end()
 
     // Inject elevate.exe into the archive via a temp staging dir, never by mutating appOutDir
