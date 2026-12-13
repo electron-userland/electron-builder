@@ -245,7 +245,7 @@ describe("single-range host: DOWNLOAD ranges are read ahead", { concurrent: fals
   })
 
   test.for([
-    ["longer", 1, /exceeds the requested 4096 bytes/],
+    ["longer", 1, expect.objectContaining({ code: "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED", message: expect.stringMatching(/exceeds the requested 4096 bytes/) })],
     ["shorter", -1, /Received data length 4095 is not equal to expected 4096/],
   ] as const)("a read-ahead answer with a body %s than its Content-Range fails the download, and nothing is written", async ([, extra, error], { tmpDir }) => {
     const files = layout(new Array(4).fill(BLOCK))
