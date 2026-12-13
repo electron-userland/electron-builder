@@ -258,29 +258,40 @@
     # the exit code (0 whether or not a process matches), then the output, cut at NSIS_MAX_STRLEN characters
     Pop $0
     Pop $0
-    # The file runs when a line of the output is a row of it: the quoted image name, then a comma, compared ignoring case as Windows compares
-    # file names. Any other line, such as the INFO line tasklist writes in the language of Windows when no process matches, is no row. Each
-    # line is checked, and a row is far shorter than NSIS_MAX_STRLEN, so a cut output holds a whole row of a running process.
-    # $2 is the offset of the next character, $3 the character before it: the output starts a line
+    # The file runs when a line of the output starts with a double quote, as each row of a process does. The IMAGENAME filter matches the
+    # whole image name, ignoring case (its only wildcard, a trailing *, is no character of a file name), so each row is a process of the
+    # file, and the name in a row is not compared, as tasklist writes each character of the name that the OEM code page cannot hold as ?.
+    # The INFO line tasklist writes in the language of Windows when no process matches starts with another character. cmd.exe started in a
+    # UNC current directory (such as an installer started from a network share) writes that directory on a line of its own, then lines
+    # that say it runs in the Windows directory, before the output of tasklist. German Windows writes the directory in double quotes, so a
+    # line that starts with a double quote and two backslashes is no row: an image name holds no backslash. Each line is checked; the first
+    # row follows at most these lines, well inside NSIS_MAX_STRLEN, so a cut output holds it.
+    # $1 is the length of the output (the image name is not read again), $2 the offset of the next character, $3 the character before it:
+    # the output starts a line. The loop counts the offset up to the length: as for the escape loop, StrCmp takes a character such as the
+    # soft hyphen for an empty one, so a loop that ends on an empty character could end before a row.
+    StrLen $1 $0
     StrCpy $2 0
     StrCpy $3 "$\n"
-    ${Do}
+    ${DoWhile} $2 < $1
       ${if} $3 == "$\n"
-        # the start of the line, as many characters as the quoted image name and the comma
-        StrLen $3 `"$1",`
-        StrCpy $3 $0 $3 $2
-        ${if} $3 == `"$1",`
-          ${Break}
+        # the first character of the line
+        StrCpy $3 $0 1 $2
+        ${if} $3 == `"`
+          # a row, unless the line is the UNC directory of cmd.exe
+          StrCpy $3 $0 3 $2
+          ${if} $3 != `"\\`
+            ${Break}
+          ${endIf}
         ${endIf}
       ${endIf}
       StrCpy $3 $0 1 $2
       IntOp $2 $2 + 1
-    ${LoopUntil} $3 == ""
-    # $3 is the row when the loop found one, empty at the end of the output
-    ${if} $3 == ""
-      StrCpy $0 1
-    ${else}
+    ${Loop}
+    # $2 is the offset of the row when the loop found one, the length of the output at its end
+    ${if} $2 < $1
       StrCpy $0 0
+    ${else}
+      StrCpy $0 1
     ${endIf}
   ${endIf}
   # the registers of the caller, then the result in _RETURN, which can be one of them

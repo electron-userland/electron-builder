@@ -349,9 +349,9 @@ const FALLBACK_VARIABLES_SET = 14
 // that FIND_PROCESS hands cmd.exe a name in is set after it. Each parameter is passed in a register the macro writes:
 // the image name in $2 to FIND_PROCESS, and to KILL_PROCESS the image name in $0 and the force flag in $1. So the probe also exits with
 // FALLBACK_NOT_RUNNING while the process runs when FIND_PROCESS writes $2 before it reads the image name (the escape loop, which empties $2
-// first, passes tasklist an empty image name, and the row scan, which counts its offset in $2, compares the rows with a number), and with
-// FALLBACK_NOT_ENDED when KILL_PROCESS writes $1 before it reads the force flag (taskkill runs without /F, which only asks the windows of a
-// process to close and does not end the sleeper) or $0 before it reads the image name (taskkill runs for the image name "1").
+// first, passes tasklist an empty image name, which matches no process), and with FALLBACK_NOT_ENDED when KILL_PROCESS writes $1 before it
+// reads the force flag (taskkill runs without /F, which only asks the windows of a process to close and does not end the sleeper) or $0
+// before it reads the image name (taskkill runs for the image name "1").
 async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise<string> {
   const probe = path.join(dir, `fallback-${isPerMachine ? "per-machine" : "per-user"}.exe`)
   const plugins = await getNsisPluginsPath(undefined, dir)
@@ -1198,12 +1198,13 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     })
 
     // the first image name holds characters that cmd.exe reads as syntax and a single quote, which ends the WQL string tasklist puts the
-    // name into unless it is escaped; the second é, which the OEM and the ANSI code page encode differently (tasklist output decoded with
-    // /OEM). node starts the probes, as electron-updater starts the installer of an update.
+    // name into unless it is escaped; the second é, which the OEM and the ANSI code page encode differently; the third characters that
+    // tasklist writes in its rows as ?, as the OEM code pages 437 and 850 (of a Windows in English or a Western European language) cannot
+    // hold them. node starts the probes, as electron-updater starts the installer of an update.
     test.ifWindows("finds and ends a process by its image name, ignoring case, without PowerShell, per user and per machine", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "nsis-process-fallback" })
       await fs.mkdir(dir, { recursive: true })
-      const imageNames = ["Test & App's 50% ^x.exe", "Café.exe"]
+      const imageNames = ["Test & App's 50% ^x.exe", "Café.exe", "应用.exe"]
       const sleeper = await compileSleeper(dir)
       for (const imageName of imageNames) {
         await fs.copyFile(sleeper, path.join(dir, imageName))
@@ -1216,8 +1217,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         for (const imageName of imageNames) {
           const label = `${imageName}, ${isPerMachine ? "per machine" : "per user"}`
           expected[label] = [FALLBACK_NOT_RUNNING, FALLBACK_ENDED]
-          // the name of the file with its ASCII letters in upper case: the row of tasklist holds the name as the file has it, which
-          // FIND_PROCESS compares ignoring case, as Windows compares file names
+          // the name of the file with its ASCII letters in upper case: the filters of tasklist and taskkill match the name ignoring case, as
+          // Windows compares file names
           const env = { ...process.env, PROBE_IMAGE_NAME: imageName.replace(/[a-z]/g, letter => letter.toUpperCase()) }
           const before = await run(probe, env)
           const app = spawn(path.join(dir, imageName), [], { stdio: "ignore" })
@@ -1400,6 +1401,61 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         await closed
       }
       expect(results).toEqual(expected)
+    }
+  )
+
+  // FIND_PROCESS per user after a failed query (3), with an output of tasklist read from PROBE_TASKLIST_OUTPUT in place of the tasklist
+  // command; the probe exits with the result. cmd.exe started in a UNC current directory writes that directory and three lines before the
+  // output of tasklist, the directory in double quotes in German Windows (the lines below). A real run shows none of them here: Windows in
+  // English writes the directory in single quotes, and the cmd.exe of a probe that node starts writes its own lines to the handles node
+  // hands the probe, not to the pipe nsExec reads.
+  test.runIf(process.platform === "win32")(
+    "native tasklist output: a line that starts with a double quote is a row, the UNC directory cmd.exe writes before the output is none",
+    { timeout: 180_000 },
+    async ({ expect, tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "nsis-tasklist-output" })
+      await fs.mkdir(dir, { recursive: true })
+      const probe = path.join(dir, "tasklist-output.exe")
+      const query = /^[ \t]*nsExec::Exec .*"\$PowerShellPath".*$/m
+      // the tasklist command, per user and per machine
+      const tasklist = /^[ \t]*nsExec::ExecToStack \/OEM .*$/gm
+      expect(findProcessMacro.match(tasklist)).toHaveLength(2)
+      await makensis(dir, [
+        "Unicode true",
+        "RequestExecutionLevel user",
+        "SilentInstall silent",
+        "!include LogicLib.nsh",
+        // declared by IS_POWERSHELL_AVAILABLE and CHECK_APP_RUNNING
+        "Var IsPowerShellAvailable",
+        "Var processUserName",
+        'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
+        templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0],
+        ...filterVariableMacros(),
+        // the output, then the exit code, as nsExec::ExecToStack pushes them
+        findProcessMacro.replace(query, () => '    Push "3"').replace(tasklist, () => "    ReadEnvStr $0 PROBE_TASKLIST_OUTPUT\n    Push $0\n    Push 0"),
+        `OutFile "${probe}"`,
+        "Section",
+        "  StrCpy $IsPowerShellAvailable 0",
+        '  StrCpy $processUserName "user"',
+        '  !insertmacro FIND_PROCESS "Test App.exe" $R1',
+        "  SetErrorLevel $R1",
+        "SectionEnd",
+      ])
+      const uncDirectory = [
+        '"\\\\server\\share\\setup"',
+        "CMD.EXE wurde mit dem oben angegebenen Pfad als aktuellem Verzeichnis gestartet.",
+        "UNC-Pfade werden nicht unterstützt.",
+        "Stattdessen wird das Windows-Verzeichnis als aktuelles Verzeichnis gesetzt.",
+      ]
+      const outputs = {
+        "UNC directory, then a row": [...uncDirectory, '"Test App.exe","4242","Console","1","10.000 K"'],
+        "UNC directory, then the INFO line": [...uncDirectory, "INFORMATION: Es werden keine Aufgaben mit den angegebenen Kriterien ausgeführt."],
+      }
+      const results: Record<string, number | null> = {}
+      for (const [label, lines] of Object.entries(outputs)) {
+        results[label] = await run(probe, { ...process.env, PROBE_TASKLIST_OUTPUT: lines.map(it => `${it}\r\n`).join("") })
+      }
+      expect(results).toEqual({ "UNC directory, then a row": RUNNING, "UNC directory, then the INFO line": NOT_RUNNING })
     }
   )
 
