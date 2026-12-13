@@ -1,7 +1,7 @@
 import { ToolsetConfig } from "app-builder-lib"
 import { ParallelsVmManager } from "app-builder-lib/internal"
 import { copyFileSync, existsSync, unlinkSync } from "fs"
-import { remove } from "fs-extra"
+import { copy, emptyDir, remove } from "fs-extra"
 import { tmpdir } from "os"
 import { Arch } from "electron-builder"
 import { spawn as nodeSpawn, spawnSync } from "child_process"
@@ -10,9 +10,10 @@ import { TestContext } from "vitest"
 import { deepAssign, TmpDir } from "builder-util"
 import { latestToolsetVersion, NSIS_VERSIONS, WIN_CODE_SIGN_VERSIONS, WINE_VERSIONS } from "../../vitest-scripts/runtime-tests/generate-toolset-versions"
 import { getFixtureDir } from "../helpers/packTester"
-import { OLD_VERSION_NUMBER } from "../helpers/updaterTestUtil"
+import { NEW_VERSION_NUMBER, OLD_VERSION_NUMBER } from "../helpers/updaterTestUtil"
 import {
   ApplicationUpdatePaths,
+  assertDifferentialDownload,
   doBuild,
   optionsForFlakyE2E,
   optionsForFlakyMultiHopE2E,
@@ -22,6 +23,9 @@ import {
   runKeyRotationTest,
   runSignedManifestTest,
   runTest,
+  runUpdateScenario,
+  THIRD_VERSION_NUMBER,
+  updateHop,
   windowsVmPromise,
 } from "./blackboxUpdateHelpers"
 import { installWindowsNative, installWindowsVm } from "./blackboxInstallWindows"
@@ -162,15 +166,38 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
 
     // `nsis.differentialPackageBlockSize` at its smallest value: every file of the app package over 64 KiB is a run of
     // independent LZMA2 blocks (thousands of them for the Electron executable) that the installer's 7z decoder has to read.
-    // Both versions are built with it, so the installed app also updates differentially between two such packages, the
-    // updated app launches, and the cleanup uninstalls it. The toolsets take no part in the block size, except that the
-    // decoder ships with NSIS: once per NSIS version.
-    test.ifEnv(isLatestToolsetExceptNsis(toolsets))("nsis - 64 KiB LZMA2 blocks in the app package", optionsForFlakyE2E, async (context: TestContext) => {
+    // Three versions are built with it: the first is installed, the first update is a full download (as for every NSIS
+    // build, see isDifferentialAfterFirstUpdate) and the second one must be differential, each followed by a launch of the
+    // updated app; the cleanup uninstalls it. The toolsets take no part in the block size, except that the decoder ships
+    // with NSIS: once per NSIS version.
+    test.ifEnv(isLatestToolsetExceptNsis(toolsets))("nsis - 64 KiB LZMA2 blocks in the app package", optionsForFlakyMultiHopE2E, async (context: TestContext) => {
       const vm = await windowsVmPromise
       if (process.platform !== "win32" && vm == null) {
         context.skip()
       }
-      await runTest(context, "nsis", "", Arch.x64, toolsets, { nsis: { differentialPackageBlockSize: 64 } })
+      await runUpdateScenario(context, {
+        target: "nsis",
+        packageManager: "",
+        arch: Arch.x64,
+        toolsets,
+        extraConfig: { nsis: { differentialPackageBlockSize: 64 } },
+        builds: [{ version: OLD_VERSION_NUMBER }, { version: NEW_VERSION_NUMBER }, { version: THIRD_VERSION_NUMBER }],
+        tmpDirPrefix: "nsis-block-size",
+        initialUpdateConfig: () => Promise.resolve({}),
+        scenario: async ctx => {
+          const { expect, outDirs, rootDirectory } = ctx
+          await updateHop(expect, { ...ctx, fromVersion: OLD_VERSION_NUMBER, toVersion: NEW_VERSION_NUMBER })
+          // nothing is running between the hops and the server reads lazily
+          await emptyDir(rootDirectory)
+          await copy(outDirs[2].dir, rootDirectory, { recursive: true, overwrite: true })
+          await updateHop(expect, {
+            ...ctx,
+            fromVersion: NEW_VERSION_NUMBER,
+            toVersion: THIRD_VERSION_NUMBER,
+            assertLaunch: stdout => assertDifferentialDownload(expect, stdout),
+          })
+        },
+      })
     })
 
     // Regression test for https://github.com/electron-userland/electron-builder/issues/10258: with an uninstaller icon that
