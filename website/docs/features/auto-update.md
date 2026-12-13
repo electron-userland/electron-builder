@@ -569,6 +569,26 @@ The `"v3"` format pays off most for app-code changes when the asar is stored unc
 
 `nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about ten kilobytes on the wire.
 
+On macOS the file electron-updater downloads is the zip, and `mac.differentialPackage: "store-asar"` lays it out the same way:
+
+```json
+{
+  "mac": { "differentialPackage": "store-asar" },
+  "asar": { "contentAlignment": 512 }
+}
+```
+
+`Contents/Resources/app.asar` is stored uncompressed in the zip, the other files stay deflated, and the block map cuts the stored asar like the one of an NSIS package. No entry carries a modification time either: a zip entry's time sits in front of its data, so each directory and file that a build dates anew would start with a changed block. Measured on an arm64 app with a 28.7 MB asar of 1,500 source files (Electron 42, unsigned, built on Linux), for a release that changes one line and the version: the default zip (120.1 MB) downloads 2.31 MB, the `"store-asar"` zip (144.8 MB) 0.59 MB, and 0.26 MB with `asar.contentAlignment: 512`, of which 4.5 KB are blocks of the asar and the rest the default-sized blocks around the version in each `Info.plist`, the bundle's date and the zip's central directory. Signing adds the signatures that change with a release to each: the same three builds made and ad-hoc signed on macOS download 2.97 MB, 1.37 MB and 0.93 MB.
+
+What it costs, and why it is opt-in:
+
+- The zip grows by what deflating `app.asar` saved (24.7 MB, or 21 %, in the measurement above), and so does every full download. On macOS that includes the first update after an install: electron-updater downloads differentially against the zip of the previous update that it keeps in its cache (`update.zip`), and an app installed from a dmg has none yet. The update is also downloaded in full when the block map of the installed version is neither in the updater's cache nor at the URL the updater derives from the new one by replacing the version: the artifact name must include `${version}`, as the default does.
+- Squirrel.Mac unpacks the zip with `ditto`, which dates every file and directory of the installed app 1980-01-01, the date 7-Zip writes for an entry without a time. Only the app bundle keeps the date of the build: LaunchServices reads the `Info.plist` of an app again (its version, document types, URL schemes) only when the date of the bundle changed. The code signature, a stapled notarization ticket and Gatekeeper's assessment do not cover file times or how a zip compresses. Code of your own that compares the modification times of files inside the app sees the same date in every release.
+- The first update from a `"compressed"` zip to a `"store-asar"` one downloads the stored asar whole.
+- The build fails when `electronUpdaterCompatibility` (of `mac`, else the root one) includes electron-updater versions before 6.3.0: they download a macOS zip in full, so the larger zip would only cost their users more. It also fails on a macOS build host when the product name is not NFC-normalized, since such a zip is written by `/usr/bin/zip` instead of 7-Zip.
+
+Without an `app.asar` (`asar: false`) the option only removes the times. It applies to the `zip` target of `mac`; the dmg is not an update file.
+
 ![What electron-updater fetches for a "v3" block map: header and super-group table, the entries and records of what changed, then the changed data ranges; any failure falls back to a full download](/img/blockmap-v3-update-flow.svg)
 
 How this compares with per-version delta packages (Squirrel, Velopack): those frameworks compute a binary patch between two specific releases on the build machine and publish one delta file per consecutive version pair, which a client applies in sequence from the exact release it has installed. The patch itself is small (a zstd `--patch-from` diff of a one-line change is a few kilobytes), but every release pair needs its own artifact, a client that skipped releases applies several of them, and the old release must still be present in full. A block map describes a single artifact independently of any previous version: one `.blockmap` per installer serves updates from any older version, the server only needs HTTP `Range` support, and the cost of an update is a handful of kilobytes of map plus the changed blocks. The repository benchmark reports both side by side for the same synthetic app.

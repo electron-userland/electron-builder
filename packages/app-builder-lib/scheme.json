@@ -3547,6 +3547,22 @@
           "description": "Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.\nThis does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).",
           "type": "boolean"
         },
+        "differentialPackage": {
+          "anyOf": [
+            {
+              "enum": [
+                "compressed",
+                "store-asar"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "compressed",
+          "description": "How the `zip` target, the file electron-updater downloads on macOS, is laid out for differential updates.\n\n- `\"compressed\"` (the default) — every file deflated, every entry dated when it was built.\n- `\"store-asar\"` — `Contents/Resources/app.asar` is stored uncompressed and no entry but the app bundle's own carries a\n  modification time. A deflated `app.asar` usually changes from the first changed byte to its end, so an app-code\n  change downloads most of it again; stored, only its changed blocks are downloaded, and the block map cuts its bytes\n  finer (what `nsis.differentialPackage: \"store-asar\"` does for the NSIS package). A zip entry's time sits in front of\n  the entry's data, so every directory and file that a build dates anew starts with a changed block; without the\n  times, what did not change is byte-identical in two releases. Pair it with `asar.contentAlignment` (e.g. `512`).\n\nTrade-offs of `\"store-asar\"`: the zip grows by what deflating `app.asar` saved, and so does every full download (the\nfirst update after an install, or one without the previous zip in the updater's cache); the files of the unpacked app\nare dated 1980-01-01, only the app bundle keeps its date; the first update from a `\"compressed\"` zip downloads the\nstored asar whole. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or\nhow a zip compresses. Without an `app.asar` (`asar: false`) only the times change.\n\nNeeds electron-updater 6.3.0 or later in the installed apps (earlier versions download the zip in full, so a larger\nzip only costs them more): the build fails when `electronUpdaterCompatibility` includes earlier versions. The build also\nfails on a macOS build host when the product name is not NFC-normalized (such a zip is not written by 7-Zip).\nApplies to the `zip` target of `mac` only."
+        },
         "electronLanguages": {
           "anyOf": [
             {
@@ -3977,6 +3993,22 @@
           "default": true,
           "description": "Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.\nThis does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).",
           "type": "boolean"
+        },
+        "differentialPackage": {
+          "anyOf": [
+            {
+              "enum": [
+                "compressed",
+                "store-asar"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "compressed",
+          "description": "How the `zip` target, the file electron-updater downloads on macOS, is laid out for differential updates.\n\n- `\"compressed\"` (the default) — every file deflated, every entry dated when it was built.\n- `\"store-asar\"` — `Contents/Resources/app.asar` is stored uncompressed and no entry but the app bundle's own carries a\n  modification time. A deflated `app.asar` usually changes from the first changed byte to its end, so an app-code\n  change downloads most of it again; stored, only its changed blocks are downloaded, and the block map cuts its bytes\n  finer (what `nsis.differentialPackage: \"store-asar\"` does for the NSIS package). A zip entry's time sits in front of\n  the entry's data, so every directory and file that a build dates anew starts with a changed block; without the\n  times, what did not change is byte-identical in two releases. Pair it with `asar.contentAlignment` (e.g. `512`).\n\nTrade-offs of `\"store-asar\"`: the zip grows by what deflating `app.asar` saved, and so does every full download (the\nfirst update after an install, or one without the previous zip in the updater's cache); the files of the unpacked app\nare dated 1980-01-01, only the app bundle keeps its date; the first update from a `\"compressed\"` zip downloads the\nstored asar whole. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or\nhow a zip compresses. Without an `app.asar` (`asar: false`) only the times change.\n\nNeeds electron-updater 6.3.0 or later in the installed apps (earlier versions download the zip in full, so a larger\nzip only costs them more): the build fails when `electronUpdaterCompatibility` includes earlier versions. The build also\nfails on a macOS build host when the product name is not NFC-normalized (such a zip is not written by 7-Zip).\nApplies to the `zip` target of `mac` only."
         },
         "electronLanguages": {
           "anyOf": [

@@ -197,6 +197,31 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
   readonly extraDistFiles?: Array<string> | string | null
 
   /**
+   * How the `zip` target, the file electron-updater downloads on macOS, is laid out for differential updates.
+   *
+   * - `"compressed"` (the default) — every file deflated, every entry dated when it was built.
+   * - `"store-asar"` — `Contents/Resources/app.asar` is stored uncompressed and no entry but the app bundle's own carries a
+   *   modification time. A deflated `app.asar` usually changes from the first changed byte to its end, so an app-code
+   *   change downloads most of it again; stored, only its changed blocks are downloaded, and the block map cuts its bytes
+   *   finer (what `nsis.differentialPackage: "store-asar"` does for the NSIS package). A zip entry's time sits in front of
+   *   the entry's data, so every directory and file that a build dates anew starts with a changed block; without the
+   *   times, what did not change is byte-identical in two releases. Pair it with `asar.contentAlignment` (e.g. `512`).
+   *
+   * Trade-offs of `"store-asar"`: the zip grows by what deflating `app.asar` saved, and so does every full download (the
+   * first update after an install, or one without the previous zip in the updater's cache); the files of the unpacked app
+   * are dated 1980-01-01, only the app bundle keeps its date; the first update from a `"compressed"` zip downloads the
+   * stored asar whole. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or
+   * how a zip compresses. Without an `app.asar` (`asar: false`) only the times change.
+   *
+   * Needs electron-updater 6.3.0 or later in the installed apps (earlier versions download the zip in full, so a larger
+   * zip only costs them more): the build fails when `electronUpdaterCompatibility` includes earlier versions. The build also
+   * fails on a macOS build host when the product name is not NFC-normalized (such a zip is not written by 7-Zip).
+   * Applies to the `zip` target of `mac` only.
+   * @default compressed
+   */
+  readonly differentialPackage?: "compressed" | "store-asar" | null
+
+  /**
    * Codesigning configuration. The signing certificate is selected via `sign.identity` (or the
    * `CSC_LINK` / `CSC_NAME` environment variables).
    *

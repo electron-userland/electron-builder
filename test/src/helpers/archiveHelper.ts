@@ -1,5 +1,6 @@
 import { getPath7za } from "app-builder-lib/src/toolsets/7zip"
 import { exec } from "builder-util"
+import * as fs from "fs/promises"
 
 // Lists entry paths inside any archive 7-Zip can read (.7z, .zip, .nupkg, …) using the technical
 // listing (`-slt`), which prints one `Path = <entry>` line per entry — robust against entry names
@@ -85,4 +86,42 @@ export async function listArchiveEntryMethods(archivePath: string): Promise<Map<
     }
   }
   return result
+}
+
+export interface ZipEntry {
+  name: string
+  /** 0 = stored, 8 = deflated */
+  method: number
+  /** the DOS time and date words of the central directory entry, then those of the local header */
+  times: [number, number, number, number]
+  /** where the entry's data starts and how many bytes it takes in the zip */
+  dataOffset: number
+  compressedSize: number
+}
+
+/** The entries of a zip without zip64 records, read from its central directory and local headers. */
+export async function readZipEntries(file: string): Promise<Array<ZipEntry>> {
+  const data = await fs.readFile(file)
+  const end = data.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+  if (end < 0) {
+    throw new Error(`${file} has no zip end of central directory record`)
+  }
+  const entries: Array<ZipEntry> = []
+  let position = data.readUInt32LE(end + 16)
+  for (let i = data.readUInt16LE(end + 10); i > 0; i--) {
+    if (data.readUInt32LE(position) !== 0x02014b50) {
+      throw new Error(`${file}: no central directory entry at ${position}`)
+    }
+    const nameLength = data.readUInt16LE(position + 28)
+    const local = data.readUInt32LE(position + 42)
+    entries.push({
+      name: data.toString("utf8", position + 46, position + 46 + nameLength),
+      method: data.readUInt16LE(position + 10),
+      times: [data.readUInt16LE(position + 12), data.readUInt16LE(position + 14), data.readUInt16LE(local + 10), data.readUInt16LE(local + 12)],
+      dataOffset: local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28),
+      compressedSize: data.readUInt32LE(position + 20),
+    })
+    position += 46 + nameLength + data.readUInt16LE(position + 30) + data.readUInt16LE(position + 32)
+  }
+  return entries
 }
