@@ -109,6 +109,13 @@ async function preprocess(dir: string, { defines, script }: Script, extraDefines
     .filter(line => line !== "" && !line.startsWith("!verbose"))
 }
 
+// finds a block of statements in a row, without LogicLib's numbered labels and its comments
+function blockFinder(lines: Array<string>) {
+  const statements = lines.map(line => line.replace(/_LogicLib_\w+?_\d+/g, "_LogicLib_").replace(/\s+;.*$/, ""))
+  return (block: Array<string | RegExp>) =>
+    statements.some((_, i) => block.every((expected, j) => (typeof expected === "string" ? statements[i + j] === expected : expected.test(statements[i + j] ?? ""))))
+}
+
 // The option's code in a preprocessed script:
 // - probes: the access checks (checkUnelevatedPerMachineUpdate)
 // - probesPassSharingViolation: a probe that fails only with ERROR_SHARING_VIOLATION (32) doesn't clear $unelevatedAccess
@@ -128,10 +135,7 @@ function features(lines: Array<string>) {
       }
     }
   })
-  // the statements without LogicLib's numbered labels and its comments, to find a block of them in a row
-  const statements = lines.map(line => line.replace(/_LogicLib_\w+?_\d+/g, "_LogicLib_").replace(/\s+;.*$/, ""))
-  const hasBlock = (block: Array<string | RegExp>) =>
-    statements.some((_, i) => block.every((expected, j) => (typeof expected === "string" ? statements[i + j] === expected : expected.test(statements[i + j] ?? ""))))
+  const hasBlock = blockFinder(lines)
   return {
     probes: lines.some(line => line.includes("kernel32::CreateFileW")),
     probesPassSharingViolation: hasBlock([
@@ -234,5 +238,46 @@ for (const { name, nsis, extraDefines, installer, uninstaller } of cases) {
       installer: features(await preprocess(dir, scripts.installer, extraDefines)),
       uninstaller: features(await preprocess(dir, scripts.uninstaller, extraDefines)),
     }).toStrictEqual({ installer, uninstaller })
+  })
+}
+
+// installer.nsi: a silent install that initMultiUser put in the per-machine mode without an installation to update
+// (nsis.selectPerMachineByDefault) elevates when it isn't admin, as a silent update of a per-machine installation does. Every guard is
+// part of the block: only without a per-machine installation (that case is handled before it, with allowUnelevatedPerMachineUpdate),
+// only in the per-machine mode, only when silent and only when not admin.
+function elevatesSilentPerMachineInstall(lines: Array<string>): boolean {
+  return blockFinder(lines)([
+    "StrCmp `$hasPerMachineInstallation` `1` `_LogicLib_` ``",
+    "StrCmp `$installMode` `all` `` `_LogicLib_`",
+    "IfSilent `` `_LogicLib_`",
+    "UAC::_ 2s",
+    "pop $_LOGICLIB_TEMP",
+    "StrCmp `$_LOGICLIB_TEMP` `0` `` `_LogicLib_`",
+    "ShowWindow $HWNDPARENT 0",
+    "UAC::_ 0",
+  ])
+}
+
+const silentPerMachineInstallCases: Array<{ name: string; nsis: Configuration["nsis"]; installer: boolean }> = [
+  { name: "assisted, selectPerMachineByDefault", nsis: { oneClick: false, selectPerMachineByDefault: true }, installer: true },
+  // the mode is a runtime value: the check doesn't depend on the option
+  { name: "assisted", nsis: { oneClick: false }, installer: true },
+  { name: "assisted, allowUnelevatedPerMachineUpdate", nsis: { oneClick: false, selectPerMachineByDefault: true, allowUnelevatedPerMachineUpdate: true }, installer: true },
+  // always elevated (RequestExecutionLevel admin)
+  { name: "assisted perMachine", nsis: { oneClick: false, perMachine: true, selectPerMachineByDefault: true }, installer: false },
+  { name: "one-click", nsis: { selectPerMachineByDefault: true }, installer: false },
+  { name: "one-click perMachine", nsis: { perMachine: true }, installer: false },
+]
+
+for (const { name, nsis, installer } of silentPerMachineInstallCases) {
+  test(`silent install in the per-machine mode without an installation elevates: ${name}`, async ({ expect, tmpDir }) => {
+    const scripts = await captureScripts(tmpDir, nsis)
+    const dir = await tmpDir.getTempDir({ prefix: "nsis-ppo" })
+    const lines = await preprocess(dir, scripts.installer)
+    expect({
+      installer: elevatesSilentPerMachineInstall(lines),
+      // the uninstaller has no install section
+      uninstaller: elevatesSilentPerMachineInstall(await preprocess(dir, scripts.uninstaller)),
+    }).toStrictEqual({ installer, uninstaller: false })
   })
 }

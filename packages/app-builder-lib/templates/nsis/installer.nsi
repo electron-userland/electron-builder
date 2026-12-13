@@ -129,6 +129,16 @@ Section "install" INSTALL_SECTION_ID
               !insertmacro setInstallModePerAllUsers
             ${endIf}
           ${endIf}
+
+          # A silent install with no installation to update can be in the per-machine mode too: initMultiUser selects it for
+          # nsis.selectPerMachineByDefault, without setting $hasPerMachineInstallation. Elevate as for the update above, instead of
+          # installing into Program Files and HKLM without the rights to.
+          ${if} $hasPerMachineInstallation != "1"
+          ${andIf} $installMode == "all"
+          ${andIf} ${Silent}
+          ${andIfNot} ${UAC_IsAdmin}
+            !insertmacro elevateSilentPerMachineUpdate
+          ${endIf}
       !endif
     !endif
     !include "installSection.nsh"
