@@ -247,6 +247,39 @@ Deferring the install to the next launch moves the installer out of the session-
 The session-end guard does **not** cover this launch window: it is wired into the on-quit path only, and on a fresh launch the `shutdown` / `session-end` signal generally arrives *after* the startup install has already been spawned, so it cannot reliably win the race. The probability is very low — it requires a deferred update, a launch inside the shutdown window, *and* the OS killing the installer mid-write — and macOS is immune (Squirrel.Mac swaps the app bundle atomically). The only complete fix for NSIS/AppImage is an atomic install, which is out of scope for this feature.
 :::
 
+## macOS: apps the current user cannot replace {#macos-install-access}
+
+On macOS, electron-updater downloads the update and hands it to Squirrel.Mac (Electron's native `autoUpdater`), which replaces the app bundle. What Squirrel.Mac does depends on whether the current user can write to the bundle and to the folder that holds it:
+
+| The app bundle | What happens today | `installAccess().status` |
+| --- | --- | --- |
+| The user can write to the bundle and its folder (an app the user copied to `/Applications` as an administrator, or to `~/Applications`) | The update installs without a prompt | `writable` |
+| The user cannot write to the bundle or its folder: an app that an MDM tool (Jamf, Intune) or an administrator installed, an app installed from a `pkg` (owned by `root`), or any app in `/Applications` for a standard user | When it gets the downloaded update (right after the download, or at `quitAndInstall()` with `autoInstallEvent: "manual"`), Squirrel.Mac shows the macOS authorization dialog ("An update is ready to install.") and asks for an administrator's name and password, then installs with administrator rights. A user who is an administrator can go on. A user who is not can only cancel: nothing is installed, and the `error` event carries the authorization error (an `OSStatus` code), which does not say why it was asked | `administrator-required` |
+| The bundle is on a read-only volume: started from the mounted disk image, or run by macOS from a read-only copy (App Translocation) because it was started from the Downloads folder | Squirrel.Mac installs nothing there. electron-updater does not download the update: `downloadUpdate` rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` (see [the migration note](../migration/v27-runtime-changes.md#macos-read-only-volume)) | `read-only-volume` |
+
+The prompt is how administrators update a `pkg`-installed app, so electron-updater keeps it by default and logs a warning before the download. It cannot tell whether the current user is able to answer the prompt. The app decides:
+
+```js
+import { MacUpdater } from "electron-updater"
+// with CommonJS: const { autoUpdater, MacUpdater } = require("electron-updater")
+
+if (autoUpdater instanceof MacUpdater) {
+  // a build that an MDM tool or an administrator installs and updates: never show the administrator prompt
+  autoUpdater.allowAdministratorPrompt = false
+
+  // or ask first, for example to hide the update UI
+  const { status, reason } = autoUpdater.installAccess()
+  if (status !== "writable") {
+    hideUpdateUi(reason)
+  }
+}
+```
+
+- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when the install would need an administrator, `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_MAC_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or handed to Squirrel.Mac, so no prompt is shown. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it. It changes nothing for an install the user can replace.
+- **`autoUpdater.installAccess()`** returns `{ bundlePath, status, reason }` for the running app without downloading or changing anything; it only asks the file system whether the user may write (`access(2)`), and follows Squirrel.Mac's rule, including its `SquirrelMacEnableDirectContentsWrite` user default. An answer it cannot get counts as `writable`, as in Squirrel.Mac.
+
+For such an install, the options are to deliver updates with the tool that installed the app (and set `allowAdministratorPrompt = false`, or not call `checkForUpdates` there), or to reinstall the app where the user can replace it: copied by that user from the disk image, for example to `~/Applications`.
+
 ## Debugging
 
 You don't need to listen to all events to understand what's wrong. Just set `logger`.
