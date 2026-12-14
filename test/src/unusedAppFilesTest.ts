@@ -265,3 +265,23 @@ test("a pack reports the other-platform binaries it ships", async ({ expect }) =
   expect(reported).toHaveLength(1)
   expect(reported[0][0]).toMatchObject({ size: "1.0 MB", files: 1, largest: ["native/prebuilds/win32-x64/addon.node (1.0 MB)"] })
 })
+
+// the real universal path: the x64 and the arm64 slice are each packed through doPack, which runs the pass on each before they are merged
+test.skipIf(process.platform !== "darwin")("a universal pack reports another platform's binaries once, and neither macOS arch's", async ({ expect }) => {
+  const warn = vi.spyOn(log, "warn")
+  await appTwo(
+    expect,
+    { targets: Platform.MAC.createTarget(DIR_TARGET, Arch.universal) },
+    {
+      projectDirCreated: async projectDir => {
+        for (const name of ["darwin-x64", "darwin-arm64", "win32-x64"]) {
+          await fse.outputFile(path.join(projectDir, "app", "native", "prebuilds", name, "addon.node"), bytes(UNUSED_APP_FILES_WARNING_THRESHOLD))
+        }
+      },
+    }
+  )
+  const reported = warn.mock.calls.filter(call => String(call[1]).includes("another platform or arch than"))
+  expect(reported).toHaveLength(1)
+  expect(String(reported[0][1])).toContain("another platform or arch than darwin universal")
+  expect(reported[0][0]).toMatchObject({ size: "1.0 MB", files: 1, largest: ["native/prebuilds/win32-x64/addon.node (1.0 MB)"] })
+})
