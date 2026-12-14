@@ -1,6 +1,7 @@
 // Installs the MSI the `msi` target builds, with msiexec on the Windows runner (an elevated session), and checks what Windows
 // Installer did with it: where the files went, how the product is registered, what an upgrade and a downgrade do, and that an
-// uninstall leaves nothing. The msi suite (msiTestSuite.ts) compiles the same project but never installs it.
+// uninstall removes the install directory, both shortcuts and the registration. The msi suite (msiTestSuite.ts) compiles the same
+// project but never installs it.
 //
 // Every test builds the MSI it installs (two for the upgrade): the tmpDir fixture, which holds them, ends with the test.
 
@@ -8,15 +9,16 @@ import { hashFile } from "builder-util-runtime"
 import { Arch, Platform } from "electron-builder"
 import { existsSync } from "fs"
 import { move } from "fs-extra"
-import { readdir } from "fs/promises"
+import { readdir, readFile } from "fs/promises"
 import { homedir } from "os"
 import * as path from "path"
 import { TmpDir } from "temp-file"
-import { ExpectStatic } from "vitest"
-import { describeMsiexecResult, queryMsiUninstallEntries, runMsiexec, uninstallMsiProducts } from "../helpers/msiexec"
+import { beforeEach, ExpectStatic } from "vitest"
+import { decodeMsiLog, describeMsiexecResult, queryMsiUninstallEntries, queryWindowsSession, runMsiexec, uninstallMsiProducts, WindowsSession } from "../helpers/msiexec"
 import { app, EXTENDED_TIMEOUT } from "../helpers/packTester"
 
-// a retry builds again, so one is enough to get past a busy Windows Installer service without doubling the time of a real failure
+// one retry for a transient failure that outlasts the 1618 loop of runMsiexec. A retry runs the whole test again, builds included,
+// so a real failure takes twice as long.
 const options = { retry: 1, timeout: EXTENDED_TIMEOUT } as const
 
 const PRODUCT_CODE = /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/
@@ -47,14 +49,27 @@ interface InstallLayout {
   readonly exe: string
   readonly asar: string
   readonly startMenuShortcut: string
+  /** createDesktopShortcut is not set, so the MSI has a shortcut in DesktopFolder too */
+  readonly desktopShortcut: string
 }
 
-function layoutIn(installDir: string, startMenuPrograms: string, product: MsiProduct): InstallLayout {
+let cachedSession: WindowsSession | null = null
+
+/** One PowerShell run for the file: whether the session is elevated and where its Desktop folders are. */
+function windowsSession(): WindowsSession {
+  if (cachedSession == null) {
+    cachedSession = queryWindowsSession()
+  }
+  return cachedSession
+}
+
+function layoutIn(installDir: string, startMenuPrograms: string, desktop: string, product: MsiProduct): InstallLayout {
   return {
     installDir,
     exe: path.join(installDir, `${product.productName}.exe`),
     asar: path.join(installDir, "resources", "app.asar"),
     startMenuShortcut: path.join(startMenuPrograms, `${product.productName}.lnk`),
+    desktopShortcut: path.join(desktop, `${product.productName}.lnk`),
   }
 }
 
@@ -62,20 +77,20 @@ function programFiles(): string {
   return process.env.ProgramW6432 ?? process.env.ProgramFiles ?? "C:\\Program Files"
 }
 
-/** Where a per-machine x64 MSI installs: ProgramFiles64Folder and the Start Menu of all users. */
+/** Where a per-machine x64 MSI installs: ProgramFiles64Folder, and the Start Menu and the Desktop of all users. */
 function perMachineLayout(product: MsiProduct, installDir = path.join(programFiles(), product.productName)): InstallLayout {
-  return layoutIn(installDir, path.join(process.env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"), product)
+  return layoutIn(installDir, path.join(process.env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"), windowsSession().commonDesktop, product)
 }
 
 /**
  * Where a per-user MSI installs. The project names ProgramFiles64Folder for both scopes; in a per-user installation
- * (ALLUSERS=2 with MSIINSTALLPERUSER=1) Windows Installer redirects it to %LOCALAPPDATA%\Programs, and ProgramMenuFolder to the
- * Start Menu of the user.
+ * (ALLUSERS=2 with MSIINSTALLPERUSER=1) Windows Installer redirects it to %LOCALAPPDATA%\Programs, and ProgramMenuFolder and
+ * DesktopFolder to the Start Menu and the Desktop of the user.
  */
 function perUserLayout(product: MsiProduct): InstallLayout {
   const localAppData = process.env.LOCALAPPDATA ?? path.join(homedir(), "AppData", "Local")
   const appData = process.env.APPDATA ?? path.join(homedir(), "AppData", "Roaming")
-  return layoutIn(path.join(localAppData, "Programs", product.name), path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs"), product)
+  return layoutIn(path.join(localAppData, "Programs", product.name), path.join(appData, "Microsoft", "Windows", "Start Menu", "Programs"), windowsSession().desktop, product)
 }
 
 /** Builds the MSI of `product` at `version` and keeps it, with the hashes of the app it packages, in the temp dir of the test. */
@@ -139,11 +154,13 @@ async function expectInstalled(expect: ExpectStatic, layout: InstallLayout, buil
   expect(await hashFile(layout.exe)).toBe(built.exeHash)
   expect(await hashFile(layout.asar)).toBe(built.asarHash)
   expect(existsSync(layout.startMenuShortcut), `${layout.startMenuShortcut} is created`).toBe(true)
+  expect(existsSync(layout.desktopShortcut), `${layout.desktopShortcut} is created`).toBe(true)
 }
 
 function expectRemoved(expect: ExpectStatic, product: MsiProduct, layout: InstallLayout): void {
   expect(existsSync(layout.installDir), `${layout.installDir} is removed`).toBe(false)
   expect(existsSync(layout.startMenuShortcut), `${layout.startMenuShortcut} is removed`).toBe(false)
+  expect(existsSync(layout.desktopShortcut), `${layout.desktopShortcut} is removed`).toBe(false)
   expect(queryMsiUninstallEntries(product.productName)).toEqual([])
 }
 
@@ -163,6 +180,14 @@ async function withCleanMachine(tmpDir: TmpDir, product: MsiProduct, run: () => 
 
 // heavy: Windows Installer runs one installation at a time on a machine, and the tests share the install locations of a product
 describe.heavy.ifWindows("msi install", () => {
+  // `msiexec /qn` cannot ask for elevation, so without it a per-machine install fails (1603, Error 1925). The GitHub runner is
+  // elevated; a normal shell on a developer machine is not, and there only the per-user test runs.
+  beforeEach(context => {
+    if (context.task.name.startsWith("per-machine:") && !windowsSession().elevated) {
+      context.skip()
+    }
+  })
+
   test("per-machine: install and uninstall", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const layout = perMachineLayout(PER_MACHINE)
@@ -195,11 +220,15 @@ describe.heavy.ifWindows("msi install", () => {
       const newProductCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
       expect(newProductCode).not.toBe(oldProductCode)
 
-      // MajorUpgrade/@DowngradeErrorMessage: a launch condition on WIX_DOWNGRADE_DETECTED, which fails the installation (1603)
+      // MajorUpgrade/@DowngradeErrorMessage: a launch condition on WIX_DOWNGRADE_DETECTED, which fails the installation (1603).
+      // Any other code (1618, 1619, 1639...) means that msiexec never got to evaluate the downgrade.
       const downgrade = await runMsiexec(["/i", oldMsi.file], await tmpDir.getTempFile({ prefix: "downgrade", suffix: ".log" }))
       const downgradeDetails = await describeMsiexecResult(downgrade)
-      expect(downgrade.code, downgradeDetails).not.toBe(0)
-      expect(downgrade.code, downgradeDetails).not.toBeNull()
+      expect(downgrade.code, downgradeDetails).toBe(1603)
+      // the whole log, not its tail: FindRelatedProducts sets the property, and the launch condition logs the message
+      expect(decodeMsiLog(await readFile(downgrade.logFile)), downgradeDetails).toMatch(
+        /Adding WIX_DOWNGRADE_DETECTED property|A newer version of "EB MSI E2E Machine" is already installed\./
+      )
       await expectInstalled(expect, layout, newMsi)
       expect(expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")).toBe(newProductCode)
     })
@@ -225,9 +254,10 @@ describe.heavy.ifWindows("msi install", () => {
   )
 
   // website/docs/msi.md documents `INSTALLDIR="C:\..."`, but template.xml on master defines APPLICATIONFOLDER only, so INSTALLDIR
-  // is ignored. The branch fix/msi-installdir-property makes the documented property work: turn this into the test above with
-  // `INSTALLDIR=${customDir}` when it lands.
-  test.todo("per-machine: INSTALLDIR sets the install directory (pending fix/msi-installdir-property)")
+  // is ignored. #10735 makes the documented property work. Whichever of the two lands second turns this into a real check: in
+  // the test above, after its `msiexec /x`, install the same MSI with `INSTALLDIR=<another directory without spaces>`, check
+  // the files and the registration, and uninstall. That needs no build of its own, so no snapshot entry either.
+  test.todo("per-machine: INSTALLDIR sets the install directory (pending #10735)")
 
   // The default scope. In the elevated session of the runner it still installs per-user: MSIINSTALLPERUSER=1 with ALLUSERS=2
   // selects the per-user context whatever the privileges of the user are.
@@ -238,13 +268,14 @@ describe.heavy.ifWindows("msi install", () => {
 
       await msiexec(expect, tmpDir, "install", ["/i", msi.file])
       await expectInstalled(expect, layout, msi)
-      // The hive is not asserted: the elevated session of a GitHub runner gets the entry in HKLM although the install is per-user
-      // (ALLUSERS ends up empty, the files and the shortcut are in the profile of the user).
+      // The hive is not asserted. On the GitHub runner the entry is in HKLM although the install is per-user (ALLUSERS ends up
+      // empty, the files and the shortcuts are in the profile of the user): what tells the scopes apart is where the files are.
       expectRegistered(expect, PER_USER, null, "1.0.0")
       for (const dirName of [PER_USER.name, PER_USER.productName]) {
         expect(existsSync(path.join(programFiles(), dirName)), `nothing is installed in ${path.join(programFiles(), dirName)}`).toBe(false)
       }
       expect(existsSync(perMachineLayout(PER_USER).startMenuShortcut)).toBe(false)
+      expect(existsSync(perMachineLayout(PER_USER).desktopShortcut)).toBe(false)
 
       await msiexec(expect, tmpDir, "uninstall", ["/x", msi.file])
       expectRemoved(expect, PER_USER, layout)
