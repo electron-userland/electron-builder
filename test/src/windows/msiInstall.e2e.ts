@@ -123,10 +123,14 @@ async function msiexec(expect: ExpectStatic, tmpDir: TmpDir, step: string, args:
   expect(result.code, await describeMsiexecResult(result)).toBe(0)
 }
 
-/** The product is registered once, in `hive`, at `version` (ProductVersion has four fields). Returns its ProductCode. */
-function expectRegistered(expect: ExpectStatic, product: MsiProduct, hive: "HKLM" | "HKCU", version: string): string {
+/**
+ * The product is registered once, at `version` (ProductVersion has four fields), in `hive` when one is given. Returns its ProductCode.
+ */
+function expectRegistered(expect: ExpectStatic, product: MsiProduct, hive: "HKLM" | null, version: string): string {
   const entries = queryMsiUninstallEntries(product.productName)
-  expect(entries).toEqual([{ hive, productCode: expect.stringMatching(PRODUCT_CODE), displayName: product.productName, displayVersion: `${version}.0` }])
+  expect(entries).toEqual([
+    { hive: hive ?? expect.stringMatching(/^HK(LM|CU)$/), productCode: expect.stringMatching(PRODUCT_CODE), displayName: product.productName, displayVersion: `${version}.0` },
+  ])
   return entries[0].productCode
 }
 
@@ -234,7 +238,9 @@ describe.heavy.ifWindows("msi install", () => {
 
       await msiexec(expect, tmpDir, "install", ["/i", msi.file])
       await expectInstalled(expect, layout, msi)
-      expectRegistered(expect, PER_USER, "HKCU", "1.0.0")
+      // The hive is not asserted: the elevated session of a GitHub runner gets the entry in HKLM although the install is per-user
+      // (ALLUSERS ends up empty, the files and the shortcut are in the profile of the user).
+      expectRegistered(expect, PER_USER, null, "1.0.0")
       for (const dirName of [PER_USER.name, PER_USER.productName]) {
         expect(existsSync(path.join(programFiles(), dirName)), `nothing is installed in ${path.join(programFiles(), dirName)}`).toBe(false)
       }
