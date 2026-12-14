@@ -30,6 +30,15 @@
     <Property Id="APPLICATIONFOLDER" Secure="yes"/>
     <SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR</SetProperty>
 
+    <!--
+    The install directory is remembered: the component below writes it to the registry, and an upgrade that passes neither property installs
+    into it again. A property on the command line wins. The search reads the hive of the configured scope (perMachine: HKLM, otherwise HKCU).
+    -->
+    <Property Id="REMEMBEREDINSTALLDIR" Secure="yes">
+      <RegistrySearch Id="RememberedInstallDir" Root="${isPerMachine ? "HKLM" : "HKCU"}" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
+    </Property>
+    <SetProperty Action="SetRememberedApplicationFolder" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIR]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIR AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
+
     {{ if (iconPath) { }}
     <Icon Id="${iconId}" SourceFile="${iconPath}"/>
     <Property Id="ARPPRODUCTICON" Value="${iconId}"/>
@@ -114,6 +123,10 @@
     <!-- Files -->
     <Feature Id="ProductFeature" Absent="disallow">
       <ComponentGroupRef Id="ProductComponents"/>
+      <!-- HKMU: HKLM in a per-machine installation, HKCU in a per-user one. A registry key path needs an explicit, stable GUID. -->
+      <Component Id="RememberInstallLocation" Guid="${installLocationComponentGuid}" Directory="APPLICATIONFOLDER">
+        <RegistryValue Root="HKMU" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="string" Value="[APPLICATIONFOLDER]" KeyPath="yes"/>
+      </Component>
     </Feature>
 
     {{-dirs}}

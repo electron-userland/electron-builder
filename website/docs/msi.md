@@ -149,7 +149,7 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 `INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`.
 
-The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
+The directory is remembered: the installer writes it to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` for a per-machine installation, `HKCU` for a per-user one), and an upgrade that passes neither property installs into the same directory again. A property on the command line wins over the remembered directory. An MSI built with electron-builder 27.0 or older does not write the value, so the first upgrade from one still needs the property. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
 
 ### Upgrades, downgrades and detection
 

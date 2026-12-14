@@ -321,6 +321,38 @@ describe("MSI project (.wxs)", () => {
     }
   })
 
+  describe("remembered install directory", () => {
+    for (const schema of ["v3", "v4-preview"] as const) {
+      for (const msi of [{ oneClick: true }, { oneClick: false }, { oneClick: true, perMachine: true }, { oneClick: false, perMachine: true }]) {
+        test(`the install directory is written to the registry and read back on an upgrade (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
+          const project = await renderProject(tmpDir, { schema, msi })
+          expect(XMLValidator.validate(project)).toBe(true)
+          const all = lines(project)
+          const key = all
+            .map(it => /^<RegistryValue Root="HKMU" Key="([^"]+)" Name="InstallLocation" Type="string" Value="\[APPLICATIONFOLDER\]" KeyPath="yes"\/>$/.exec(it)?.[1])
+            .find(it => it != null)
+          // keyed by the upgrade code, the one id every version shares, so the next version finds what this one wrote
+          expect(key).toMatch(/^Software\\[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/)
+          // read from the hive the configured scope writes to
+          expect(all).toContain(`<RegistrySearch Id="RememberedInstallDir" Root="${msi.perMachine ? "HKLM" : "HKCU"}" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          // a directory on the command line wins over the remembered one
+          expect(all).toContain(
+            `<SetProperty Action="SetRememberedApplicationFolder" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIR]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIR AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+          )
+          // a component with a registry key path has no generated GUID
+          expect(all.some(it => /^<Component Id="RememberInstallLocation" Guid="[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}" Directory="APPLICATIONFOLDER">$/.test(it))).toBe(true)
+        })
+      }
+    }
+
+    test("two builds of a product share the registry key and the component GUID", async ({ expect, tmpDir }) => {
+      const pick = (project: string) => lines(project).filter(it => it.startsWith(`<Component Id="RememberInstallLocation"`) || it.startsWith(`<RegistrySearch`))
+      const first = pick(await renderProject(tmpDir, { schema: "v3", msi: {} }))
+      expect(first).toHaveLength(2)
+      expect(pick(await renderProject(tmpDir, { schema: "v3", msi: {} }))).toEqual(first)
+    })
+  })
+
   describe("file ids", () => {
     // what WiX 3 candle accepts as a File/@Id: CNDL0014 for other characters, CNDL1026 (an error with -wx) over 72 characters
     const wix3Identifier = /^[A-Za-z_][A-Za-z0-9_.]{0,71}$/
