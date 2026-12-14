@@ -621,7 +621,8 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
       arch,
       mode: this.config.nativeModules?.verifyNativeBinaries,
     })
-    await warnAboutUnusedAppFiles({ resourcesDir: this.getResourcesDir(appOutDir), platform: this.platform.nodeName, arch })
+    // the arch filter is off only for the slices of a macOS universal build, which carry both arches' binaries on purpose
+    await warnAboutUnusedAppFiles({ resourcesDir: this.getResourcesDir(appOutDir), platform: this.platform.nodeName, arch, universalSlice: options?.disableArchFilter === true })
 
     if (!options?.disableAsarIntegrity) {
       await this.doAddAsarIntegrityDigest(packContext, platformSpecificBuildOptions, asarOptions)

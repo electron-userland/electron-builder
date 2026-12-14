@@ -247,18 +247,18 @@ async function readJsonOrNull(file: string): Promise<any> {
   }
 }
 
-async function listFiles(dir: string, prefix = ""): Promise<Array<string>> {
+// collects into `result` instead of spreading each subtree into `push`, which throws a RangeError for a subtree of ~100k+ files
+async function listFiles(dir: string, prefix = "", result: Array<string> = []): Promise<Array<string>> {
   let entries
   try {
     entries = await readdir(path.join(dir, prefix), { withFileTypes: true })
   } catch {
-    return []
+    return result
   }
-  const result: string[] = []
   for (const entry of entries) {
     const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`
     if (entry.isDirectory()) {
-      result.push(...(await listFiles(dir, rel)))
+      await listFiles(dir, rel, result)
     } else if (entry.isFile()) {
       result.push(rel)
     }
@@ -474,15 +474,18 @@ export interface UnusedAppFiles {
 
 const SOURCE_MAP_PATTERN = /\.(?:[cm]?js|css)\.map$/i
 
-/** Files in the packed app that are never loaded for `platform`/`cpu`: native binaries for another target, and source maps. */
-export async function findUnusedAppFiles(sources: ReadonlyArray<NativeBinarySource>, platform: NodeJS.Platform, cpu: string): Promise<UnusedAppFiles> {
+/**
+ * Files in the packed app that are never loaded for `platform` and any of `cpus`: native binaries for another target, and source maps.
+ * `cpus` is the target's arch, or both arches for a slice of a macOS universal build, which carries the other slice's binaries on purpose.
+ */
+export async function findUnusedAppFiles(sources: ReadonlyArray<NativeBinarySource>, platform: NodeJS.Platform, cpus: ReadonlyArray<string>): Promise<UnusedAppFiles> {
   const otherTargetBinaries: UnusedAppFile[] = []
   const sourceMaps: UnusedAppFile[] = []
   for (const source of sources) {
     const packageCompatibility = new Map<string, Promise<boolean>>()
     const isOtherTarget = async (rel: string): Promise<boolean> => {
       const declared = platformDeclaredByPath(rel)
-      if ((declared.platform != null && declared.platform !== platform) || (declared.cpu != null && declared.cpu !== cpu && declared.cpu !== "universal")) {
+      if ((declared.platform != null && declared.platform !== platform) || (declared.cpu != null && declared.cpu !== "universal" && !cpus.includes(declared.cpu))) {
         return true
       }
       const root = packageRootOf(rel)
@@ -492,14 +495,16 @@ export async function findUnusedAppFiles(sources: ReadonlyArray<NativeBinarySour
       if (!packageCompatibility.has(root)) {
         packageCompatibility.set(
           root,
-          source.readPackageJson(root).then(pkg => pkg == null || isPackageCompatible(pkg, cpu, platform))
+          source.readPackageJson(root).then(pkg => pkg == null || cpus.some(cpu => isPackageCompatible(pkg, cpu, platform)))
         )
       }
       return !(await packageCompatibility.get(root))
     }
     for (const rel of await source.list()) {
-      // extensionless files are not considered: whether one is a native binary needs its header, and a mislabelled one is not waste
-      const list = SOURCE_MAP_PATTERN.test(rel) ? sourceMaps : classify(rel, false) != null && (await isOtherTarget(rel)) ? otherTargetBinaries : null
+      // extensionless files are not considered: whether one is a native binary needs its header, and a mislabelled one is not waste.
+      // An .exe is spawned, not loaded, and Windows runs another arch's (WOW64, x64 emulation on Arm): there it is not considered either
+      const isBinary = classify(rel, false) != null && !(platform === "win32" && /\.exe$/i.test(rel))
+      const list = SOURCE_MAP_PATTERN.test(rel) ? sourceMaps : isBinary && (await isOtherTarget(rel)) ? otherTargetBinaries : null
       if (list == null) {
         continue
       }
@@ -535,48 +540,61 @@ function largest(files: ReadonlyArray<UnusedAppFile>, count = 5): Array<string> 
     .map(([key, size]) => `${key} (${formatSize(size)})`)
 }
 
+export interface WarnAboutUnusedAppFilesOptions extends Omit<VerifyNativeBinariesOptions, "mode"> {
+  /** A slice of a macOS universal build: it carries the binaries of both arches on purpose, and the merged app loads either. */
+  readonly universalSlice?: boolean
+}
+
 /**
- * Warns, once per category and process, when the packed app (`app.asar`, `app.asar.unpacked`, or the `app` directory) ships at least
- * `UNUSED_APP_FILES_WARNING_THRESHOLD` bytes it never loads: native binaries for another platform or arch, or source maps. They make
- * every installer and update larger.
+ * Warns when the packed app (`app.asar`, `app.asar.unpacked`, or the `app` directory) ships at least `UNUSED_APP_FILES_WARNING_THRESHOLD`
+ * bytes it never loads: native binaries for another platform or arch (once per target and process), or source maps (once per process).
+ * They make every installer and update larger. It is a size hint only, so it never fails the build.
  */
-export async function warnAboutUnusedAppFiles({ resourcesDir, platform, arch }: Omit<VerifyNativeBinariesOptions, "mode">): Promise<void> {
+export async function warnAboutUnusedAppFiles({ resourcesDir, platform, arch, universalSlice }: WarnAboutUnusedAppFilesOptions): Promise<void> {
   const cpu = archToNodeCpu(arch)
   if (cpu == null) {
     return // e.g. `universal`: each slice is checked before the merge
   }
-  const sources: NativeBinarySource[] = []
-  const archive = await asarSource(path.join(resourcesDir, "app.asar"), "app.asar")
-  if (archive != null) {
-    sources.push(archive)
-  }
-  sources.push(directorySource(path.join(resourcesDir, "app.asar.unpacked"), "app.asar.unpacked"), directorySource(path.join(resourcesDir, "app"), "app"))
-  const { otherTargetBinaries, sourceMaps } = await findUnusedAppFiles(sources, platform, cpu)
+  try {
+    const sources: NativeBinarySource[] = []
+    const archive = await asarSource(path.join(resourcesDir, "app.asar"), "app.asar")
+    if (archive != null) {
+      sources.push(archive)
+    }
+    sources.push(directorySource(path.join(resourcesDir, "app.asar.unpacked"), "app.asar.unpacked"), directorySource(path.join(resourcesDir, "app"), "app"))
+    const { otherTargetBinaries, sourceMaps } = await findUnusedAppFiles(sources, platform, universalSlice ? ["x64", "arm64"] : [cpu])
 
-  const binariesSize = otherTargetBinaries.reduce((sum, it) => sum + it.size, 0)
-  if (binariesSize >= UNUSED_APP_FILES_WARNING_THRESHOLD) {
-    log.once("unused-app-files-binaries").warn(
-      {
-        size: formatSize(binariesSize),
-        files: otherTargetBinaries.length,
-        largest: largest(otherTargetBinaries),
-        solution: "exclude them with `files` patterns (e.g. `!**/prebuilds/{darwin,win32}-*/**` in a Linux build) or install only the target's optional dependencies",
-        docs: UNUSED_APP_FILES_DOCS_URL,
-      },
-      `the packaged app ships native binaries built for another platform or arch than ${platform} ${cpu}; they are never loaded and make every installer and update larger`
-    )
-  }
-  const mapsSize = sourceMaps.reduce((sum, it) => sum + it.size, 0)
-  if (mapsSize >= UNUSED_APP_FILES_WARNING_THRESHOLD) {
-    log.once("unused-app-files-source-maps").warn(
-      {
-        size: formatSize(mapsSize),
-        files: sourceMaps.length,
-        largest: largest(sourceMaps),
-        solution: 'exclude them with `fileOptions.excludedExts: ["default", "map"]`, unless the app loads them at runtime (e.g. for stack traces)',
-        docs: UNUSED_APP_FILES_DOCS_URL,
-      },
-      "the packaged app ships source maps; they make every installer and update larger"
-    )
+    const binariesSize = otherTargetBinaries.reduce((sum, it) => sum + it.size, 0)
+    if (binariesSize >= UNUSED_APP_FILES_WARNING_THRESHOLD) {
+      // keyed by target: each one ships a different set, and the two slices of a universal build ship the same one
+      const target = `${platform} ${universalSlice ? "universal" : cpu}`
+      const otherPlatforms = ["darwin", "linux", "win32"].filter(it => it !== platform)
+      log.once(`unused-app-files-binaries:${target}`).warn(
+        {
+          size: formatSize(binariesSize),
+          files: otherTargetBinaries.length,
+          largest: largest(otherTargetBinaries),
+          solution: `exclude them with \`fileOptions.files\` patterns (e.g. \`!**/prebuilds/{${otherPlatforms.join(",")}}-*/**\` for the other platforms' prebuilds)`,
+          docs: UNUSED_APP_FILES_DOCS_URL,
+        },
+        `the packaged app ships native binaries built for another platform or arch than ${target}; they are never loaded and make every installer and update larger`
+      )
+    }
+    const mapsSize = sourceMaps.reduce((sum, it) => sum + it.size, 0)
+    if (mapsSize >= UNUSED_APP_FILES_WARNING_THRESHOLD) {
+      log.once("unused-app-files-source-maps").warn(
+        {
+          size: formatSize(mapsSize),
+          files: sourceMaps.length,
+          largest: largest(sourceMaps),
+          solution:
+            'add their extensions to `fileOptions.excludedExts` and keep "default" (e.g. ["default", "js.map", "mjs.map", "cjs.map", "css.map"]), unless the app loads them at runtime (e.g. for stack traces)',
+          docs: UNUSED_APP_FILES_DOCS_URL,
+        },
+        "the packaged app ships source maps; they make every installer and update larger"
+      )
+    }
+  } catch (e: any) {
+    log.debug({ error: e?.message ?? e }, "skipped the check for files the app never loads")
   }
 }

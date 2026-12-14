@@ -82,14 +82,16 @@ See [v27 Breaking Changes → `includePdb` → `fileOptions.excludedExts`](./mig
 
 ## Files the app never loads
 
-After packing, electron-builder warns when the app ships at least 1 MB of files it never loads, because they make every installer and update larger:
+After packing, electron-builder warns when the app ships at least 1 MB of either kind of file it never loads, because they make every installer and update larger:
 
-* **Native binaries for another platform or arch.** A `.node`, `.dll`, `.dylib` or `.so` file whose directory names another target (such as prebuildify's `prebuilds/darwin-arm64/` in a Windows x64 build), or whose package declares another platform in its `package.json` `os`/`cpu`. These are usually prebuilt binaries a package ships for every platform, or optional platform packages that were installed for another target. Exclude them with a `files` pattern, for example `"!**/prebuilds/{darwin,linux}-*/**"` in a Windows build, or install the dependencies for the target platform only.
-* **Source maps** (`.js.map`, `.mjs.map`, `.cjs.map`, `.css.map`). Unless the app reads them at runtime (for example to symbolicate stack traces), exclude them with `"excludedExts": ["default", "map"]`, as in the example above.
+* **Native binaries for another platform or arch.** A `.node`, `.dll`, `.dylib` or `.so` file whose directory names another target (such as prebuildify's `prebuilds/darwin-arm64/` in a Windows x64 build), or whose package declares another platform in its `package.json` `os`/`cpu`. An `.exe` file is counted the same way, except in a Windows build, where an executable for another arch may still run. These are usually prebuilt binaries a package ships for every platform. Exclude them with a `fileOptions.files` pattern, for example `"!**/prebuilds/{darwin,linux}-*/**"` in a Windows build. In a macOS universal build, the binaries of both arches (x64 and arm64) are loaded and are not counted.
+* **Source maps** (`.js.map`, `.mjs.map`, `.cjs.map`, `.css.map`). Unless the app reads them at runtime (for example to symbolicate stack traces), add these extensions to `fileOptions.excludedExts` and keep the entries the list already has: `"excludedExts": ["default", "js.map", "mjs.map", "cjs.map", "css.map"]`. The entry `"map"` would exclude every file ending in `.map`, including data files the app reads.
 
 Electron itself also ships a locale file (`locales/*.pak` on Windows and Linux, `*.lproj` on macOS) for every language it supports, about 50 in all. If the app is only localized into a few, keep just those with `electronLanguages`, for example `"electronLanguages": ["en-US", "de", "fr"]`.
 
-The warning names the largest packages or files and their sizes. It is a warning only: nothing is removed, and the build continues. Native binaries that would be loaded but were built for the wrong target are a different problem, which `nativeModules.verifyNativeBinaries` checks.
+The warning names the largest packages or files and their sizes. It is a warning only: nothing is removed, and the build continues. The binaries warning is logged once per target platform and arch, the source maps warning once per build process. A `--prepackaged` build is not checked. Native binaries that would be loaded but were built for the wrong target are a different problem, which `nativeModules.verifyNativeBinaries` checks.
+
+The check goes by directory and package names, so it does not find everything. Executables without a file extension (such as another platform's `esbuild` or `7za` binary) are not counted. Prebuilt binaries for musl libc, which Electron on Linux never loads, are not recognized as such: a `prebuilds/linux-x64-musl/` directory is not counted in a Linux x64 build, and a directory named `linuxmusl-x64` does not count as naming a platform in any build.
 
 ## File Macros
 
