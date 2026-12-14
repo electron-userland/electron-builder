@@ -10,6 +10,7 @@ import { isElevatedWindowsSession } from "../helpers/windowsSignedFixture"
 import {
   NSIS_INSTALLER_IMAGE_NAME,
   readInstalledPackageType,
+  resetWindowsNativeInstall,
   readWindowsRegistryValue,
   UPDATER_STORE_DIR_NAME,
   waitForWindowsProcessExit,
@@ -62,8 +63,8 @@ function expectPerMachineInstallation(expect: ExpectStatic, appPath: string, ver
  * Runs in an elevated session only (skipped otherwise), as on the GitHub-hosted Windows runners, where every process has
  * administrator rights and UAC never prompts. There the app can modify its own install folder, so electron-updater does not use
  * elevate.exe (NsisUpdater.elevationRefusal) and starts the installer directly, with the rights of the app. NOT covered: the
- * standard-user path, where the update info's isAdminRightsRequired makes electron-updater start the installer through elevate.exe
- * and Windows shows a UAC prompt that somebody has to answer. Also NOT covered: an install by another account than the one that runs
+ * standard-user path, where electron-updater starts the installer through elevate.exe and Windows asks for the name and password of
+ * an administrator, which somebody has to enter. Also NOT covered: an install by another account than the one that runs
  * the app (another administrator, or SYSTEM as deployment tools use). The installer keeps its copy for differential updates in the
  * profile of the account it runs as (seen on the runner: `%LOCALAPPDATA%\testapp-updater\installer.exe` of the installing administrator,
  * `C:\Windows\SysWOW64\config\systemprofile\AppData\Local\testapp-updater\installer.exe` for SYSTEM), so the account that runs the app
@@ -75,6 +76,9 @@ export async function runNsisPerMachineUpdateTest(context: TestContext, toolsets
     context.skip()
     return
   }
+  // expectPerMachineInstallation asserts that nothing is installed per user. The per-machine installer uninstalls a registered per-user
+  // TestApp itself, but not the files of one that an earlier per-user test left without its uninstaller and registry entries
+  await resetWindowsNativeInstall(NSIS_INSTALLER_IMAGE_NAME, [windowsPerUserInstallDir()])
   await withEmptyUpdaterCaches(() =>
     runUpdateScenario(context, {
       target: "nsis",
@@ -102,6 +106,8 @@ export async function runNsisPerMachineUpdateTest(context: TestContext, toolsets
         }
         const assertInstallerStart = (stdout: string) => {
           // elevated session: the installer is started directly, not through elevate.exe (see above)
+          // logged only when isAdminRightsRequired reached the installer start: without it, the same direct start is not explained
+          expect(stdout).toContain("isAdminRightsRequired is set to true, but elevate.exe is not used (")
           expect(stdout).toMatch(/Executing: .*\\pending\\TestApp Setup\.exe with args: --updated,\/S/i)
           expect(stdout).not.toMatch(/Executing: .*\\elevate\.exe with args/i)
         }

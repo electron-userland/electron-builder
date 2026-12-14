@@ -1668,7 +1668,8 @@ async function clearUpdaterCaches(): Promise<void> {
  *   - the v2 package is downloaded differentially against the stored v1 package (the served config names the same
  *     `updaterCacheDirName` as the embedded app-update.yml) and passed to the v2 web installer via --package-file, which installs it
  *     and stores it as the base of the next update
- * With `nsis.perMachine` the update installer is started through elevate.exe (needs an elevated session).
+ * With `nsis.perMachine` the install needs an elevated session, in which electron-updater starts the update installer directly as
+ * well, not through elevate.exe (see runNsisPerMachineUpdateTest).
  */
 export async function runWebInstallerUpdateTest(context: TestContext, toolsets: ToolsetConfig, extraConfig?: Partial<Configuration>): Promise<void> {
   const perMachine = extraConfig?.nsis?.perMachine === true
@@ -1717,16 +1718,14 @@ export async function runWebInstallerUpdateTest(context: TestContext, toolsets: 
             // only the package is downloaded differentially (a web installer is always downloaded in full)
             expect(stdout).toMatch(/Full: .+, To download: .+ \(\d+%\)/)
             expect(stdout).not.toContain("Cannot download differentially")
+            // per machine too: the elevated session its install needs can modify the install folder, so elevate.exe is not used
+            expect(stdout).not.toContain("run installer using elevate.exe")
+            expect(stdout).toMatch(
+              /Executing: .*\\testapp-updater\\pending\\TestApp Setup\.exe with args: --updated,\/S,--package-file=.*\\testapp-updater\\pending\\package-1\.0\.1\.7z/i
+            )
             if (perMachine) {
-              expect(stdout).toContain("isAdminRightsRequired is set to true, run installer using elevate.exe")
-              expect(stdout).toMatch(
-                /Executing: .*\\resources\\elevate\.exe with args: .*\\testapp-updater\\pending\\TestApp Setup\.exe,--updated,\/S,--package-file=.*\\testapp-updater\\pending\\package-1\.0\.1\.7z/i
-              )
-            } else {
-              expect(stdout).not.toContain("run installer using elevate.exe")
-              expect(stdout).toMatch(
-                /Executing: .*\\testapp-updater\\pending\\TestApp Setup\.exe with args: --updated,\/S,--package-file=.*\\testapp-updater\\pending\\package-1\.0\.1\.7z/i
-              )
+              // logged only when isAdminRightsRequired reached the installer start
+              expect(stdout).toContain("isAdminRightsRequired is set to true, but elevate.exe is not used (")
             }
           },
         })
