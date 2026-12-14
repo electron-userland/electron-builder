@@ -77,6 +77,13 @@ export const autoUpdater: AppUpdater = new Proxy({} as AppUpdater, {
     }
     return Reflect.set(_autoUpdater, prop, value, _autoUpdater)
   },
+  // for `autoUpdater instanceof MacUpdater` (or NsisUpdater, AppUpdater, ...), which asks for the prototype and not for a property
+  getPrototypeOf() {
+    if (_autoUpdater === undefined) {
+      _autoUpdater = doLoadAutoUpdater()
+    }
+    return Reflect.getPrototypeOf(_autoUpdater)
+  },
 })
 
 export type VerifyUpdateSupport = (updateInfo: UpdateInfo) => boolean | Promise<boolean>
