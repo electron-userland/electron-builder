@@ -245,7 +245,7 @@ describe("single-range host: DOWNLOAD ranges are read ahead", { concurrent: fals
   })
 
   test.for([
-    ["longer", 1, /exceeds the requested 4096 bytes/],
+    ["longer", 1, expect.objectContaining({ code: "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED", message: expect.stringMatching(/exceeds the requested 4096 bytes/) })],
     ["shorter", -1, /Received data length 4095 is not equal to expected 4096/],
   ] as const)("a read-ahead answer with a body %s than its Content-Range fails the download, and nothing is written", async ([, extra, error], { tmpDir }) => {
     const files = layout(new Array(4).fill(BLOCK))
@@ -294,5 +294,17 @@ describe("single-range host: DOWNLOAD ranges are read ahead", { concurrent: fals
     expect(last.transferred).toBe(10 * BLOCK)
     const transferred = events.map(it => it.transferred)
     expect(transferred).toEqual([...transferred].sort((a, b) => a - b))
+  })
+
+  test("progress counts every range read ahead also when the ranges are larger than the stream buffers", async ({ tmpDir }) => {
+    // each range is followed by a COPY: a range that reaches the progress transform only after the COPY began is not counted
+    const files = layout(new Array(12).fill(READ_AHEAD_MAX_RANGE_BYTES))
+    // the ranges arrive faster than the new file is written
+    latencyMs = 0
+    const events: Array<ProgressInfo> = []
+    await download(await tmpDir.createTempDir({ prefix: "read-ahead" }), files, await startHost(files.newContent), it => events.push(it))
+    const last = events[events.length - 1]
+    expect(last.percent).toBe(100)
+    expect(last.transferred).toBe(12 * READ_AHEAD_MAX_RANGE_BYTES)
   })
 })

@@ -155,7 +155,7 @@ export class SingleRangeReadAhead {
           if (received > range.length) {
             // before destroying the response, so that its abort cannot be reported first
             this.reject(
-              newError(`Received data length exceeds the requested ${range.length} bytes of range bytes=${task.start}-${endInclusive}`, "ERR_UPDATER_RANGE_NOT_SUPPORTED")
+              newError(`Received data length exceeds the requested ${range.length} bytes of range bytes=${task.start}-${endInclusive}`, "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED")
             )
             response.destroy()
             return
