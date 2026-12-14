@@ -113,7 +113,7 @@ export interface CommonConfiguration {
    *   warning.
    * - `"v3"`: a binary block map that electron-updater fetches in parts with HTTP `Range` requests (only the parts that changed
    *   since the installed version), with finer blocks for stored members such as an uncompressed `app.asar`. Needs electron-updater
-   *   6.9.0 or later: with an `electronUpdaterCompatibility` that includes earlier versions, the build fails.
+   *   6.9.0 or later (7 from 7.0.0-alpha.13): with an `electronUpdaterCompatibility` that includes other versions, the build fails.
    * - `"v2"`: the gzipped JSON block map every electron-updater version reads, downloaded in full on every update; the package and
    *   block map are the same as electron-builder 26 wrote.
    * - `"latest"`: the newest format the `electronUpdaterCompatibility` range supports (currently the same as unset). A future
@@ -123,7 +123,8 @@ export interface CommonConfiguration {
    * again, or with an artifact name without `${version}` the one after it. Switching between `"v2"` and `"v3"` does not cost a
    * full download with electron-updater 7.0.0-alpha.14 and later: both formats cut the same blocks and hash them alike, so the
    * cached map of one format is compared with the new map of the other. Only the bytes of a stored member (`nsis.differentialPackage: "store-asar"`),
-   * which `"v3"` cuts into finer blocks, are downloaded whole by that first update.
+   * which `"v3"` cuts into finer blocks, are downloaded whole by that first update. electron-updater 6.9.0 and later 6.x releases,
+   * like 7.0.0-alpha.13, download the first update after a switch in full; the next one is differential again.
    *
    * Compressed bytes (a compressed app package, a zip) are cut into the same 8/16/32 KiB blocks in both formats, so `"v3"`
    * downloads the same data for them as `"v2"` (compressed data changes from a change up to the end of its compressed stream,
