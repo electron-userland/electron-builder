@@ -8,6 +8,7 @@ exports[`blackboxWin > windows > nsis - installer version and autoUpdater.publis
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -26,6 +27,7 @@ exports[`blackboxWin > windows > nsis - installer version and autoUpdater.publis
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -47,6 +49,7 @@ exports[`blackboxWin > windows > nsis - installer version and autoUpdater.publis
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -65,6 +68,7 @@ exports[`blackboxWin > windows > nsis - installer version and autoUpdater.publis
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
