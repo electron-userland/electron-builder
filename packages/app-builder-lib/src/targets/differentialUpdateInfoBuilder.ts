@@ -6,7 +6,13 @@ import * as zlib from "zlib"
 import { Node, readAsarHeader } from "../asar/asar.js"
 import { Target } from "../core.js"
 import { PlatformPackager } from "../platformPackager.js"
-import { BINARY_BLOCK_MAP_MIN_UPDATER, BLOCK_MAP_FORMAT_DOCS_URL, isBinaryBlockMapSupported, resolveElectronUpdaterCompatibility } from "../util/electronUpdaterCompatibility.js"
+import {
+  BINARY_BLOCK_MAP_MIN_UPDATER,
+  BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE,
+  BLOCK_MAP_FORMAT_DOCS_URL,
+  isBinaryBlockMapSupported,
+  resolveElectronUpdaterCompatibility,
+} from "../util/electronUpdaterCompatibility.js"
 import { ArchiveOptions } from "./archive.js"
 import { BlockMapRegion, buildBlockMap, BuildBlockMapOptions, ChunkerParams } from "./blockmap/blockmap.js"
 import { buildBlockMapV3 } from "./blockmap/blockmapV3.js"
@@ -25,6 +31,8 @@ export const BINARY_BLOCK_MAP_FORMAT: BlockMapFormat = "v3"
 
 /** The newest format electron-builder writes, what `blockmap: "latest"` selects when `electronUpdaterCompatibility` allows it. */
 export const LATEST_BLOCK_MAP_FORMAT: BlockMapFormat = "v3"
+
+const NON_READERS = `electron-updater versions before ${BINARY_BLOCK_MAP_MIN_UPDATER} or 7.0.0 prereleases before ${BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE}`
 
 /**
  * The format of the `.blockmap` files of a build. The map is read by the updater already installed in the users' apps, which
@@ -47,7 +55,7 @@ export function resolveBlockMapFormat(value: unknown, electronUpdaterCompatibili
     if (!binarySupported) {
       throw new InvalidConfigurationError(
         `blockmap "v3" (the binary block map) needs electron-updater ${BINARY_BLOCK_MAP_MIN_UPDATER} or later in the installed apps, but electronUpdaterCompatibility ` +
-          `"${electronUpdaterCompatibility}" includes earlier versions. Raise electronUpdaterCompatibility to ">=${BINARY_BLOCK_MAP_MIN_UPDATER}" once your installed apps ` +
+          `"${electronUpdaterCompatibility}" includes ${NON_READERS}. Raise electronUpdaterCompatibility to ">=${BINARY_BLOCK_MAP_MIN_UPDATER}" once your installed apps ` +
           `ship electron-updater ${BINARY_BLOCK_MAP_MIN_UPDATER} or 7, or set blockmap to "v2". See ${BLOCK_MAP_FORMAT_DOCS_URL}`
       )
     }
@@ -73,8 +81,8 @@ function warnAboutJsonBlockMap(electronUpdaterCompatibility: string): void {
       solution: `raise electronUpdaterCompatibility to ">=${BINARY_BLOCK_MAP_MIN_UPDATER}" once your installed apps ship electron-updater ${BINARY_BLOCK_MAP_MIN_UPDATER} or 7`,
       docs: BLOCK_MAP_FORMAT_DOCS_URL,
     },
-    `electron-builder v27 writes binary block maps, which electron-updater fetches in parts, but electronUpdaterCompatibility includes electron-updater ` +
-      `versions before ${BINARY_BLOCK_MAP_MIN_UPDATER}, which cannot read them: this build writes JSON block maps, downloaded in full on every update`
+    `electron-builder v27 writes binary block maps, which electron-updater fetches in parts, but electronUpdaterCompatibility includes ` +
+      `${NON_READERS}, which cannot read them: this build writes JSON block maps, downloaded in full on every update`
   )
 }
 

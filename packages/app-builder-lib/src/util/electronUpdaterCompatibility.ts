@@ -55,10 +55,14 @@ function mayBeAtLeast(updater: Pick<AppElectronUpdater, "version" | "isUnresolva
   return range == null || !semver.gtr(release, range, { includePrerelease: true })
 }
 
+/** The published 7.0.0 prereleases that cannot read the binary block map (7.0.0-alpha.0 to 7.0.0-alpha.12): they sort above 6.9.0. */
+const NON_READER_7_PRERELEASES = Array.from({ length: 13 }, (_, i) => `7.0.0-alpha.${i}`)
+
 /** Whether the `electronUpdaterCompatibility` range includes only electron-updater versions that read the binary block map. */
 export function isBinaryBlockMapSupported(range: string): boolean {
-  // no includePrerelease: it would make ">=7" intersect the 7.0.0 prereleases, which isBinaryBlockMapReader tells apart for an installed version
-  return !semver.intersects(range, `<${BINARY_BLOCK_MAP_MIN_UPDATER}`)
+  // no includePrerelease, as in a package.json: ">=7" does not name the 7.0.0 prereleases (isBinaryBlockMapReader tells those apart for
+  // an installed version), ">=7.0.0-alpha.5" does. Tested one by one, since range intersection ignores that rule.
+  return !semver.intersects(range, `<${BINARY_BLOCK_MAP_MIN_UPDATER}`) && !NON_READER_7_PRERELEASES.some(it => semver.satisfies(it, range))
 }
 
 /**

@@ -175,7 +175,7 @@ describe("checkMetadata electron-updater version validation", () => {
     test('the default (">=7") rejects an installed electron-updater 6.x, naming both ways out and the docs', async ({ tmpDir }) => {
       await withProjectDir(tmpDir, "6.8.10", projectDir => {
         expect(() => checkDependencies({ "electron-updater": "^6.8.10" }, projectDir, DEFAULT)).toThrow(
-          /electron-updater 6\.8\.10 does not satisfy electronUpdaterCompatibility ">=7" of windows.*Upgrade electron-updater to 7, or set electronUpdaterCompatibility to a range that includes it: ">=6\.9\.0" keeps the binary block map.*\(e\.g\. ">=6"\) switches the build to the JSON block map.*v27-build-changes#block-map-format-follows-electronupdatercompatibility/s
+          /electron-updater 6\.8\.10 does not satisfy electronUpdaterCompatibility ">=7" of windows.*Upgrade electron-updater to 7, or to 6\.9\.0 or later and set electronUpdaterCompatibility to ">=6\.9\.0" \(binary block map\), or set electronUpdaterCompatibility to a range that includes 6\.8\.10, e\.g\. ">=6" \(JSON block map\)\. See .*v27-build-changes#block-map-format-follows-electronupdatercompatibility/s
         )
       })
     })
@@ -204,6 +204,25 @@ describe("checkMetadata electron-updater version validation", () => {
       // a range that admits 6.8.x writes the JSON map, which 6.8.x reads
       await withProjectDir(tmpDir, "6.8.12", projectDir => {
         expect(() => checkDependencies({ "electron-updater": "^6.8.12" }, projectDir, { electronUpdaterCompatibility: ">=6" }, [Platform.WINDOWS])).not.toThrow()
+      })
+    })
+
+    test("an electron-updater that reads the binary block map but is outside the range is pointed to >=6.9.0, not to an upgrade to 7", async ({ tmpDir }) => {
+      await withProjectDir(tmpDir, "6.9.1", projectDir => {
+        const check = () => checkDependencies({ "electron-updater": "^6.9.1" }, projectDir, DEFAULT)
+        expect(check).toThrow(
+          /electron-updater 6\.9\.1 does not satisfy electronUpdaterCompatibility ">=7" of windows.*Set electronUpdaterCompatibility to a range that includes it, e\.g\. ">=6\.9\.0", which keeps the binary block map, or install an electron-updater version in the range\. See .*v27-build-changes#block-map-format-follows-electronupdatercompatibility/s
+        )
+        expect(check).not.toThrow(/JSON block map/)
+      })
+    })
+
+    test("a range that names a 7.0.0 prerelease before alpha.13 writes the JSON map, so such an installed version passes", async ({ tmpDir }) => {
+      const config = { electronUpdaterCompatibility: ">=7.0.0-alpha.5" }
+      expect(electronUpdaterRequirements(config, [[Platform.WINDOWS, ["nsis"]]])).toEqual([{ platform: "windows", range: ">=7.0.0-alpha.5", binaryBlockMap: false }])
+      expect(electronUpdaterRequirements({ electronUpdaterCompatibility: ">=7.0.0-alpha.13" }, [[Platform.WINDOWS, ["nsis"]]])[0].binaryBlockMap).toBe(true)
+      await withProjectDir(tmpDir, "7.0.0-alpha.5", projectDir => {
+        expect(() => checkDependencies({ "electron-updater": "7.0.0-alpha.5" }, projectDir, config, [Platform.WINDOWS, Platform.MAC])).not.toThrow()
       })
     })
 
