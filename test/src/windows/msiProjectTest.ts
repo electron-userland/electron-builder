@@ -311,8 +311,9 @@ describe("MSI project (.wxs)", () => {
           expect(all).toContain(`<Property Id="INSTALLDIR" Secure="yes"/>`)
           // without Secure, Windows Installer drops the property in the elevated part of an installation started by a non-administrator
           expect(all).toContain(`<Property Id="APPLICATIONFOLDER" Secure="yes"/>`)
-          // before costing, which resolves the directory; once, so that the UI's directory dialog has the last word
-          expect(all).toContain(`<SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR</SetProperty>`)
+          // before costing, which resolves the directory; once, so that the UI's directory dialog has the last word; not in a maintenance
+          // installation, which must not move the installed product
+          expect(all).toContain(`<SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR AND NOT Installed</SetProperty>`)
           // the directory the files go to is still APPLICATIONFOLDER, so APPLICATIONFOLDER=... keeps working
           expect(all.filter(it => it.startsWith(`<Directory Id="APPLICATIONFOLDER"`))).toHaveLength(1)
           expect(all.some(it => it.startsWith(`<Directory Id="INSTALLDIR"`))).toBe(false)
