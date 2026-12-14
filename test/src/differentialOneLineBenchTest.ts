@@ -79,7 +79,14 @@ import { dynamicImport } from "app-builder-lib/src/util/dynamicImport"
 import { BlockMap } from "builder-util-runtime"
 import { decodeBlockMapV3, toBlockMap } from "builder-util-runtime/internal"
 import { coalesce, firstRangeSize, planRecordStage, planSuperStage } from "electron-updater/src/differentialDownloader/blockMapV3Fetcher"
-import { coalesceDownloadGaps, computeOperations, downloadGapCoalesceThreshold, Operation, OperationKind } from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
+import {
+  coalesceDownloadGaps,
+  computeOperations,
+  DOWNLOAD_GAP_COALESCE_THRESHOLD,
+  downloadGapCoalesceThreshold,
+  Operation,
+  OperationKind,
+} from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
 import { Logger } from "electron-updater/src/types"
 import * as fs from "fs/promises"
 import * as path from "path"
@@ -483,14 +490,15 @@ function countBlocksInRange(map: BlockMap, start: number, end: number): number {
 
 /**
  * electron-updater's plan for a v2-shaped map pair: computeOperations followed by the updater's gap
- * coalescing for a multipart host (the cost model charges RANGE_OVERHEAD per range, not a round trip).
+ * coalescing for a multipart host (the cost model charges RANGE_OVERHEAD per range, not a round trip),
+ * or with `multiRange` false for a host that serves one range per request.
  */
-function planOperations(oldMap: BlockMap, newMap: BlockMap): Array<Operation> {
-  return coalesceDownloadGaps(computeOperations(oldMap, newMap, quietLogger), downloadGapCoalesceThreshold(true))
+function planOperations(oldMap: BlockMap, newMap: BlockMap, multiRange = true): Array<Operation> {
+  return coalesceDownloadGaps(computeOperations(oldMap, newMap, quietLogger), downloadGapCoalesceThreshold(multiRange))
 }
 
-function measure(config: string, oldMap: BlockMap, newMap: BlockMap, newPkg: PackageInfo, newMapGzBytes: number): Row {
-  const ops = planOperations(oldMap, newMap)
+function measure(config: string, oldMap: BlockMap, newMap: BlockMap, newPkg: PackageInfo, newMapGzBytes: number, multiRange = true): Row {
+  const ops = planOperations(oldMap, newMap, multiRange)
   const headerStart = newPkg.asarOffset
   const headerEnd = headerStart + newPkg.asarHeaderBytes
   const asarEnd = headerStart + newPkg.asarSize
@@ -557,23 +565,25 @@ interface V3Row {
   deltaVsV2Default: number
 }
 
-function measureV3(config: string, oldV3: Buffer, newV3: Buffer): V3Row {
+function measureV3(config: string, oldV3: Buffer, newV3: Buffer, multiRange = true): V3Row {
   const oldMap = decodeBlockMapV3(oldV3)
   const newMap = decodeBlockMapV3(newV3)
   // exactly the updater's plan (blockMapV3Fetcher): first request sized from the old map, then the group entries of
   // unmatched super-groups, then the records of unmatched groups, each stage coalesced like the fetcher does
   const firstRequestBytes = Math.min(firstRangeSize(oldMap.header), newV3.length)
   const superStage = planSuperStage(oldMap, newMap.header, newMap.supers, firstRequestBytes)
-  const groupEntryRangesToFetch = coalesce(superStage.fetch)
+  // BlockMapV3Fetcher.fetch: on a host that serves one range per request, map ranges up to 8 KiB apart are fetched as one
+  const maxGap = multiRange ? undefined : DOWNLOAD_GAP_COALESCE_THRESHOLD
+  const groupEntryRangesToFetch = coalesce(superStage.fetch, maxGap)
   const recordStage = planRecordStage(oldMap, newMap.header, newMap.supers, newMap.groups, superStage.superMatch, firstRequestBytes)
-  const recordRangesToFetch = coalesce(recordStage.fetch)
+  const recordRangesToFetch = coalesce(recordStage.fetch, maxGap)
   const groupEntryBytes = groupEntryRangesToFetch.reduce((sum, it) => sum + it.end - it.start, 0)
   const recordsBytes = recordRangesToFetch.reduce((sum, it) => sum + it.end - it.start, 0)
   const mapRanges = 1 + groupEntryRangesToFetch.length + recordRangesToFetch.length
   const supersFetched = newMap.supers.length - superStage.matchedSupers
   const groupsFetched = newMap.groups.length - recordStage.matchedGroups
 
-  const ops = planOperations(toBlockMap(oldMap), toBlockMap(newMap))
+  const ops = planOperations(toBlockMap(oldMap), toBlockMap(newMap), multiRange)
   let downloadBytes = 0
   let ranges = 0
   for (const op of ops) {
@@ -719,6 +729,10 @@ interface MatrixRow {
   mapRanges: number
   /** dataBytes + mapBytes */
   totalBytes: number
+  /** the same on a host that serves one range per request: gaps up to 8 KiB are downloaded through, in the data and in a v3 map */
+  singleRangeBytes: number
+  /** every data and map range is its own request there */
+  singleRangeRequests: number
 }
 
 // ─── shared inputs ────────────────────────────────────────────────────────────
@@ -1178,14 +1192,32 @@ describe("differential one-line-change benchmark", () => {
       for (const v of variants) {
         const v2Pkg = await buildPackage(await layoutAsar(v.asar, config.layout, v1Layout), config)
         const v2Map = await buildMap(v2Pkg, config)
-        let cost: Pick<MatrixRow, "blocks" | "dataBytes" | "dataRanges" | "mapBytes" | "mapRanges">
+        let cost: Pick<MatrixRow, "blocks" | "dataBytes" | "dataRanges" | "mapBytes" | "mapRanges" | "singleRangeBytes" | "singleRangeRequests">
         if (v1Map.v3 != null && v2Map.v3 != null) {
           const m = measureV3(config.name, v1Map.v3, v2Map.v3)
-          cost = { blocks: m.blocksTotal, dataBytes: m.downloadBytes, dataRanges: m.ranges, mapBytes: m.mapBytes, mapRanges: m.mapRanges }
+          const single = measureV3(config.name, v1Map.v3, v2Map.v3, false)
+          cost = {
+            blocks: m.blocksTotal,
+            dataBytes: m.downloadBytes,
+            dataRanges: m.ranges,
+            mapBytes: m.mapBytes,
+            mapRanges: m.mapRanges,
+            singleRangeBytes: single.downloadBytes + single.mapBytes,
+            singleRangeRequests: single.ranges + single.mapRanges,
+          }
         } else if (v1Map.v2 != null && v2Map.v2 != null) {
           // the whole gzipped map, in one request
           const m = measure(config.name, v1Map.v2, v2Map.v2, v2Pkg, v2Map.fileBytes)
-          cost = { blocks: m.blocksTotal, dataBytes: m.downloadBytes, dataRanges: m.ranges, mapBytes: m.blockMapGzBytes, mapRanges: 1 }
+          const single = measure(config.name, v1Map.v2, v2Map.v2, v2Pkg, v2Map.fileBytes, false)
+          cost = {
+            blocks: m.blocksTotal,
+            dataBytes: m.downloadBytes,
+            dataRanges: m.ranges,
+            mapBytes: m.blockMapGzBytes,
+            mapRanges: 1,
+            singleRangeBytes: single.downloadBytes + single.blockMapGzBytes,
+            singleRangeRequests: single.ranges + 1,
+          }
         } else {
           throw new Error(`${config.name}: the two maps are not of one format`)
         }
@@ -1229,6 +1261,16 @@ describe("differential one-line-change benchmark", () => {
         `| ${config.format} | ${config.stored ? "store-asar" : "compressed"} | ${config.layout} | ${fmt(all[0].packageBytes)} | ${fmt(all[0].blocks)} | ${fmt(all[0].mapFileBytes)} | ` +
           `${span(it => it.mapBytes)} | ${span(it => it.dataRanges)} | ${span(it => it.mapRanges)} |`
       )
+    }
+    md.push(
+      "",
+      "The first table for a host that serves one range per request (GitHub, S3): gaps up to 8 KiB are downloaded through, and every data and map range is one request. Bytes (requests).",
+      ""
+    )
+    md.push(`| blockmap | package | asar layout | ${variants.map(it => it.id).join(" | ")} |`, `|---|---|---|${variants.map(() => "---:").join("|")}|`)
+    for (const config of MATRIX) {
+      const cells = variants.map(v => rowOf(config, v.id)).map(row => `${fmt(row.singleRangeBytes)} (${row.singleRangeRequests})`)
+      md.push(`| ${config.format} | ${config.stored ? "store-asar" : "compressed"} | ${config.layout} | ${cells.join(" | ")} |`)
     }
     const report = md.join("\n")
     say(`\n${report}\n\n[bench] matrix done in ${elapsed()}`)
