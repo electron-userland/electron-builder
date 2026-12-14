@@ -65,6 +65,22 @@ Function .onInit
   !else
     !insertmacro check64BitAndSetRegView
 
+    # An ARM64 package can only fall back to an included x64 or ia32 package.
+    !ifdef APP_ARM64
+      !ifndef APP_32
+        ${IfNot} ${IsNativeARM64}
+          !ifdef APP_64
+            ${AndIfNot} ${RunningX64}
+            MessageBox MB_OK|MB_ICONEXCLAMATION "$(x64WinRequired)" /SD IDOK
+          !else
+            MessageBox MB_OK|MB_ICONEXCLAMATION "$(arm64WinRequired)" /SD IDOK
+          !endif
+          SetErrorLevel 1633
+          Quit
+        ${EndIf}
+      !endif
+    !endif
+
     !ifdef ONE_CLICK
       !insertmacro ALLOW_ONLY_ONE_INSTALLER_INSTANCE
     !else
