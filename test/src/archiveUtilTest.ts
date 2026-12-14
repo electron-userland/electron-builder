@@ -511,6 +511,21 @@ describe("archive() storedPaths", { concurrent: false }, () => {
     const tmpDirPath = await tmpDir.createTempDir()
     const dir = await makeSrcDir(tmpDirPath, appFiles)
     await expect(archive("7z", path.join(tmpDirPath, "traversal.7z"), dir, { withoutDir: true, storedPaths: ["../secret"] })).rejects.toThrow("path traversal sequence")
+    await expect(archive("7z", path.join(tmpDirPath, "traversal.7z"), dir, { withoutDir: true, storedPaths: ["resources/../../secret"] })).rejects.toThrow(
+      "path traversal sequence"
+    )
+  })
+
+  // the macOS update zip with extraDistFiles stores "<product name>.app/Contents/Resources/app.asar", and a product may be named "Foo..Bar"
+  test("a name with two dots in a stored path is not a traversal", async ({ expect, tmpDir }) => {
+    const tmpDirPath = await tmpDir.createTempDir()
+    const storedPath = "Foo..Bar.app/Contents/Resources/app.asar"
+    const dir = await makeSrcDir(tmpDirPath, { [storedPath]: "asar-payload-".repeat(2000), "extra.txt": "extra ".repeat(500) })
+    const outFile = path.join(tmpDirPath, "dotted.zip")
+    await archive("zip", outFile, dir, { withoutDir: true, storedPaths: [storedPath] })
+
+    const methods = Object.fromEntries((await readZipEntries(outFile)).filter(it => !it.name.endsWith("/")).map(it => [it.name, it.method]))
+    expect(methods).toEqual({ "extra.txt": 8, [storedPath]: 0 })
   })
 
   test("without withoutDir the stored member is prefixed with the directory name", async ({ expect, tmpDir }) => {
@@ -848,6 +863,25 @@ describe("setZipEntryTime", { concurrent: false }, () => {
     await expect(setZipEntryTime(notZip, "src/", date)).rejects.toThrow("not a zip archive")
     await fs.writeFile(notZip, "short")
     await expect(setZipEntryTime(notZip, "src/", date)).rejects.toThrow("not a zip archive")
+  })
+
+  // a DOS date starts in 1980: an earlier one (a bundle dated to the Unix epoch by a reproducible-build step) does not fit its 7 year bits
+  test("dates an entry before 1980 in 1980", async ({ expect, tmpDir }) => {
+    const outFile = await makeZip(await tmpDir.createTempDir(), { "a.txt": "a" })
+    await setZipEntryTime(outFile, "src/", new Date(1975, 5, 15, 12, 0, 0))
+    // 12:00:00, and 1980-06-15: (0 << 9) | (6 << 5) | 15
+    const entry = (await readZipEntries(outFile)).find(it => it.name === "src/")
+    expect(entry?.times).toEqual([0x6000, 0x00cf, 0x6000, 0x00cf])
+  })
+
+  test("finds no entry in an empty zip, which is shorter than a zip64 locator and an end record", async ({ expect, tmpDir }) => {
+    const emptyZip = path.join(await tmpDir.createTempDir(), "empty.zip")
+    // only the end of central directory record: no entries, no directory, no comment
+    const end = Buffer.alloc(22)
+    end.writeUInt32LE(0x06054b50, 0)
+    await fs.writeFile(emptyZip, end)
+    await expect(setZipEntryTime(emptyZip, "src/", date)).rejects.toThrow("no such entry")
+    expect((await fs.readFile(emptyZip)).equals(end)).toBe(true)
   })
 
   test("does not write when the entry's local header is not where its record says", async ({ expect, tmpDir }) => {

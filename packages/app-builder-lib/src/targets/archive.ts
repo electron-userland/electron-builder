@@ -291,7 +291,8 @@ export async function archive(format: string, outFile: string, dirToArchive: str
   // works as both the exact `-x!` exclude mask and the append argument.
   const storedMembers: Array<string> = []
   for (const storedPath of options.storedPaths ?? []) {
-    if (storedPath.includes("..")) {
+    // a `..` segment only: a name may contain two dots (the macOS zip's stored path starts with "<product name>.app")
+    if (storedPath.split(/[\\/]/).includes("..")) {
       throw new Error(`Stored archive path contains path traversal sequence: "${storedPath}"`)
     }
     if (await exists(path.join(dirToArchive, storedPath))) {

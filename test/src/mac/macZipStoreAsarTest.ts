@@ -1,12 +1,13 @@
 import { Platform } from "app-builder-lib/src/core"
 import { ArchiveTarget, MAC_STORED_ASAR_PATH } from "app-builder-lib/src/targets/ArchiveTarget"
-import { STORED_MEMBER_CHUNKER_V3 } from "app-builder-lib/src/targets/differentialUpdateInfoBuilder"
+import { asarContentBoundaries, STORED_MEMBER_CHUNKER, STORED_MEMBER_CHUNKER_V3 } from "app-builder-lib/src/targets/differentialUpdateInfoBuilder"
 import { dynamicImport } from "app-builder-lib/src/util/dynamicImport"
 import { Arch, ExternalLinkPolicy } from "builder-util"
 import { decodeBlockMapV3, toBlockMap } from "builder-util-runtime/internal"
 import { computeOperations, OperationKind } from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
 import * as fs from "fs/promises"
 import * as path from "path"
+import { gunzipSync } from "zlib"
 import { TmpDir } from "temp-file"
 import { readZipEntries, ZipEntry } from "../helpers/archiveHelper"
 
@@ -84,11 +85,12 @@ interface BuiltZip {
   entries: Map<string, ZipEntry>
 }
 
-async function buildZip(tmpDir: TmpDir, prefix: string, mac: MacOptions, appSource: string | null): Promise<BuiltZip> {
+async function buildZip(tmpDir: TmpDir, prefix: string, mac: MacOptions, appSource: string | null, appCreated?: (appPath: string) => Promise<void>): Promise<BuiltZip> {
   const root = await tmpDir.getTempDir({ prefix })
   const outDir = path.join(root, "dist")
   await fs.mkdir(outDir, { recursive: true })
   const appPath = await createApp(root, appSource)
+  await appCreated?.(appPath)
   const artifacts: Array<string> = []
   const target = createTarget(outDir, mac, artifacts)
   await target.build(appPath, Arch.arm64)
@@ -134,8 +136,72 @@ describe("mac.differentialPackage store-asar", { concurrent: false }, () => {
     expect(dated.map(it => it.name)).toEqual([`${APP}/`])
 
     // the block map cuts the stored asar's bytes, and only those, into the fine blocks of a stored member
-    const { header } = decodeBlockMapV3(await fs.readFile(`${zip.file}.blockmap`))
+    const { header, records } = decodeBlockMapV3(await fs.readFile(`${zip.file}.blockmap`))
     expect(header.regions).toEqual([{ offset: asar?.dataOffset, size: asar?.compressedSize, ...STORED_MEMBER_CHUNKER_V3 }])
+
+    // and starts a block at every packed file of the asar, so an edit in one file leaves the blocks of its neighbours alone
+    const region = { offset: asar?.dataOffset ?? 0, size: asar?.compressedSize ?? 0, chunker: STORED_MEMBER_CHUNKER }
+    const fileStarts = await asarContentBoundaries([{ file: path.join(appDir(zip), MAC_STORED_ASAR_PATH), region }])
+    // the 150 modules and main.js, less the first file, which starts where the content does
+    expect(fileStarts.length).toBeGreaterThanOrEqual(150)
+    const blockStarts = new Set<number>()
+    let offset = 0
+    for (const record of records) {
+      blockStarts.add(offset)
+      offset += record.size
+    }
+    expect(fileStarts.filter(it => !blockStarts.has(it))).toEqual([])
+  })
+
+  test("a universal app with an asar per arch: both, and the app.asar that picks one, are stored", async ({ expect, tmpDir }) => {
+    const resources = path.dirname(MAC_STORED_ASAR_PATH)
+    // what @electron/universal leaves with mergeASARs: false and slices whose asars differ
+    const zip = await buildZip(tmpDir, "mac-store-asar-universal", STORE_ASAR, mainSource("console.log('x64')"), async appPath => {
+      const root = path.dirname(appPath)
+      const { createPackageWithOptions } = await dynamicImport<any>("@electron/asar")
+      await fs.rename(path.join(appPath, MAC_STORED_ASAR_PATH), path.join(appPath, resources, "app-x64.asar"))
+      await fs.writeFile(path.join(root, "src", "main.js"), mainSource("console.log('arm64')"))
+      await createPackageWithOptions(path.join(root, "src"), path.join(appPath, resources, "app-arm64.asar"), {})
+      await fs.mkdir(path.join(root, "shim"))
+      await fs.writeFile(path.join(root, "shim", "index.js"), "require(`../app-${process.arch}.asar`)")
+      await createPackageWithOptions(path.join(root, "shim"), path.join(appPath, MAC_STORED_ASAR_PATH), {})
+    })
+
+    const names = ["app.asar", "app-x64.asar", "app-arm64.asar"].map(it => `${APP}/${resources}/${it}`)
+    const stored = names.map(it => zip.entries.get(it))
+    expect(stored.map(it => it?.method)).toEqual([0, 0, 0])
+    for (const [index, name] of names.entries()) {
+      const entry = stored[index]
+      const file = await fs.readFile(path.join(appDir(zip), name.slice(APP.length + 1)))
+      expect(zip.data.subarray(entry?.dataOffset, (entry?.dataOffset ?? 0) + (entry?.compressedSize ?? 0)).equals(file)).toBe(true)
+    }
+    expect(zip.entries.get(`${APP}/Contents/Info.plist`)?.method).toBe(8)
+    const regions = stored.map(it => ({ offset: it?.dataOffset, size: it?.compressedSize, ...STORED_MEMBER_CHUNKER_V3 })).sort((a, b) => (a.offset ?? 0) - (b.offset ?? 0))
+    expect(decodeBlockMapV3(await fs.readFile(`${zip.file}.blockmap`)).header.regions).toEqual(regions)
+  })
+
+  test("with a range that includes electron-updater 6 the JSON map cuts the stored asar finer too", async ({ expect, tmpDir }) => {
+    const zip = await buildZip(tmpDir, "mac-store-asar-v2", { ...STORE_ASAR, electronUpdaterCompatibility: ">=6.3.0" }, mainSource("console.log(1)"))
+    const asar = zip.entries.get(`${APP}/${MAC_STORED_ASAR_PATH}`)
+    expect(asar?.method).toBe(0)
+    const blockMap = JSON.parse(gunzipSync(await fs.readFile(`${zip.file}.blockmap`)).toString())
+    expect(blockMap.version).toBe("2")
+
+    const asarStart = asar?.dataOffset ?? 0
+    const asarEnd = asarStart + (asar?.compressedSize ?? 0)
+    const sizes: Array<number> = blockMap.files[0].sizes
+    const inAsar: Array<number> = []
+    const outside: Array<number> = []
+    let offset = 0
+    for (const size of sizes) {
+      ;(offset >= asarStart && offset + size <= asarEnd ? inAsar : outside).push(size)
+      offset += size
+    }
+    expect(offset).toBe(zip.data.length)
+    // the stored asar starts and ends a block, and its blocks are those of a stored member, half the default size
+    expect(inAsar.reduce((sum, it) => sum + it, 0)).toBe(asarEnd - asarStart)
+    expect(Math.max(...inAsar)).toBeLessThanOrEqual(STORED_MEMBER_CHUNKER.max)
+    expect(Math.max(...outside)).toBeGreaterThan(STORED_MEMBER_CHUNKER.max)
   })
 
   test("a one-line change downloads a fraction of what the default layout downloads", async ({ expect, tmpDir }) => {
@@ -179,7 +245,9 @@ describe("mac.differentialPackage store-asar", { concurrent: false }, () => {
 
   test("needs an electronUpdaterCompatibility without the updaters that download the zip in full", async ({ expect, tmpDir }) => {
     const outDir = await tmpDir.getTempDir({ prefix: "mac-store-asar-gate" })
-    expect(() => createTarget(outDir, { ...STORE_ASAR, electronUpdaterCompatibility: ">=6" })).toThrow(/needs electron-updater 6\.3\.0 or later.*">=6" includes earlier versions/)
+    expect(() => createTarget(outDir, { ...STORE_ASAR, electronUpdaterCompatibility: ">=6" })).toThrow(
+      /needs electron-updater 6\.3\.0 or later.*">=6" includes earlier versions.*https:\/\/www\.electron\.build\/docs\/features\/auto-update#differential-updates-blockmap/
+    )
     expect(() => createTarget(outDir, { ...STORE_ASAR, electronUpdaterCompatibility: ">=6.3.0" })).not.toThrow()
     // the default range is ">=7"
     expect(() => createTarget(outDir, STORE_ASAR)).not.toThrow()
