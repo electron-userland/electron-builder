@@ -147,17 +147,19 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 `INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
 
-`INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`.
+`INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`, and there it is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
 
 The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
 
 ### Upgrades, downgrades and detection
 
-- **Upgrades are major upgrades.** Every build gets a new product code, and the [`upgradeCode`](#upgrade-code) ties the versions together: installing a newer MSI removes the installed version and installs the new one. Installing an MSI of the same version replaces the installed one too.
+- **Upgrades are major upgrades.** Every build gets a new product code, and the [`upgradeCode`](#upgrade-code) ties the versions together: installing a newer MSI removes the installed version and installs the new one. A rebuild of the same version (it has a new product code) replaces the installed one too. Running the same `.msi` again starts a maintenance installation that changes nothing; repair with `msiexec /fa "MyApp 1.0.0.msi" /qn`.
 - **Downgrades are blocked.** Installing an older MSI over a newer one fails with `A newer version of "<product name>" is already installed.` Uninstall the newer version first.
-- **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that every version matches, such as the main executable and its file version, or look the product up by its `upgradeCode`.
+- **Versions are compared on major.minor.patch only.** Builds that differ only in a prerelease tag or a build number count as the same version and replace each other, whichever is installed second.
+- **Upgrades and the downgrade check stay within one installation context.** A per-machine MSI does not find a per-user installation, or the other way round, so both stay installed. Keep `perMachine` (and `ALLUSERS`) the same across versions, and remove per-user installations before you deploy per-machine.
+- **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that matches this version and any later one, such as the main executable with a file version greater than or equal to the deployed version, or look the product up by its `upgradeCode` and compare its version.
 - **Uninstall.** `msiexec /x` takes the `.msi` that was installed, or its product code (`msiexec /x {PRODUCT-CODE} /qn`).
-- **Auto-update.** `electron-updater` does not update an MSI installation, and the `msi` target writes no update metadata (`latest.yml`). Deploy a new version by installing its MSI.
+- **Auto-update.** `electron-updater` does not update an MSI installation, and the `msi` target writes no update metadata (`latest.yml`). Deploy a new version by installing its MSI. An MSI built on its own contains no `app-update.yml`, so `electron-updater` stays inactive in it. When the same build also makes an `nsis` or `nsis-web` target, the MSI contains `app-update.yml`, and an MSI-installed app that calls `autoUpdater` downloads and runs the NSIS installer, which installs next to or over the MSI's files. Build the MSI in a separate build, or don't call `autoUpdater` in an MSI installation.
 
 ## Complete Example
 

@@ -25,10 +25,11 @@
     The install directory on the command line: msiexec /i app.msi INSTALLDIR="an absolute path". APPLICATIONFOLDER, the id of the directory, works too; INSTALLDIR wins.
     Both are secure properties, so they also reach the elevated part of an installation that a non-administrator starts.
     Sequence="first": with UI, the action runs in the UI sequence only, so it doesn't replace a directory chosen in InstallDirDlg.
+    NOT Installed: a maintenance installation (repair, or the same .msi run again) must not change the directory of the installed product. An upgrade has a new product code, so it is not Installed.
     -->
     <Property Id="INSTALLDIR" Secure="yes"/>
     <Property Id="APPLICATIONFOLDER" Secure="yes"/>
-    <SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR</SetProperty>
+    <SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR AND NOT Installed</SetProperty>
 
     {{ if (iconPath) { }}
     <Icon Id="${iconId}" SourceFile="${iconPath}"/>
