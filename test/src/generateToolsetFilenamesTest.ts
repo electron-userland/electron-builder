@@ -398,6 +398,8 @@ describe("TEST_MODE file discovery", () => {
       "test/src/updater/linux-pm/blackboxUpdateLinuxSignedManifest.e2e.ts",
       "test/src/updater/linux-pm/blackboxUpdateLinuxKeyRotation.e2e.ts",
       "test/src/generated/blackboxLinux/blackboxLinux__appimage-0.0.0.linux.Test.ts",
+      "test/src/updater/blackboxUpdateAppImageRules.e2e.ts",
+      "test/src/updater/blackboxUpdateAppImageDowngrade.e2e.ts",
     ]
     for (const f of linuxE2eOnly) {
       expect(fs.existsSync(f), `${f} must exist (renamed? update skipPerOSTests.linux and the CI e2e matrix)`).toBe(true)
@@ -414,7 +416,7 @@ describe("TEST_MODE file discovery", () => {
     // the tokens the CI e2e matrix passes (test/src/updater/test-specific-platforms.sh, .github/workflows/test.yaml)
     vi.stubEnv(
       "TEST_FILES",
-      "blackboxInstallTest,blackboxUpdateTest,blackboxUpdateLinuxNextLaunch,blackboxUpdateLinuxSignedManifest,blackboxUpdateLinuxKeyRotation,blackboxLinux__appimage"
+      "blackboxInstallTest,blackboxUpdateTest,blackboxUpdateLinuxNextLaunch,blackboxUpdateLinuxSignedManifest,blackboxUpdateLinuxKeyRotation,blackboxLinux__appimage,blackboxUpdateAppImageRules,blackboxUpdateAppImageDowngrade"
     )
     const selected = getAllTestFiles("linux", "all")
     for (const f of linuxE2eOnly) {
