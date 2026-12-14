@@ -224,6 +224,36 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
+  // The install directory is written to the registry, so an upgrade that names no directory stays where the product is; one that names
+  // a directory moves it there.
+  test("per-machine: an upgrade keeps a custom install directory, unless it names another", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const firstDir = path.join(await tmpDir.getTempDir({ prefix: "msi-remembered-dir" }), "CustomApp")
+      const secondDir = path.join(await tmpDir.getTempDir({ prefix: "msi-moved-dir" }), "MovedApp")
+      expect(`${firstDir}${secondDir}`).not.toMatch(/\s/)
+      const defaultDir = perMachineLayout(PER_MACHINE).installDir
+      const v1 = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
+      const v2 = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1")
+      const v3 = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.2")
+
+      await msiexec(expect, tmpDir, "install", ["/i", v1.file, `INSTALLDIR=${firstDir}`])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, firstDir), v1)
+
+      await msiexec(expect, tmpDir, "upgrade-remembered", ["/i", v2.file])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, firstDir), v2)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+      expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
+
+      await msiexec(expect, tmpDir, "upgrade-moved", ["/i", v3.file, `INSTALLDIR=${secondDir}`])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, secondDir), v3)
+      expect(existsSync(firstDir), `${firstDir} is removed`).toBe(false)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+
+      await msiexec(expect, tmpDir, "uninstall", ["/x", v3.file])
+      expectRemoved(expect, PER_MACHINE, perMachineLayout(PER_MACHINE, secondDir))
+    })
+  )
+
   // website/docs/msi.md documents `INSTALLDIR="C:\..."`, but template.xml on master defines APPLICATIONFOLDER only, so INSTALLDIR
   // is ignored. The branch fix/msi-installdir-property makes the documented property work: turn this into the test above with
   // `INSTALLDIR=${customDir}` when it lands.
