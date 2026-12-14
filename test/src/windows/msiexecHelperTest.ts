@@ -1,12 +1,15 @@
+import { execFileSync } from "child_process"
 import { writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, expect, vi } from "vitest"
-import { decodeMsiLog, describeMsiexecResult, parseMsiUninstallEntries, readMsiLogTail, runMsiexec, uninstallMsiProducts } from "../helpers/msiexec"
+import { decodeMsiLog, describeMsiexecResult, parseMsiUninstallEntries, parseWindowsSession, readMsiLogTail, runMsiexec, uninstallMsiProducts } from "../helpers/msiexec"
 import { runWindowsInstaller } from "../updater/blackboxInstallWindows"
 
 vi.mock("../updater/blackboxInstallWindows", () => ({ runWindowsInstaller: vi.fn() }))
+// the PowerShell run that lists the Uninstall registry keys
+vi.mock("child_process", async importOriginal => ({ ...(await importOriginal<typeof import("child_process")>()), execFileSync: vi.fn() }))
 
-// The parts of the msiexec helpers of msiInstall.e2e.ts that need neither msiexec nor the registry, so they run on every OS.
+// The msiexec helpers of msiInstall.e2e.ts with msiexec and PowerShell mocked, so they run on every OS and leave the machine alone.
 
 const LOG_TEXT = [
   "=== Verbose logging started ===",
@@ -35,6 +38,24 @@ describe("msiexec log", () => {
       "MSI (s) (5C:10) [10:00:00:000]: Product: Tést -- Installation failed.\nMSI (s) (5C:10) [10:00:00:001]: MainEngineThread is returning 1603"
     )
     expect((await readMsiLogTail(logFile)).split("\n")).toHaveLength(3)
+  })
+
+  test("the tail leaves out the property dump and starts with the earlier lines that name the failure", async ({ tmpDir }) => {
+    const logFile = path.join(await tmpDir.createTempDir({ prefix: "msi-log" }), "install.log")
+    const lines = [
+      "Action start 10:00:00: InstallFiles.",
+      "Error 1925. You do not have sufficient privileges to complete this installation for all users of the machine.",
+      "Action ended 10:00:01: InstallFiles. Return value 3.",
+      "Action start 10:00:01: Rollback.",
+      "Action ended 10:00:02: INSTALL. Return value 3.",
+      "Property(S): UpgradeCode = {0A1B2C3D-0000-1111-2222-333344445555}",
+      "Property(C): ALLUSERS = 1",
+      "MSI (s) (5C:10) [10:00:02:000]: MainEngineThread is returning 1603",
+    ]
+    await writeFile(logFile, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(lines.join("\r\n"), "utf16le")]))
+
+    expect(await readMsiLogTail(logFile)).toBe([lines[0], lines[1], lines[2], lines[3], lines[4], lines[7]].join("\n"))
+    expect(await readMsiLogTail(logFile, 2)).toBe([lines[1], lines[2], "[...]", lines[4], lines[7]].join("\n"))
   })
 
   test("a missing log is reported instead of thrown, and the exit code stays in the message", async ({ tmpDir }) => {
@@ -67,6 +88,21 @@ describe("Uninstall registry entries", () => {
     expect(() => parseMsiUninstallEntries(JSON.stringify([{ ...entry, hive: "HKU" }]))).toThrow("Unexpected Uninstall registry entry")
     expect(() => parseMsiUninstallEntries(JSON.stringify([{ hive: "HKLM" }]))).toThrow("Unexpected Uninstall registry entry")
     expect(() => parseMsiUninstallEntries("Get-ChildItem : Access denied")).toThrow(SyntaxError)
+  })
+})
+
+describe("Windows session", () => {
+  const session = { elevated: false, desktop: "C:\\Users\\tést\\OneDrive\\Desktop", commonDesktop: "C:\\Users\\Public\\Desktop" }
+
+  test("elevation and the Desktop folders, with or without a byte order mark", () => {
+    expect(parseWindowsSession(`${JSON.stringify(session)}\r\n`)).toEqual(session)
+    expect(parseWindowsSession(`\uFEFF${JSON.stringify({ ...session, elevated: true })}`)).toEqual({ ...session, elevated: true })
+  })
+
+  test("an answer of another shape is an error, not a session that is not elevated", () => {
+    expect(() => parseWindowsSession(JSON.stringify({ ...session, elevated: "True" }))).toThrow("Unexpected Windows session")
+    expect(() => parseWindowsSession(JSON.stringify({ ...session, desktop: "" }))).toThrow("Unexpected Windows session")
+    expect(() => parseWindowsSession(JSON.stringify({ elevated: true, desktop: session.desktop }))).toThrow("Unexpected Windows session")
   })
 })
 
@@ -110,10 +146,64 @@ describe("runMsiexec", () => {
   })
 })
 
-// Runs in `finally` blocks: without PowerShell (off Windows) or without such a product it has nothing to do, and says so at most.
-test("uninstallMsiProducts does not throw when the products cannot be listed or there are none", async ({ tmpDir }) => {
-  const logDir = await tmpDir.createTempDir({ prefix: "msi-cleanup" })
+// Runs in `finally` blocks, where it must not replace the error of the test: whatever goes wrong, it resolves.
+describe("uninstallMsiProducts", () => {
+  const installer = vi.mocked(runWindowsInstaller)
+  const powershell = vi.mocked(execFileSync)
+  const first = { hive: "HKLM", productCode: "{0A1B2C3D-0000-1111-2222-333344445555}", displayName: "EB MSI", displayVersion: "1.0.0.0" }
+  const second = { ...first, productCode: "{FFFFFFFF-0000-1111-2222-333344445555}", displayVersion: "1.0.1.0" }
 
-  await expect(uninstallMsiProducts("EB MSI helper test: no such product", logDir)).resolves.toBeUndefined()
-  expect(runWindowsInstaller).not.toHaveBeenCalled()
+  afterEach(() => {
+    installer.mockReset()
+    powershell.mockReset()
+  })
+
+  test("does nothing when the products cannot be listed or there are none", async ({ tmpDir }) => {
+    const logDir = await tmpDir.createTempDir({ prefix: "msi-cleanup" })
+
+    powershell.mockImplementationOnce(() => {
+      throw new Error("spawnSync powershell.exe ENOENT")
+    })
+    await expect(uninstallMsiProducts("EB MSI", logDir)).resolves.toBeUndefined()
+
+    powershell.mockReturnValueOnce("[]")
+    await expect(uninstallMsiProducts("EB MSI", logDir)).resolves.toBeUndefined()
+
+    expect(powershell).toHaveBeenCalledTimes(2)
+    expect(powershell.mock.calls[1][0]).toBe("powershell.exe")
+    expect(powershell.mock.calls[1][2]?.env?.EB_MSI_DISPLAY_NAME).toBe("EB MSI")
+    expect(installer).not.toHaveBeenCalled()
+  })
+
+  test("uninstalls every product by its ProductCode", async ({ tmpDir }) => {
+    const logDir = await tmpDir.createTempDir({ prefix: "msi-cleanup" })
+    powershell.mockReturnValue(JSON.stringify([first, second]))
+    installer.mockResolvedValue(0)
+
+    await expect(uninstallMsiProducts("EB MSI", logDir)).resolves.toBeUndefined()
+
+    expect(installer.mock.calls.map(call => call[1].slice(0, 5))).toEqual([
+      ["/x", first.productCode, "/qn", "/norestart", "/l*v"],
+      ["/x", second.productCode, "/qn", "/norestart", "/l*v"],
+    ])
+    for (const call of installer.mock.calls) {
+      expect(call[0]).toBe("msiexec.exe")
+      expect(call[1]).toHaveLength(6)
+      expect(path.dirname(call[1][5])).toBe(logDir)
+    }
+  })
+
+  test("an msiexec that cannot run or that fails is not thrown, and the next product is still uninstalled", async ({ tmpDir }) => {
+    const logDir = await tmpDir.createTempDir({ prefix: "msi-cleanup" })
+    powershell.mockReturnValue(JSON.stringify([first, second]))
+
+    installer.mockRejectedValueOnce(new Error("msiexec.exe /x did not exit within 300000 ms")).mockResolvedValueOnce(0)
+    await expect(uninstallMsiProducts("EB MSI", logDir)).resolves.toBeUndefined()
+    expect(installer).toHaveBeenCalledTimes(2)
+
+    installer.mockResolvedValueOnce(1603).mockResolvedValueOnce(0)
+    await expect(uninstallMsiProducts("EB MSI", logDir)).resolves.toBeUndefined()
+    expect(installer).toHaveBeenCalledTimes(4)
+    expect(installer.mock.calls[3][1].slice(0, 2)).toEqual(["/x", second.productCode])
+  })
 })
