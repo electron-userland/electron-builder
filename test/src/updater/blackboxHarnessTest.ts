@@ -185,6 +185,13 @@ describe("launchAndWaitForQuit in the Parallels VM", () => {
     expect(refused).toContain("$env:AUTO_UPDATER_TEST_ALLOW_INSECURE_FEED='false'")
     expect(refused).not.toContain("AUTO_UPDATER_TEST_ALLOW_INSECURE_FEED='true'")
   })
+
+  test("reads the version with its prerelease components", async ({ expect, tmpDir }) => {
+    const vm = new ScriptedVm(() => Promise.resolve("APP_VERSION: 1.0.2-beta.1"))
+    const updateConfigPath = await servedUpdateConfig(tmpDir, "http://10.211.55.2:8080")
+    const result = await launchAndWaitForQuit({ appPath: "C:\\TestApp\\TestApp.exe", vm, updateConfigPath, expectedVersion: "1.0.2-beta.1", packageManagerToTest: "" })
+    expect(result.version).toBe("1.0.2-beta.1")
+  })
 })
 
 describe("expectRejectedUpdate", () => {
