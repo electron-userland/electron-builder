@@ -21,8 +21,9 @@ import {
   ScenarioContext,
   updateHop,
   withEmptyUpdaterCaches,
+  writeServedUpdateConfig,
 } from "./blackboxUpdateHelpers"
-import { readUpdateManifest } from "./signedManifestTestUtil"
+import { readEmbeddedUpdateConfig, readUpdateManifest } from "./signedManifestTestUtil"
 
 // Downgrades and channel switches on real updates of the test app: autoUpdater.allowDowngrade, and autoUpdater.channel, whose setter
 // turns allowDowngrade on (AppUpdater.ts). What the app did is read from what it installed and from the requests the feed recorded.
@@ -87,8 +88,13 @@ async function expectNoUpdate(ctx: ScenarioContext, installedVersion: string, ch
  *   3. `allowDowngrade = true` installs the older 1.0.0
  *   4. the feed serves the beta build: with the default channel the app asks for `latest*.yml`, which is not there, and stays at 1.0.0
  *   5. `channel = "beta"` reads `beta*.yml` and installs 1.0.2-beta.1
- *   6. the feed serves 1.0.0 again: the beta app does not go back to it by default
- *   7. `channel = "latest"` alone installs the older 1.0.0 (the beta user who goes back to the stable channel)
+ *   6. the feed serves 1.0.0 again, and the update config names the beta channel, as the app-update.yml embedded into the beta build
+ *      does: the beta app asks for `beta*.yml` alone, which is not there, and stays at 1.0.2-beta.1
+ *   7. `channel = "latest"` alone overrides the configured channel, reads `latest*.yml` and installs the older 1.0.0 (the beta user who
+ *      goes back to the stable channel)
+ *
+ * The update config the launches read replaces the embedded app-update.yml, so up to step 5 it has no channel (as the stable builds
+ * embed none) and from step 6 on it has the beta channel.
  *
  * The downloads are differential where the target allows it (see isDifferentialOnFirstHop and isDifferentialAfterFirstUpdate): a
  * downgrade takes the same download path as an upgrade.
@@ -177,11 +183,17 @@ export async function runDowngradeAndChannelSwitchTest(
         expect(betaRequests).toContain(`/${channelFiles.beta}`)
         expect(betaRequests).not.toContain(`/${channelFiles.latest}`)
 
-        // 6. The stable channel is behind the installed beta version: no downgrade by default.
+        // 6. The beta build embeds its channel (detectUpdateChannel), and the served config, which replaces the embedded one, now names
+        // it too: the installed beta version reads the beta channel by default, and never sees the stable version.
+        expect((await readEmbeddedUpdateConfig(outDirs[2].dir)).channel).toBe("beta")
+        expect((await readEmbeddedUpdateConfig(outDirs[1].dir)).channel).toBeUndefined()
+        await writeServedUpdateConfig(ctx.updateConfigPath, { ...ctx.serverConfig, channel: "beta" })
         await serve(1)
-        await expectNoUpdate(ctx, BETA_VERSION_NUMBER, channelFiles.latest, {})
+        feed.clearRequests()
+        await expectRejectedUpdate(ctx, { installedVersion: BETA_VERSION_NUMBER, expectedErrorCode: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND", manifests: "unsigned" })
+        expect(await requestedPaths()).toEqual([`/${channelFiles.beta}`])
 
-        // 7. Setting the channel alone allows the downgrade to the stable version.
+        // 7. Setting the channel alone overrides the configured one and allows the downgrade to the stable version.
         feed.clearRequests()
         await updateHop(expect, {
           ...ctx,
@@ -194,7 +206,9 @@ export async function runDowngradeAndChannelSwitchTest(
             }
           },
         })
-        expect(await requestedPaths()).toContain(`/${channelFiles.latest}`)
+        const stableRequests = await requestedPaths()
+        expect(stableRequests).toContain(`/${channelFiles.latest}`)
+        expect(stableRequests).not.toContain(`/${channelFiles.beta}`)
       },
     })
   )
