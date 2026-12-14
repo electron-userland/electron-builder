@@ -381,6 +381,19 @@ export class NsisTarget extends Target {
         )
     }
 
+    // installer.nsi: a silent install in the per-machine mode without an installation to update asks for elevation since v27
+    if (!oneClick && !isPerMachine && options.selectPerMachineByDefault === true) {
+      log
+        .once("nsis-silent-per-machine-install-elevates")
+        .warn(
+          { target: this.name, solution: "run a silent install with administrator rights, or pass /currentuser to it to install per-user" },
+          "Since electron-builder v27, a silent install (/S) of an assisted NSIS installer with selectPerMachineByDefault that is not run with administrator rights and finds no installation " +
+            "asks for elevation instead of installing per-machine without it: Windows shows a UAC prompt, and the installer exits with code 1223 when the prompt is declined " +
+            "(with allowElevation false it exits with code 740 without a prompt). " +
+            "See https://www.electron.build/docs/migration/v27-runtime-changes#nsis-silent-per-machine-install-elevates"
+        )
+    }
+
     const uninstallAppKey = this.appGuid.replace(/\\/g, " - ")
     const defines: Defines = {
       APP_ID: appInfo.id,

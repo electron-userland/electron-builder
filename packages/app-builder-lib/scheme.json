@@ -4919,7 +4919,7 @@
       "properties": {
         "allowElevation": {
           "default": true,
-          "description": "*assisted installer only.* Allow requesting for elevation. If false, user will have to restart installer with elevated permissions.",
+          "description": "*assisted installer only.* Allow requesting for elevation. If false, user will have to restart installer with elevated permissions.\nWith `selectPerMachineByDefault`, a silent install (`/S`) that gets neither `/allusers` nor `/currentuser`, finds no installation and\nis not run with administrator rights then exits with code `740` (`ERROR_ELEVATION_REQUIRED`) instead of asking for elevation.",
           "type": "boolean"
         },
         "allowToChangeInstallationDirectory": {
@@ -5187,7 +5187,7 @@
         },
         "selectPerMachineByDefault": {
           "default": false,
-          "description": "Whether to set per-machine or per-user installation as default selection on the install mode installer page.",
+          "description": "Whether to set per-machine or per-user installation as default selection on the install mode installer page.\n\nA silent install (`/S`) of an assisted installer shows no install mode page: with this option, one that gets neither `/allusers` nor\n`/currentuser` and finds no installation installs per-machine. When it is not run with administrator rights, it restarts itself\nelevated, which shows a UAC prompt, and exits with code `1223` when the prompt is declined. Pass `/currentuser` for a per-user silent\ninstall.",
           "type": "boolean"
         },
         "shortcutName": {
@@ -5271,7 +5271,7 @@
       "properties": {
         "allowElevation": {
           "default": true,
-          "description": "*assisted installer only.* Allow requesting for elevation. If false, user will have to restart installer with elevated permissions.",
+          "description": "*assisted installer only.* Allow requesting for elevation. If false, user will have to restart installer with elevated permissions.\nWith `selectPerMachineByDefault`, a silent install (`/S`) that gets neither `/allusers` nor `/currentuser`, finds no installation and\nis not run with administrator rights then exits with code `740` (`ERROR_ELEVATION_REQUIRED`) instead of asking for elevation.",
           "type": "boolean"
         },
         "allowToChangeInstallationDirectory": {
@@ -5552,7 +5552,7 @@
         },
         "selectPerMachineByDefault": {
           "default": false,
-          "description": "Whether to set per-machine or per-user installation as default selection on the install mode installer page.",
+          "description": "Whether to set per-machine or per-user installation as default selection on the install mode installer page.\n\nA silent install (`/S`) of an assisted installer shows no install mode page: with this option, one that gets neither `/allusers` nor\n`/currentuser` and finds no installation installs per-machine. When it is not run with administrator rights, it restarts itself\nelevated, which shows a UAC prompt, and exits with code `1223` when the prompt is declined. Pass `/currentuser` for a per-user silent\ninstall.",
           "type": "boolean"
         },
         "shortcutName": {

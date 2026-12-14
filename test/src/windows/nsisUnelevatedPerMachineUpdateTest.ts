@@ -5,9 +5,9 @@ import { NsisTarget } from "app-builder-lib/src/targets/win/nsis/NsisTarget"
 import { nsisEscapeString } from "app-builder-lib/src/targets/win/nsis/nsisScriptGenerator"
 import { nsisTemplatesDir, UninstallerReader } from "app-builder-lib/src/targets/win/nsis/nsisUtil"
 import { getMakeNsisPath } from "app-builder-lib/src/toolsets/nsis"
-import { spawnAndWriteWithOutput } from "builder-util"
+import { log, spawnAndWriteWithOutput } from "builder-util"
 import { CancellationToken } from "builder-util-runtime"
-import { mkdir } from "fs/promises"
+import { mkdir, readFile } from "fs/promises"
 import * as path from "path"
 import { TmpDir } from "temp-file"
 import { afterEach, MockInstance, vi } from "vitest"
@@ -241,43 +241,112 @@ for (const { name, nsis, extraDefines, installer, uninstaller } of cases) {
   })
 }
 
-// installer.nsi: a silent install that initMultiUser put in the per-machine mode without an installation to update
-// (nsis.selectPerMachineByDefault) elevates when it isn't admin, as a silent update of a per-machine installation does. Every guard is
-// part of the block: only without a per-machine installation (that case is handled before it, with allowUnelevatedPerMachineUpdate),
-// only in the per-machine mode, only when silent and only when not admin.
-function elevatesSilentPerMachineInstall(lines: Array<string>): boolean {
-  return blockFinder(lines)([
-    "StrCmp `$hasPerMachineInstallation` `1` `_LogicLib_` ``",
-    "StrCmp `$installMode` `all` `` `_LogicLib_`",
-    "IfSilent `` `_LogicLib_`",
-    "UAC::_ 2s",
-    "pop $_LOGICLIB_TEMP",
-    "StrCmp `$_LOGICLIB_TEMP` `0` `` `_LogicLib_`",
-    "ShowWindow $HWNDPARENT 0",
-    "UAC::_ 0",
-  ])
+// installer.nsi, the install section of an assisted installer without perMachine, for a silent run:
+// - innerInstanceInstallsPerMachine: the elevated instance installs per-machine, whatever initMultiUser selected for its account. Only
+//   when silent and only in the inner instance, and before the blocks that elevate.
+// - withoutInstallation: what a run does that is in the per-machine mode without a per-machine installation to update
+//   (nsis.selectPerMachineByDefault) and isn't admin. "elevates", as a silent update of a per-machine installation does, and then quits;
+//   "exits with 740" without asking (nsis.allowElevation false). Every guard is part of the block: only without a per-machine
+//   installation (that case is handled before it, with allowUnelevatedPerMachineUpdate), only in the per-machine mode, only when silent
+//   and only when not admin. The block follows the one for the update, it is not part of it.
+function silentPerMachineInstall(lines: Array<string>) {
+  // LogicLib's numbered labels are kept: they tell where a block ends
+  const section = lines.findIndex(line => line.startsWith('Section "install"'))
+  const statements = (section < 0 ? [] : lines.slice(section, lines.indexOf("SectionEnd", section))).map(line => line.replace(/\s+[;#] .*$/, ""))
+  const jumpIfNot = (statement: string | undefined, pattern: string) => new RegExp(`^${pattern}$`).exec(statement ?? "")?.[1]
+
+  const innerInstance = statements.findIndex(
+    (_, i) =>
+      jumpIfNot(statements[i], "IfSilent `` `(_LogicLib_\\w+)`") != null &&
+      statements[i + 1] === "UAC::_ 3s" &&
+      statements[i + 2] === "pop $_LOGICLIB_TEMP" &&
+      statements[i + 3] === `StrCmp \`$_LOGICLIB_TEMP\` \`0\` \`${jumpIfNot(statements[i], "IfSilent `` `(_LogicLib_\\w+)`")}\` \`\`` &&
+      statements[i + 4] === "StrCpy $installMode all"
+  )
+
+  // ${if} $hasPerMachineInstallation == "1": ends at the label it jumps to
+  const update = statements.findIndex(it => jumpIfNot(it, "StrCmp `\\$hasPerMachineInstallation` `1` `` `(_LogicLib_\\w+)`") != null)
+  const updateEnd = update < 0 ? -1 : statements.indexOf(`${jumpIfNot(statements[update], "StrCmp `\\$hasPerMachineInstallation` `1` `` `(_LogicLib_\\w+)`")}:`, update)
+
+  let withoutInstallation: "elevates" | "exits with 740" | "none" = "none"
+  const start = statements.findIndex(it => jumpIfNot(it, "StrCmp `\\$hasPerMachineInstallation` `1` `(_LogicLib_\\w+)` ``") != null)
+  if (start >= 0) {
+    const end = jumpIfNot(statements[start], "StrCmp `\\$hasPerMachineInstallation` `1` `(_LogicLib_\\w+)` ``")
+    const guards = [
+      "StrCmp `$installMode` `all` `` `" + end + "`",
+      "IfSilent `` `" + end + "`",
+      "UAC::_ 2s",
+      "pop $_LOGICLIB_TEMP",
+      "StrCmp `$_LOGICLIB_TEMP` `0` `` `" + end + "`",
+    ]
+    const bodyStart = start + 1 + guards.length
+    const body = statements.slice(bodyStart, statements.indexOf(`${end}:`, bodyStart))
+    if (guards.every((guard, i) => statements[start + 1 + i] === guard) && updateEnd >= 0 && updateEnd < start && body.at(-1) === "Quit") {
+      if (body[0] === "ShowWindow $HWNDPARENT 0" && body[1] === "UAC::_ 0") {
+        withoutInstallation = "elevates"
+      } else if (body.length === 2 && body[0] === "SetErrorLevel 740") {
+        withoutInstallation = "exits with 740"
+      }
+    }
+  }
+  return { innerInstanceInstallsPerMachine: innerInstance >= 0 && innerInstance < update, withoutInstallation }
 }
 
-const silentPerMachineInstallCases: Array<{ name: string; nsis: Configuration["nsis"]; installer: boolean }> = [
-  { name: "assisted, selectPerMachineByDefault", nsis: { oneClick: false, selectPerMachineByDefault: true }, installer: true },
+type SilentPerMachineInstall = ReturnType<typeof silentPerMachineInstall>
+const noSilentPerMachineInstall: SilentPerMachineInstall = { innerInstanceInstallsPerMachine: false, withoutInstallation: "none" }
+const silentPerMachineInstallElevates: SilentPerMachineInstall = { innerInstanceInstallsPerMachine: true, withoutInstallation: "elevates" }
+
+const silentPerMachineInstallCases: Array<{ name: string; nsis: Configuration["nsis"]; installer: SilentPerMachineInstall }> = [
+  { name: "assisted, selectPerMachineByDefault", nsis: { oneClick: false, selectPerMachineByDefault: true }, installer: silentPerMachineInstallElevates },
   // the mode is a runtime value: the check doesn't depend on the option
-  { name: "assisted", nsis: { oneClick: false }, installer: true },
-  { name: "assisted, allowUnelevatedPerMachineUpdate", nsis: { oneClick: false, selectPerMachineByDefault: true, allowUnelevatedPerMachineUpdate: true }, installer: true },
+  { name: "assisted", nsis: { oneClick: false }, installer: silentPerMachineInstallElevates },
+  {
+    name: "assisted, allowUnelevatedPerMachineUpdate",
+    nsis: { oneClick: false, selectPerMachineByDefault: true, allowUnelevatedPerMachineUpdate: true },
+    installer: silentPerMachineInstallElevates,
+  },
+  // the installer doesn't ask for elevation
+  {
+    name: "assisted, allowElevation false",
+    nsis: { oneClick: false, selectPerMachineByDefault: true, allowElevation: false },
+    installer: { innerInstanceInstallsPerMachine: true, withoutInstallation: "exits with 740" },
+  },
   // always elevated (RequestExecutionLevel admin)
-  { name: "assisted perMachine", nsis: { oneClick: false, perMachine: true, selectPerMachineByDefault: true }, installer: false },
-  { name: "one-click", nsis: { selectPerMachineByDefault: true }, installer: false },
-  { name: "one-click perMachine", nsis: { perMachine: true }, installer: false },
+  { name: "assisted perMachine", nsis: { oneClick: false, perMachine: true, selectPerMachineByDefault: true }, installer: noSilentPerMachineInstall },
+  { name: "one-click", nsis: { selectPerMachineByDefault: true }, installer: noSilentPerMachineInstall },
+  { name: "one-click perMachine", nsis: { perMachine: true }, installer: noSilentPerMachineInstall },
 ]
 
 for (const { name, nsis, installer } of silentPerMachineInstallCases) {
-  test(`silent install in the per-machine mode without an installation elevates: ${name}`, async ({ expect, tmpDir }) => {
+  test(`silent install in the per-machine mode without an installation: ${name}`, async ({ expect, tmpDir }) => {
     const scripts = await captureScripts(tmpDir, nsis)
     const dir = await tmpDir.getTempDir({ prefix: "nsis-ppo" })
-    const lines = await preprocess(dir, scripts.installer)
     expect({
-      installer: elevatesSilentPerMachineInstall(lines),
+      installer: silentPerMachineInstall(await preprocess(dir, scripts.installer)),
       // the uninstaller has no install section
-      uninstaller: elevatesSilentPerMachineInstall(await preprocess(dir, scripts.uninstaller)),
-    }).toStrictEqual({ installer, uninstaller: false })
+      uninstaller: silentPerMachineInstall(await preprocess(dir, scripts.uninstaller)),
+    }).toStrictEqual({ installer, uninstaller: noSilentPerMachineInstall })
   })
 }
+
+// The build warning about the elevation of a silent install links this section of the runtime changes page.
+const DOCS_ANCHOR = "nsis-silent-per-machine-install-elevates"
+
+test("the runtime changes page has the section that the silent per-machine install warning links", async ({ expect }) => {
+  const doc = await readFile(path.join(__dirname, "../../../website/docs/migration/v27-runtime-changes.md"), "utf8")
+  expect(doc).toContain(`{#${DOCS_ANCHOR}}`)
+})
+
+test("only an assisted installer without perMachine that selects the per-machine mode by default gets the silent install warning", async ({ expect, tmpDir }) => {
+  const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
+  const warns = async (nsis: Configuration["nsis"]) => {
+    log.resetLimits("nsis-silent-per-machine-install-elevates")
+    warn.mockClear()
+    await isDefined(tmpDir, nsis)
+    return warn.mock.calls.some(call => call.some(it => typeof it === "string" && it.includes(`/v27-runtime-changes#${DOCS_ANCHOR}`)))
+  }
+  expect(await warns({ oneClick: false, selectPerMachineByDefault: true })).toBe(true)
+  expect(await warns({ oneClick: false })).toBe(false)
+  expect(await warns({ oneClick: false, perMachine: true, selectPerMachineByDefault: true })).toBe(false)
+  expect(await warns({ selectPerMachineByDefault: true })).toBe(false)
+})
