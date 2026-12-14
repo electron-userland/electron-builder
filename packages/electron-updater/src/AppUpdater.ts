@@ -1929,7 +1929,7 @@ function parseBlockMapData(data: Buffer, source: string, maxSize: number, expect
 
 /**
  * Checks `data` against the `blockMapSha512` of the update manifest, a base64 SHA-512 (the field is new, so unlike `sha512` it has no
- * legacy hex form). Nothing is checked when the manifest has none (electron-builder does not write it yet).
+ * legacy hex form). Nothing is checked when the manifest has none (manifests from earlier electron-builder versions, or written by other tools).
  */
 function verifyBlockMapSha512(data: Buffer, expected: string | null | undefined, source: string): void {
   if (expected == null) {
