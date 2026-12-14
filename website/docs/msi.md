@@ -16,7 +16,7 @@ MSI packages use Windows Installer technology and are the standard format for en
 |---|---|---|---|
 | Enterprise deployment | Excellent | Limited | None |
 | Silent install | `/quiet` flag | `/S` switch ([details](nsis.md#silent-install)) | N/A |
-| Group Policy | Yes | No | No |
+| Group Policy software installation | Yes | No | No |
 | Customizability | Moderate (WiX) | Excellent | N/A |
 | UI flexibility | Limited | Highly customizable | N/A |
 | File size | Typically larger | Compressed | No overhead |
