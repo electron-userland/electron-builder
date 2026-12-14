@@ -61,6 +61,12 @@ export function parseDn(seq: string): Map<string, string> {
     const ch = seq[i]
     if (quoted) {
       if (ch === '"') {
+        // inside a quoted value, two adjacent quotes are one quote of the value (as Windows writes it in a certificate subject)
+        if (seq[i + 1] === '"') {
+          token += ch
+          i++
+          continue
+        }
         quoted = false
         continue
       }
@@ -71,6 +77,11 @@ export function parseDn(seq: string): Map<string, string> {
       }
 
       if (ch === "\\") {
+        // a backslash as the last character escapes nothing: it is a character of the last value
+        if (i === seq.length - 1) {
+          token += ch
+          continue
+        }
         // a run of \XX hex pairs is the UTF-8 encoding of the escaped characters
         const hexPairs = /^(?:\\[0-9a-fA-F]{2})+/.exec(seq.slice(i))
         if (hexPairs == null) {

@@ -8973,7 +8973,7 @@
           ]
         },
         "remoteToken": {
-          "description": "Authentication token for remote updates",
+          "description": "Authentication token for remote updates, for a `remoteReleases` repository on any host.\n\nIf unset, `GH_TOKEN` or `GITHUB_TOKEN` is used when `remoteReleases` is `true` or starts with `https://github.com/`.\nFor a repository on another host that needs a token, such as GitHub Enterprise, set this option.",
           "type": [
             "null",
             "string"

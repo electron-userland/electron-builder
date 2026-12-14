@@ -19,8 +19,8 @@ minimumReleaseAgeExclude:
   - '@esbuild/*' # platform binaries released in lockstep with esbuild 0.28.1
   # Renovate security update: js-yaml@4.3.2
   - js-yaml@4.3.2
-  # Renovate security update: tar@7.5.21
-  - tar@7.5.21
+  # Renovate security update: tar@7.5.24
+  - tar@7.5.24
   # Renovate security update: undici@7.29.0 || 7.29.1 || 7.30.1
   - undici@7.29.0 || 7.29.1 || 7.30.1
   # Renovate security update: form-data@4.0.6
@@ -30,8 +30,8 @@ minimumReleaseAgeExclude:
   - markdown-it@14.3.3
   # Renovate security update: electron@42.11.16
   - electron@42.11.16
-  # Renovate security update: tar@8.0.0
-  - tar@8.0.0
+  # Renovate security update: tar@8.0.2
+  - tar@8.0.2
 patchedDependencies:
   '@changesets/cli@2.29.7': patches/@changesets__cli@2.29.7.patch
   '@changesets/assemble-release-plan@6.0.9': patches/@changesets__assemble-release-plan@6.0.9.patch

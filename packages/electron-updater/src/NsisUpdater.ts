@@ -692,9 +692,10 @@ export class NsisUpdater extends BaseUpdater {
 
     try {
       const newUrl = new URL(packageInfo.path)
+      const downloadedUpdateHelper = await this.getOrCreateDownloadHelper()
       const downloadOptions: DifferentialDownloaderOptions = {
         newUrl,
-        oldFile: path.join(this.downloadedUpdateHelper!.cacheDir, CURRENT_APP_PACKAGE_FILE_NAME),
+        oldFile: path.join(downloadedUpdateHelper.cacheDir, CURRENT_APP_PACKAGE_FILE_NAME),
         logger: this.log,
         newFile: packagePath,
         requestHeaders: this.downloadRequestHeaders(newUrl, downloadUpdateOptions),

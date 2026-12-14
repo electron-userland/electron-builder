@@ -22,7 +22,7 @@ export class TraversalNodeModulesCollector extends NodeModulesCollector<Traverse
   }
 
   protected async collectAllDependencies(tree: TraversedDependency, appPackageName: string) {
-    for (const [packageKey, value] of Object.entries({ ...tree.dependencies, ...tree.optionalDependencies })) {
+    for (const [packageKey, value] of Object.entries({ ...tree.dependencies, ...tree.optionalDependencies, ...tree.peerDependencies })) {
       const normalizedDep = this.normalizePackageVersion(packageKey, value)
       this.allDependencies.set(normalizedDep.id, normalizedDep.pkgOverride)
       await this.collectAllDependencies(value, appPackageName)
@@ -36,7 +36,8 @@ export class TraversalNodeModulesCollector extends NodeModulesCollector<Traverse
     }
     this.productionGraph[dependencyId] = { dependencies: [] }
 
-    const prodDependencies = { ...(tree.dependencies || {}), ...(tree.optionalDependencies || {}) }
+    // same order as `buildNodeModulesTreeManually` builds them, so a package is graphed from its first, fully built occurrence
+    const prodDependencies = { ...tree.dependencies, ...tree.optionalDependencies, ...tree.peerDependencies }
 
     const collectedDependencies: string[] = []
     for (const packageName in prodDependencies) {
@@ -49,7 +50,7 @@ export class TraversalNodeModulesCollector extends NodeModulesCollector<Traverse
   }
 
   /**
-   * Builds a dependency tree using only package.json dependencies and optionalDependencies.
+   * Builds a dependency tree using only package.json dependencies, optionalDependencies and installed peerDependencies.
    * This skips devDependencies and uses Node.js module resolution (require.resolve).
    */
   private async buildNodeModulesTreeManually(baseDir: string, aliasName: string | undefined): Promise<TraversedDependency> {
@@ -124,12 +125,20 @@ export class TraversalNodeModulesCollector extends NodeModulesCollector<Traverse
         this.cache.logSummary[LogMessageByKey.PKG_OPTIONAL_NOT_INSTALLED].push(`${depName}@${version}`)
       })
 
+      // An installed peer is needed at runtime (see `isCollectedPeer`); one that is not installed is skipped. Peers also
+      // declared as (optional) dependencies are built above.
+      const peers = Object.entries(pkg.peerDependencies ?? {}).filter(
+        ([depName]) => pkg.dependencies?.[depName] == null && pkg.optionalDependencies?.[depName] == null && this.isCollectedPeer(depName, pkg)
+      )
+      const peerDeps = await buildPackage(Object.fromEntries(peers), () => {})
+
       return {
         name: moduleName,
         version: pkg.version,
         path: resolvedPackageDir,
         dependencies: Object.keys(prodDeps).length > 0 ? prodDeps : undefined,
         optionalDependencies: Object.keys(optionalDeps).length > 0 ? optionalDeps : undefined,
+        peerDependencies: Object.keys(peerDeps).length > 0 ? peerDeps : undefined,
       }
     }
 

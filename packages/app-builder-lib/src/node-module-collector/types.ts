@@ -4,6 +4,7 @@ export type PackageJson = {
   dependencies?: Record<string, string>
   devDependencies?: Record<string, string>
   peerDependencies?: Record<string, string>
+  peerDependenciesMeta?: Record<string, { optional?: boolean }>
   optionalDependencies?: Record<string, string>
   workspaces?: string[] | { packages: string[] }
   // npm platform constraints (e.g. `@esbuild/darwin-arm64` declares `cpu: ["arm64"], os: ["darwin"]`)
@@ -43,10 +44,20 @@ export interface NpmDependency extends Dependency<NpmDependency, string> {
   readonly _dependencies?: {
     [packageName: string]: string
   }
+  readonly peerDependencies?: {
+    [packageName: string]: string
+  }
+  readonly peerDependenciesMeta?: {
+    [packageName: string]: { optional?: boolean }
+  }
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface TraversedDependency extends Dependency<TraversedDependency, TraversedDependency> {}
+export interface TraversedDependency extends Dependency<TraversedDependency, TraversedDependency> {
+  // only the installed peers, see `TraversalNodeModulesCollector.buildNodeModulesTreeManually`
+  readonly peerDependencies?: {
+    [packageName: string]: TraversedDependency
+  }
+}
 
 export type Dependency<T, V> = Dependencies<T, V> & ParsedDependencyTree
 

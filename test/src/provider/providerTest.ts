@@ -1,7 +1,7 @@
 import { serializeToYaml } from "builder-util"
 import { CancellationToken, UpdateInfo } from "builder-util-runtime"
 import { Provider, ProviderRuntimeOptions } from "electron-updater"
-import { feedBaseUrlOf, parseUpdateInfo } from "electron-updater/src/providers/Provider"
+import { feedBaseUrlOf, findFile, parseUpdateInfo, resolveFiles } from "electron-updater/src/providers/Provider"
 import type { ResolvedUpdateFileInfo } from "electron-updater/src/types"
 import { readFileSync } from "fs"
 import { OutgoingHttpHeaders } from "http"
@@ -406,4 +406,74 @@ test.for([
   // the message embeds the whole channel file, so only the code is checked
   expect(() => parseUpdateInfo(yaml, "latest.yml", CHANNEL_FILE_URL)).toThrow(expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_INFO" }))
   expect(performance.now() - start).toBeLessThan(1000)
+})
+
+// findFile also reads each file's own name (its url in the channel file), which is parsed without a schema: a file whose url is missing,
+// or not a string (YAML reads `url: 1.1` as a number), is told by the path of its resolved URL alone, so the installer after it is still found
+test.for([
+  ["missing", "  - sha512: abc\n"],
+  ["a number", "  - url: 1.1\n    sha512: abc\n"],
+])("findFile - skips a file whose url in the channel file is %s", ([_name, entry], { expect }) => {
+  const yaml = `version: 1.1.0\nfiles:\n${entry}  - url: TestApp Setup 1.1.0.exe\n    sha512: abc\npath: TestApp Setup 1.1.0.exe\nsha512: abc\nreleaseDate: '2024-01-01T00:00:00.000Z'\n`
+  const files = resolveFiles(parseUpdateInfo(yaml, "latest.yml", CHANNEL_FILE_URL), new URL("https://example.com/"))
+  expect(findFile(files, "exe")?.info.url).toBe("TestApp Setup 1.1.0.exe")
+})
+
+function withProcessArch<T>(arch: string, run: () => T): T {
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch")
+  Object.defineProperty(process, "arch", { ...realArch, value: arch })
+  try {
+    return run()
+  } finally {
+    if (realArch != null) {
+      Object.defineProperty(process, "arch", realArch)
+    }
+  }
+}
+
+// A file's arch is told by its name, not by a directory that every file's URL has: a feed whose base path is named for an arch (as a private GitHub
+// repository can be, see privateGithubProviderTest) would otherwise name every file of the feed, and the first one listed would be picked
+test.for([
+  { arch: "x64", names: ["TestApp Setup 1.1.0-arm64.exe", "TestApp Setup 1.1.0.exe"], expected: "TestApp Setup 1.1.0.exe" },
+  { arch: "arm64", names: ["TestApp Setup 1.1.0.exe", "TestApp Setup 1.1.0-arm64.exe"], expected: "TestApp Setup 1.1.0-arm64.exe" },
+])("findFile - an $arch app gets its installer from a feed whose base path names x64 and arm64", ({ arch, names, expected }, { expect }) => {
+  const updateInfo = { version: "1.1.0", files: names.map(url => ({ url, sha512: "abc" })), path: names[0], sha512: "abc", releaseDate: "2024-01-01T00:00:00.000Z" }
+  const files = resolveFiles(updateInfo, new URL("https://cdn.example.com/x64-and-arm64/"))
+  expect(withProcessArch(arch, () => findFile(files, "exe"))?.info.url).toBe(expected)
+})
+
+// A custom provider may resolve its files without a url in their update info, or with one that is not a string: findFile, and namesArchOf, which
+// MacUpdater.filterFilesForArch shares with it, tell such a file by its URL alone, instead of failing with a TypeError
+test.for([
+  { name: "without a url", info: {} },
+  { name: "with a url that is not a string", info: { url: 1.1 } },
+])("findFile - tells a file of a custom provider $name in its update info by its URL", ({ info }, { expect }) => {
+  const files: Array<ResolvedUpdateFileInfo> = ["TestApp Setup 1.1.0.exe", `TestApp Setup 1.1.0-${process.arch}.exe`].map(name => ({
+    url: new URL(name, "https://cdn.example.com/"),
+    info: { ...info, sha512: "abc" } as any,
+  }))
+  expect(findFile(files, "exe")).toBe(files[1])
+})
+
+// A directory that differs between files names their arch: a custom provider may resolve the files of one name in its update info to per-arch directories
+test.for([
+  { arch: "x64", directories: ["arm64", "x64"] },
+  { arch: "arm64", directories: ["x64", "arm64"] },
+])("findFile - an $arch app gets its installer from the per-arch directories of a custom provider", ({ arch, directories }, { expect }) => {
+  const files: Array<ResolvedUpdateFileInfo> = directories.map(directory => ({
+    url: new URL(`https://cdn.example.com/releases/${directory}/TestApp Setup 1.1.0.exe`),
+    info: { url: "TestApp Setup 1.1.0.exe", sha512: "abc" },
+  }))
+  expect(withProcessArch(arch, () => findFile(files, "exe"))?.url.pathname).toBe(`/releases/${arch}/TestApp%20Setup%201.1.0.exe`)
+})
+
+// A channel file may list absolute URLs: a directory that all of them have, here one named for arm64, names the arch of none of the files
+test.for([
+  { arch: "x64", names: ["TestApp Setup 1.1.0-arm64.exe", "TestApp Setup 1.1.0.exe"], expected: "TestApp Setup 1.1.0.exe" },
+  { arch: "arm64", names: ["TestApp Setup 1.1.0.exe", "TestApp Setup 1.1.0-arm64.exe"], expected: "TestApp Setup 1.1.0-arm64.exe" },
+])("findFile - an $arch app gets its installer from absolute URLs in a directory named for arm64", ({ arch, names, expected }, { expect }) => {
+  const urls = names.map(name => `https://cdn.example.com/acme-arm64/${name}`)
+  const updateInfo = { version: "1.1.0", files: urls.map(url => ({ url, sha512: "abc" })), path: urls[0], sha512: "abc", releaseDate: "2024-01-01T00:00:00.000Z" }
+  const files = resolveFiles(updateInfo, new URL("https://updates.example.com/"))
+  expect(withProcessArch(arch, () => findFile(files, "exe"))?.info.url).toBe(`https://cdn.example.com/acme-arm64/${expected}`)
 })

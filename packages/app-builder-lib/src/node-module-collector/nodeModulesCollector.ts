@@ -3,7 +3,7 @@ import _fsExtra from "fs-extra"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { hoist, type HoisterResult, type HoisterTree } from "./hoist.js"
-import { LogMessageByKey, ModuleManager } from "./moduleManager.js"
+import { assertValidDependencyName, LogMessageByKey, ModuleManager } from "./moduleManager.js"
 import { getPackageManagerCommand, PM } from "./packageManager.js"
 import { streamSpawnToFile } from "../util/streamSpawnToFile.js"
 import type { Dependency, DependencyGraph, NodeModuleInfo, PackageJson } from "./types.js"
@@ -20,6 +20,8 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
   protected readonly allDependencies: Map<string, ProdDepType> = new Map()
   protected readonly productionGraph: DependencyGraph = {}
   protected readonly cache: ModuleManager = new ModuleManager()
+  /** The app's devDependencies and ignored production dependencies, see `isCollectedPeer`. */
+  private readonly excludedPeerDependencies = new Set<string>()
 
   /** Whether `node_modules` uses a hoisted (flat) layout. Overridden by collectors that detect it from disk or config. */
   protected isHoisted = new Lazy<boolean>(() => Promise.resolve(false))
@@ -44,18 +46,31 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     packageName,
     archFilter,
     ignoredDependencies,
+    devDependencyDirs,
   }: {
     packageName: string
     archFilter?: ArchFilter
     ignoredDependencies?: ReadonlyArray<string>
+    /** Further directories whose package.json devDependencies are the app's too: the project dir and the workspace root. */
+    devDependencyDirs?: ReadonlyArray<string>
   }): Promise<{
     nodeModules: NodeModuleInfo[]
     logSummary: ModuleManager["logSummary"]
   }> {
+    for (const name of ignoredDependencies ?? []) {
+      this.excludedPeerDependencies.add(name)
+    }
+    for (const dir of [this.rootDir, ...(devDependencyDirs ?? [])]) {
+      await this.excludePeerDevDependencies(dir)
+    }
     const tree: ProdDepType = await this.getDependenciesTree(this.installOptions.manager)
 
     await this.collectAllDependencies(tree, packageName)
     const realTree: ProdDepType = this.getTreeFromWorkspaces(tree, packageName)
+    // in a workspace the collector may run from the workspace root rather than from the app itself
+    if (realTree.path != null) {
+      await this.excludePeerDevDependencies(realTree.path)
+    }
     await this.extractProductionDependencyGraph(realTree, packageName)
 
     this.markExcludedModules(this.productionGraph, packageName, ignoredDependencies ?? [])
@@ -64,7 +79,7 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
       check: log.isDebugEnabled,
     })
 
-    await this._getNodeModules(hoisterResult.dependencies, this.nodeModules, archFilter)
+    await this._getNodeModules(hoisterResult, this.nodeModules, archFilter)
 
     log.debug({ packageName, depCount: this.nodeModules.length }, "node modules collection complete")
 
@@ -214,6 +229,22 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
   protected isProdDependency(depName: string, pkg: ProdDepType): boolean {
     const prodDeps = { ...pkg.dependencies, ...pkg.optionalDependencies }
     return prodDeps[depName] != null
+  }
+
+  /**
+   * Whether an installed peer dependency of `pkg` is collected (#10642). Optional peers are not: an app that uses one
+   * depends on it itself. Neither are the app's devDependencies and ignored production dependencies, so a package
+   * that peer-depends on `electron` or `typescript` does not drag it into the app.
+   */
+  protected isCollectedPeer(name: string, pkg: Pick<PackageJson, "peerDependencies" | "peerDependenciesMeta">): boolean {
+    return pkg.peerDependencies?.[name] != null && pkg.peerDependenciesMeta?.[name]?.optional !== true && !this.excludedPeerDependencies.has(name)
+  }
+
+  private async excludePeerDevDependencies(dir: string) {
+    const packageJson = await this.cache.json[path.join(dir, "package.json")]
+    for (const name of Object.keys(packageJson?.devDependencies ?? {})) {
+      this.excludedPeerDependencies.add(name)
+    }
   }
 
   protected async locatePackageWithVersion(depTree: Pick<ProdDepType, "name" | "version" | "path">): Promise<{ packageDir: string; packageJson: PackageJson } | null> {
@@ -368,16 +399,18 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
     return node
   }
 
-  private async _getNodeModules(dependencies: Set<HoisterResult>, result: NodeModuleInfo[], archFilter?: ArchFilter, ancestors: Set<HoisterResult> = new Set()) {
-    if (dependencies.size === 0) {
+  private async _getNodeModules(parent: HoisterResult, result: NodeModuleInfo[], archFilter?: ArchFilter, ancestors: Set<HoisterResult> = new Set()) {
+    if (parent.dependencies.size === 0) {
       return
     }
 
-    for (const d of dependencies.values()) {
+    for (const d of parent.dependencies.values()) {
       // dependency cycles (including self-references) must not recurse
       if (ancestors.has(d)) {
         continue
       }
+      // the name becomes the module's folder below node_modules, whichever package manager listed it
+      assertValidDependencyName(d.name, parent.name)
       const reference = [...d.references][0]
       const key = `${d.name}@${reference}`
       // Normalize the path to handle mixed separators from pnpm JSON output on Windows
@@ -420,7 +453,7 @@ export abstract class NodeModulesCollector<ProdDepType extends Dependency<ProdDe
       if (d.dependencies.size > 0) {
         node.dependencies = []
         ancestors.add(d)
-        await this._getNodeModules(d.dependencies, node.dependencies, archFilter, ancestors)
+        await this._getNodeModules(d, node.dependencies, archFilter, ancestors)
         ancestors.delete(d)
       }
     }
