@@ -1,6 +1,6 @@
 import { createHash } from "crypto"
 import { readFileSync as readFileSyncAsBuffer } from "fs"
-import { readFile, writeFile } from "fs/promises"
+import { readFile, rm, writeFile } from "fs/promises"
 import { load as yamlLoad } from "js-yaml"
 import * as path from "path"
 import * as zlib from "zlib"
@@ -524,6 +524,40 @@ describe("createBlockmap — one .blockmap, in the `blockmap` format", () => {
     const yml: any = yamlLoad(await readFile(path.join(dir, "latest.yml"), "utf-8"))
     expect(yml.files[0]).toEqual({ url: "App Setup 1.2.3.exe", sha512: updateInfo.sha512, size: 50_000, blockMapSha512 })
     expect(yml.path).toBeUndefined()
+  })
+
+  it("files[].blockMapSha512 names the block map as it is when the update info is built, after the artifact's own hooks, and is left out when the map is gone", async ({
+    expect,
+    tmpDir,
+  }) => {
+    const dir = await tmpDir.createTempDir()
+    const file = path.join(dir, "App-1.2.3-mac.zip")
+    await writeFile(file, makeTestData(50_000, 3))
+    const updateInfo = await createBlockmap(file, {} as any, blockMapPackager() as any, null)
+    const packager = {
+      platform: Platform.MAC,
+      appInfo: { version: "1.2.3" },
+      platformOptions: {},
+      config: {},
+      getResource: vi.fn().mockResolvedValue(null),
+      requireUpdateSigningKeys: vi.fn().mockResolvedValue([]),
+    }
+    const filesOfUpdateInfo = async () => {
+      const tasks = await createUpdateInfoTasks({ file, target: { outDir: dir } as any, packager: packager as any, arch: Arch.arm64, updateInfo, isWriteUpdateInfo: true }, [
+        { provider: "generic", url: "https://example.com/updates" } as GenericServerOptions,
+      ])
+      return tasks[0].info.files
+    }
+
+    // an artifactBuildCompleted hook of the zip rewrote it and its block map, and patched sha512 and size in the event's update info
+    const rewrittenMap = Buffer.from("the block map a hook generated from the rewritten zip")
+    await writeFile(`${file}${BLOCK_MAP_FILE_SUFFIX}`, rewrittenMap)
+    const blockMapSha512 = createHash("sha512").update(rewrittenMap).digest("base64")
+    expect(updateInfo.blockMapSha512).not.toBe(blockMapSha512)
+    expect(await filesOfUpdateInfo()).toEqual([{ url: "App-1.2.3-mac.zip", sha512: updateInfo.sha512, size: 50_000, blockMapSha512 }])
+
+    await rm(`${file}${BLOCK_MAP_FILE_SUFFIX}`)
+    expect(await filesOfUpdateInfo()).toEqual([{ url: "App-1.2.3-mac.zip", sha512: updateInfo.sha512, size: 50_000 }])
   })
 })
 
