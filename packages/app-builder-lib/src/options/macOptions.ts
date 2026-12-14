@@ -207,15 +207,22 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
    *   the entry's data, so every directory and file that a build dates anew starts with a changed block; without the
    *   times, what did not change is byte-identical in two releases. Pair it with `asar.contentAlignment` (e.g. `512`).
    *
+   * Universal apps: with `mac.universal.mergeASARs` (the default) the merged `app.asar` is stored, but the merge re-packs it, so
+   * `asar.contentAlignment` does not apply to it. With `mergeASARs: false` and slices whose asars differ, `app-x64.asar` and
+   * `app-arm64.asar` (the app code, aligned as packed) are stored as well as the small `app.asar` that picks one of them.
+   *
    * Trade-offs of `"store-asar"`: the zip grows by what deflating `app.asar` saved, and so does every full download (the
    * first update after an install, or one without the previous zip in the updater's cache); the files of the unpacked app
    * are dated 1980-01-01, only the app bundle keeps its date; the first update from a `"compressed"` zip downloads the
-   * stored asar whole. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or
+   * stored asar whole, and so does the first update after the block map format changes (see `blockmap`); tools that detect
+   * changes by size and modification time (rsync without `--checksum`, some backup tools) can miss a changed file of the
+   * installed app. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or
    * how a zip compresses. Without an `app.asar` (`asar: false`) only the times change.
    *
    * Needs electron-updater 6.3.0 or later in the installed apps (earlier versions download the zip in full, so a larger
    * zip only costs them more): the build fails when `electronUpdaterCompatibility` includes earlier versions. The build also
-   * fails on a macOS build host when the product name is not NFC-normalized (such a zip is not written by 7-Zip).
+   * fails on a macOS build host when the path of the zipped app (the project directory, `directories.output` or any other
+   * directory above the `.app`, or the product name) is not NFC-normalized (such a zip is not written by 7-Zip).
    * Applies to the `zip` target of `mac` only.
    * @default compressed
    */
