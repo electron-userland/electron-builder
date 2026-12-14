@@ -239,7 +239,7 @@ npx electron-builder sign-update-manifest dist/latest-linux.yml --rehash
 npx electron-builder verify dist
 ```
 
-`--rehash` also updates the deprecated top-level `sha512` (and Windows `sha2`) that the build writes for old electron-updater versions. It does not write block maps: a file with a `.blockmap` next to it is downloaded in full by installs updating to this release until the block map is generated from the changed file (a warning names it). An nsis-web `packages` entry declares the size of the block map embedded in its package, which is not recomputed, so a package that changed after the build has to be rebuilt.
+`--rehash` also updates the deprecated top-level `sha512` (and Windows `sha2`) that the build writes for old electron-updater versions. It does not write block maps: a file with a `.blockmap` next to it is downloaded in full by installs updating to this release until the block map is generated from the changed file (a warning names it). Generate the block map before running `--rehash`, or run `--rehash` again afterwards: a `files[].blockMapSha512` in the manifest, which electron-builder writes for every `.blockmap` it publishes, is taken from the `.blockmap` next to the listed file, also for a file that already matches its entry, and is removed from the entry of a changed file that has no `.blockmap` next to it. electron-updater 7.0.0-alpha.15 and later download the update in full when the block map they get does not match that value. An entry without `blockMapSha512` does not gain one. An nsis-web `packages` entry declares the size of the block map embedded in its package, which is not recomputed, so a package that changed after the build has to be rebuilt.
 
 ### Without electron-builder {#re-signing-without-electron-builder}
 
@@ -280,6 +280,15 @@ for (const entry of info.files ?? []) {
   }
   entry.sha512 = await digest(local, "sha512", "base64")
   entry.size = stats.size
+  // not signed: the block map electron-updater checks, from the .blockmap next to the file, or no check when there is none
+  if (entry.blockMapSha512 != null) {
+    const blockMap = lstatSync(`${local}.blockmap`, { throwIfNoEntry: false })
+    if (blockMap?.isFile()) {
+      entry.blockMapSha512 = await digest(`${local}.blockmap`, "sha512", "base64")
+    } else {
+      delete entry.blockMapSha512
+    }
+  }
   // the deprecated top-level descriptor, when the build wrote one for this file
   if (info.path === entry.url && info.sha512 != null) {
     info.sha512 = entry.sha512
@@ -301,7 +310,7 @@ info.signatures = signatures
 writeFileSync(file, dump(info, { lineWidth: -1, noRefs: true }))
 ```
 
-Before uploading, run [`electron-builder verify`](../cli.md#verify) on the output from the project directory (`npx electron-builder verify dist`): it checks the new signature against the trust list and the `sha512` and `size` of every listed file against the artifacts. The script leaves nsis-web `packages` entries and block maps as they are, as `--rehash` does.
+Before uploading, run [`electron-builder verify`](../cli.md#verify) on the output from the project directory (`npx electron-builder verify dist`): it checks the new signature against the trust list and the `sha512` and `size` of every listed file against the artifacts. The script leaves nsis-web `packages` entries and block maps as they are, as `--rehash` does, and sets `files[].blockMapSha512` the way `--rehash` does, except that it rehashes every listed file: an entry loses a `blockMapSha512` whenever there is no `.blockmap` next to its file, so generate the block maps from the changed files first.
 
 ## Verification behavior in electron-updater
 
