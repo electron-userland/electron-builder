@@ -334,6 +334,16 @@ electron-updater verifies the [update manifest signature](../features/signed-upd
 
 **Action:** none for the `app-update.yml` electron-builder writes: it writes `updateManifestPublicKey` only with public keys. If you write or edit `app-update.yml` yourself, set `updateManifestPublicKey` to the public key (PEM or base64 SPKI) or a list of public keys and nothing else, and keep the file a readable mapping. If your app sets `autoUpdater.updateManifestPublicKey`, set it to the text of the public key, which `electron-builder create-update-key` prints (`fs.readFileSync(file, "utf8")` for a key file), or a list of public keys and nothing else. If your tests run the updater outside Electron, set `updateConfigPath` as above.
 
+### macOS: no update is downloaded for an app on a read-only volume {#macos-read-only-volume}
+
+**How you'll find out:** **Runtime error** on users' machines: `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` and emits `error`; the message links here.
+
+Squirrel.Mac installs no update for an app that runs from a read-only volume: the mounted disk image, or the read-only copy macOS runs an app from (App Translocation) when it is started from the Downloads folder. In v26, electron-updater downloaded the whole update first, emitted `update-downloaded`, and Squirrel.Mac then failed with "Cannot update while running on a read-only volume". In v27, electron-updater asks the file system before the download and fails there, with the path of the app bundle in the message. `update-available` is still emitted.
+
+With `autoInstallEvent: "manual"`, `downloadUpdate()` and the `downloadPromise` of `checkForUpdates()` resolved in v26, because Squirrel.Mac got the update, and failed, only at `quitAndInstall()`. In v27 they reject, so an app that ignores `downloadPromise` now gets an unhandled rejection there. With the default `autoInstallEvent` they already rejected, after the download.
+
+**Action:** none; such an install could not update before either. If your app shows update errors to the user, tell them to move the app out of the disk image or the Downloads folder (to `/Applications`, or to `~/Applications` for a user who is not an administrator) and start it from there. `autoUpdater.installAccess()` reports this state (`read-only-volume`) before an update check; see [apps the current user cannot replace](../features/auto-update.md#macos-install-access), which also covers apps installed by an MDM tool or an administrator.
+
 ## electron-updater API {#electron-updater-api}
 
 ### `quitAndInstall` takes an options object {#quitandinstall-takes-an-options-object}
@@ -463,14 +473,6 @@ With Electron 41 and later, electron-builder writes a digest of the `ElectronAsa
 ```
 
 **Action is required only if** you sign the app yourself in `afterPack` (the framework is signed again after your hook), change `app.asar` or `Info.plist` after `afterPack`, or build `x64` and `arm64` separately and merge them with `@electron/universal` yourself (each framework now has its own `_CodeSignature`, which the merge rejects; build the `universal` arch instead). In those cases set `mac.asarIntegrityDigest: false`.
-
-### macOS: no update is downloaded for an app on a read-only volume {#macos-read-only-volume}
-
-**How you'll find out:** **Runtime error** on users' machines: `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` and emits `error`; the message links here.
-
-Squirrel.Mac installs no update for an app that runs from a read-only volume: the mounted disk image, or the read-only copy macOS runs an app from (App Translocation) when it is started from the Downloads folder. In v26, electron-updater downloaded the whole update first, emitted `update-downloaded`, and Squirrel.Mac then failed with "Cannot update while running on a read-only volume". In v27, electron-updater asks the file system before the download and fails there, with the path of the app bundle in the message. `update-available` is still emitted.
-
-**Action:** none; such an install could not update before either. If your app shows update errors to the user, tell them to move the app to the Applications folder and start it from there. `autoUpdater.installAccess()` reports this state (`read-only-volume`) before an update check; see [apps the current user cannot replace](../features/auto-update.md#macos-install-access), which also covers apps installed by an MDM tool or an administrator.
 
 ### DMG `filesystem` defaults to APFS {#dmg-filesystem-defaults-to-apfs}
 

@@ -22,7 +22,7 @@ const READ_ONLY_VOLUME_DOCS = "https://www.electron.build/docs/migration/v27-run
 
 /** Whether the current user can replace the app bundle with an update, see {@link MacUpdater.installAccess}. */
 export interface MacInstallAccess {
-  /** The app bundle that an update replaces, with symlinks resolved. */
+  /** The app bundle that an update replaces. {@link MacUpdater.installAccess} resolves symlinks; {@link MacUpdater.installAccessOf} returns the path it was given. */
   readonly bundlePath: string
   /**
    * - `writable`: nothing was found that keeps the current user from replacing the bundle; the update installs without a prompt.
@@ -80,17 +80,20 @@ export class MacUpdater extends AppUpdater {
   }
 
   /**
-   * Whether the current user can replace the app bundle at `bundlePath`, by the rule Squirrel.Mac installs with: it needs write access
-   * to the bundle and, unless `ignoreParent` (the `SquirrelMacEnableDirectContentsWrite` user default), to the folder that holds it;
-   * otherwise it asks for an administrator. Only reads access rights (`access(2)` with `W_OK`), writes nothing and runs no program.
+   * Whether the current user can replace the app bundle at `bundlePath`, after the rule Squirrel.Mac installs with: it needs write access
+   * to the bundle and, unless `ignoreParent` (the `SquirrelMacEnableDirectContentsWrite` user default, which Squirrel.Mac honours for
+   * this from Electron 44 on), to the folder that holds it; otherwise it asks for an administrator. Only reads access rights
+   * (`access(2)` with `W_OK`), writes nothing and runs no program.
    * Like Squirrel.Mac, an answer that cannot be had (a missing path, any error other than `EACCES`, `EPERM` and `EROFS`) counts as writable.
-   * @param options.access Replaces `fs.accessSync`.
+   *
+   * Two differences from Squirrel.Mac: `bundlePath` is taken as given, symlinks in it are not resolved; and an access control list
+   * that denies `delete_child` on the bundle or its folder is not detected (`access(2)` does not ask for that right), so such an
+   * install is reported as `writable` and Squirrel.Mac can still ask for an administrator.
    */
-  static installAccessOf(bundlePath: string, options: { readonly ignoreParent?: boolean; readonly access?: (path: string, mode: number) => void } = {}): MacInstallAccess {
-    const access = options.access ?? accessSync
+  static installAccessOf(bundlePath: string, options: { readonly ignoreParent?: boolean } = {}): MacInstallAccess {
     const refusal = (target: string): string | null => {
       try {
-        access(target, constants.W_OK)
+        accessSync(target, constants.W_OK)
       } catch (e: unknown) {
         const code: unknown = e instanceof Error && "code" in e ? e.code : null
         if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
@@ -117,7 +120,8 @@ export class MacUpdater extends AppUpdater {
   /**
    * Whether the current user can replace the running app bundle with an update, without downloading or changing anything. Call it
    * before an update check to tell an install that an MDM tool or an administrator manages (see {@link MacInstallAccess.status}), for
-   * example to hide the app's update UI there.
+   * example to hide the app's update UI there. An access control list that denies `delete_child` is not detected, see
+   * {@link installAccessOf}.
    */
   installAccess(): MacInstallAccess {
     // <bundle>.app/Contents/MacOS/<executable>; Squirrel.Mac replaces the bundle that the path leads to through symlinks
@@ -127,12 +131,15 @@ export class MacUpdater extends AppUpdater {
     } catch (e: unknown) {
       this.log.debug(`Cannot resolve ${executable}: ${e instanceof Error ? e.message : String(e)}`)
     }
-    // with this user default Squirrel.Mac writes into the bundle and leaves its folder alone
+    // with this user default Squirrel.Mac writes into the bundle and leaves its folder alone. Only from Electron 44 on: the Squirrel.Mac
+    // of Electron 43 and earlier reads the default but still asks for an administrator when the folder is not writable
     let ignoreParent = false
-    try {
-      ignoreParent = require("electron").systemPreferences?.getUserDefault("SquirrelMacEnableDirectContentsWrite", "boolean") === true
-    } catch (e: unknown) {
-      this.log.debug(`Cannot read the SquirrelMacEnableDirectContentsWrite user default: ${e instanceof Error ? e.message : String(e)}`)
+    if (Number.parseInt(process.versions.electron ?? "", 10) >= 44) {
+      try {
+        ignoreParent = require("electron").systemPreferences?.getUserDefault("SquirrelMacEnableDirectContentsWrite", "boolean") === true
+      } catch (e: unknown) {
+        this.log.debug(`Cannot read the SquirrelMacEnableDirectContentsWrite user default: ${e instanceof Error ? e.message : String(e)}`)
+      }
     }
     return MacUpdater.installAccessOf(path.resolve(executable, "..", "..", ".."), { ignoreParent })
   }
@@ -153,7 +160,7 @@ export class MacUpdater extends AppUpdater {
     if (installAccess.status === "read-only-volume") {
       // Squirrel.Mac refuses it as well, but only once it is handed the downloaded update
       throw newError(
-        `The update is not downloaded: ${installAccess.reason} (a mounted disk image, or the read-only copy that macOS runs an app from when it is started from the Downloads folder or a disk image), and Squirrel.Mac installs no update there. electron-updater 7 (electron-builder v27) reports this before the download instead of after it. Move the app to the Applications folder and start it from there. ${READ_ONLY_VOLUME_DOCS}`,
+        `The update is not downloaded: ${installAccess.reason} (a mounted disk image, or the read-only copy that macOS runs an app from when it is started from the Downloads folder or a disk image), and Squirrel.Mac installs no update there. electron-updater 7 (electron-builder v27) reports this before the download instead of after it. Move the app out of the disk image or the Downloads folder (to /Applications, or to ~/Applications for a user who is not an administrator) and start it from there. ${READ_ONLY_VOLUME_DOCS}`,
         "ERR_UPDATER_MAC_READ_ONLY_VOLUME"
       )
     }
