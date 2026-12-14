@@ -1,9 +1,14 @@
 import { blake2b } from "@noble/hashes/blake2.js"
 import {
+  blockMapV3Size,
+  checkBlockMapV3Header,
   decodeBlockMapV3,
   GROUP_SIZE,
   groupEntryRanges,
+  groupHashOfRecords,
+  groupTableStart,
   HEADER_FIXED_SIZE,
+  MAX_BLOCK_MAP_V3_SIZE,
   parseBlockMapV3Groups,
   parseBlockMapV3Header,
   parseBlockMapV3Records,
@@ -16,7 +21,8 @@ import {
   superHashOfGroups,
   toBlockMap,
 } from "builder-util-runtime/out/blockMapV3"
-import { describe, test } from "vitest"
+import { execFileSync } from "child_process"
+import { describe, test, vi } from "vitest"
 import { BlockInput, encodeBlockMapV3, GROUP_MAX, GROUP_MIN, groupBlocks, groupSupers, SUPER_MAX, SUPER_MIN } from "./helpers/blockMapV3Encoder"
 
 // Deterministic synthetic blocks: content-derived digests, sizes around a mean.
@@ -162,7 +168,10 @@ describe("block map v3 format", () => {
     const blocks = makeBlocks(50, 3)
     const map = decodeBlockMapV3(encodeBlockMapV3(blocks, { fileSize: blocks.reduce((s, b) => s + b.size, 0), defaultChunker: DEFAULT }))
     const v2 = toBlockMap(map)
+    expect(v2.version).toBe("2")
     expect(v2.files).toHaveLength(1)
+    expect(v2.files[0].name).toBe("file")
+    expect(v2.files[0].offset).toBe(0)
     expect(v2.files[0].sizes).toEqual(blocks.map(b => b.size))
     expect(new Set(v2.files[0].checksums).size).toBe(50)
   })
@@ -190,5 +199,149 @@ describe("block map v3 format", () => {
     expect(() => parseBlockMapV3Header(withCount(20, header.fileSize + 1))).toThrow("inconsistent counts")
     expect(() => parseBlockMapV3Header(withCount(16, header.blockCount + 1))).toThrow("inconsistent counts")
     expect(() => parseBlockMapV3Header(withCount(42, header.groupCount + 1))).toThrow("inconsistent counts")
+  })
+
+  // a map is downloaded whole when there is no cached one to range-fetch against: its header and tables are checked before any of its
+  // (possibly millions of) records is decoded
+  const blocks = makeBlocks(400, 21)
+  const fileSize = blocks.reduce((s, b) => s + b.size, 0)
+  const encoded = encodeBlockMapV3(blocks, { fileSize, defaultChunker: DEFAULT })
+  const encodedHeader = parseBlockMapV3Header(encoded)
+
+  /** A copy of `encoded` with a u8/u16/u32 at `offset` changed, and a counter of the record fields read from it. */
+  function tampered(change?: { offset: number; value: number; bits: 8 | 16 | 32 }) {
+    const buf = Buffer.from(encoded)
+    if (change != null) {
+      if (change.bits === 8) {
+        buf.writeUInt8(change.value, change.offset)
+      } else if (change.bits === 16) {
+        buf.writeUInt16LE(change.value, change.offset)
+      } else {
+        buf.writeUInt32LE(change.value, change.offset)
+      }
+    }
+    const reads = vi.spyOn(buf, "readUInt16LE")
+    return { buf, recordReads: () => reads.mock.calls.filter(([offset]) => (offset ?? 0) >= recordsStart(encodedHeader)).length }
+  }
+
+  test("an expected file size other than the header's is rejected before any record is read", ({ expect }) => {
+    const { buf, recordReads } = tampered()
+    expect(() => decodeBlockMapV3(buf, fileSize + 1)).toThrow(`describes a ${fileSize}-byte file, the update is ${fileSize + 1} bytes`)
+    expect(recordReads()).toBe(0)
+    expect(decodeBlockMapV3(buf, fileSize).records).toHaveLength(400)
+    expect(decodeBlockMapV3(buf, null).records).toHaveLength(400)
+  })
+
+  test("a map longer than its header declares is rejected", ({ expect }) => {
+    expect(blockMapV3Size(encodedHeader)).toBe(encoded.length)
+    expect(() => decodeBlockMapV3(Buffer.concat([encoded, Buffer.alloc(1)]))).toThrow(`file size ${encoded.length + 1} does not match header (expected ${encoded.length})`)
+  })
+
+  test("a map shorter than its header declares is rejected before any record is read", ({ expect }) => {
+    const short = Buffer.from(encoded.subarray(0, encoded.length - 1))
+    const reads = vi.spyOn(short, "readUInt16LE")
+    expect(() => decodeBlockMapV3(short)).toThrow(`truncated map (${encoded.length - 1} bytes, the header declares ${encoded.length})`)
+    expect(reads.mock.calls.filter(([offset]) => (offset ?? 0) >= recordsStart(encodedHeader))).toHaveLength(0)
+  })
+
+  test("a header that declares a map over the size limit is rejected before its tables are read", ({ expect }) => {
+    // 2^50-byte file, one super-group, one group, 14M records (140 MB): only the header and the two table entries are present
+    const buf = Buffer.alloc(HEADER_FIXED_SIZE + SUPER_SIZE + GROUP_SIZE)
+    encoded.copy(buf, 0, 0, HEADER_FIXED_SIZE)
+    buf.writeUInt16LE(0, 40)
+    buf.writeUInt32LE(HEADER_FIXED_SIZE, 24)
+    buf.writeBigUInt64LE(BigInt(2 ** 50), 8)
+    buf.writeUInt32LE(1, 42)
+    buf.writeUInt32LE(1, 16)
+    buf.writeUInt32LE(14_000_000, 20)
+    expect(() => decodeBlockMapV3(buf)).toThrow(/the header declares a 140000078-byte map, more than the \d+-byte limit/)
+  })
+
+  test("a map larger than the given size limit is rejected before any record is read", ({ expect }) => {
+    const { buf, recordReads } = tampered()
+    expect(() => decodeBlockMapV3(buf, fileSize, encoded.length - 1)).toThrow(`the header declares a ${encoded.length}-byte map, more than the ${encoded.length - 1}-byte limit`)
+    expect(recordReads()).toBe(0)
+    expect(decodeBlockMapV3(buf, fileSize, encoded.length).records).toHaveLength(400)
+  })
+
+  test.for([
+    { name: "larger than MAX_BLOCK_MAP_V3_SIZE", maxSize: MAX_BLOCK_MAP_V3_SIZE + 1 },
+    { name: "NaN", maxSize: NaN },
+    { name: "zero", maxSize: 0 },
+  ])("a size limit that is $name leaves the map held to MAX_BLOCK_MAP_V3_SIZE", ({ maxSize }, { expect }) => {
+    const header = { ...encodedHeader, blockCount: Math.ceil(MAX_BLOCK_MAP_V3_SIZE / RECORD_SIZE) }
+    expect(() => checkBlockMapV3Header(header, { maxSize })).toThrow(`more than the ${MAX_BLOCK_MAP_V3_SIZE}-byte limit`)
+  })
+
+  const superAt = encodedHeader.headerLen
+  const groupAt = groupTableStart(encodedHeader)
+  const firstSuper = parseBlockMapV3Supers(encodedHeader, encoded)[0]
+  const firstGroup = parseBlockMapV3Groups(encodedHeader, encoded)[0]
+  test.for([
+    // version @4, block hash length @5, group hash length @6, headerLen @24
+    { name: "an unsupported version", change: { offset: 4, value: 3, bits: 8 as const }, error: "unsupported version 3" },
+    { name: "another block hash length", change: { offset: 5, value: 16, bits: 8 as const }, error: "unsupported hash length" },
+    { name: "another group hash length", change: { offset: 6, value: 16, bits: 8 as const }, error: "unsupported hash length" },
+    { name: "a header length that does not match the region count", change: { offset: 24, value: HEADER_FIXED_SIZE + 1, bits: 32 as const }, error: "inconsistent header length" },
+    { name: "an empty super-group", change: { offset: superAt + 12, value: 0, bits: 16 as const }, error: "empty super-group" },
+    { name: "super-group block counts off by one", change: { offset: superAt + 8, value: firstSuper.blockCount + 1, bits: 32 as const }, error: "super-group counts do not sum" },
+    { name: "super-group group counts off by one", change: { offset: superAt + 12, value: firstSuper.groupCount + 1, bits: 16 as const }, error: "super-group counts do not sum" },
+    { name: "an empty group", change: { offset: groupAt + 12, value: 0, bits: 16 as const }, error: "empty group" },
+    { name: "group block counts off by one", change: { offset: groupAt + 12, value: firstGroup.blockCount + 1, bits: 16 as const }, error: "group block counts do not sum" },
+  ])("$name is rejected before any record is read", ({ change, error }, { expect }) => {
+    const { buf, recordReads } = tampered(change)
+    expect(() => decodeBlockMapV3(buf)).toThrow(error)
+    expect(recordReads()).toBe(0)
+  })
+
+  test("a header cut inside its regions, and tables cut short, are rejected by the partial parsers the Range fetcher uses", ({ expect }) => {
+    const region = { offset: 0, size: blocks[0].size, min: 512, avg: 1024, max: 2048 }
+    const withRegion = encodeBlockMapV3(blocks, { fileSize, defaultChunker: DEFAULT, regions: [region] })
+    expect(parseBlockMapV3Header(withRegion.subarray(0, HEADER_FIXED_SIZE + REGION_SIZE)).regions).toEqual([region])
+    expect(() => parseBlockMapV3Header(withRegion.subarray(0, HEADER_FIXED_SIZE + REGION_SIZE - 1))).toThrow("truncated header")
+
+    expect(parseBlockMapV3Supers(encodedHeader, encoded.subarray(0, groupAt))).toHaveLength(encodedHeader.superCount)
+    expect(() => parseBlockMapV3Supers(encodedHeader, encoded.subarray(0, groupAt - 1))).toThrow("truncated super-group table")
+    expect(parseBlockMapV3Groups(encodedHeader, encoded.subarray(0, recordsStart(encodedHeader)))).toHaveLength(encodedHeader.groupCount)
+    expect(() => parseBlockMapV3Groups(encodedHeader, encoded.subarray(0, recordsStart(encodedHeader) - 1))).toThrow("truncated group table")
+    expect(() => parseBlockMapV3Records(encoded, recordsStart(encodedHeader), encodedHeader.blockCount + 1)).toThrow("truncated records")
+  })
+
+  test("an empty block is rejected", ({ expect }) => {
+    const { buf } = tampered({ offset: recordsStart(encodedHeader) + 8, value: 0, bits: 16 })
+    expect(() => decodeBlockMapV3(buf)).toThrow("empty block")
+  })
+
+  test("@noble/hashes is loaded on first hash, not with the module: a v3 map decodes where it cannot be loaded", ({ expect }) => {
+    // a fresh process, where requiring @noble/hashes fails as it does for an ESM-only 2.x on a Node without require(esm)
+    const script = `
+      const Module = require("module")
+      const load = Module._load
+      Module._load = function (request) {
+        if (request.startsWith("@noble/hashes")) {
+          const error = new Error("require() of ES Module " + request + " not supported")
+          error.code = "ERR_REQUIRE_ESM"
+          throw error
+        }
+        return load.apply(this, arguments)
+      }
+      const v3 = require(process.argv[1])
+      // the updater's Range fetcher imports the same module
+      require(process.argv[2])
+      const map = Buffer.from(process.argv[3], "base64")
+      const result = { isV3: v3.isBlockMapV3(map), records: v3.toBlockMap(v3.decodeBlockMapV3(map)).files[0].sizes.length }
+      try {
+        v3.groupHashOfRecords(map)
+      } catch (e) {
+        result.hashError = e.code
+      }
+      process.stdout.write(JSON.stringify(result))
+    `
+    const small = encodeBlockMapV3(blocks.slice(0, 20), { fileSize: blocks.slice(0, 20).reduce((s, b) => s + b.size, 0), defaultChunker: DEFAULT })
+    const modules = [require.resolve("builder-util-runtime/out/blockMapV3"), require.resolve("electron-updater/out/differentialDownloader/blockMapV3Fetcher")]
+    const output = execFileSync(process.execPath, ["-e", script, ...modules, small.toString("base64")], { encoding: "utf8" })
+    expect(JSON.parse(output)).toEqual({ isV3: true, records: 20, hashError: "ERR_REQUIRE_ESM" })
+    // and in this process, where it loads, the hash is computed
+    expect(groupHashOfRecords(small)).toMatch(/^[0-9a-f]{16}$/)
   })
 })

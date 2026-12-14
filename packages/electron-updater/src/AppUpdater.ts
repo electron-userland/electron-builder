@@ -32,7 +32,7 @@ import type { TypedEmitter } from "tiny-typed-emitter"
 import Session = Electron.Session
 import type { AuthInfo } from "electron"
 import { gunzipSync, gzipSync } from "zlib"
-import { DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader"
+import { blockMapSizeLimit, DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader"
 import { GenericDifferentialDownloader } from "./differentialDownloader/GenericDifferentialDownloader"
 import { fetchBlockMapV3 } from "./differentialDownloader/blockMapV3Fetcher"
 import { decodeBlockMapV3, isBlockMapV3, toBlockMap } from "builder-util-runtime/out/blockMapV3"
@@ -839,7 +839,13 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       )
       this._logger.info(`Download block maps (old: "${blockmapFileUrls[0]}", new: ${blockmapFileUrls[1]})`)
 
-      const downloadBlockMap = async (url: URL): Promise<LoadedBlockMap> => {
+      // a v2 map may inflate to, and a v3 map may be, at most this many bytes; the old map is held to the new file's limit too: it has
+      // ample headroom for a release of a different size
+      const blockMapLimit = blockMapSizeLimit(fileInfo.info.size)
+      // a v3 map of the update is rejected before its records are decoded when it describes a file of another size; an old map is held
+      // to the size limit and then matched to the cached installer by isBlockMapOfFile
+      const newFileSize = fileInfo.info.size ?? null
+      const downloadBlockMap = async (url: URL, expectedFileSize: number | null): Promise<LoadedBlockMap> => {
         const data = await this.httpExecutor.downloadToBuffer(url, {
           headers: downloadUpdateOptions.requestHeaders,
           cancellationToken: downloadUpdateOptions.cancellationToken,
@@ -850,7 +856,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         }
 
         try {
-          return parseBlockMapData(data)
+          return parseBlockMapData(data, blockMapLimit, expectedFileSize)
         } catch (e: any) {
           throw new Error(`Cannot parse blockmap "${url.href}", error: ${e}`)
         }
@@ -880,7 +886,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         const blockMapFile = path.join(cacheDir, "current.blockmap")
         try {
           if (await pathExists(blockMapFile)) {
-            return parseBlockMapData(await readFile(blockMapFile))
+            return parseBlockMapData(await readFile(blockMapFile), blockMapLimit, null)
           }
         } catch (e: any) {
           this._logger.warn(`Cannot parse blockmap "${blockMapFile}", error: ${e}`)
@@ -908,13 +914,14 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
             url: blockmapFileUrls[1],
             oldMap: oldBlockMapData.data,
             expectedFileSize: fileInfo.info.size,
+            maxBlockMapSize: blockMapLimit,
             httpExecutor: this.httpExecutor,
             requestHeaders: downloadUpdateOptions.requestHeaders,
             cancellationToken: downloadUpdateOptions.cancellationToken,
             isUseMultipleRangeRequest: provider.isUseMultipleRangeRequest,
             logger: this._logger,
           })
-          newBlockMapData = parseBlockMapData(fetched.buffer)
+          newBlockMapData = parseBlockMapData(fetched.buffer, blockMapLimit, newFileSize)
         } catch (e: any) {
           // a user cancellation is not a reason to download the map again
           if (e instanceof CancellationError || downloadUpdateOptions.cancellationToken.cancelled) {
@@ -926,13 +933,13 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         }
       }
       if (newBlockMapData == null) {
-        newBlockMapData = await downloadBlockMap(blockmapFileUrls[1])
+        newBlockMapData = await downloadBlockMap(blockmapFileUrls[1], newFileSize)
       }
       await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper!.cacheDirForPendingUpdate)
 
       if (oldBlockMapData == null) {
         this._logger.info(`No cached blockmap for the old installer, downloading it from "${blockmapFileUrls[0]}"`)
-        oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0])
+        oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0], null)
       }
 
       if (oldBlockMapData.format !== newBlockMapData.format) {
@@ -975,12 +982,16 @@ interface LoadedBlockMap {
   readonly map: BlockMap
 }
 
-/** Decodes a block map file in either format; the v3 map starts with its magic, anything else is read as gzipped JSON (v2). */
-function parseBlockMapData(data: Buffer): LoadedBlockMap {
+/**
+ * Decodes a block map file in either format; the v3 map starts with its magic, anything else is read as gzipped JSON (v2), which
+ * may inflate to at most `maxSize` bytes (see `blockMapSizeLimit`). A v3 map is checked (at most `maxSize` bytes, its exact length,
+ * and that it describes a file of `expectedFileSize` bytes when given) before its records are decoded.
+ */
+function parseBlockMapData(data: Buffer, maxSize: number, expectedFileSize: number | null): LoadedBlockMap {
   if (isBlockMapV3(data)) {
-    return { format: "v3", data, map: toBlockMap(decodeBlockMapV3(data)) }
+    return { format: "v3", data, map: toBlockMap(decodeBlockMapV3(data, expectedFileSize, maxSize)) }
   }
-  return { format: "v2", data, map: JSON.parse(gunzipSync(data).toString()) }
+  return { format: "v2", data, map: JSON.parse(gunzipSync(data, { maxOutputLength: maxSize }).toString()) }
 }
 
 /**

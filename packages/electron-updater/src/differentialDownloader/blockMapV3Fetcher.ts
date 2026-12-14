@@ -5,6 +5,9 @@ import {
   BlockMapV3Header,
   BlockMapV3Super,
   blockMapV3Size,
+  checkBlockMapV3Groups,
+  checkBlockMapV3Header,
+  checkBlockMapV3Supers,
   decodeBlockMapV3,
   GROUP_SIZE,
   groupEntryRanges,
@@ -12,6 +15,7 @@ import {
   groupTableStart,
   isBlockMapV3,
   IndexRange,
+  MAX_BLOCK_MAP_V3_SIZE,
   parseBlockMapV3Groups,
   parseBlockMapV3Header,
   parseBlockMapV3Records,
@@ -25,20 +29,36 @@ import {
 import { IncomingMessage, OutgoingHttpHeaders, RequestOptions } from "http"
 import { URL } from "url"
 import { Logger } from "../types"
+import { parseMultipartBoundary } from "./DataSplitter"
 
 /** Upper bound of the first Range request: header + super-group table of maps up to ~4k super-groups (≈ 2 GB of 16 KiB blocks). */
 export const FIRST_RANGE_SIZE = 64 * 1024
 /** Lower bound of the first Range request: the header, the super-group table and the first group entries of a typical map. */
 export const MIN_FIRST_RANGE_SIZE = 2 * 1024
-/** Unmatched record ranges separated by a gap up to this size are fetched as one range (a request costs ~1 KB of headers + 1 RTT). */
+/**
+ * The first Range request also covers the whole group table when header, super-group table and group table (with the same
+ * margin) fit into this many bytes — up to ~2000 groups, a ~1 GB file at the default 16 KiB blocks. That saves the request for
+ * the group entries of the changed super-groups, a round trip, at the price of the group entries that would have been copied
+ * from the old map: ~32 KiB take about as long as one round trip of ~50 ms at ~5 Mbit/s.
+ */
+export const GROUP_TABLE_PREFETCH_LIMIT = 32 * 1024
+/**
+ * On a multipart host, unmatched ranges separated by a gap up to this size are fetched as one range (an extra range costs
+ * ~100 B of part framing). On a single-range host every range is a request of its own, so the gap is
+ * `SINGLE_RANGE_COALESCE_GAP_BYTES`: a few KiB of map bytes cost less than a request (~1 KB of headers + 1 RTT).
+ */
 export const COALESCE_GAP_BYTES = 1024
+/** The gap on a single-range host (the value of master's `DOWNLOAD_GAP_COALESCE_THRESHOLD`). */
+export const SINGLE_RANGE_COALESCE_GAP_BYTES = 8 * 1024
+/**
+ * Single-range requests in flight at the same time on a host without multipart support. Small, so the updater stays polite
+ * to the host and within the per-host connection limit of Chromium's network stack (6, shared with the app).
+ */
+export const SINGLE_RANGE_CONCURRENCY = 4
 /** Apache's default MaxRanges is 200 and header buffers are 8 KB; stay under both. */
 export const MAX_RANGES_PER_REQUEST = 200
-/**
- * Largest block map accepted (whole downloads, and the size a header declares): a 2 GB installer at 1 KiB blocks needs ~22 MB,
- * so this leaves ample room while keeping a corrupt or hostile header from allocating or requesting gigabytes.
- */
-export const MAX_BLOCK_MAP_SIZE = 128 * 1024 * 1024
+/** Largest block map accepted (whole downloads, and the size a header declares): `MAX_BLOCK_MAP_V3_SIZE`. */
+export const MAX_BLOCK_MAP_SIZE = MAX_BLOCK_MAP_V3_SIZE
 /** per-part allowance for the boundary and part headers of a `multipart/byteranges` response */
 const MULTIPART_PART_OVERHEAD = 256
 const MAX_REDIRECTS = 10
@@ -50,6 +70,8 @@ export interface BlockMapV3FetchOptions {
   readonly oldMap: Buffer | null
   /** size of the file the new map describes (the update's `size` in the manifest), when known: a map for another size is rejected */
   readonly expectedFileSize?: number | null
+  /** largest new map accepted, at most MAX_BLOCK_MAP_SIZE (AppUpdater passes `blockMapSizeLimit` of the update's size) */
+  readonly maxBlockMapSize?: number | null
   readonly httpExecutor: HttpExecutor<any>
   readonly requestHeaders?: OutgoingHttpHeaders | null
   readonly cancellationToken: CancellationToken
@@ -97,12 +119,13 @@ interface DecodedOldMap {
 
 /**
  * Fetches the NEW v3 block map with minimal wire cost:
- * 1. Range-GET the first `firstRangeSize` bytes → header + super-group table (+ the first group entries).
+ * 1. Range-GET the first `firstRangeSize` bytes → header + super-group table + the group table of a map of up to ~2000 groups
+ *    (else the first group entries).
  * 2. Match new super-groups against the old map by (hash, groupCount, blockCount) → their group entries and records
- *    are copied from the old map; Range-fetch the group entries of the unmatched super-groups.
+ *    are copied from the old map; Range-fetch the group entries of the unmatched super-groups the first request did not cover.
  * 3. Match the remaining groups against the old map by (hash, byteLength, blockCount) → their records are copied;
  *    Range-fetch the records of unmatched groups (adjacent/near ranges coalesced; multipart requests of ≤ 200 ranges
- *    on hosts that support them).
+ *    on hosts that support them, else up to SINGLE_RANGE_CONCURRENCY single-range requests at a time).
  * 4. Assemble and verify every super-group and group hash before returning.
  *
  * Any HTTP error, 416, missing range support that cannot be recovered by a full GET, parse error or verification
@@ -118,11 +141,17 @@ export async function fetchBlockMapV3(options: BlockMapV3FetchOptions): Promise<
 class BlockMapV3Fetcher {
   private wireBytes = 0
   private requests = 0
+  /** requests that have not closed yet, aborted when a concurrent range request fails */
+  private readonly requestsInFlight = new Set<{ abort(): void }>()
   /** options of the current target: retargeted by every redirect (later ranges go directly to e.g. the CDN a feed redirects to) */
   private requestOptions: RequestOptions
   private currentUrl: URL
+  /** the header, every response body and every Range request are bounded by it */
+  private readonly maxSize: number
 
   constructor(private readonly options: BlockMapV3FetchOptions) {
+    const maxBlockMapSize = options.maxBlockMapSize
+    this.maxSize = maxBlockMapSize != null && maxBlockMapSize > 0 ? Math.min(maxBlockMapSize, MAX_BLOCK_MAP_SIZE) : MAX_BLOCK_MAP_SIZE
     // Electron's net reports redirects as events instead of following them, so they can be followed without the credentials
     const requestOptions: RequestOptions & { redirect?: "manual" } = {
       headers: {
@@ -167,7 +196,8 @@ class BlockMapV3Fetcher {
       return await this.otherFormat(first)
     }
     const header = parseBlockMapV3Header(first.body)
-    this.checkHeader(header)
+    // before any size derived from its counts is requested or allocated (the counts themselves are bounded by `parseBlockMapV3Header`)
+    checkBlockMapV3Header(header, { expectedFileSize: this.options.expectedFileSize, maxSize: this.maxSize })
     const fileSize = blockMapV3Size(header)
     if (first.totalSize != null && first.totalSize !== fileSize) {
       throw new Error(`block map v3: remote size ${first.totalSize} does not match header (expected ${fileSize})`)
@@ -186,6 +216,8 @@ class BlockMapV3Fetcher {
       prefix = Buffer.concat([prefix, rest.body])
     }
     const supers = parseBlockMapV3Supers(header, prefix)
+    // the group entry ranges are planned from these counts: once they sum to the header's, every range lies within the map
+    checkBlockMapV3Supers(header, supers)
     const buffer = Buffer.alloc(fileSize)
     const prefetched = Math.min(prefix.length, fileSize)
     prefix.copy(buffer, 0, 0, prefetched)
@@ -200,7 +232,8 @@ class BlockMapV3Fetcher {
         old.data.copy(buffer, newGroupEntryRanges[index].start, from.start, from.end)
       }
     })
-    const groupRanges = coalesce(superStage.fetch)
+    const maxGap = this.isUseMultipleRangeRequest ? COALESCE_GAP_BYTES : SINGLE_RANGE_COALESCE_GAP_BYTES
+    const groupRanges = coalesce(superStage.fetch, maxGap)
     if (groupRanges.length > 0) {
       const full = await this.fetchRanges(groupRanges, buffer)
       if (full != null) {
@@ -208,6 +241,8 @@ class BlockMapV3Fetcher {
       }
     }
     const groups = parseBlockMapV3Groups(header, buffer)
+    // the record ranges are planned from these counts: once they sum to the header's, every range lies within the map
+    checkBlockMapV3Groups(header, groups)
 
     // 3. groups: copy the records of matched ones from the old map, fetch the rest
     const recordStage = planRecordStage(oldMap, header, supers, groups, superStage.superMatch, prefetched)
@@ -219,7 +254,7 @@ class BlockMapV3Fetcher {
         old.data.copy(buffer, newRecordRanges[index].start, from.start, from.end)
       }
     })
-    const ranges = coalesce(recordStage.fetch)
+    const ranges = coalesce(recordStage.fetch, maxGap)
     if (ranges.length > 0) {
       const full = await this.fetchRanges(ranges, buffer)
       if (full != null) {
@@ -239,6 +274,10 @@ class BlockMapV3Fetcher {
     return this.result(buffer, matched, fetched)
   }
 
+  private get isUseMultipleRangeRequest(): boolean {
+    return this.options.isUseMultipleRangeRequest !== false
+  }
+
   private decodeOldMap(): DecodedOldMap | null {
     const data = this.options.oldMap
     if (data == null || data.length === 0) {
@@ -252,32 +291,13 @@ class BlockMapV3Fetcher {
     }
   }
 
-  /**
-   * Rejects a header that does not describe the expected file, or declares a map larger than MAX_BLOCK_MAP_SIZE, before any size
-   * derived from its counts is requested or allocated (the counts themselves are bounded by `parseBlockMapV3Header`).
-   */
-  private checkHeader(header: BlockMapV3Header): void {
-    const expectedFileSize = this.options.expectedFileSize
-    if (expectedFileSize != null && header.fileSize !== expectedFileSize) {
-      throw new Error(`block map v3: the map describes a ${header.fileSize}-byte file, the update is ${expectedFileSize} bytes`)
-    }
-    const size = blockMapV3Size(header)
-    if (size > MAX_BLOCK_MAP_SIZE) {
-      throw new Error(`block map v3: the header declares a ${size}-byte map, more than the ${MAX_BLOCK_MAP_SIZE}-byte limit`)
-    }
-  }
-
   private verifiedWhole(body: Buffer): BlockMapV3FetchResult {
     if (!isBlockMapV3(body)) {
       this.options.logger?.info?.(`Block map ${this.options.url.href} is not a v3 map; downloaded it whole`)
       return this.result(body, { supers: 0, groups: 0 }, { supers: 0, groups: 0 })
     }
-    const map = decodeBlockMapV3(body)
-    this.checkHeader(map.header)
-    const expected = blockMapV3Size(map.header)
-    if (body.length !== expected) {
-      throw new Error(`block map v3: file size ${body.length} does not match header (expected ${expected})`)
-    }
+    // the header (expected file size, size limit, exact length) and the tables are checked before any record is decoded
+    const map = decodeBlockMapV3(body, this.options.expectedFileSize, this.maxSize)
     verifyBlockMapV3(body, map.header, map.supers, map.groups)
     return this.result(body, { supers: 0, groups: 0 }, { supers: map.supers.length, groups: map.groups.length })
   }
@@ -287,8 +307,8 @@ class BlockMapV3Fetcher {
     let body = first.body
     if (first.totalSize == null) {
       body = await this.fetchWhole()
-    } else if (first.totalSize > MAX_BLOCK_MAP_SIZE) {
-      throw new Error(`Blockmap "${this.options.url.href}" is ${first.totalSize} bytes, more than the ${MAX_BLOCK_MAP_SIZE}-byte limit`)
+    } else if (first.totalSize > this.maxSize) {
+      throw new Error(`Blockmap "${this.options.url.href}" is ${first.totalSize} bytes, more than the ${this.maxSize}-byte limit`)
     } else if (body.length < first.totalSize) {
       const rest = await this.rangeRequest([{ start: body.length, end: first.totalSize }])
       body = rest.status === 200 ? rest.body : Buffer.concat([body, rest.body])
@@ -297,7 +317,7 @@ class BlockMapV3Fetcher {
   }
 
   private async fetchWhole(): Promise<Buffer> {
-    const response = await this.doRequest(null, MAX_BLOCK_MAP_SIZE)
+    const response = await this.doRequest(null, this.maxSize)
     if (response.status !== 200 && response.status !== 206) {
       throw new Error(`block map v3: unexpected status ${response.status} for a full download`)
     }
@@ -311,16 +331,8 @@ class BlockMapV3Fetcher {
    * Fetches `ranges` into `target`. Returns the whole file if the server answered a Range request with 200 (no Range support), else null.
    */
   private async fetchRanges(ranges: Array<ByteRange>, target: Buffer): Promise<Buffer | null> {
-    const useMultipart = this.options.isUseMultipleRangeRequest !== false
-    if (!useMultipart || ranges.length === 1) {
-      for (const range of ranges) {
-        const response = await this.rangeRequest([range])
-        if (response.status === 200) {
-          return response.body
-        }
-        response.body.copy(target, range.start)
-      }
-      return null
+    if (!this.isUseMultipleRangeRequest || ranges.length === 1) {
+      return await this.fetchSingleRanges(ranges, target)
     }
 
     for (let i = 0; i < ranges.length; i += MAX_RANGES_PER_REQUEST) {
@@ -334,11 +346,11 @@ class BlockMapV3Fetcher {
         continue
       }
       const contentType = response.contentType || ""
-      const m = /^multipart\/.+?\s*;\s*boundary=(?:"([^"]+)"|([^\s";]+))\s*$/i.exec(contentType)
-      if (m == null) {
-        throw new Error(`Content-Type "multipart/byteranges" is expected, but got "${contentType}"`)
+      const boundary = parseMultipartBoundary(contentType)
+      if (boundary == null) {
+        throw new Error(`Content-Type "multipart/byteranges" is expected, but got "${contentType.substring(0, 200)}"`)
       }
-      const parts = parseMultipartByteRanges(response.body, m[1] || m[2], batch)
+      const parts = parseMultipartByteRanges(response.body, boundary, batch)
       if (parts.length !== batch.length) {
         throw new Error(`block map v3: multipart response is missing ${batch.length - parts.length} of ${batch.length} requested ranges`)
       }
@@ -350,11 +362,89 @@ class BlockMapV3Fetcher {
   }
 
   /**
+   * Fetches `ranges` into `target` with one request per range, up to SINGLE_RANGE_CONCURRENCY at a time (the ranges are
+   * independent: each lands at its own offset). Returns the whole file if the server answered with 200. The first failure
+   * aborts the requests still in flight and rejects; no further range is requested after a failure or a 200.
+   */
+  private fetchSingleRanges(ranges: Array<ByteRange>, target: Buffer): Promise<Buffer | null> {
+    return new Promise<Buffer | null>((resolve, reject) => {
+      let next = 0
+      let running = 0
+      let settled = false
+      // an aborted request may never settle (Node's http reports no error for a request aborted before its answer), so the
+      // result does not wait for the requests still in flight once it is known
+      const settle = (error: unknown, whole: Buffer | null): void => {
+        settled = true
+        if (error == null) {
+          resolve(whole)
+        } else {
+          reject(error)
+        }
+        if (error != null || whole != null) {
+          this.abortRequestsInFlight()
+        }
+      }
+      const startNext = (): void => {
+        while (!settled && running < SINGLE_RANGE_CONCURRENCY && next < ranges.length) {
+          const range = ranges[next++]
+          running++
+          this.rangeRequest([range]).then(
+            response => {
+              running--
+              if (settled) {
+                return
+              }
+              if (response.status === 200) {
+                settle(null, response.body)
+                return
+              }
+              response.body.copy(target, range.start)
+              if (running === 0 && next >= ranges.length) {
+                settle(null, null)
+              } else {
+                startNext()
+              }
+            },
+            (e: unknown) => {
+              running--
+              if (!settled) {
+                settle(e, null)
+              }
+            }
+          )
+        }
+      }
+      if (ranges.length === 0) {
+        resolve(null)
+        return
+      }
+      startNext()
+    })
+  }
+
+  private abortRequestsInFlight(): void {
+    for (const request of this.requestsInFlight) {
+      try {
+        request.abort()
+      } catch (e: unknown) {
+        // runs in a response handler, where a throw would escape as an unhandled rejection
+        this.options.logger?.warn?.(`Cannot abort block map request: ${e}`)
+      }
+    }
+    this.requestsInFlight.clear()
+  }
+
+  /**
    * Issues one Range request. A 206 answer to a single range must name exactly that range in `Content-Range` and carry its
    * bytes, unless `allowShort` (the first request, which may exceed a small file and is then answered up to the file's end).
    */
   private async rangeRequest(ranges: Array<ByteRange>, allowShort = false): Promise<RangeResponse> {
     const requested = ranges.reduce((sum, it) => sum + it.end - it.start, 0)
+    // every range planned from a checked header and tables lies within the map, so for them this is defense in depth; the first
+    // request is sized from the old map, before the new header is known
+    if (requested > this.maxSize) {
+      throw new Error(`block map v3: ${requested} bytes requested, more than the ${this.maxSize}-byte limit`)
+    }
     const response = await this.doRequest(ranges, ranges.length === 1 ? requested : requested + ranges.length * MULTIPART_PART_OVERHEAD)
     if (response.status === 206) {
       if (ranges.length === 1) {
@@ -371,7 +461,7 @@ class BlockMapV3Fetcher {
 
   /**
    * Sends one GET (of `ranges`, or of the whole file when null) and buffers the body, failing once a 206 body exceeds
-   * `maxPartialBytes` or any other body (the whole file) exceeds MAX_BLOCK_MAP_SIZE.
+   * `maxPartialBytes` or any other body (the whole file) exceeds the size limit of the map.
    */
   private doRequest(ranges: Array<ByteRange> | null, maxPartialBytes: number, redirectCount = 0): Promise<RangeResponse> {
     const { cancellationToken, httpExecutor } = this.options
@@ -418,7 +508,7 @@ class BlockMapV3Fetcher {
           return
         }
 
-        const maxBytes = status === 206 ? maxPartialBytes : MAX_BLOCK_MAP_SIZE
+        const maxBytes = status === 206 ? maxPartialBytes : this.maxSize
         const chunks: Array<Buffer> = []
         let received = 0
         response.on("data", (chunk: Buffer) => {
@@ -450,6 +540,8 @@ class BlockMapV3Fetcher {
       httpExecutor.addRedirectHandlers(request, requestOptions, reject, redirectCount, followRedirect)
       httpExecutor.addErrorAndTimeoutHandlers(request, reject)
       onCancel(() => request.abort())
+      this.requestsInFlight.add(request)
+      request.on("close", () => this.requestsInFlight.delete(request))
       request.end()
     })
   }
@@ -492,12 +584,15 @@ function checkSingleRange(requested: ByteRange, response: RangeResponse, allowSh
 
 /**
  * Size of the first Range request: enough for the header, a super-group table 25 % (+16 super-groups) larger than the old
- * map's and the first few group entries — the new map is usually about the same size — clamped to
- * [MIN_FIRST_RANGE_SIZE, FIRST_RANGE_SIZE]. Bytes beyond the super-group table are group entry / record bytes and are
- * used; if the super-group table is larger than guessed, its rest costs one more request.
+ * map's and a group table 25 % (+16 groups) larger than the old map's — the new map is usually about the same size — when
+ * that is at most GROUP_TABLE_PREFETCH_LIMIT bytes, else the header, the super-group table and the first few group entries;
+ * clamped to [MIN_FIRST_RANGE_SIZE, FIRST_RANGE_SIZE]. Bytes beyond the super-group table are group entry / record bytes and
+ * are used; if the super-group table is larger than guessed, its rest costs one more request.
  */
 export function firstRangeSize(oldHeader: BlockMapV3Header): number {
-  const estimate = oldHeader.headerLen + Math.ceil(oldHeader.superCount * 1.25 + 16) * SUPER_SIZE + 8 * GROUP_SIZE
+  const supersEnd = oldHeader.headerLen + Math.ceil(oldHeader.superCount * 1.25 + 16) * SUPER_SIZE
+  const withGroupTable = supersEnd + Math.ceil(oldHeader.groupCount * 1.25 + 16) * GROUP_SIZE
+  const estimate = withGroupTable <= GROUP_TABLE_PREFETCH_LIMIT ? withGroupTable : supersEnd + 8 * GROUP_SIZE
   return Math.min(FIRST_RANGE_SIZE, Math.max(MIN_FIRST_RANGE_SIZE, estimate))
 }
 

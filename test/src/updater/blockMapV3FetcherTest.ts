@@ -1,21 +1,40 @@
 import { blake2b } from "@noble/hashes/blake2.js"
-import { CancellationToken } from "builder-util-runtime"
-import { decodeBlockMapV3, isBlockMapV3, RECORD_SIZE, recordsStart, SUPER_SIZE } from "builder-util-runtime/out/blockMapV3"
+import { CancellationError, CancellationToken } from "builder-util-runtime"
+import {
+  blockMapV3Size,
+  decodeBlockMapV3,
+  GROUP_SIZE,
+  groupEntryRanges,
+  groupTableStart,
+  isBlockMapV3,
+  RECORD_SIZE,
+  recordRangeOfGroup,
+  recordsStart,
+  SUPER_SIZE,
+  superHashOfGroups,
+} from "builder-util-runtime/out/blockMapV3"
 import {
   coalesce,
+  COALESCE_GAP_BYTES,
   fetchBlockMapV3,
   FIRST_RANGE_SIZE,
   firstRangeSize,
+  GROUP_TABLE_PREFETCH_LIMIT,
+  MAX_RANGES_PER_REQUEST,
   MIN_FIRST_RANGE_SIZE,
   parseMultipartByteRanges,
+  SINGLE_RANGE_COALESCE_GAP_BYTES,
+  SINGLE_RANGE_CONCURRENCY,
   verifyBlockMapV3,
 } from "electron-updater/src/differentialDownloader/blockMapV3Fetcher"
+import { ElectronHttpExecutor } from "electron-updater/src/electronHttpExecutor"
+import { EventEmitter } from "events"
 import * as http from "http"
 import { AddressInfo } from "net"
-import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
 import { gzipSync } from "zlib"
 import { BlockInput, encodeBlockMapV3 } from "../helpers/blockMapV3Encoder"
-import { httpExecutor } from "../helpers/updaterTestUtil"
+import { httpExecutor, TestNodeHttpExecutor } from "../helpers/updaterTestUtil"
 
 // Deterministic synthetic blocks: content-derived digests, sizes around a mean (same generator as blockMapV3Test).
 function makeBlocks(count: number, seed: number, avgSize = 4096, startOffset = 0): Array<BlockInput> {
@@ -64,6 +83,10 @@ interface TestServer {
   redirects: Map<string, string>
   /** answers the request instead of the file server when it returns true */
   override: ((req: http.IncomingMessage, res: http.ServerResponse) => boolean) | null
+  /** delay of every answer of the file server, so requests sent together are in flight together */
+  latencyMs: number
+  /** the most requests in flight at the same time since the last reset */
+  maxInFlight: number
   close(): Promise<void>
 }
 
@@ -85,10 +108,82 @@ function parseRanges(header: string, size: number): Array<[number, number]> | nu
   return ranges
 }
 
+/** Node's client accepts response headers of 16 KB by default, Electron's net about 256 KB. */
+class LargeHeaderHttpExecutor extends TestNodeHttpExecutor {
+  createRequest(options: any, callback: (response: any) => void): http.ClientRequest {
+    return super.createRequest({ ...options, maxHeaderSize: 1024 * 1024 }, callback)
+  }
+}
+
+/**
+ * Stands in for Electron's net ClientRequest with `redirect: "manual"`: the request is sent with Node's http, a 3xx answer is
+ * reported as a "redirect" event with the resolved URL (and nothing else happens until the executor aborts the request and
+ * sends a new one), any other answer as a "response" event.
+ */
+class NetLikeRequest extends EventEmitter {
+  private real: http.ClientRequest | null = null
+
+  constructor(
+    private readonly options: http.RequestOptions,
+    private readonly onRedirect: (url: string) => void
+  ) {
+    super()
+  }
+
+  end(): void {
+    const { protocol, hostname, port, path: requestPath, headers } = this.options
+    this.real = http.request({ protocol, hostname, port, path: requestPath, headers }, response => {
+      const status = response.statusCode ?? 0
+      const location = response.headers.location
+      if (status >= 300 && status < 400 && location != null) {
+        response.resume()
+        const target = new URL(location, `${protocol}//${hostname}:${port}${requestPath}`).href
+        this.onRedirect(target)
+        this.emit("redirect", status, "GET", target)
+        return
+      }
+      this.emit("response", response)
+    })
+    this.real.on("error", e => this.emit("error", e))
+    this.real.end()
+  }
+
+  abort(): void {
+    this.real?.destroy()
+    this.emit("abort")
+  }
+}
+
+/** ElectronHttpExecutor over NetLikeRequest: its own `addRedirectHandlers` follows the redirects, as in an app. */
+class NetLikeHttpExecutor extends ElectronHttpExecutor {
+  readonly redirects: Array<string> = []
+
+  createRequest(options: http.RequestOptions, callback: (response: any) => void): any {
+    const request = new NetLikeRequest(options, url => this.redirects.push(url))
+    request.on("response", callback)
+    return request
+  }
+}
+
 /** In-memory file server with single- and multi-range support (206 + Content-Range, 416 when unsatisfiable) and a switch to disable Range support. */
 function startServer(): Promise<TestServer> {
-  const state: TestServer = { url: null as any, requests: [], headers: [], rangeSupport: true, files: new Map(), redirects: new Map(), override: null, close: null as any }
+  const state: TestServer = {
+    url: null as any,
+    requests: [],
+    headers: [],
+    rangeSupport: true,
+    files: new Map(),
+    redirects: new Map(),
+    override: null,
+    latencyMs: 0,
+    maxInFlight: 0,
+    close: null as any,
+  }
+  let inFlight = 0
   const server = http.createServer((req, res) => {
+    inFlight++
+    state.maxInFlight = Math.max(state.maxInFlight, inFlight)
+    res.on("close", () => inFlight--)
     const name = new URL(req.url!, "http://localhost").pathname.replace(/^\/+/, "")
     const file = state.files.get(name)
     const rangeHeader = req.headers["range"] ?? null
@@ -97,6 +192,13 @@ function startServer(): Promise<TestServer> {
     state.headers.push(req.headers)
     const send = (status: number, headers: http.OutgoingHttpHeaders, body?: Buffer) => {
       log.status = status
+      if (state.latencyMs > 0) {
+        setTimeout(() => {
+          res.writeHead(status, headers)
+          res.end(body)
+        }, state.latencyMs)
+        return
+      }
       res.writeHead(status, headers)
       res.end(body)
     }
@@ -146,6 +248,9 @@ function startServer(): Promise<TestServer> {
   })
 }
 
+// a request that is never settled (a redirect nobody follows, an abort that is lost) must fail its test, not wait for the suite's timeout
+const GUARD_TIMEOUT = 10_000
+
 describe("blockMapV3Fetcher", () => {
   let server: TestServer
   /** a second origin (another port), e.g. the CDN a feed redirects to */
@@ -168,13 +273,21 @@ describe("blockMapV3Fetcher", () => {
     name: string,
     old: Buffer | null,
     isUseMultipleRangeRequest?: boolean,
-    extra: { expectedFileSize?: number; requestHeaders?: http.OutgoingHttpHeaders; setUp?: () => void } = {}
+    extra: {
+      expectedFileSize?: number
+      requestHeaders?: http.OutgoingHttpHeaders
+      httpExecutor?: TestNodeHttpExecutor | ElectronHttpExecutor
+      cancellationToken?: CancellationToken
+      setUp?: () => void
+    } = {}
   ) {
     for (const it of [server, cdn]) {
       it.requests.length = 0
       it.headers.length = 0
       it.redirects.clear()
       it.override = null
+      it.latencyMs = 0
+      it.maxInFlight = 0
     }
     const { setUp, ...options } = extra
     setUp?.()
@@ -190,11 +303,23 @@ describe("blockMapV3Fetcher", () => {
 
   /** NEW map with a few edited groups, so a fetch against OLD issues several Range requests */
   function editedMap(tag: string): Buffer {
+    return editGroups([40, 200], tag)
+  }
+
+  /** NEW map whose groups `groupIndexes` changed (their second block: the grouping stays put) */
+  function editGroups(groupIndexes: Array<number>, tag: string): Buffer {
     const blocks = OLD_BLOCKS.map(b => ({ ...b }))
-    for (const groupIndex of [40, 200]) {
+    for (const groupIndex of groupIndexes) {
       edit(blocks, firstBlockOf(groupIndex) + 1, tag)
     }
     return encode(reoffset(blocks))
+  }
+
+  /** bytes between the records of consecutive groups of `groupIndexes` in `map` */
+  function recordGaps(map: Buffer, groupIndexes: Array<number>): Array<number> {
+    const decoded = decodeBlockMapV3(map)
+    const ranges = groupIndexes.map(it => recordRangeOfGroup(decoded.header, decoded.groups, it))
+    return ranges.slice(1).map((it, i) => it.start - ranges[i].end)
   }
 
   /** first block index of group `groupIndex` */
@@ -220,8 +345,139 @@ describe("blockMapV3Fetcher", () => {
     const first = firstRangeSize(oldMap.header)
     expect(first).toBeGreaterThan(oldMap.header.headerLen + oldMap.supers.length * SUPER_SIZE)
     expect(first).toBeLessThan(OLD.length / 10)
-    expect(firstRangeSize({ ...oldMap.header, superCount: 1 })).toBe(MIN_FIRST_RANGE_SIZE)
+    expect(firstRangeSize({ ...oldMap.header, superCount: 1, groupCount: 1 })).toBe(MIN_FIRST_RANGE_SIZE)
     expect(firstRangeSize({ ...oldMap.header, superCount: 100000 })).toBe(FIRST_RANGE_SIZE)
+  })
+
+  test("the first range covers the whole group table when it is small enough, else the super-group table and the first group entries", () => {
+    const header = oldMap.header
+    const groupTableEnd = header.headerLen + header.superCount * SUPER_SIZE + header.groupCount * GROUP_SIZE
+    expect(firstRangeSize(header)).toBeGreaterThan(groupTableEnd)
+    expect(firstRangeSize(header)).toBeLessThanOrEqual(GROUP_TABLE_PREFETCH_LIMIT)
+    // ~4000 groups (a ~2 GB file at 16 KiB blocks) do not fit: header + super-group table + 8 group entries
+    const large = { ...header, groupCount: 4000 }
+    expect(firstRangeSize(large)).toBe(Math.max(MIN_FIRST_RANGE_SIZE, header.headerLen + Math.ceil(header.superCount * 1.25 + 16) * SUPER_SIZE + 8 * GROUP_SIZE))
+  })
+
+  test("a changed map is fetched in two round trips: the first range holds the group table, so only records follow", async () => {
+    const NEW = editGroups([30, 200], "prefetch")
+    server.files.set("new.blockmap", NEW)
+    for (const multipart of [false, true]) {
+      const result = await fetchWith("new.blockmap", OLD, multipart)
+      expect(result.buffer.equals(NEW)).toBe(true)
+      expect(result.fetchedGroups).toBe(2)
+      expect(server.requests[0].range).toBe(`bytes=0-${firstRangeSize(oldMap.header) - 1}`)
+      // every later range is a record range: no request for group entries
+      const recordStart = recordsStart(decodeBlockMapV3(NEW).header)
+      for (const request of server.requests.slice(1)) {
+        for (const range of request.range!.slice("bytes=".length).split(",")) {
+          expect(parseInt(range, 10)).toBeGreaterThanOrEqual(recordStart)
+        }
+      }
+      expect(result.requests).toBe(multipart ? 2 : 3)
+    }
+  })
+
+  test("single-range host: record ranges up to SINGLE_RANGE_COALESCE_GAP_BYTES apart are fetched as one; a multipart host keeps them apart", async () => {
+    const groups = [100, 109]
+    const NEW = editGroups(groups, "gap")
+    const [gap] = recordGaps(NEW, groups)
+    expect(gap).toBeGreaterThan(COALESCE_GAP_BYTES)
+    expect(gap).toBeLessThanOrEqual(SINGLE_RANGE_COALESCE_GAP_BYTES)
+    server.files.set("new.blockmap", NEW)
+
+    const single = await fetchWith("new.blockmap", OLD, false)
+    expect(single.buffer.equals(NEW)).toBe(true)
+    expect(single.requests).toBe(2)
+    const decoded = decodeBlockMapV3(NEW)
+    const [first, last] = groups.map(it => recordRangeOfGroup(decoded.header, decoded.groups, it))
+    expect(server.requests[1].range).toBe(`bytes=${first.start}-${last.end - 1}`)
+
+    const multipart = await fetchWith("new.blockmap", OLD, true)
+    expect(multipart.buffer.equals(NEW)).toBe(true)
+    expect(multipart.requests).toBe(2)
+    expect(server.requests[1].range).toBe(`bytes=${first.start}-${first.end - 1}, ${last.start}-${last.end - 1}`)
+  })
+
+  describe("single-range host: concurrent range requests", () => {
+    // changed groups whose records are too far apart to be coalesced
+    const GROUPS: Array<number> = [10]
+    for (let g = 11; g < oldMap.groups.length && GROUPS.length < 10; g++) {
+      const previous = recordRangeOfGroup(oldMap.header, oldMap.groups, GROUPS[GROUPS.length - 1])
+      if (recordRangeOfGroup(oldMap.header, oldMap.groups, g).start - previous.end > SINGLE_RANGE_COALESCE_GAP_BYTES * 1.5) {
+        GROUPS.push(g)
+      }
+    }
+    const NEW = editGroups(GROUPS, "concurrent")
+
+    test("the record ranges are fetched SINGLE_RANGE_CONCURRENCY at a time and reassembled in place", async () => {
+      expect(Math.min(...recordGaps(NEW, GROUPS))).toBeGreaterThan(SINGLE_RANGE_COALESCE_GAP_BYTES)
+      server.files.set("new.blockmap", NEW)
+      const result = await fetchWith("new.blockmap", OLD, false, { setUp: () => (server.latencyMs = 30) })
+      expect(GROUPS.length).toBeGreaterThan(2 * SINGLE_RANGE_CONCURRENCY)
+      expect(result.buffer.equals(NEW)).toBe(true)
+      expect(result.fetchedGroups).toBe(GROUPS.length)
+      expect(result.requests).toBe(1 + GROUPS.length)
+      expect(server.requests.every(it => it.status === 206 && !it.range!.includes(","))).toBe(true)
+      expect(server.maxInFlight).toBe(SINGLE_RANGE_CONCURRENCY)
+    })
+
+    test("a failed range request fails the fetch at once, aborts the requests in flight and requests no further range", async () => {
+      server.files.set("new.blockmap", NEW)
+      let count = 0
+      let isHungClosed = false
+      const failThirdHangFourth = (_req: http.IncomingMessage, res: http.ServerResponse) => {
+        count++
+        if (count === 3) {
+          // while the other requests of the wave are in flight
+          setTimeout(() => {
+            res.writeHead(500)
+            res.end("boom")
+          }, 50)
+          return true
+        }
+        if (count === 4) {
+          // never answered: only an abort ends it
+          res.on("close", () => (isHungClosed = true))
+          return true
+        }
+        return false
+      }
+      await expect(
+        fetchWith("new.blockmap", OLD, false, {
+          setUp: () => {
+            server.latencyMs = 300
+            server.override = failThirdHangFourth
+          },
+        })
+      ).rejects.toThrow(/500/)
+      // the first range, then one wave of SINGLE_RANGE_CONCURRENCY record ranges: nothing after the failure
+      expect(server.requests).toHaveLength(1 + SINGLE_RANGE_CONCURRENCY)
+      await vi.waitFor(() => expect(isHungClosed).toBe(true))
+    })
+
+    test("a 200 answer (the whole file) to one of the concurrent range requests is the result", async () => {
+      server.files.set("new.blockmap", NEW)
+      let count = 0
+      const wholeFileOnThird = (_req: http.IncomingMessage, res: http.ServerResponse) => {
+        if (++count !== 3) {
+          return false
+        }
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Length": NEW.length })
+          res.end(NEW)
+        }, 50)
+        return true
+      }
+      const result = await fetchWith("new.blockmap", OLD, false, {
+        setUp: () => {
+          server.latencyMs = 300
+          server.override = wholeFileOnThird
+        },
+      })
+      expect(result.buffer.equals(NEW)).toBe(true)
+      expect(server.requests).toHaveLength(1 + SINGLE_RANGE_CONCURRENCY)
+    })
   })
 
   test("no old map → one plain GET of the whole file", async () => {
@@ -514,6 +770,43 @@ describe("blockMapV3Fetcher", () => {
     expect(server.requests).toHaveLength(1)
   })
 
+  /** [start, end] (inclusive) of every range the server was asked for */
+  function requestedRanges(): Array<[number, number]> {
+    return server.requests.flatMap(it => [...(it.range ?? "").matchAll(/(\d+)-(\d+)/g)].map((m): [number, number] => [parseInt(m[1], 10), parseInt(m[2], 10)]))
+  }
+
+  test("super-group counts that do not sum to the header are rejected before any group entry is requested", async () => {
+    const corrupt = Buffer.from(OLD)
+    // super-group 0 claims 65535 groups (~1 MB of group entries); its key changes, so it is unmatched and its entries would be fetched
+    corrupt.writeUInt16LE(0xffff, oldMap.header.headerLen + 12)
+    server.files.set("corrupt.blockmap", corrupt)
+    await expect(fetchWith("corrupt.blockmap", OLD, false)).rejects.toThrow(/super-group counts do not sum/)
+    // the super-group table fits into the first range
+    expect(server.requests).toHaveLength(1)
+    expect(requestedRanges().every(([, end]) => end < corrupt.length)).toBe(true)
+  })
+
+  test("group block counts that do not sum to the header are rejected before any record is requested", async () => {
+    const corrupt = Buffer.from(OLD)
+    // super-group 0's hash changes, so its group entries are taken from the server rather than copied from OLD
+    corrupt[oldMap.header.headerLen] ^= 0xff
+    // group 0 claims 65535 blocks (~640 KB of records)
+    corrupt.writeUInt16LE(0xffff, groupTableStart(oldMap.header) + 12)
+    server.files.set("corrupt.blockmap", corrupt)
+    await expect(fetchWith("corrupt.blockmap", OLD, false)).rejects.toThrow(/group block counts do not sum to blockCount/)
+    expect(requestedRanges().every(([start, end]) => start < recordsStart(oldMap.header) && end < corrupt.length)).toBe(true)
+  })
+
+  test("a Range request larger than the size limit is refused before it is sent", async () => {
+    // the first request is sized from the old map, before the new header is checked: a limit below it is how this check is reached
+    server.files.set("new.blockmap", editedMap("over-limit-request"))
+    const limit = firstRangeSize(oldMap.header) - 1
+    const requestsBefore = server.requests.length
+    const fetching = fetchBlockMapV3({ url: new URL("new.blockmap", server.url), oldMap: OLD, maxBlockMapSize: limit, httpExecutor, cancellationToken: new CancellationToken() })
+    await expect(fetching).rejects.toThrow(`bytes requested, more than the ${limit}-byte limit`)
+    expect(server.requests).toHaveLength(requestsBefore)
+  })
+
   test("a single-range answer must name the requested range in Content-Range", async () => {
     const NEW = editedMap("content-range")
     server.files.set("new.blockmap", NEW)
@@ -544,6 +837,286 @@ describe("blockMapV3Fetcher", () => {
       return true
     }
     await expect(fetchWith("big.blockmap", OLD, false, { setUp: () => (server.override = oversized) })).rejects.toThrow(/response exceeds \d+ bytes/)
+  })
+
+  test("a multipart answer whose long Content-Type names no boundary is rejected without backtracking over it", async () => {
+    server.files.set("new.blockmap", editedMap("long-content-type"))
+    // a whitespace run followed by a non-space character (Electron trims only trailing whitespace)
+    const longContentType = (req: http.IncomingMessage, res: http.ServerResponse) => {
+      if (req.headers.range?.includes(",") !== true) {
+        return false
+      }
+      res.writeHead(206, { "Content-Type": `multipart/x${" ".repeat(100_000)}x` })
+      res.end()
+      return true
+    }
+    const start = performance.now()
+    // the error message quotes only the first 200 characters of the header
+    await expect(fetchWith("new.blockmap", OLD, true, { httpExecutor: new LargeHeaderHttpExecutor(), setUp: () => (server.override = longContentType) })).rejects.toThrow(
+      /^Content-Type "multipart\/byteranges" is expected, but got "multipart\/x {189}"$/
+    )
+    expect(performance.now() - start).toBeLessThan(3000)
+  })
+
+  describe("verification of a map assembled from the cached map and Range answers", () => {
+    /** index of the super-group of `map` that holds its group `groupIndex` (an edited group hash can move super-group boundaries) */
+    function superOf(map: Buffer, groupIndex: number): number {
+      let end = 0
+      return decodeBlockMapV3(map).supers.findIndex(it => (end += it.groupCount) > groupIndex)
+    }
+
+    test("group entries that agree with their records but are not the ones the super-group hash covers → super-group hash mismatch", async () => {
+      const corrupt = editGroups([40, 200], "super-hash")
+      const superIndex = superOf(corrupt, 40)
+      // a reserved byte of group 40's entry: no parsed field changes, so only the super-group hash can tell
+      corrupt[groupTableStart(oldMap.header) + 40 * GROUP_SIZE + 14] ^= 0xff
+      server.files.set("corrupt.blockmap", corrupt)
+      await expect(fetchWith("corrupt.blockmap", OLD, false)).rejects.toThrow(`super-group ${superIndex} hash mismatch`)
+      expect(server.requests.every(it => it.status === 206)).toBe(true)
+    })
+
+    test("a group byte length other than the sum of its block sizes is rejected, even when the super-group hash covers it", async () => {
+      const corrupt = editGroups([40, 200], "byte-length")
+      const { header, supers } = decodeBlockMapV3(corrupt)
+      const superIndex = superOf(corrupt, 40)
+      const entry = groupTableStart(header) + 40 * GROUP_SIZE
+      corrupt.writeUInt32LE(corrupt.readUInt32LE(entry + 8) + 1, entry + 8)
+      // the super-group entry is re-hashed over the changed group entry, so only the byte length check can tell
+      const entries = groupEntryRanges(header, supers)[superIndex]
+      corrupt.write(superHashOfGroups(corrupt.subarray(entries.start, entries.end)), header.headerLen + superIndex * SUPER_SIZE, 8, "hex")
+      server.files.set("corrupt.blockmap", corrupt)
+      await expect(fetchWith("corrupt.blockmap", OLD, false)).rejects.toThrow(/group 40 byte length \d+ does not match \d+/)
+    })
+
+    test("super-group block counts that sum to the header's but not to their groups' are rejected", async () => {
+      const corrupt = Buffer.from(OLD)
+      // one block moved from super-group 1 to super-group 0: the table still sums to the header's blockCount
+      const first = oldMap.header.headerLen
+      corrupt.writeUInt32LE(oldMap.supers[0].blockCount + 1, first + 8)
+      corrupt.writeUInt32LE(oldMap.supers[1].blockCount - 1, first + SUPER_SIZE + 8)
+      server.files.set("corrupt.blockmap", corrupt)
+      await expect(fetchWith("corrupt.blockmap", OLD, false)).rejects.toThrow(
+        `super-group 0 block count ${oldMap.supers[0].blockCount} does not match ${oldMap.supers[0].blockCount + 1}`
+      )
+    })
+
+    test.for([
+      { name: "range-fetched against the cached map", old: true },
+      { name: "downloaded whole", old: false },
+    ])("blocks that do not cover the file size the header declares are rejected ($name)", async ({ old }) => {
+      const corrupt = Buffer.from(OLD)
+      corrupt.writeBigUInt64LE(BigInt(oldMap.header.fileSize + 1), 8)
+      server.files.set("corrupt.blockmap", corrupt)
+      await expect(fetchWith("corrupt.blockmap", old ? OLD : null, false)).rejects.toThrow(
+        `blocks cover ${oldMap.header.fileSize} bytes, file size is ${oldMap.header.fileSize + 1}`
+      )
+    })
+
+    test("a whole map with a trailing byte is rejected", async () => {
+      server.files.set("long.blockmap", Buffer.concat([OLD, Buffer.alloc(1)]))
+      await expect(fetchWith("long.blockmap", null, false)).rejects.toThrow(`file size ${OLD.length + 1} does not match header (expected ${OLD.length})`)
+      // against a cached map, the Content-Range total of the first answer already tells
+      await expect(fetchWith("long.blockmap", OLD, false)).rejects.toThrow(`remote size ${OLD.length + 1} does not match header (expected ${OLD.length})`)
+      expect(server.requests).toHaveLength(1)
+    })
+  })
+
+  test("a self-consistent header that declares a map over the size limit is rejected after one request, before anything is allocated", async () => {
+    // a 100 MB file in 100,000,000 one-byte blocks, 1526 groups and 1 super-group: a ~1 GB map
+    const header = Buffer.from(OLD.subarray(0, firstRangeSize(oldMap.header)))
+    header.writeBigUInt64LE(BigInt(100_000_000), 8)
+    header.writeUInt32LE(1526, 16)
+    header.writeUInt32LE(100_000_000, 20)
+    header.writeUInt32LE(1, 42)
+    const declared = blockMapV3Size({ ...oldMap.header, superCount: 1, groupCount: 1526, blockCount: 100_000_000 })
+    expect(declared).toBe(1_000_024_478)
+    // the server agrees with the header about the size of the map
+    const hostile = (_req: http.IncomingMessage, res: http.ServerResponse) => {
+      res.writeHead(206, { "Content-Range": `bytes 0-${header.length - 1}/${declared}` })
+      res.end(header)
+      return true
+    }
+    await expect(fetchWith("huge.blockmap", OLD, false, { setUp: () => (server.override = hostile) })).rejects.toThrow(
+      `the header declares a ${declared}-byte map, more than the 134217728-byte limit`
+    )
+    expect(server.requests).toHaveLength(1)
+  })
+
+  test("a redirect loop ends at the redirect limit", { timeout: GUARD_TIMEOUT }, async () => {
+    await expect(
+      fetchWith("a.blockmap", OLD, false, {
+        setUp: () => {
+          server.redirects.set("a.blockmap", new URL("b.blockmap", server.url).href)
+          server.redirects.set("b.blockmap", new URL("a.blockmap", server.url).href)
+        },
+      })
+    ).rejects.toThrow("Too many redirects (> 10)")
+    // the request and the 10 redirects followed
+    expect(server.requests).toHaveLength(11)
+    expect(server.requests.every(it => it.status === 302)).toBe(true)
+  })
+
+  describe("a map with more super-groups and changed ranges than one request holds", () => {
+    // ~4000 groups in ~170 super-groups: the super-group table alone is larger than the first range of a small cached map,
+    // and the group table is larger than GROUP_TABLE_PREFETCH_LIMIT
+    const LARGE_BLOCKS = makeBlocks(4000 * 32, 5)
+    const LARGE = encode(LARGE_BLOCKS)
+    const largeMap = decodeBlockMapV3(LARGE)
+    const SMALL = encode(makeBlocks(64, 6))
+    const smallMap = decodeBlockMapV3(SMALL)
+
+    test("a super-group table that ends past the first range is completed with one more request", async () => {
+      const first = firstRangeSize(smallMap.header)
+      const supersEnd = groupTableStart(largeMap.header)
+      expect(supersEnd).toBeGreaterThan(first)
+      server.files.set("large.blockmap", LARGE)
+      const result = await fetchWith("large.blockmap", SMALL, false)
+      expect(result.buffer.equals(LARGE)).toBe(true)
+      expect(result.matchedSupers).toBe(0)
+      // the first range, the rest of the super-group table, every group entry, every record
+      expect(server.requests.map(it => it.range)).toEqual([
+        `bytes=0-${first - 1}`,
+        `bytes=${first}-${supersEnd - 1}`,
+        `bytes=${supersEnd}-${recordsStart(largeMap.header) - 1}`,
+        `bytes=${recordsStart(largeMap.header)}-${LARGE.length - 1}`,
+      ])
+    })
+
+    test("a 200 answer (the whole file) to the request for the rest of the super-group table is the result", async () => {
+      server.files.set("large.blockmap", LARGE)
+      let count = 0
+      const wholeFileOnSecond = (_req: http.IncomingMessage, res: http.ServerResponse) => {
+        if (++count !== 2) {
+          return false
+        }
+        res.writeHead(200, { "Content-Length": LARGE.length })
+        res.end(LARGE)
+        return true
+      }
+      const result = await fetchWith("large.blockmap", SMALL, false, { setUp: () => (server.override = wholeFileOnSecond) })
+      expect(result.buffer.equals(LARGE)).toBe(true)
+      expect(server.requests.map(it => it.status)).toEqual([206, 200])
+    })
+
+    test("more than MAX_RANGES_PER_REQUEST record ranges are fetched in several multipart requests, a last single range in a plain one", async () => {
+      // changed groups whose records are too far apart to be coalesced on a multipart host
+      const groups: Array<number> = [10]
+      for (let g = 11; g < largeMap.groups.length && groups.length < MAX_RANGES_PER_REQUEST + 1; g++) {
+        const previous = recordRangeOfGroup(largeMap.header, largeMap.groups, groups[groups.length - 1])
+        if (recordRangeOfGroup(largeMap.header, largeMap.groups, g).start - previous.end > COALESCE_GAP_BYTES * 1.5) {
+          groups.push(g)
+        }
+      }
+      expect(groups).toHaveLength(MAX_RANGES_PER_REQUEST + 1)
+      const blocks = LARGE_BLOCKS.map(b => ({ ...b }))
+      const firstBlocks: Array<number> = []
+      largeMap.groups.reduce((blockIndex, group) => (firstBlocks.push(blockIndex), blockIndex + group.blockCount), 0)
+      for (const groupIndex of groups) {
+        // the second block of the group: the grouping stays put
+        edit(blocks, firstBlocks[groupIndex] + 1, "many-ranges")
+      }
+      const NEW = encode(reoffset(blocks))
+      expect(decodeBlockMapV3(NEW).groups.map(it => it.blockCount)).toEqual(largeMap.groups.map(it => it.blockCount))
+      server.files.set("new.blockmap", NEW)
+
+      const result = await fetchWith("new.blockmap", LARGE, true)
+      expect(result.buffer.equals(NEW)).toBe(true)
+      expect(result.fetchedGroups).toBe(groups.length)
+      const recordRequests = server.requests.map(it => it.range ?? "").filter(it => parseInt(it.slice("bytes=".length), 10) >= recordsStart(largeMap.header))
+      expect(recordRequests.map(it => it.split(",").length)).toEqual([MAX_RANGES_PER_REQUEST, 1])
+    })
+  })
+
+  describe("multipart answers that cannot be used", () => {
+    /** answers a multi-range request with `answer` */
+    const onMultiRange = (answer: (ranges: Array<[number, number]>, res: http.ServerResponse) => void) => (req: http.IncomingMessage, res: http.ServerResponse) => {
+      if (req.headers.range?.includes(",") !== true) {
+        return false
+      }
+      answer(parseRanges(req.headers.range, Number.MAX_SAFE_INTEGER) ?? [], res)
+      return true
+    }
+    const boundary = "test-boundary"
+    const part = (map: Buffer, [start, end]: [number, number]) =>
+      Buffer.concat([Buffer.from(`\r\n--${boundary}\r\nContent-Range: bytes ${start}-${end}/${map.length}\r\n\r\n`), map.subarray(start, end + 1)])
+
+    test("a 200 answer (the whole file) to a multi-range request is the result", async () => {
+      const NEW = editedMap("multipart-200")
+      server.files.set("new.blockmap", NEW)
+      const wholeFile = onMultiRange((_ranges, res) => {
+        res.writeHead(200, { "Content-Length": NEW.length })
+        res.end(NEW)
+      })
+      const result = await fetchWith("new.blockmap", OLD, true, { setUp: () => (server.override = wholeFile) })
+      expect(result.buffer.equals(NEW)).toBe(true)
+      expect(server.requests.map(it => it.status)).toEqual([206, 200])
+    })
+
+    test("a multipart answer without one of the requested ranges is rejected", async () => {
+      const NEW = editedMap("multipart-missing")
+      server.files.set("new.blockmap", NEW)
+      const firstPartOnly = onMultiRange((ranges, res) => {
+        res.writeHead(206, { "Content-Type": `multipart/byteranges; boundary=${boundary}` })
+        res.end(Buffer.concat([part(NEW, ranges[0]), Buffer.from(`\r\n--${boundary}--\r\n`)]))
+      })
+      await expect(fetchWith("new.blockmap", OLD, true, { setUp: () => (server.override = firstPartOnly) })).rejects.toThrow(
+        "multipart response is missing 1 of 2 requested ranges"
+      )
+    })
+
+    test("a multipart answer that ends inside a part is rejected", async () => {
+      const NEW = editedMap("multipart-truncated")
+      server.files.set("new.blockmap", NEW)
+      const cutShort = onMultiRange((ranges, res) => {
+        const body = Buffer.concat(ranges.map(it => part(NEW, it)))
+        res.writeHead(206, { "Content-Type": `multipart/byteranges; boundary=${boundary}` })
+        res.end(body.subarray(0, body.length - 1))
+      })
+      await expect(fetchWith("new.blockmap", OLD, true, { setUp: () => (server.override = cutShort) })).rejects.toThrow("truncated multipart part")
+    })
+  })
+
+  test("cancelling during a Range request aborts the request in flight and rejects with a CancellationError", { timeout: GUARD_TIMEOUT }, async () => {
+    server.files.set("new.blockmap", editedMap("cancel"))
+    const cancellationToken = new CancellationToken()
+    let count = 0
+    let isHeldRequestClosed = false
+    // the second request is never answered: only an abort ends it
+    const holdSecond = (_req: http.IncomingMessage, res: http.ServerResponse) => {
+      if (++count !== 2) {
+        return false
+      }
+      res.on("close", () => (isHeldRequestClosed = true))
+      setImmediate(() => cancellationToken.cancel())
+      return true
+    }
+    await expect(fetchWith("new.blockmap", OLD, true, { cancellationToken, setUp: () => (server.override = holdSecond) })).rejects.toBeInstanceOf(CancellationError)
+    expect(server.requests).toHaveLength(2)
+    await vi.waitFor(() => expect(isHeldRequestClosed).toBe(true))
+  })
+
+  test("Electron's net: a redirect arrives as an event and is followed by the executor, without the credentials on another origin", { timeout: GUARD_TIMEOUT }, async () => {
+    const NEW = editedMap("net-redirect")
+    cdn.files.set("cdn/new.blockmap", NEW)
+    const netExecutor = new NetLikeHttpExecutor()
+    const result = await fetchWith("new.blockmap", OLD, false, {
+      requestHeaders: { authorization: "token secret", "x-custom": "kept" },
+      httpExecutor: netExecutor,
+      setUp: () => server.redirects.set("new.blockmap", new URL("cdn/new.blockmap", cdn.url).href),
+    })
+    expect(result.buffer.equals(NEW)).toBe(true)
+
+    // only the first request went to the feed's origin, with the credentials; the redirect was reported once, as an event
+    expect(netExecutor.redirects).toEqual([new URL("cdn/new.blockmap", cdn.url).href])
+    expect(server.requests.map(it => it.status)).toEqual([302])
+    expect(server.headers[0].authorization).toBe("token secret")
+    expect(cdn.requests.length).toBeGreaterThan(1)
+    expect(cdn.requests.every(it => it.status === 206)).toBe(true)
+    for (const headers of cdn.headers) {
+      expect(headers.authorization).toBeUndefined()
+      expect(headers["x-custom"]).toBe("kept")
+      expect(headers.range).toBeDefined()
+    }
   })
 
   test("verification rejects empty super-groups, groups and blocks", () => {
