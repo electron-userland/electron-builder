@@ -394,10 +394,12 @@ export abstract class BaseUpdater extends AppUpdater {
 
   /**
    * The file of the update info that this target downloads and installs, out of the files the provider resolved. An update
-   * marked for install on next launch is installed only when it is the file this picks from the latest update info, so the
-   * pending cache cannot choose another file of that update info. Each built-in target overrides it with its own rule. The
+   * marked for install on next launch is installed only when it is the file this picks from the latest update info, cached
+   * under a name with an extension that a download of that file gives it (the last segment of its URL path or of its `url` in the update info),
+   * so the pending cache cannot choose another file of that update info. Each built-in target overrides it with its own rule. The
    * default picks the first file: a subclass whose `doDownloadUpdate` downloads another file, whether it extends `BaseUpdater`
-   * or a built-in target, must override this to return that file, or its pending update is not installed on next launch.
+   * or a built-in target, must override this to return that file, with the URL it downloads it from, or its pending update is not
+   * installed on next launch.
    */
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
     return files[0]

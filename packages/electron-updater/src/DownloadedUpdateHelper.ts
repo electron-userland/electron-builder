@@ -155,8 +155,8 @@ export class DownloadedUpdateHelper {
       }
     }
 
-    // update has already been downloaded from some previous app launch
-    const cachedUpdateFile = await this.getValidCachedUpdateFile(fileInfo)
+    // update has already been downloaded from some previous app launch, under the name this download gives it
+    const cachedUpdateFile = await this.getValidCachedUpdateFile(fileInfo, fileName => path.join(this.cacheDirForPendingUpdate, fileName) === updateFile)
     if (cachedUpdateFile === null) {
       return null
     }
@@ -255,10 +255,19 @@ export class DownloadedUpdateHelper {
    * Validates the cached pending update against freshly fetched update info (checksum of the metadata and of the
    * file on disk) and makes it the current downloaded file, so `installerPath` resolves to it. For an NSIS web installer
    * the app package is re-validated as well and exposed as `packageFile`.
+   * @param fileInfo The file the updater picks from the latest update info. The cached file is used only under a name with an extension that a
+   * download of this file gives it (see `getCacheUpdateFileName`): the last segment of its decoded URL path, or of its `url` in the update info.
    * @returns Path to the validated installer or `null` if the cache is unusable.
    */
   async validateCachedPendingInstall(fileInfo: ResolvedUpdateFileInfo): Promise<string | null> {
-    const cachedUpdateFile = await this.getValidCachedUpdateFile(fileInfo)
+    const downloadFileNames = [path.basename(decodeURIComponent(fileInfo.url.pathname))]
+    // typed as required, but the update info is parsed without a schema, and a custom provider may leave out a file's url (see findFile)
+    const infoUrl: unknown = fileInfo.info.url
+    if (typeof infoUrl === "string") {
+      downloadFileNames.push(path.basename(infoUrl))
+    }
+    // Windows starts a file whose name has no extension, or ends with a dot or a space, under another name
+    const cachedUpdateFile = await this.getValidCachedUpdateFile(fileInfo, fileName => downloadFileNames.includes(fileName) && /\.[A-Za-z0-9]+$/.test(fileName))
     if (cachedUpdateFile != null) {
       this._file = cachedUpdateFile
       // what verifyDownloadedFilesSync checks the files against right before the install
@@ -313,11 +322,12 @@ export class DownloadedUpdateHelper {
       // no pending update
       return false
     }
-    const version = cachedInfo?.packageFileName == null || cachedInfo.version == null ? null : parseVersion(cachedInfo.version)
-    if (version == null || !isVersionsEqual(version, currentVersion)) {
+    const packageFileName = cachedInfo?.packageFileName
+    const version = packageFileName == null || cachedInfo?.version == null ? null : parseVersion(cachedInfo.version)
+    if (packageFileName == null || version == null || !isVersionsEqual(version, currentVersion)) {
       return false
     }
-    const packageFile = path.join(this.cacheDirForPendingUpdate, path.basename(cachedInfo!.packageFileName!))
+    const packageFile = path.join(this.cacheDirForPendingUpdate, path.basename(packageFileName))
     try {
       await fsExtra.unlink(packageFile)
     } catch (e: any) {
@@ -366,9 +376,10 @@ export class DownloadedUpdateHelper {
   /**
    * Returns "update-info.json" which is created in the update cache directory's "pending" subfolder after the first update is downloaded.  If the update file does not exist then the cache is cleared and recreated.  If the update file exists then its properties are validated.
    * @param fileInfo
+   * @param isUpdateFileName Whether the update file can have the name `update-info.json` records, which the file is read, checked and started under.
    * @param logger
    */
-  private async getValidCachedUpdateFile(fileInfo: ResolvedUpdateFileInfo): Promise<string | null> {
+  private async getValidCachedUpdateFile(fileInfo: ResolvedUpdateFileInfo, isUpdateFileName: (fileName: string) => boolean): Promise<string | null> {
     const updateInfoFilePath: string = this.getUpdateInfoFile()
 
     const doesUpdateInfoFileExist = await fsExtra.pathExists(updateInfoFilePath)
@@ -401,6 +412,12 @@ export class DownloadedUpdateHelper {
       this.logger.info(
         `Cached update sha512 checksum doesn't match the latest available update. New update must be downloaded. Cached: ${cachedInfo.sha512}, expected: ${fileInfo.info.sha512}. Directory for cached update will be cleaned`
       )
+      await this.cleanCacheDirForPendingUpdate()
+      return null
+    }
+
+    if (!isUpdateFileName(cachedFileName)) {
+      this.logger.warn(`Cached update file ${JSON.stringify(cachedFileName)} is not named as the update file, directory for cached update will be cleaned`)
       await this.cleanCacheDirForPendingUpdate()
       return null
     }

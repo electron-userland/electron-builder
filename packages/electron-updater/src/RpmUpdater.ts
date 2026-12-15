@@ -2,7 +2,7 @@ import { AllPublishOptions, newError } from "builder-util-runtime"
 import { AppAdapter } from "./AppAdapter.js"
 import { DownloadUpdateOptions } from "./AppUpdater.js"
 import { DOWNLOAD_PROGRESS, Logger, DownloadExecutorResult, ResolvedUpdateFileInfo } from "./types.js"
-import { findFile } from "./providers/Provider.js"
+import { findFile, UPDATE_FILE_TYPE_HINT } from "./providers/Provider.js"
 import { InstallPlan, isSupportedPackageManager, LinuxUpdater, runInstallPlan } from "./LinuxUpdater.js"
 
 const RPM_PACKAGE_MANAGERS = ["zypper", "dnf", "yum", "rpm"] as const
@@ -17,7 +17,7 @@ export class RpmUpdater extends LinuxUpdater {
   }
 
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
-    return findFile(files, this.packageFileExtension, ["AppImage", "deb", "pacman"])
+    return findFile(files, this.packageFileExtension)
   }
 
   /*** @private */
@@ -25,7 +25,9 @@ export class RpmUpdater extends LinuxUpdater {
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
     const fileInfo = this.findUpdateFile(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info))
     if (fileInfo == null) {
-      return Promise.reject(newError(`No .rpm file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"))
+      return Promise.reject(
+        newError(`No .rpm file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}. ${UPDATE_FILE_TYPE_HINT}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND")
+      )
     }
     return this.executeDownload({
       fileExtension: "rpm",
