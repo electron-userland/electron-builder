@@ -19,7 +19,7 @@ export { PrivateGitHubProvider } from "./providers/PrivateGitHubProvider.js"
 export { ProviderRuntimeOptions } from "./providers/Provider.js"
 export { AppImageUpdater, AppUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater }
 export { MacInstallAccess } from "./MacUpdater.js"
-export { NoOpLogger } from "./AppUpdater.js"
+export { NoOpLogger } from "./util.js"
 
 export { Provider } from "./providers/Provider.js"
 
