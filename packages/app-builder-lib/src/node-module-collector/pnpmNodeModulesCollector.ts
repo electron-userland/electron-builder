@@ -331,13 +331,7 @@ export class PnpmNodeModulesCollector extends NodeModulesCollector<PnpmDependenc
       return childDependencyId
     })
 
-    const collectedDependencies: string[] = []
-    for (const dep of depPromises) {
-      const result = await dep
-      if (result !== undefined) {
-        collectedDependencies.push(result)
-      }
-    }
+    const collectedDependencies = (await Promise.all(depPromises)).filter((it): it is string => it !== undefined)
     this.productionGraph[dependencyId] = { dependencies: collectedDependencies }
   }
 

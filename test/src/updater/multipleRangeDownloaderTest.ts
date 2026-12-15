@@ -283,6 +283,94 @@ describe("DataSplitter", () => {
     expect(finishCount).toBe(1)
   })
 
+  test("fails a part whose header list goes on past 8 KiB", async () => {
+    const out = new Writable({ write: (_chunk, _encoding, callback) => callback() })
+    const splitter = new DataSplitter(out, { oldFileFd: -1, tasks: [D(0, 3)], start: 0, end: 1 }, new Map([[0, 0]]), "boundary", [3], () => {}, 3)
+    const errors: Array<unknown> = []
+    splitter.on("error", error => errors.push(error))
+    const write = (chunk: string) =>
+      new Promise<void>((resolve, reject) => {
+        splitter.write(Buffer.from(chunk), error => (error == null ? resolve() : reject(error)))
+      })
+
+    await write("--boundary\r\nContent-Range: bytes 0-2/3\r\n")
+    // header lines in many chunks, none of them the blank line that ends the list
+    const filler = async (): Promise<void> => {
+      for (let i = 0; i < 16; i++) {
+        await write(`X-Filler: ${"x".repeat(1000)}\r\n`)
+      }
+    }
+    await expect(filler()).rejects.toMatchObject({ code: "ERR_UPDATER_MULTIPART_HEADER_TOO_LARGE" })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(errors).toEqual([expect.objectContaining({ code: "ERR_UPDATER_MULTIPART_HEADER_TOO_LARGE" })])
+  })
+
+  test("stops the answer once data follows its last part, and completes the batch", async () => {
+    const response = Object.assign(new PassThrough(), { statusCode: 206, headers: { "content-type": "multipart/byteranges; boundary=boundary" } })
+    let aborts = 0
+    const createRequest = (_options: unknown, callback: (response: unknown) => void) => ({
+      end: () => callback(response),
+      abort: () => aborts++,
+    })
+    const downloader = {
+      options: { cancellationToken: new CancellationToken() },
+      logger: null,
+      createRequestOptions: () => ({ headers: {} }),
+      createRangeRequest: createRequest,
+      httpExecutor: { createRequest, addErrorAndTimeoutHandlers: () => {}, addRedirectHandlers: () => {} },
+    } as unknown as DifferentialDownloader
+    const { out, done } = collect()
+    const failure = new Promise<never>((_resolve, reject) => executeTasksUsingMultipleRangeRequests(downloader, [D(0, 5), D(10, 15)], out, -1, reject)(0))
+
+    response.write("--boundary\r\nContent-Range: bytes 0-4/20\r\n\r\n01234\r\n--boundary\r\nContent-Range: bytes 10-14/20\r\n\r\nabcde\r\n--boundary--\r\n")
+    response.write("data after the last part")
+
+    expect((await Promise.race([done, failure])).toString()).toBe("01234abcde")
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(aborts).toBe(1)
+    expect(response.destroyed).toBe(true)
+  })
+
+  test("fails a part whose previous part has no task index", async () => {
+    const out = new Writable({ write: (_chunk, _encoding, callback) => callback() })
+    const partIndexToTaskIndex = new Map([
+      [0, 0],
+      [1, 1],
+    ])
+    let finishCount = 0
+    const splitter = new DataSplitter(
+      out,
+      {
+        oldFileFd: -1,
+        tasks: [
+          { kind: OperationKind.DOWNLOAD, start: 0, end: 3 },
+          { kind: OperationKind.DOWNLOAD, start: 3, end: 6 },
+        ],
+        start: 0,
+        end: 2,
+      },
+      partIndexToTaskIndex,
+      "boundary",
+      [3, 3],
+      () => finishCount++,
+      6
+    )
+    // the stream also emits the error it hands to the write callback
+    splitter.on("error", () => {})
+    const write = (chunk: string) =>
+      new Promise<void>((resolve, reject) => {
+        splitter.write(Buffer.from(chunk), error => (error == null ? resolve() : reject(error)))
+      })
+
+    await write("--boundary\r\nContent-Range: bytes 0-2/6\r\n\r\nabc")
+    // the copy range before the second part starts after the task of the first: without it, the range cannot be computed
+    partIndexToTaskIndex.delete(0)
+    await expect(write("\r\n--boundary\r\nContent-Range: bytes 3-5/6\r\n\r\ndef\r\n--boundary--\r\n")).rejects.toMatchObject({
+      code: "ERR_DATA_SPLITTER_TASK_INDEX_IS_NULL",
+    })
+    expect(finishCount).toBe(0)
+  })
+
   test("acknowledges trailing writes after completion", () => {
     const splitter = new DataSplitter(new Writable(), { oldFileFd: -1, tasks: [], start: 0, end: 0 }, new Map(), "boundary", [], () => {}, 0)
     splitter.partIndex = 0
