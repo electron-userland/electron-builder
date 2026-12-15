@@ -1,8 +1,10 @@
 import { checkInstallerPackageSignature, validateStapledTicket, verifyMacCodeSignature } from "app-builder-lib/src/codeSign/mac/macSignatureVerifier.js"
 import { AuthenticodeSignerInfo } from "app-builder-lib/src/codeSign/win/authenticodeSignature.js"
+import { verifyUpdateManifestContent } from "app-builder-lib/src/publish/updateManifestVerifier.js"
 import { verifyBuildOutput, VerificationResult } from "app-builder-lib/src/util/buildOutputVerifier.js"
 import { createUpdateManifestSignatures, generateUpdateSigningKeypair, parsePrivateKey, serializeToYaml } from "builder-util"
 import { hashFile } from "builder-util-runtime"
+import { createPublicKey } from "crypto"
 import { mkdir, readFile, symlink, writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, vi } from "vitest"
@@ -152,6 +154,92 @@ describe("update manifests", () => {
     )
   })
 
+  // electron-updater parses every entry of the trust list before it tries a signature, and fails the check for one that is not an Ed25519 public key
+  test("a trust list with an entry that is not an Ed25519 public key fails, also next to the key that signed the manifest", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.getTempDir({ prefix: "eb-verify-trust-list" })
+    const manifestFile = path.join(outDir, "latest-linux.yml")
+    await writeManifest(manifestFile, [await writeArtifact(outDir, "My-1.0.0.AppImage")])
+    const content = await readFile(manifestFile, "utf8")
+    expect(verifyUpdateManifestContent(content, [keyA.publicKeyPem])).toMatchObject({ ok: true })
+    // a KeyObject is used as it is
+    expect(verifyUpdateManifestContent(content, [createPublicKey(keyA.publicKeyPem)])).toMatchObject({ ok: true })
+    expect(verifyUpdateManifestContent(content, [keyA.publicKeyPem, "not a key"])).toEqual({
+      ok: false,
+      reason: expect.stringMatching(/^entry #2 of 2 of the trust list is not an Ed25519 public key, which electron-updater requires of every entry: /),
+      invalidTrustList: true,
+    })
+    const privateKey = verifyUpdateManifestContent(content, [keyA.publicKeyPem, keyB.privateKeyPem])
+    expect(privateKey).toEqual({ ok: false, reason: expect.stringContaining("entry #2 of 2 of the trust list is not an Ed25519 public key"), invalidTrustList: true })
+    // the trust list is parsed before the signatures are looked at, as electron-updater does: also for an unsigned manifest
+    const unsignedDir = await tmpDir.getTempDir({ prefix: "eb-verify-trust-list-unsigned" })
+    const unsignedFile = path.join(unsignedDir, "latest-linux.yml")
+    await writeManifest(unsignedFile, [await writeArtifact(unsignedDir, "My-1.0.0.AppImage")], [])
+    const unsigned = await readFile(unsignedFile, "utf8")
+    expect(verifyUpdateManifestContent(unsigned, [keyA.publicKeyPem, "not a key"])).toMatchObject({ ok: false, invalidTrustList: true })
+    expect(verifyUpdateManifestContent(unsigned, [keyA.publicKeyPem])).toEqual({ ok: false, reason: "the manifest is not signed" })
+    expect(JSON.stringify(privateKey)).not.toContain(keyB.privateKeyPem.split("\n")[1])
+
+    // as electron-builder verify reports the trust list a packaged app embeds
+    await writeLinuxApp(outDir, [keyA.publicKeyPem, "not a key"])
+    expect(resultsOf(await run(outDir), "update manifest signature")).toEqual(["failed"])
+  })
+
+  // electron-updater fails every update check when the updateManifestPublicKey of app-update.yml is set (not null) but is not a string or a
+  // list of strings, holds no key, or holds an entry that is not an Ed25519 public key
+  const refusedKey = `${path.join("linux-unpacked", "resources", "app-update.yml")} embeds an updateManifestPublicKey that electron-updater refuses, so installs of this build fail every update check (ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY): `
+  const signatureResults = (results: Array<VerificationResult>) =>
+    results.filter(it => it.check === "update manifest signature").map(({ status, message }) => ({ status, message }))
+  const writeLinuxAppKey = (outDir: string, updateManifestPublicKey: unknown) =>
+    write(path.join(outDir, "linux-unpacked", "resources", "app-update.yml"), serializeToYaml({ provider: "generic", url: "https://example.com/updates", updateManifestPublicKey }))
+
+  test("an embedded updateManifestPublicKey that is not a string or a list of strings fails, also next to the key that signed the manifest", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.getTempDir({ prefix: "eb-verify-key-type" })
+    await writeManifest(path.join(outDir, "latest-linux.yml"), [await writeArtifact(outDir, "My-1.0.0.AppImage")])
+    await writeLinuxAppKey(outDir, [keyA.publicKeyPem, 5])
+    expect(signatureResults(await run(outDir))).toEqual([{ status: "failed", message: `${refusedKey}it is a list with an entry that is not a string` }])
+    await writeLinuxAppKey(outDir, 5)
+    expect(signatureResults(await run(outDir))).toEqual([{ status: "failed", message: `${refusedKey}it is of type number` }])
+  })
+
+  test("an embedded updateManifestPublicKey that holds no key fails, and only a missing or null one lets installs accept any update manifest", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.getTempDir({ prefix: "eb-verify-empty-key" })
+    await writeManifest(path.join(outDir, "latest-linux.yml"), [await writeArtifact(outDir, "My-1.0.0.AppImage")])
+    for (const empty of ["  ", [], [""]]) {
+      await writeLinuxAppKey(outDir, empty)
+      expect(signatureResults(await run(outDir))).toEqual([{ status: "failed", message: `${refusedKey}it is empty` }])
+    }
+    await writeLinuxAppKey(outDir, null)
+    expect(signatureResults(await run(outDir))).toEqual([
+      {
+        status: "failed",
+        message: `${path.join("linux-unpacked", "resources", "app-update.yml")} embeds no updateManifestPublicKey, so installs of this build accept any update manifest`,
+      },
+    ])
+  })
+
+  test("a cutover release fails when its embedded trust list has an entry that is not an Ed25519 public key, since no signing key makes it usable", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.getTempDir({ prefix: "eb-verify-cutover-key" })
+    await writeManifest(path.join(outDir, "latest-linux.yml"), [await writeArtifact(outDir, "My-1.0.0.AppImage")])
+    // the key in the configuration signed the manifest, but the trust list is the one the app embeds
+    const cutover = { updateManifest: { publicKey: keyA.publicKeyPem, allowSigningKeyOutsideTrustList: true } }
+    await writeLinuxApp(outDir, [keyA.publicKeyPem, "NOT-A-KEY-1234"])
+    const results = await run(outDir, cutover)
+    expect(signatureResults(results)).toEqual([{ status: "failed", message: expect.stringContaining(`${refusedKey}entry #2 of 2 is not an Ed25519 public key (`) }])
+    expect(resultsOf(results, "app update configuration")).toEqual([])
+    expect(JSON.stringify(results)).not.toContain("NOT-A-KEY-1234")
+
+    // the first entry that is not a key, counted with blank entries skipped, is the one electron-updater names
+    await writeLinuxApp(outDir, [keyA.publicKeyPem, "", "NOT-A-KEY-1234", "NOT-A-KEY-5678"])
+    expect(signatureResults(await run(outDir, cutover))).toEqual([
+      { status: "failed", message: expect.stringContaining(`${refusedKey}entry #2 of 3 is not an Ed25519 public key (`) },
+    ])
+
+    await writeLinuxApp(outDir, [keyA.publicKeyPem, keyB.privateKeyPem])
+    const privateKey = await run(outDir, cutover)
+    expect(signatureResults(privateKey)).toEqual([{ status: "failed", message: expect.stringContaining(`${refusedKey}entry #2 of 2 is not an Ed25519 public key (`) }])
+    expect(JSON.stringify(privateKey)).not.toContain(keyB.privateKeyPem.split("\n")[1])
+  })
+
   test("updateManifest: false skips the signature check", async ({ expect, tmpDir }) => {
     const outDir = await tmpDir.createTempDir()
     await writeLinuxApp(outDir, [])
@@ -167,6 +255,21 @@ describe("update manifests", () => {
     const results = await run(outDir)
     expect(resultsOf(results, "update manifest signature")).toEqual(["unverifiable"])
     expect(results.find(it => it.check === "update manifest signature")?.message).toContain("updateManifest.publicKey is not set")
+  })
+
+  test("without a packaged app, an updateManifest.publicKey that electron-updater refuses fails also for a cutover release", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.getTempDir({ prefix: "eb-verify-config-key" })
+    await writeManifest(path.join(outDir, "latest-mac.yml"), [await writeArtifact(outDir, "My-1.0.0-mac.zip")])
+    // keyA signed the manifest; the second entry is not a public key
+    for (const allowSigningKeyOutsideTrustList of [false, true]) {
+      const results = await run(outDir, { updateManifest: { publicKey: [keyA.publicKeyPem, "NOT-A-KEY-1234"], allowSigningKeyOutsideTrustList } })
+      expect(signatureResults(results)).toEqual([{ status: "failed", message: expect.stringMatching(/^entry #2 of 2 of the trust list is not an Ed25519 public key/) }])
+      expect(JSON.stringify(results)).not.toContain("NOT-A-KEY-1234")
+    }
+    // a key outside the trust list is still a cutover
+    expect(resultsOf(await run(outDir, { updateManifest: { publicKey: keyB.publicKeyPem, allowSigningKeyOutsideTrustList: true } }), "update manifest signature")).toEqual([
+      "skipped",
+    ])
   })
 
   // verify needs public keys only: a signing (private) key is never loaded, from the configuration or the environment

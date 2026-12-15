@@ -105,6 +105,17 @@ describe("checkUpdateManifestBeforeUpload", () => {
     expect(warn).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("allowSigningKeyOutsideTrustList allows for a cutover release"))
   })
 
+  test("a trust list that electron-updater refuses is no cutover: it fails also with allowSigningKeyOutsideTrustList", async ({ expect, tmpDir }) => {
+    const file = await write(path.join(await tmpDir.getTempDir({ prefix: "manifest-upload" }), "latest-mac.yml"), manifest())
+    // keyA signed the manifest; the second entry is not a public key, so installs that embed this list fail every update check
+    for (const allowSigningKeyOutsideTrustList of [false, true]) {
+      const error = await errorOf(check(file, { mac: { updateManifest: { publicKey: [keyA.publicKeyPem, "not a key"], allowSigningKeyOutsideTrustList } } }))
+      expect(error).toBeInstanceOf(InvalidConfigurationError)
+      expect(error.message).toContain("cannot be checked against updateManifest.publicKey: entry #2 of 2 of the trust list is not an Ed25519 public key")
+      expect(error.message).toContain("Nothing was uploaded")
+    }
+  })
+
   test("without updateManifest.publicKey a signed manifest is uploaded with a warning, and refused under forceCodeSigning", async ({ expect, tmpDir }) => {
     const file = await write(path.join(await tmpDir.getTempDir({ prefix: "manifest-upload" }), "latest-linux.yml"), manifest())
     // the signing key where a build would find it: never used as a trust list
