@@ -9,7 +9,7 @@ import { DifferentialDownloaderOptions } from "./differentialDownloader/Differen
 import { FileWithEmbeddedBlockMapDifferentialDownloader } from "./differentialDownloader/FileWithEmbeddedBlockMapDifferentialDownloader.js"
 import { DOWNLOAD_PROGRESS, DownloadExecutorResult, verificationFailureMessage, ResolvedUpdateFileInfo } from "./types.js"
 import type { VerifyUpdateCodeSignature, VerifyUpdateFileAuthenticodeSignature, VerifyUpdateFileResult } from "./types.js"
-import { findFile, Provider } from "./providers/Provider.js"
+import { findFile, Provider, UPDATE_FILE_TYPE_HINT } from "./providers/Provider.js"
 import fsExtra from "fs-extra"
 import fs from "fs"
 import { randomBytes } from "crypto"
@@ -230,7 +230,9 @@ export class NsisUpdater extends BaseUpdater {
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
     const fileInfo = this.findUpdateFile(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info))
     if (fileInfo == null) {
-      return Promise.reject(newError(`No .exe file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND"))
+      return Promise.reject(
+        newError(`No .exe file in the files of update ${downloadUpdateOptions.updateInfoAndProvider.info.version}. ${UPDATE_FILE_TYPE_HINT}`, "ERR_UPDATER_UPDATE_FILE_NOT_FOUND")
+      )
     }
     const webInstallerDisabled = downloadUpdateOptions.disableWebInstaller ?? true
     // the app set disableWebInstaller to false (read with the options above), not the default of an install made by an nsis-web installer
@@ -692,9 +694,10 @@ export class NsisUpdater extends BaseUpdater {
 
     try {
       const newUrl = new URL(packageInfo.path)
+      const downloadedUpdateHelper = await this.getOrCreateDownloadHelper()
       const downloadOptions: DifferentialDownloaderOptions = {
         newUrl,
-        oldFile: path.join(this.downloadedUpdateHelper!.cacheDir, CURRENT_APP_PACKAGE_FILE_NAME),
+        oldFile: path.join(downloadedUpdateHelper.cacheDir, CURRENT_APP_PACKAGE_FILE_NAME),
         logger: this.log,
         newFile: packagePath,
         requestHeaders: this.downloadRequestHeaders(newUrl, downloadUpdateOptions),

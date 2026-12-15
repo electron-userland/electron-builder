@@ -29,11 +29,12 @@ async function createUpdater(tmpDir: TmpDir, config: object | null, channelFileS
   updater.autoDownload = false
   const executor = new FakeElectronHttpExecutor(() => ({ statusCode: 200, body: channelFileOfSize(channelFileSize) }))
   ;(updater as any).httpExecutor = executor
+  const configPath = path.join(await tmpDir.getTempDir({ prefix: "max-update-info-size-config" }), "app-update.yml")
+  // without a config, none is written: an app whose feed comes from setFeedURL, without app-update.yml
   if (config != null) {
-    const configPath = path.join(await tmpDir.getTempDir({ prefix: "max-update-info-size-config" }), "app-update.yml")
     await fsExtra.outputFile(configPath, serializeToYaml({ ...FEED, verifyUpdateCodeSignature: false, ...config }))
-    updater.updateConfigPath = configPath
   }
+  updater.updateConfigPath = configPath
   return { updater, executor }
 }
 
