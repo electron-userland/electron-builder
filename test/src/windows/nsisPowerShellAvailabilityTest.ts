@@ -9,6 +9,10 @@ const templates = path.resolve(__dirname, "../../../packages/app-builder-lib/tem
 // exit codes of the probe installer: 10 + $IsPowerShellAvailable
 const AVAILABLE = 10
 const NOT_AVAILABLE = 11
+// the installer quits with this exit code when a probe times out (ABORT_PROCESS_CHECK)
+const ABORTED = 2
+// 0xC0000142 (STATUS_DLL_INIT_FAILED), the exit code of a PowerShell that fails at startup, as nsExec reports it (a signed integer)
+const CRASH_EXIT_CODE = -1073741502
 
 async function makensis(dir: string, script: string[], nsis?: ToolsetConfig["nsis"]): Promise<void> {
   const tool = await getMakeNsisPath(nsis, dir)
@@ -18,7 +22,7 @@ async function makensis(dir: string, script: string[], nsis?: ToolsetConfig["nsi
 // Runs IS_POWERSHELL_AVAILABLE of allowOnlyOneInstallerInstance.nsh with $PowerShellPath set to powerShell and exits with
 // 10 + $IsPowerShellAvailable (0 = available, 1 = not available). The path is compiled in rather than passed on the command line,
 // which ${GetOptions} would cut at a space or at the option delimiter.
-async function compileProbe(dir: string, name: string, powerShell: string, nsis?: ToolsetConfig["nsis"]): Promise<string> {
+async function compileProbe(dir: string, name: string, powerShell: string, nsis?: ToolsetConfig["nsis"], timeout?: number): Promise<string> {
   const probe = path.join(dir, `${name}.exe`)
   const plugins = await getNsisPluginsPath(nsis, dir)
   await makensis(
@@ -29,11 +33,14 @@ async function compileProbe(dir: string, name: string, powerShell: string, nsis?
       "SilentInstall silent",
       `!addincludedir "${templates}"`,
       `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
+      // the documented override of the 30 s default, so that the probe of a hanging PowerShell times out quickly
+      ...(timeout == null ? [] : [`!define APP_PROCESS_QUERY_TIMEOUT ${timeout}`]),
       "!include LogicLib.nsh",
       // a custom check skips getProcessInfo.nsh (and its unused $pid), CHECK_APP_RUNNING isn't inserted
       "!macro customCheckAppRunning",
       "!macroend",
       "!include allowOnlyOneInstallerInstance.nsh",
+      'LangString appProcessCheckFailed 1033 "Process check failed. Setup will now exit."',
       "Var PowerShellPath",
       `OutFile "${probe}"`,
       "Section",
@@ -52,6 +59,31 @@ async function compileProbe(dir: string, name: string, powerShell: string, nsis?
 async function compileStub(dir: string): Promise<string> {
   const stub = path.join(dir, "powershell-stub.exe")
   await makensis(dir, ["Unicode true", "RequestExecutionLevel user", "SilentInstall silent", `OutFile "${stub}"`, "Section", "SectionEnd"])
+  return stub
+}
+
+// A powershell.exe stand-in for the real nsExec path: it answers the availability probe with the NSIS statement `availability` and the
+// execution-policy probe (the only command line that contains Get-ExecutionPolicy) with `policy`. `SetErrorLevel <code>` exits with that
+// code; `Sleep <ms>` hangs without output until nsExec's inactivity timeout terminates the process.
+async function compileScriptedStub(dir: string, name: string, availability: string, policy: string): Promise<string> {
+  const stub = path.join(dir, `${name}.exe`)
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `OutFile "${stub}"`,
+    '!include "WordFunc.nsh"',
+    "!insertmacro WordFind",
+    "Section",
+    '  ${WordFind} "$CMDLINE" "Get-ExecutionPolicy" "E+1" $R0',
+    "  IfErrors availability policy",
+    "  policy:",
+    `    ${policy}`,
+    "    Quit",
+    "  availability:",
+    `    ${availability}`,
+    "SectionEnd",
+  ])
   return stub
 }
 
@@ -103,5 +135,29 @@ describe("IS_POWERSHELL_AVAILABLE", { concurrent: false }, () => {
     expect(await run(await compileProbe(dir, "probe-stub", await compileStub(dir)), env)).toBe(NOT_AVAILABLE)
     // no PowerShell at all
     expect(await run(await compileProbe(dir, "probe-missing", path.join(dir, "missing", "powershell.exe")), env)).toBe(NOT_AVAILABLE)
+  })
+
+  // Maintainer decision (#10410): only a timeout aborts. A PowerShell that crashes or answers with anything else is "unavailable", so that
+  // the tasklist fallback (#10442) still applies. These run the real nsExec against a stand-in, not an injected result.
+  describe.runIf(process.platform === "win32")("unexpected PowerShell results", () => {
+    const sentinel = "SetErrorLevel 37"
+    // [name, availability probe, policy probe, exit code of the probe installer, probe timeout in ms (only for a hang)]
+    const cases = [
+      ["the availability probe crashes at startup (0xC0000142)", `SetErrorLevel ${CRASH_EXIT_CODE}`, "SetErrorLevel 0", NOT_AVAILABLE],
+      ["the availability probe exits with an unexpected code", "SetErrorLevel 7", "SetErrorLevel 0", NOT_AVAILABLE],
+      ["the policy probe crashes at startup (0xC0000142)", sentinel, `SetErrorLevel ${CRASH_EXIT_CODE}`, NOT_AVAILABLE],
+      ["the policy probe exits with an unexpected code", sentinel, "SetErrorLevel 7", NOT_AVAILABLE],
+      ["the availability probe hangs", "Sleep 20000", "SetErrorLevel 0", ABORTED, 1500],
+      ["the policy probe hangs", sentinel, "Sleep 20000", ABORTED, 1500],
+    ] as const
+
+    for (const [name, availability, policy, expected, timeout] of cases) {
+      test(name, async ({ expect, tmpDir }) => {
+        const dir = await tmpDir.createTempDir({ prefix: "nsis-powershell-probe" })
+        const systemRoot = process.env.SystemRoot ?? "C:\\Windows"
+        const stub = await compileScriptedStub(dir, "powershell-scripted", availability, policy)
+        expect(await run(await compileProbe(dir, "probe-scripted", stub, undefined, timeout), explorerEnv(systemRoot))).toBe(expected)
+      })
+    }
   })
 })

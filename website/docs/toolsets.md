@@ -64,7 +64,7 @@ toolsets:
   winCodeSign: "1.3.3"
 ```
 
-## Pinning the legacy bundle (`"0.0.0"`)
+## Pinning the legacy bundle (`"0.0.0"`) {#pinning-the-legacy-bundle}
 
 Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pre-v27 legacy bundle** for that tool. It is the escape hatch if a newer bundle introduces a regression:
 
@@ -82,6 +82,10 @@ Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pr
 ```
 
 Pinning `"0.0.0"` also changes a few behaviors that are gated on the bundle version — for example, the legacy AppImage bundle (`appimage: "0.0.0"`) is the FUSE2 runtime and re-adds the automatic `--no-sandbox` launch argument, and a `winCodeSign` below `1.3.0` forces the legacy PowerShell path for Azure Trusted Signing (see [Code signing & toolsets](#code-signing-and-toolsets)).
+
+:::warning[Legacy NSIS bundle]
+`nsis: "0.0.0"` is NSIS 3.0.4.1. The installer stubs of NSIS 3.11 and later retry creating the restricted temporary plugins directory (`$PLUGINSDIR`), and those of NSIS 3.12 and later do not use the low-integrity temp directory in an elevated installer; the NSIS 3.0.4.1 stubs do neither. electron-builder's installer scripts extract the app package into `$PLUGINSDIR`, copy the uninstaller of the installed version there and run it, and move the previous installation there during an update. An installer that runs as SYSTEM (for example from a software deployment tool) has `C:\Windows\Temp` as its temp directory. The default bundle (`2.0.4`, NSIS 3.13) and `1.2.1` (NSIS 3.12) have both. Pin `nsis: "0.0.0"` only for compatibility, and move off it once the regression that needed it is fixed.
+:::
 
 ## Custom toolsets
 
