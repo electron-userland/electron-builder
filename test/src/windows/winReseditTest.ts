@@ -114,6 +114,26 @@ describe("editWindowsResources", () => {
     expect(readPeSnapshot(await fs.readFile(file))).toMatchSnapshot()
   })
 
+  test("patches highestAvailable into manifest", async ({ expect }) => {
+    const file = await writePe(makePeBuffer({ withManifest: true }))
+    await editWindowsResources({ ...baseOpts, file, requestedExecutionLevel: "highestAvailable" })
+    expect(readPeSnapshot(await fs.readFile(file)).manifestXml).toContain(`<requestedExecutionLevel level="highestAvailable" uiAccess="false"/>`)
+  })
+
+  test("rejects an unknown requestedExecutionLevel and leaves the file untouched", async ({ expect }) => {
+    const original = makePeBuffer({ withManifest: true })
+    const file = await writePe(original)
+    const requestedExecutionLevel = "administrator" as ResourceEditOptions["requestedExecutionLevel"]
+    await expect(editWindowsResources({ ...baseOpts, file, requestedExecutionLevel })).rejects.toMatchObject({ code: "ERR_ELECTRON_BUILDER_INVALID_CONFIGURATION" })
+    expect((await fs.readFile(file)).equals(original)).toBe(true)
+  })
+
+  test("rejects an unknown requestedExecutionLevel even when RT_MANIFEST is missing", async ({ expect }) => {
+    const file = await writePe(makePeBuffer({ withManifest: false }))
+    const requestedExecutionLevel = "administrator" as ResourceEditOptions["requestedExecutionLevel"]
+    await expect(editWindowsResources({ ...baseOpts, file, requestedExecutionLevel })).rejects.toMatchObject({ code: "ERR_ELECTRON_BUILDER_INVALID_CONFIGURATION" })
+  })
+
   test("does not touch manifest when requestedExecutionLevel is asInvoker", async ({ expect }) => {
     const file = await writePe(makePeBuffer({ withManifest: true }))
     await editWindowsResources({ ...baseOpts, file, requestedExecutionLevel: "asInvoker" })
