@@ -69,12 +69,19 @@ export interface NsisOptions extends CommonNsisOptions, CommonWindowsInstallerCo
   /**
    * Whether to set per-machine or per-user installation as default selection on the install mode installer page.
    *
+   * A silent install (`/S`) of an assisted installer shows no install mode page: with this option, one that gets neither `/allusers` nor
+   * `/currentuser` and finds no installation installs per-machine. When it is not run with administrator rights, it restarts itself
+   * elevated, which shows a UAC prompt, and exits with code `1223` when the prompt is declined. Pass `/currentuser` for a per-user silent
+   * install.
+   *
    * @default false
    */
   readonly selectPerMachineByDefault?: boolean
 
   /**
    * *assisted installer only.* Allow requesting for elevation. If false, user will have to restart installer with elevated permissions.
+   * With `selectPerMachineByDefault`, a silent install (`/S`) that gets neither `/allusers` nor `/currentuser`, finds no installation and
+   * is not run with administrator rights then exits with code `740` (`ERROR_ELEVATION_REQUIRED`) instead of asking for elevation.
    * @default true
    */
   readonly allowElevation?: boolean

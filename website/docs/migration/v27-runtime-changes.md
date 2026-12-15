@@ -39,6 +39,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, partial warning | The bundled default now grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
+| [NSIS: a silent assisted install in the per-machine mode asks for elevation](#nsis-silent-per-machine-install-elevates) | Warns (with `selectPerMachineByDefault`) | A silent install (`/S`) that selects the per-machine mode without an installation to update and is not run with administrator rights shows a UAC prompt, and exits with code `1223` when it is declined. Run it with administrator rights, or pass `/currentuser` to install per-user |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
 | [Linux `.desktop` `Exec` now runs a generated `*-launcher` script](#linux-launcher-entrypoint) | Silent | Update custom `.desktop`/AppArmor/MIME tooling that hard-codes the `Exec` command (the flatpak target is not affected) |
 | [Linux `executableArgs` field codes are now literal](#linux-launcher-entrypoint) | Warns | Remove `%F`/`%U` from `executableArgs`; use `linux.desktop.entry.Exec` |
@@ -506,6 +507,20 @@ The generated ProgID has the form `<program>.<component>`: `<program>` is derive
 **Action is required only if** you ship a custom NSIS script (`nsis.include` / `nsis.script`) or external tooling that hard-codes the old ProgID — the association `name` or extension — for example to add extra shell verbs or registry entries under that key. Update those references to the new generated value.
 
 > On upgrade, an installer built with v27 registers the new ProgID. One-click installers run the previous version's uninstaller during the upgrade, which removes the old-format entry; with assisted installers that do not uninstall the prior version first, the old ProgID may remain in the registry until that version is removed.
+
+### NSIS: a silent assisted install in the per-machine mode asks for elevation {#nsis-silent-per-machine-install-elevates}
+
+**How you'll find out:** **Warns during the build** of an assisted `nsis` or `nsis-web` installer (`oneClick: false`, without `perMachine`) with `selectPerMachineByDefault: true`. On users' machines a silent install (`/S`) that is not run with administrator rights shows a UAC prompt, and exits with code `1223` when the prompt is declined.
+
+A silent assisted installer shows no install mode page. With `selectPerMachineByDefault: true`, one that gets neither `/allusers` nor `/currentuser` and finds no installation selects the per-machine mode. It used to go on without asking for elevation, also when it was not run with administrator rights, and exited with code `0` without the rights to write to `Program Files` or `HKEY_LOCAL_MACHINE`.
+
+Such an install now restarts itself elevated when it is not run with administrator rights, as `/S /allusers` and a silent update of a per-machine installation already did. Windows shows a UAC prompt, which asks a standard user for the name and password of an administrator. When the prompt is declined, nothing is installed and the installer exits with code `1223`. This also applies with `/D=<folder>` and a folder the user can write to.
+
+The same goes for every assisted installer without `perMachine` whose silent install is in the per-machine mode without a per-machine installation to update, such as one with a `customInit` macro that selects that mode; the build warns only for `selectPerMachineByDefault`. With `allowElevation: false` the installer does not ask for elevation: it exits with code `740` and installs nothing.
+
+Nothing changes for a silent install that is run with administrator rights (from an elevated process, or as SYSTEM), for `/S /currentuser`, for interactive installs, or for one-click and `perMachine: true` installers.
+
+**Action:** run a silent per-machine install with administrator rights, or pass `/currentuser` to install per-user without elevation.
 
 ---
 
