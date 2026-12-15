@@ -259,7 +259,7 @@ import { autoUpdater } from "electron-updater"
 
 // on Windows, autoUpdater is an NsisUpdater
 if (process.platform === "win32") {
-  // a build that an MDM tool or an administrator installs and updates: never download an update that would show the prompt
+  // a build that an MDM tool or an administrator installs and updates: never download or install an update that would show the prompt
   autoUpdater.allowAdministratorPrompt = false
 
   // or ask first, for example to skip the update check or to hide the update UI
@@ -274,8 +274,11 @@ Test for the platform as above: `autoUpdater instanceof NsisUpdater` is `false`,
 
 - **`autoUpdater.installAccess()`** returns `{ installDirectory, status, reason }` for the install folder of the running app (the folder of its executable), without downloading anything. Node.js cannot read Windows access control lists (ACLs), so it finds out by writing: it creates a file with a unique name in the install folder and removes it at once.
   - `writable`: the user can create files there, so the update installs with the user's own rights (`reason` is `null`).
-  - `administrator-required`: the user cannot (`EACCES`, `EPERM`, or `EROFS` for a read-only volume), and `reason` says so. When the attempt fails with any other error, such as a missing folder, it cannot be told; that is reported as `administrator-required` too, with the error in `reason`, so that no prompt is shown where it is not known that none is needed. `installAccess()` never throws.
-- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when `installAccess()` reports `administrator-required`, `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or reused from the cache. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it. With the default nothing changes and the install folder is not written to. It is read when a download starts: an update that was downloaded before it was set (or by an earlier version of the app) is still installed by `quitAndInstall()`, on quit and by `installPendingUpdateIfAvailable()`.
+  - `administrator-required`: the user cannot (`EACCES`, `EPERM`, or `EROFS` for a read-only volume), and `reason` says so.
+  - When the attempt fails with any other error (a missing folder, a full disk, a busy folder), it cannot be told: that counts as `writable`, as on macOS, and the error is logged as a warning. `installAccess()` never throws.
+- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when `installAccess()` reports `administrator-required`, no update is downloaded and no update installer is started. With the default nothing changes and the install folder is not written to.
+  - `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or reused from the cache. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it.
+  - An update that was downloaded before (by an earlier launch, before the option was set, or while the folder was still writable) is not installed either: `quitAndInstall()`, the install on quit, the install at launch and `installPendingUpdateIfAvailable()` emit `error` with the same code instead of starting the installer or `elevate.exe`, as for an installer that fails to start. The app keeps running after `quitAndInstall()`, and the downloaded update is kept.
 
 `installAccess()` tells what the install folder allows, which is what decides for most installs, but it is not what the update installer itself asks for:
 

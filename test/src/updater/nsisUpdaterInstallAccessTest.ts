@@ -6,13 +6,15 @@ import fs from "fs"
 import fsExtra from "fs-extra"
 import * as path from "path"
 import type { TmpDir } from "temp-file"
+import { EventEmitter } from "events"
+import Module from "module"
 import { afterEach, describe, test, vi } from "vitest"
 import { createLocalServer } from "../helpers/launchAppCrossPlatform.js"
 import { createNsisUpdater, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
 // The installer of an update needs elevation (a User Account Control prompt) when the current user cannot write to the install folder of
 // the app. NsisUpdater.installAccess() tells, by creating and removing a file there (Node's fs.access does not read Windows ACLs), and
-// allowAdministratorPrompt = false makes a download fail instead. The tests may run as root, which may write anywhere, so the
+// allowAdministratorPrompt = false makes a download, and the install of an update that was downloaded before, fail instead. The tests may run as root, which may write anywhere, so the
 // attempts to create a file in the install folder are refused here.
 
 const DOCS = "https://www.electron.build/docs/features/auto-update#windows-install-access"
@@ -80,28 +82,23 @@ describe("NsisUpdater.installAccess", () => {
     expect(await fsExtra.readdir(installFolder)).toEqual(["TestApp.exe"])
   })
 
-  // no prompt is shown where it is not known that none is needed
+  // as on macOS: an error that says nothing about the user's rights does not stop updates
   test.for([
-    ["an error with another code", refusal("EBUSY"), "(EBUSY: EBUSY: open refused)"],
-    ["an error without a code", new Error("open failed"), "(undefined: open failed)"],
-    ["something that is not an error", "open failed", "(undefined: open failed)"],
-  ] as const)("does not throw when it cannot be told (%s): an administrator is required", async ([, error, detail], { expect, tmpDir }) => {
+    ["an error with another code", refusal("EBUSY")],
+    ["an error without a code", new Error("open failed")],
+    ["something that is not an error", "open failed"],
+  ] as const)("does not throw when it cannot be told (%s): that counts as writable", async ([, error], { expect, tmpDir }) => {
     const { updater, installFolder } = await createUpdater(tmpDir)
     refuseCreateIn(installFolder, error)
-    expect(updater.installAccess()).toEqual({
-      installDirectory: installFolder,
-      status: "administrator-required",
-      reason: `it cannot be told whether the current user can create files in ${installFolder} ${detail}`,
-    })
+    expect(updater.installAccess()).toEqual({ installDirectory: installFolder, status: "writable", reason: null })
+    expect(createdIn(installFolder)).toHaveLength(1)
   })
 
   // asked of the file system itself, nothing is replaced
-  test("an install folder that is missing (ENOENT) cannot be told", async ({ expect, tmpDir }) => {
+  test("an install folder that is missing (ENOENT) cannot be told, and counts as writable", async ({ expect, tmpDir }) => {
     const { updater, installFolder } = await createUpdater(tmpDir)
     await fsExtra.remove(installFolder)
-    const access = updater.installAccess()
-    expect(access.status).toBe("administrator-required")
-    expect(access.reason).toContain(`it cannot be told whether the current user can create files in ${installFolder} (ENOENT: `)
+    expect(updater.installAccess()).toEqual({ installDirectory: installFolder, status: "writable", reason: null })
   })
 
   // a user who may create files in the folder but not delete them can still write there
@@ -116,7 +113,7 @@ describe("NsisUpdater.installAccess", () => {
   })
 })
 
-describe("NsisUpdater.allowAdministratorPrompt", () => {
+describe("NsisUpdater.allowAdministratorPrompt, download", () => {
   const INSTALLER = Buffer.from("electron-builder install access test installer payload, not a real executable")
   const INSTALLER_NAME = "TestApp Setup 1.1.0.exe"
 
@@ -151,7 +148,7 @@ describe("NsisUpdater.allowAdministratorPrompt", () => {
       )
       expect(error).toMatchObject({ code: "ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR" })
       const message = error instanceof Error ? error.message : ""
-      expect(message).toContain(`the current user cannot create files in ${installFolder} (EACCES)`)
+      expect(message).toContain(`The update is not downloaded: the current user cannot create files in ${installFolder} (EACCES)`)
       expect(message).toContain("allowAdministratorPrompt is false")
       expect(message).toContain("come from whoever installed it")
       expect(message.endsWith(DOCS)).toBe(true)
@@ -194,4 +191,93 @@ describe("NsisUpdater.allowAdministratorPrompt", () => {
       close()
     }
   })
+})
+
+// An update that was downloaded before allowAdministratorPrompt was turned off, or before the install folder stopped being writable:
+// every install starts the installer in NsisUpdater.startInstaller, which refuses it like an installer that fails to start. Here the
+// install on quit (doInstall) and quitAndInstall; the install at launch and installPendingUpdateIfAvailable are in installOnNextLaunchTest.
+describe("NsisUpdater.allowAdministratorPrompt, install of a downloaded update", () => {
+  /** Installs a downloaded update: `result` is what the install returned, `quit` counts the app quits that followed. */
+  async function install(tmpDir: TmpDir, trigger: "install on quit" | "quitAndInstall", options: { allowAdministratorPrompt: boolean; refused: boolean }) {
+    const { updater, installFolder } = await createUpdater(tmpDir)
+    const installerPath = path.join(await tmpDir.getTempDir({ prefix: "nsis-install-access-pending" }), "TestApp Setup 1.1.0.exe")
+    Object.defineProperty(updater, "installerPath", { get: () => installerPath })
+    Reflect.set(updater, "downloadedUpdateHelper", {
+      downloadedFileInfo: { isAdminRightsRequired: false },
+      packageFile: null,
+      verifyDownloadedFilesSync: () => null,
+      clearSync: () => {},
+      updateInfoAndProvider: { info: { version: "1.1.0" } },
+    })
+    const errors: Array<Error> = []
+    updater.on("error", (e: Error) => errors.push(e))
+    const internals = updater as unknown as {
+      spawnLog: (file: string, args: Array<string>) => Promise<boolean>
+      doInstall: (options: object) => boolean
+      doInstallAsync: (options: object) => Promise<boolean>
+      verifySignature: () => Promise<unknown>
+      app: { quit: () => void }
+    }
+    const spawnLog = vi.spyOn(internals, "spawnLog").mockResolvedValue(true)
+    const quit = vi.spyOn(internals.app, "quit")
+    if (options.refused) {
+      refuseCreateIn(installFolder, refusal("EACCES"))
+    } else {
+      vi.spyOn(fs, "openSync")
+    }
+    updater.allowAdministratorPrompt = options.allowAdministratorPrompt
+
+    let result: unknown
+    if (trigger === "quitAndInstall") {
+      updater.cancelQuitOnInstallFailure = true
+      // once the install succeeded, quitAndInstall emits before-quit-for-update on Electron's autoUpdater, then quits
+      const moduleInternals = Module as unknown as { _load: (request: string, ...rest: Array<unknown>) => unknown }
+      const load = moduleInternals._load
+      vi.spyOn(moduleInternals, "_load").mockImplementation(function (this: unknown, request: string, ...rest: Array<unknown>) {
+        return request === "electron" ? { autoUpdater: new EventEmitter() } : load.call(this, request, ...rest)
+      })
+      // the test installer is not signed: the signature verified again before the start passes
+      vi.spyOn(internals, "verifySignature").mockResolvedValue({ response: "success" })
+      const doInstallAsync = vi.spyOn(internals, "doInstallAsync")
+      updater.quitAndInstall({ isSilent: true })
+      result = await doInstallAsync.mock.results[0]?.value
+    } else {
+      result = internals.doInstall({ isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false })
+    }
+    // quitAndInstall quits from a later tick
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    return { result, errors, spawnLog, quit, installerPath, installFolder }
+  }
+
+  for (const trigger of ["install on quit", "quitAndInstall"] as const) {
+    test(`false: ${trigger} does not start the installer of an update that needs an administrator`, config, async ({ expect, tmpDir }) => {
+      const { result, errors, spawnLog, quit, installFolder } = await install(tmpDir, trigger, { allowAdministratorPrompt: false, refused: true })
+      expect(result).toBe(false)
+      // neither the installer nor elevate.exe
+      expect(spawnLog).not.toHaveBeenCalled()
+      expect(errors).toHaveLength(1)
+      expect(errors[0]).toMatchObject({ code: "ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR" })
+      expect(errors[0].message).toContain(`The downloaded update is not installed: the current user cannot create files in ${installFolder} (EACCES)`)
+      expect(errors[0].message.endsWith(DOCS)).toBe(true)
+      // the app keeps running
+      expect(quit).not.toHaveBeenCalled()
+    })
+
+    test(`false: ${trigger} starts the installer where the user can write to the install folder`, config, async ({ expect, tmpDir }) => {
+      const { result, errors, spawnLog, installerPath, installFolder } = await install(tmpDir, trigger, { allowAdministratorPrompt: false, refused: false })
+      expect(result).toBe(true)
+      expect(errors).toEqual([])
+      expect(spawnLog).toHaveBeenCalledWith(installerPath, ["--updated", "/S"])
+      expect(createdIn(installFolder)).toHaveLength(1)
+    })
+
+    test(`true, the default: ${trigger} starts the installer, and the install folder is not written to`, config, async ({ expect, tmpDir }) => {
+      const { result, errors, spawnLog, installerPath, installFolder } = await install(tmpDir, trigger, { allowAdministratorPrompt: true, refused: true })
+      expect(result).toBe(true)
+      expect(errors).toEqual([])
+      expect(spawnLog).toHaveBeenCalledWith(installerPath, ["--updated", "/S"])
+      expect(createdIn(installFolder)).toEqual([])
+    })
+  }
 })
