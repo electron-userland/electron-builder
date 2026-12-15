@@ -237,6 +237,8 @@ When Windows refuses to start an NSIS update installer with `EACCES` (the instal
 
 electron-updater runs `elevate.exe` (for `isAdminRightsRequired` and for the `EACCES` and `UNKNOWN` retry) only when the current user cannot modify it, its `resources` folder or the install folder of the app; it finds out by opening `elevate.exe` for writing without changing it and by creating and removing a file in each folder. Otherwise an update with `isAdminRightsRequired` is started directly and gets the rights of the app, never more. An app that runs with administrator rights (started with **Run as administrator**, an administrator's app on a machine with UAC turned off, or an app of the built-in Administrator account without Admin Approval Mode) installs it that way, without a UAC prompt. In an app that does not, Windows refuses to start the per-machine installer and the install fails with `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED`. So an update cannot switch an app installed per user to a per-machine installation unless the app runs with administrator rights: users install a per-machine build with its installer. Install per-machine apps into a folder only administrators can write, e.g. under Program Files with `nsis.perMachine: true`. See [the migration notes](../migration/v27-runtime-changes.md#nsis-update-installer-start-and-elevate-exe).
 
+To know before an update check whether the update installer would ask for an administrator, see [Windows: installs that need an administrator to update](#windows-install-access).
+
 :::note[Planned default change in v28]
 `autoInstallEvent` defaults to `"onQuit"`; `"onNextLaunch"` is planned to become the **default** in v28 to resolve this class of session-end corruption once and for all. macOS is unaffected: Squirrel.Mac natively stages downloaded updates and applies them on relaunch, without a killable installer process (there `"onQuit"` and `"onNextLaunch"` behave identically).
 :::
@@ -246,6 +248,41 @@ Deferring the install to the next launch moves the installer out of the session-
 
 The session-end guard does **not** cover this launch window: it is wired into the on-quit path only, and on a fresh launch the `shutdown` / `session-end` signal generally arrives *after* the startup install has already been spawned, so it cannot reliably win the race. The probability is very low — it requires a deferred update, a launch inside the shutdown window, *and* the OS killing the installer mid-write — and macOS is immune (Squirrel.Mac swaps the app bundle atomically). The only complete fix for NSIS/AppImage is an atomic install, which is out of scope for this feature.
 :::
+
+## Windows: installs that need an administrator to update {#windows-install-access}
+
+An NSIS update installer runs with the rights of the user unless it has to write where the user cannot. For an app installed per machine (by an MDM tool such as Intune, by an administrator, or with `nsis.perMachine: true`) and run by a standard user, or by an administrator whose app does not run elevated, the update installer needs elevation: Windows shows a User Account Control prompt, which asks a standard user for an administrator's name and password. A user who cannot answer it can only cancel, and nothing is installed. electron-updater cannot tell whether the current user is able to answer the prompt. The app decides:
+
+```js
+import { autoUpdater } from "electron-updater"
+// with CommonJS: const { autoUpdater } = require("electron-updater")
+
+// on Windows, autoUpdater is an NsisUpdater
+if (process.platform === "win32") {
+  // a build that an MDM tool or an administrator installs and updates: never download an update that would show the prompt
+  autoUpdater.allowAdministratorPrompt = false
+
+  // or ask first, for example to skip the update check or to hide the update UI
+  const { status, reason } = autoUpdater.installAccess()
+  if (status !== "writable") {
+    hideUpdateUi(reason)
+  }
+}
+```
+
+Test for the platform as above: `autoUpdater instanceof NsisUpdater` is `false`, because the exported `autoUpdater` is a proxy that creates the updater on first use. In TypeScript, where `autoUpdater` is typed as `AppUpdater`, use `const updater = autoUpdater as NsisUpdater` inside the platform check, or create the updater yourself with `new NsisUpdater()`.
+
+- **`autoUpdater.installAccess()`** returns `{ installDirectory, status, reason }` for the install folder of the running app (the folder of its executable), without downloading anything. Node.js cannot read Windows access control lists (ACLs), so it finds out by writing: it creates a file with a unique name in the install folder and removes it at once.
+  - `writable`: the user can create files there, so the update installs with the user's own rights (`reason` is `null`).
+  - `administrator-required`: the user cannot (`EACCES`, `EPERM`, or `EROFS` for a read-only volume), and `reason` says so. When the attempt fails with any other error, such as a missing folder, it cannot be told; that is reported as `administrator-required` too, with the error in `reason`, so that no prompt is shown where it is not known that none is needed. `installAccess()` never throws.
+- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when `installAccess()` reports `administrator-required`, `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or reused from the cache. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it. With the default nothing changes and the install folder is not written to. It is read when a download starts: an update that was downloaded before it was set (or by an earlier version of the app) is still installed by `quitAndInstall()`, on quit and by `installPendingUpdateIfAvailable()`.
+
+`installAccess()` tells what the install folder allows, which is what decides for most installs, but it is not what the update installer itself asks for:
+
+- **An app that runs with administrator rights** (started with **Run as administrator**, an administrator's app on a machine with UAC turned off) can write to its install folder: `writable`, and the update installs without a prompt.
+- **A per-machine folder that an administrator made writable for standard users**, as for [`nsis.allowUnelevatedPerMachineUpdate`](../nsis.md): `writable`. The installer of a build with that option then updates without elevation only if the user also has the other rights it checks (the app's `HKLM` registration, the all-users shortcuts); where one is missing it still elevates and the prompt is shown, which `installAccess()` does not see. Without the option, the installer of an assisted build elevates for every per-machine installation.
+- **A build with `nsis.perMachine: true`** always asks for administrator rights (`isAdminRightsRequired` in its update info), whatever its install folder allows. In a writable folder no prompt is shown, but the update installs only when the app runs with administrator rights, see [above](#install-on-next-launch-windowslinux).
+- `isAdminRightsRequired` is known only once an update was found, and it is not set for an assisted installer (`oneClick: false` without `perMachine`) that was installed for all users, although its update elevates. `installAccess()` covers that install and can be asked before any update check.
 
 ## Debugging
 
