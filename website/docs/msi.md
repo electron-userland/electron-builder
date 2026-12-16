@@ -149,7 +149,7 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 `INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`, and there it is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
 
-The directory is remembered: the installer writes it to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` for a per-machine installation, `HKCU` for a per-user one; the upgrade looks in both, `HKLM` first, because `ALLUSERS=1` on the command line or the scope page of the assisted installer can make the scope at install time differ from the built one), and an upgrade that passes neither property installs into the same directory again. Only an upgrade reads the value: a first installation, for example a per-user one next to a per-machine installation of the same app, goes to the default directory. A property on the command line wins over the remembered directory. An MSI built with electron-builder 27.0 or older does not write the value, so the first upgrade from one still needs the property. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
+The directory is remembered: the installer writes it to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` for a per-machine installation, `HKCU` for a per-user one; the upgrade looks in both, `HKLM` first, because `ALLUSERS=1` on the command line or the scope page of the assisted installer can make the scope at install time differ from the built one), and an upgrade that passes neither property installs into the same directory again. Only an upgrade reads the value: a first installation, for example a per-user one next to a per-machine installation of the same app, goes to the default directory. A property on the command line wins over the remembered directory. An MSI built with electron-builder before 27.0.0 (or with a 27.0.0 prerelease that predates this feature) does not write the value, so the first upgrade from one still needs the property. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
 
 ### Upgrades, downgrades and detection
 
@@ -163,10 +163,10 @@ The directory is remembered: the installer writes it to the registry value `Inst
 
 ### Detecting the install directory
 
-The value that [remembers the install directory](#install-directory) can serve as a detection source for a deployment tool, for example a registry or script detection rule of an Intune [Win32 app](https://learn.microsoft.com/en-us/intune/intune-service/apps/apps-win32-add#step-4-detection-rules) or a Configuration Manager [deployment type](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/create-applications#bkmk_dt-detect). Unlike the product code, its location stays the same in every version:
+The value that [remembers the install directory](#install-directory) can serve as a detection source for a deployment tool, for example a registry or script detection rule of an Intune [Win32 app](https://learn.microsoft.com/en-us/intune/app-management/deployment/add-win32#step-4-detection-rules) or a Configuration Manager [deployment type](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/create-applications#bkmk_dt-detect). Unlike the product code, its location stays the same in every version:
 
 - **Key:** `Software\<upgrade code>`, the upgrade code in upper case and without braces, under `HKLM` or `HKCU` (see below).
-- **Value:** `InstallLocation`, a string with the install directory.
+- **Value:** `InstallLocation`, a string with the install directory. It ends with a backslash (for example `C:\Program Files\MyApp\`), so build a path with `Join-Path` or append the file name directly (`${InstallLocation}MyApp.exe`).
 
 For `upgradeCode: "{A1234567-BCDE-F012-3456-789ABCDEF012}"`, the per-machine value is `HKLM\Software\A1234567-BCDE-F012-3456-789ABCDEF012`, `InstallLocation`.
 
@@ -186,7 +186,7 @@ The built `.msi` also has it as `UpgradeCode` in its `Property` table, which [Or
 **Limits.**
 
 - The value says that a version is installed and where, not which version. A newer or an older version writes the same value, so a rule on its existence alone also matches an outdated installation and the tool won't install the new version over it. To detect a minimum version, combine it with the file version of the main executable in that directory, for example in a detection script.
-- An MSI built with electron-builder 27.0 or older does not write the value. A machine that only has such a version installed has no value until it is upgraded with a newer MSI; until all machines are, keep a detection rule that does not depend on it.
+- An MSI built with electron-builder before 27.0.0 (or with a 27.0.0 prerelease that predates this feature) does not write the value. A machine that only has such a version installed has no value until it is upgraded with a newer MSI; until all machines are, keep a detection rule that does not depend on it.
 - The value belongs to the installed product and is removed with it on uninstall.
 
 ## Complete Example
