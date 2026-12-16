@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`msi install > per-machine: APPLICATIONFOLDER sets the install directory 1`] = `
+exports[`msi install > per-machine: APPLICATIONFOLDER and INSTALLDIR set the install directory, INSTALLDIR wins 1`] = `
 {
   "win": [
     {
