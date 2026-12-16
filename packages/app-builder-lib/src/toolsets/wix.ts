@@ -81,9 +81,10 @@ export function getWixSchema(wix: ToolsetConfig["wix"] | Nullish): WixSchema {
 }
 
 export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourcesDir: string): Promise<WixToolset> {
+  const schema = getWixSchema(wix)
   if (typeof wix === "object" && wix != null) {
     // a custom bundle must mirror the WiX v3 layout (candle.exe, light.exe and the extensions at its root)
-    return { path: await getCustomToolsetPath(wix, resourcesDir), schema: "v3" }
+    return { path: await getCustomToolsetPath(wix, resourcesDir), schema }
   }
   const resolved = resolveWixVersion(wix)
   if (resolved === "0.0.0") {
@@ -94,7 +95,7 @@ export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourc
       filenameWithExt: file,
       checksums: { [file]: wixChecksums["0.0.0"][file] },
     })
-    return { path: toolsetPath, schema: "v4-preview" }
+    return { path: toolsetPath, schema }
   }
   const file = "wix-3.14.1.tar.gz"
   const toolsetPath = await downloadBuilderToolset({
@@ -102,7 +103,7 @@ export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourc
     filenameWithExt: file,
     checksums: { [file]: wixChecksums[resolved][file] },
   })
-  return { path: toolsetPath, schema: "v3" }
+  return { path: toolsetPath, schema }
 }
 
 /**

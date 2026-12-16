@@ -66,6 +66,7 @@ export default class MsiTarget extends Target {
   async build(appOutDir: string, arch: Arch) {
     // The legacy wix 4.0.0.5512.2 bundle (`toolsets.wix: "0.0.0"`) doesn't support the arm64 architecture: fail before the
     // bundle is downloaded instead of packaging the arm64 app in an x64 MSI. The default WiX 3.14.1 bundle builds an arm64 MSI.
+    // msiWrapped reaches this from its finishBuild (after nsis), with the arch it wraps.
     // https://github.com/electron-userland/electron-builder/issues/6077
     assertWixSupportsArch(arch, getWixSchema(this.packager.config.toolsets?.wix))
 
