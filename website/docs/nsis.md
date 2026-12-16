@@ -50,15 +50,19 @@ For auto-update, electron-updater installs web-installer updates only when `disa
 
 ## Application-running checks
 
-The built-in app-running check exits with code `2` if a PowerShell availability probe times out, a process query fails, or a path-filtered termination times out or cannot start. This also applies to silent (`/S`) and update (`--updated`) runs, and to newly built uninstallers. A timed-out or failed path-filtered operation does not enable name-based termination. Numeric termination exit codes are followed by another process check and the existing force/retry loop: a process that already exited does not fail the installation, while a process still running after forced attempts offers Retry/Cancel (silent runs default to Cancel and exit `2`). The check-failed dialog uses an OK button and exits; only the manual-close dialog asks the user to click Retry. If the availability probes succeed, the installer uses PowerShell. If a probe fails without timing out (for example, PowerShell is missing, restricted by policy, or exits with `0xC0000142` at startup), the installer uses the existing `tasklist`/`taskkill` fallback.
+The built-in app-running check ends the installation (exit code `2`) only because of an app that runs: when the user cancels the prompt that it runs, or when it cannot be closed. No failure of PowerShell or `tasklist` ends it. This also applies to silent (`/S`) and update (`--updated`) runs, and to the uninstaller. If the availability probes succeed, the installer uses PowerShell. When the PowerShell process query does not tell whether the app runs, because its `Get-CimInstance` call fails (exit code `3`), it times out, cannot start, or exits with a code other than `0` (the app runs) and `1` (it does not run), such as `0xC0000142` when PowerShell crashes at startup, that process check finds the app by image name through `tasklist`, while ending the app stays path-filtered through PowerShell. If an availability probe times out, the check finds the app by image name through `tasklist` and runs no PowerShell process query, and it ends the app only through the path-filtered PowerShell termination, never by image name. If a probe fails without timing out (for example, PowerShell is missing, restricted by policy, or exits with `0xC0000142` at startup), the installer uses the `tasklist`/`taskkill` fallback, which matches processes by image name.
 
-Each PowerShell invocation uses a 30-second **inactivity** timeout. Output resets the timer; it is not a wall-clock deadline. To override it, define `APP_PROCESS_QUERY_TIMEOUT` in milliseconds at the top level of your [custom include](#custom-nsis-script), before the built-in template is included, for example:
+`tasklist` queries WMI as well: when it cannot list processes (for example, when the WMI service is disabled), times out or cannot start, the app counts as not running. The path-filtered termination calls `Get-CimInstance` too: where that call keeps failing or PowerShell keeps hanging, the termination ends nothing, and an app that `tasklist` finds and that keeps running leads to the Retry/Cancel dialog of the force/retry loop, which asks the user to close it manually. A timed-out or failed path-filtered operation does not enable name-based termination. A path-filtered termination is followed by another process check and the force/retry loop, also when it times out or cannot start: a process that has exited does not fail the installation, while a process that keeps running through the forced attempts offers Retry/Cancel (silent runs default to Cancel and exit `2`).
+
+Once the check has run in the same process, a `FIND_PROCESS` or `KILL_PROCESS` in a custom script (such as `customInstall` or `customUnInstall`) uses its filter: through PowerShell it matches the processes that run from the installation directory (in the installer, also from the previous installation directories), whatever image name it is given, while the `tasklist`/`taskkill` fallback, and the `tasklist` check of a `FIND_PROCESS` whose PowerShell query fails or that follows an availability probe that timed out, match processes by the image name it is given. `$IsPowerShellAvailable` tells a custom script which applies: `0` for PowerShell, `1` for the `tasklist`/`taskkill` fallback, and `2` after an availability probe that timed out (`tasklist` finds the app, the path-filtered PowerShell termination ends it). The elevated process of an assisted installer (after the per-machine choice of the installation-mode page, or for a silent per-machine update) does not run the check, and there these macros match no process.
+
+Each PowerShell and `tasklist` command of the check has 120 seconds without output: nsExec ends a command after 120 seconds without output, and the PowerShell commands write none (only the termination command writes error messages, such as for a process it cannot end, after which its 120 seconds start again). To override it, define `APP_PROCESS_QUERY_TIMEOUT` in milliseconds at the top level of your [custom include](#custom-nsis-script), before the built-in template is included, for example:
 
 ```nsis
-!define APP_PROCESS_QUERY_TIMEOUT 60000
+!define APP_PROCESS_QUERY_TIMEOUT 300000
 ```
 
-An update still runs the uninstaller embedded in the previously installed version; these safeguards do not change that older uninstaller.
+An update runs the uninstaller embedded in the installed version, with the check of the electron-builder version that built it.
 
 ## Custom NSIS script
 
@@ -144,9 +148,11 @@ If you want to include additional resources for use during installation, such as
 ```nsis
 !macro customInstall
   File /oname=$PLUGINSDIR\extramsi.msi "${BUILD_RESOURCES_DIR}\extramsi.msi"
-  ExecWait '"msiexec" /i "$PLUGINSDIR\extramsi.msi" /passive'
+  ExecWait '"$SYSDIR\msiexec.exe" /i "$PLUGINSDIR\extramsi.msi" /passive'
 !macroend
 ```
+
+Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above: Windows looks up a bare program name in the installer's directory and the current directory first.
 
 :::tip[Is there a way to call just when the app is installed (or uninstalled) manually and not on update?]
 Use `${isUpdated}`.
