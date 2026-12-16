@@ -254,8 +254,9 @@ describe.heavy.ifWindows("msi install", () => {
   )
 
   // template.xml copies INSTALLDIR to APPLICATIONFOLDER with a SetProperty conditioned on `INSTALLDIR AND NOT Installed`. The
-  // repair (`/fa`, every file reinstalled) runs with the product installed, so an INSTALLDIR on its command line must not move the
-  // app: the file deleted before it comes back in the directory of the install, and nothing is written to the other directory.
+  // repair (`/fa`, every file reinstalled) runs with the product installed, so the SetProperty is skipped and an INSTALLDIR on its
+  // command line does not move the app: the file deleted before it comes back in the directory of the install, and nothing is
+  // written to the other directory.
   test("per-machine: INSTALLDIR sets the install directory, a repair does not move it", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const root = await tmpDir.getTempDir({ prefix: "msi-installdir" })
@@ -272,7 +273,16 @@ describe.heavy.ifWindows("msi install", () => {
       const productCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
 
       await rm(layout.asar)
-      await msiexec(expect, tmpDir, "repair", ["/fa", msi.file, `INSTALLDIR=${repairDir}`])
+      const repair = await runMsiexec(["/fa", msi.file, `INSTALLDIR=${repairDir}`], await tmpDir.getTempFile({ prefix: "repair", suffix: ".log" }))
+      const repairDetails = await describeMsiexecResult(repair)
+      expect(repair.code, repairDetails).toBe(0)
+      // The files alone cannot show the condition: a repair rewrites the components where they are installed, with or without
+      // the SetProperty (checked on Windows CI with `AND NOT Installed` removed). So check that the action is skipped and that
+      // APPLICATIONFOLDER never takes the directory of the repair. SetProperty names its action `Set` + the property.
+      const repairLog = decodeMsiLog(await readFile(repair.logFile))
+      expect(repairLog, repairDetails).toContain("Skipping action: SetAPPLICATIONFOLDER (condition is false)")
+      expect(repairLog, repairDetails).not.toContain("Doing action: SetAPPLICATIONFOLDER")
+      expect(repairLog, repairDetails).not.toMatch(/PROPERTY CHANGE: \w+ APPLICATIONFOLDER property\.[^\r\n]*RepairDirApp/)
       await expectInstalled(expect, layout, msi)
       expect(existsSync(repairDir), `nothing is installed in ${repairDir}`).toBe(false)
       expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
