@@ -1,4 +1,4 @@
-import { Arch, debug, escapeForXml, exec, Executables, statOrNull, use } from "builder-util"
+import { Arch, debug, escapeForXml, exec, Executables, log, statOrNull, use } from "builder-util"
 import { deepAssign, Nullish } from "builder-util-runtime"
 import { readdirSync } from "fs"
 import { readFile, unlink, writeFile } from "fs/promises"
@@ -9,6 +9,7 @@ import type { Identity } from "../../codeSign/mac/macCodeSign.js"
 import { Target } from "../../core.js"
 import { MacPackager } from "../../macPackager.js"
 import { PkgOptions } from "../../options/pkgOptions.js"
+import { MacTargetHelper } from "./MacTargetHelper.js"
 import { savePlistFile, parsePlistFile, PlistObject } from "../../util/mac/plist.js"
 import { getNotLocalizedLicenseFile } from "../../util/license.js"
 
@@ -92,6 +93,16 @@ export class PkgTarget extends Target {
 
     if (identity == null && packager.forceCodeSigning) {
       throw new Error(`Cannot find valid "${certType}" to sign standalone installer, please see https://electron.build/docs/features/code-signing`)
+    }
+
+    // notarytool rejects an unsigned package, and its error does not point back at the missing identity
+    if (identity == null && packager.platformOptions.notarize !== false && MacTargetHelper.getNotarizeOptions(artifactPath) != null) {
+      log.warn(
+        { certificateType: certType, artifact: log.filePath(artifactPath) },
+        `no "${certType}" identity was found, so the pkg is built unsigned and notarization, which is configured, will be rejected. ` +
+          "Set pkg.identity or CSC_NAME, or import the certificate with mac.cscInstallerLink / CSC_INSTALLER_LINK (and CSC_INSTALLER_KEY_PASSWORD), " +
+          "or set mac.notarize: false to skip notarization. See https://www.electron.build/docs/features/code-signing"
+      )
     }
 
     const args = prepareProductBuildArgs(identity, keychainFile)
