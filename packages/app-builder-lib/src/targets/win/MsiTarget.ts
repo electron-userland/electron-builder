@@ -9,7 +9,7 @@ import { Target } from "../../core.js"
 import { MsiOptions } from "../../index.js"
 import { DesktopShortcutCreationPolicy, FinalCommonWindowsInstallerOptions, getEffectiveOptions } from "../../options/CommonWindowsInstallerConfiguration.js"
 import { normalizeExt } from "../../platformPackager.js"
-import { assertNoWix4Namespaces, getCandleArch, getWixArch, getWixNamespace, getWixToolset, WixToolset } from "../../toolsets/wix.js"
+import { assertNoWix4Namespaces, assertWixSupportsArch, getCandleArch, getWixNamespace, getWixSchema, getWixToolset, WixToolset } from "../../toolsets/wix.js"
 import { getTemplatePath } from "../../util/pathManager.js"
 import { withToolsetLock } from "../../util/toolsetLock.js"
 import { VmManager } from "../../vm/vm.js"
@@ -64,6 +64,11 @@ export default class MsiTarget extends Target {
   }
 
   async build(appOutDir: string, arch: Arch) {
+    // The legacy wix 4.0.0.5512.2 bundle (`toolsets.wix: "0.0.0"`) doesn't support the arm64 architecture: fail before the
+    // bundle is downloaded instead of packaging the arm64 app in an x64 MSI. The default WiX 3.14.1 bundle builds an arm64 MSI.
+    // https://github.com/electron-userland/electron-builder/issues/6077
+    assertWixSupportsArch(arch, getWixSchema(this.packager.config.toolsets?.wix))
+
     const packager = this.packager
     const artifactName = packager.expandArtifactBeautyNamePattern(this.options, "msi", arch)
     const artifactPath = path.join(this.outDir, artifactName)
@@ -78,15 +83,11 @@ export default class MsiTarget extends Target {
 
     const commonOptions = getEffectiveOptions(this.options, this.packager)
 
-    // The legacy wix 4.0.0.5512.2 bundle (`toolsets.wix: "0.0.0"`) doesn't support the arm64 architecture, so with it an arm64 build is
-    // packaged as an x64 MSI that installs the arm64 app. The default WiX 3.14.1 bundle builds an arm64 MSI.
-    // https://github.com/electron-userland/electron-builder/issues/6077
     const wixToolset = await this.wixToolset.value
-    const wixArch = getWixArch(arch, wixToolset.schema)
 
     const projectFile = stageDir.getTempFile("project.wxs")
     const objectFiles = ["project.wixobj"]
-    await writeFile(projectFile, await this.writeManifest(appOutDir, wixArch, commonOptions))
+    await writeFile(projectFile, await this.writeManifest(appOutDir, arch, commonOptions))
 
     await packager.emitMsiProjectCreated(projectFile)
     // an msiProjectCreated hook written for the legacy bundle can add WiX 4 namespaces, which WiX 3 can't compile
@@ -95,7 +96,7 @@ export default class MsiTarget extends Target {
     const vendorPath = wixToolset.path
 
     // noinspection SpellCheckingInspection
-    const candleArgs = ["-arch", getCandleArch(wixArch), `-dappDir=${vm.toVmFile(appOutDir)}`].concat(this.getCommonWixArgs())
+    const candleArgs = ["-arch", getCandleArch(arch), `-dappDir=${vm.toVmFile(appOutDir)}`].concat(this.getCommonWixArgs())
     candleArgs.push("project.wxs")
     await withToolsetLock(async () => {
       await vm.exec(vm.toVmFile(path.join(vendorPath, "candle.exe")), candleArgs, {
