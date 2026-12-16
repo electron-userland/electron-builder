@@ -147,6 +147,8 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 `INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
 
+Write the path without a trailing backslash: in `INSTALLDIR="C:\Apps\My App\"` the backslash escapes the closing quote and breaks the `msiexec` command line.
+
 `INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`, and there it is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
 
 The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
