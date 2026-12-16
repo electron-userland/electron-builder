@@ -62,14 +62,20 @@ export async function readMsiLogTail(logFile: string, lineCount = 60): Promise<s
 }
 
 /**
- * Runs `msiexec <args> /qn /norestart /l*v <logFile>` and resolves with its exit code. Waits and runs it again while another
- * installation holds the Windows Installer mutex (exit code 1618), which a Windows update or another test can do on a CI runner.
+ * The account msiexec runs as. "current": the account of the test process. "system": LocalSystem, as a device management tool or
+ * a Group Policy startup script runs it, through a scheduled task (see {@link runAsSystem}).
  */
-export async function runMsiexec(args: ReadonlyArray<string>, logFile: string, timeoutMs = 5 * 60 * 1000): Promise<MsiexecResult> {
+export type MsiexecAccount = "current" | "system"
+
+/**
+ * Runs `msiexec <args> /qn /norestart /l*v <logFile>` as `account` and resolves with its exit code. Waits and runs it again while
+ * another installation holds the Windows Installer mutex (exit code 1618), which a Windows update or another test can do on a CI runner.
+ */
+export async function runMsiexec(args: ReadonlyArray<string>, logFile: string, timeoutMs = 5 * 60 * 1000, account: MsiexecAccount = "current"): Promise<MsiexecResult> {
   const allArgs = [...args, "/qn", "/norestart", "/l*v", logFile]
   let code: number | null = null
   for (let attempt = 0; attempt < 12; attempt++) {
-    code = await runWindowsInstaller("msiexec.exe", allArgs, timeoutMs)
+    code = account === "system" ? runAsSystem("msiexec.exe", allArgs, timeoutMs) : await runWindowsInstaller("msiexec.exe", allArgs, timeoutMs)
     if (code !== MSIEXEC_ALREADY_RUNNING) {
       break
     }
@@ -123,11 +129,11 @@ const QUERY_UNINSTALL_ENTRIES_SCRIPT = [
 ].join("\n")
 
 // -EncodedCommand (base64 of UTF-16LE): the script reaches PowerShell whatever the quoting rules of the command line are
-function runPowerShell(script: string, env: NodeJS.ProcessEnv = process.env): string {
+function runPowerShell(script: string, env: NodeJS.ProcessEnv = process.env, timeoutMs = 2 * 60 * 1000): string {
   return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
     encoding: "utf8",
     env,
-    timeout: 2 * 60 * 1000,
+    timeout: timeoutMs,
   })
 }
 
@@ -135,6 +141,86 @@ function runPowerShell(script: string, env: NodeJS.ProcessEnv = process.env): st
  * The Uninstall registry keys whose DisplayName is `displayName` (the MSI ProductName), per-machine and per-user. A major upgrade
  * that works leaves one; a product installed twice (e.g. with a different UpgradeCode) shows up as two.
  */
+/**
+ * The command line of `args` as the C runtime (and msiexec) splits it again: an argument that is empty or has a space, a
+ * tab or a quote is quoted, a quote in it is escaped, and so are the backslashes before a quote or before the closing quote.
+ */
+export function windowsCommandLine(args: ReadonlyArray<string>): string {
+  return args
+    .map(arg => {
+      if (arg.length > 0 && !/[\s"]/.test(arg)) {
+        return arg
+      }
+      const escaped = arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")
+      return `"${escaped}"`
+    })
+    .join(" ")
+}
+
+/**
+ * Parses what the script of {@link runAsSystem} prints: the LastTaskResult of the task, which is the exit code of the program when
+ * it ran, or an HRESULT of the Task Scheduler when it could not start it.
+ */
+export function parseScheduledTaskResult(json: string): number {
+  const { lastTaskResult } = JSON.parse(json.trim()) as Record<string, unknown>
+  if (typeof lastTaskResult !== "number" || !Number.isInteger(lastTaskResult)) {
+    throw new Error(`Unexpected scheduled task result: ${json.trim()}`)
+  }
+  return lastTaskResult
+}
+
+// A task without a trigger, started on demand. 267009 (0x41301, SCHED_S_TASK_RUNNING) and 267011 (0x41303,
+// SCHED_S_TASK_HAS_NOT_RUN) mean that the program has not ended yet: until then the task is not done.
+const RUN_AS_SYSTEM_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "$name = $env:EB_TASK_NAME",
+  "$timeout = [int]$env:EB_TASK_TIMEOUT_SECONDS",
+  "$action = New-ScheduledTaskAction -Execute $env:EB_TASK_FILE -Argument $env:EB_TASK_ARGUMENTS",
+  "$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest",
+  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds $timeout)",
+  "Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null",
+  "try {",
+  "  Start-ScheduledTask -TaskName $name",
+  "  $deadline = (Get-Date).AddSeconds($timeout)",
+  "  while ($true) {",
+  "    Start-Sleep -Milliseconds 500",
+  "    $state = (Get-ScheduledTask -TaskName $name).State",
+  "    $result = (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult",
+  "    if ($state -eq 'Ready' -and $result -ne 267009 -and $result -ne 267011) { break }",
+  "    if ((Get-Date) -gt $deadline) {",
+  "      Stop-ScheduledTask -TaskName $name",
+  '      throw "$($env:EB_TASK_FILE) $($env:EB_TASK_ARGUMENTS) did not end within $timeout s as SYSTEM (state $state, LastTaskResult $result)"',
+  "    }",
+  "  }",
+  "  ConvertTo-Json -InputObject ([pscustomobject]@{ lastTaskResult = [long]$result }) -Compress",
+  "} finally {",
+  "  Unregister-ScheduledTask -TaskName $name -Confirm:$false",
+  "}",
+].join("\n")
+
+/**
+ * Runs `file args` as LocalSystem and returns its exit code: registers a scheduled task with the SYSTEM principal (`schtasks /ru
+ * SYSTEM` would do the same), starts it, waits for it to end and deletes it. Needs an elevated session. The program runs in
+ * session 0, without a window and with the environment of SYSTEM: its paths must be absolute.
+ */
+function runAsSystem(file: string, args: ReadonlyArray<string>, timeoutMs: number): number {
+  const timeoutSeconds = Math.ceil(timeoutMs / 1000)
+  const output = runPowerShell(
+    RUN_AS_SYSTEM_SCRIPT,
+    {
+      ...process.env,
+      EB_TASK_NAME: `electron-builder-test-${process.pid}-${Date.now()}`,
+      EB_TASK_FILE: file,
+      EB_TASK_ARGUMENTS: windowsCommandLine(args),
+      EB_TASK_TIMEOUT_SECONDS: String(timeoutSeconds),
+    },
+    // the script stops the task at its own deadline; this one is for PowerShell itself
+    (timeoutSeconds + 60) * 1000
+  )
+  return parseScheduledTaskResult(output)
+}
+
 export function queryMsiUninstallEntries(displayName: string): Array<MsiUninstallEntry> {
   return parseMsiUninstallEntries(runPowerShell(QUERY_UNINSTALL_ENTRIES_SCRIPT, { ...process.env, EB_MSI_DISPLAY_NAME: displayName }))
 }
@@ -175,11 +261,11 @@ export function queryWindowsSession(): WindowsSession {
 }
 
 /**
- * Silently uninstalls every registered product named `displayName` by its ProductCode, so that neither a failed test nor an
- * aborted earlier run leaves an installation behind. A product that does not uninstall is reported, not thrown: this runs in
+ * Silently uninstalls every registered product named `displayName` by its ProductCode, as `account`, so that neither a failed test
+ * nor an aborted earlier run leaves an installation behind. A product that does not uninstall is reported, not thrown: this runs in
  * `finally` blocks, where it must not replace the error of the test. Logs go to `logDir`.
  */
-export async function uninstallMsiProducts(displayName: string, logDir: string): Promise<void> {
+export async function uninstallMsiProducts(displayName: string, logDir: string, account: MsiexecAccount = "current"): Promise<void> {
   let entries: Array<MsiUninstallEntry>
   try {
     entries = queryMsiUninstallEntries(displayName)
@@ -189,7 +275,7 @@ export async function uninstallMsiProducts(displayName: string, logDir: string):
   }
   for (const [index, entry] of entries.entries()) {
     try {
-      const result = await runMsiexec(["/x", entry.productCode], path.join(logDir, `cleanup-${Date.now()}-${index}.log`))
+      const result = await runMsiexec(["/x", entry.productCode], path.join(logDir, `cleanup-${Date.now()}-${index}.log`), undefined, account)
       if (result.code !== 0) {
         console.warn(await describeMsiexecResult(result))
       }

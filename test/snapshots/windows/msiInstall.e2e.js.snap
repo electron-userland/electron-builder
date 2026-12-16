@@ -1,5 +1,29 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`msi install > SYSTEM: per-machine installs into Program Files, not into the SYSTEM profile 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E Machine 1.0.0.msi",
+      "safeArtifactName": "EB-MSI-E2E-Machine-1.0.0.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi install > SYSTEM: per-user (the default) installs into the SYSTEM profile 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E User 1.0.0.msi",
+      "safeArtifactName": "EB-MSI-E2E-User-1.0.0.msi",
+    },
+  ],
+}
+`;
+
 exports[`msi install > per-machine: APPLICATIONFOLDER sets the install directory 1`] = `
 {
   "win": [
