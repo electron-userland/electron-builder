@@ -253,10 +253,12 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
-  // template.xml copies INSTALLDIR to APPLICATIONFOLDER with a SetProperty conditioned on `INSTALLDIR AND NOT Installed`. The
-  // repair (`/fa`, every file reinstalled) runs with the product installed, so the SetProperty is skipped and an INSTALLDIR on its
-  // command line does not move the app: the file deleted before it comes back in the directory of the install, and nothing is
-  // written to the other directory.
+  // template.xml copies INSTALLDIR to APPLICATIONFOLDER with a SetProperty conditioned on `INSTALLDIR AND NOT Installed`, so an
+  // INSTALLDIR given to a repair of the installed product does not move the app. `msiexec /fa` drops the properties of its command
+  // line (its log shows only REINSTALL and REINSTALLMODE), so it never reaches the condition; it is checked here for the files only.
+  // `/i` with REINSTALL=ALL REINSTALLMODE=a is the same repair and keeps INSTALLDIR, so it runs the condition: the action is skipped
+  // and APPLICATIONFOLDER keeps the directory of the install. The files cannot show the condition: with `AND NOT Installed` removed,
+  // the reinstalled file still comes back in the directory of the install (checked on Windows CI), so the log is checked.
   test("per-machine: INSTALLDIR sets the install directory, a repair does not move it", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const root = await tmpDir.getTempDir({ prefix: "msi-installdir" })
@@ -273,13 +275,20 @@ describe.heavy.ifWindows("msi install", () => {
       const productCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
 
       await rm(layout.asar)
-      const repair = await runMsiexec(["/fa", msi.file, `INSTALLDIR=${repairDir}`], await tmpDir.getTempFile({ prefix: "repair", suffix: ".log" }))
+      await msiexec(expect, tmpDir, "repair-fa", ["/fa", msi.file, `INSTALLDIR=${repairDir}`])
+      await expectInstalled(expect, layout, msi)
+      expect(existsSync(repairDir), `nothing is installed in ${repairDir}`).toBe(false)
+
+      await rm(layout.asar)
+      const repair = await runMsiexec(
+        ["/i", msi.file, "REINSTALL=ALL", "REINSTALLMODE=a", `INSTALLDIR=${repairDir}`],
+        await tmpDir.getTempFile({ prefix: "repair", suffix: ".log" })
+      )
       const repairDetails = await describeMsiexecResult(repair)
       expect(repair.code, repairDetails).toBe(0)
-      // The files alone cannot show the condition: a repair rewrites the components where they are installed, with or without
-      // the SetProperty (checked on Windows CI with `AND NOT Installed` removed). So check that the action is skipped and that
-      // APPLICATIONFOLDER never takes the directory of the repair. SetProperty names its action `Set` + the property.
+      // SetProperty names its custom action `Set` + the property
       const repairLog = decodeMsiLog(await readFile(repair.logFile))
+      expect(repairLog, repairDetails).toContain("PROPERTY CHANGE: Adding INSTALLDIR property.")
       expect(repairLog, repairDetails).toContain("Skipping action: SetAPPLICATIONFOLDER (condition is false)")
       expect(repairLog, repairDetails).not.toContain("Doing action: SetAPPLICATIONFOLDER")
       expect(repairLog, repairDetails).not.toMatch(/PROPERTY CHANGE: \w+ APPLICATIONFOLDER property\.[^\r\n]*RepairDirApp/)
