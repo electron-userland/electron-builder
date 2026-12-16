@@ -36,6 +36,18 @@ exports[`msi install > per-machine: a per-user build installed with ALLUSERS=1 k
 }
 `;
 
+exports[`msi install > per-machine: a per-user build installed with ALLUSERS=1 keeps a custom install directory on upgrade 3`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E User 1.0.2.msi",
+      "safeArtifactName": "EB-MSI-E2E-User-1.0.2.msi",
+    },
+  ],
+}
+`;
+
 exports[`msi install > per-machine: an upgrade keeps a custom install directory, unless it names another 1`] = `
 {
   "win": [

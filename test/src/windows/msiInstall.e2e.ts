@@ -285,21 +285,40 @@ describe.heavy.ifWindows("msi install", () => {
 
   // The scope at install time differs from the built one: a perMachine: false build (ALLUSERS=2) installed with ALLUSERS=1 on the
   // command line, which msi.md recommends, writes the directory to HKLM through HKMU. The upgrade has to find it there, and the
-  // build does not know which hive was written.
+  // build does not know which hive was written. The shortcuts of all users (perMachineLayout) show that ALLUSERS=1 overrides
+  // MSIINSTALLPERUSER=1; the hive of the Uninstall entry does not tell the scopes apart (see the per-user test).
+  // Then a per-user installation of the next version, which does not detect the per-machine product (FindRelatedProducts only looks
+  // in the scope of the installation), is not an upgrade: it goes to the per-user directory, not into the remembered one.
   test("per-machine: a per-user build installed with ALLUSERS=1 keeps a custom install directory on upgrade", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_USER, async () => {
       const dir = path.join(await tmpDir.getTempDir({ prefix: "msi-scope-dir" }), "CustomApp")
       expect(dir).not.toMatch(/\s/)
+      const defaultDir = perMachineLayout(PER_USER).installDir
       const v1 = await buildMsi(expect, tmpDir, PER_USER, "1.0.0")
       const v2 = await buildMsi(expect, tmpDir, PER_USER, "1.0.1")
+      const v3 = await buildMsi(expect, tmpDir, PER_USER, "1.0.2")
 
       await msiexec(expect, tmpDir, "install", ["/i", v1.file, "ALLUSERS=1", `INSTALLDIR=${dir}`])
       await expectInstalled(expect, perMachineLayout(PER_USER, dir), v1)
 
       await msiexec(expect, tmpDir, "upgrade-remembered", ["/i", v2.file, "ALLUSERS=1"])
       await expectInstalled(expect, perMachineLayout(PER_USER, dir), v2)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
       expect(existsSync(perUserLayout(PER_USER).installDir), "nothing is installed in the per-user directory").toBe(false)
+      expectRegistered(expect, PER_USER, null, "1.0.1")
 
+      await msiexec(expect, tmpDir, "install-per-user", ["/i", v3.file])
+      await expectInstalled(expect, perUserLayout(PER_USER), v3)
+      // the per-machine product is untouched
+      await expectInstalled(expect, perMachineLayout(PER_USER, dir), v2)
+      expect(
+        queryMsiUninstallEntries(PER_USER.productName)
+          .map(it => it.displayVersion)
+          .sort()
+      ).toEqual(["1.0.1.0", "1.0.2.0"])
+
+      await msiexec(expect, tmpDir, "uninstall-per-user", ["/x", v3.file])
+      expect(existsSync(perUserLayout(PER_USER).installDir), "the per-user directory is removed").toBe(false)
       await msiexec(expect, tmpDir, "uninstall", ["/x", v2.file])
       expectRemoved(expect, PER_USER, perMachineLayout(PER_USER, dir))
     })
