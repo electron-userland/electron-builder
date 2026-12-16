@@ -283,6 +283,28 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
+  // The scope at install time differs from the built one: a perMachine: false build (ALLUSERS=2) installed with ALLUSERS=1 on the
+  // command line, which msi.md recommends, writes the directory to HKLM through HKMU. The upgrade has to find it there, and the
+  // build does not know which hive was written.
+  test("per-machine: a per-user build installed with ALLUSERS=1 keeps a custom install directory on upgrade", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_USER, async () => {
+      const dir = path.join(await tmpDir.getTempDir({ prefix: "msi-scope-dir" }), "CustomApp")
+      expect(dir).not.toMatch(/\s/)
+      const v1 = await buildMsi(expect, tmpDir, PER_USER, "1.0.0")
+      const v2 = await buildMsi(expect, tmpDir, PER_USER, "1.0.1")
+
+      await msiexec(expect, tmpDir, "install", ["/i", v1.file, "ALLUSERS=1", `INSTALLDIR=${dir}`])
+      await expectInstalled(expect, perMachineLayout(PER_USER, dir), v1)
+
+      await msiexec(expect, tmpDir, "upgrade-remembered", ["/i", v2.file, "ALLUSERS=1"])
+      await expectInstalled(expect, perMachineLayout(PER_USER, dir), v2)
+      expect(existsSync(perUserLayout(PER_USER).installDir), "nothing is installed in the per-user directory").toBe(false)
+
+      await msiexec(expect, tmpDir, "uninstall", ["/x", v2.file])
+      expectRemoved(expect, PER_USER, perMachineLayout(PER_USER, dir))
+    })
+  )
+
   // website/docs/msi.md documents `INSTALLDIR="C:\..."`, but template.xml on master defines APPLICATIONFOLDER only, so INSTALLDIR
   // is ignored. #10735 makes the documented property work. Whichever of the two lands second turns this into a real check: in
   // the test above, after its `msiexec /x`, install the same MSI with `INSTALLDIR=<another directory without spaces>`, check

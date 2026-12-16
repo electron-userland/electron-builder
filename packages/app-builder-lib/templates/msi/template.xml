@@ -33,12 +33,18 @@
 
     <!--
     The install directory is remembered: the component below writes it to the registry, and an upgrade that passes neither property installs
-    into it again. A property on the command line wins. The search reads the hive of the configured scope (perMachine: HKLM, otherwise HKCU).
+    into it again. A property on the command line wins. HKMU follows ALLUSERS at install time, which the build does not decide (ALLUSERS=1 on the
+    command line, or "everyone" on the scope page of the assisted installer, writes HKLM in a build that defaults to per-user), so both hives are
+    searched, HKLM first.
     -->
-    <Property Id="REMEMBEREDINSTALLDIR" Secure="yes">
-      <RegistrySearch Id="RememberedInstallDir" Root="${isPerMachine ? "HKLM" : "HKCU"}" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
+    <Property Id="REMEMBEREDINSTALLDIRMACHINE" Secure="yes">
+      <RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
     </Property>
-    <SetProperty Action="SetRememberedApplicationFolder" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIR]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIR AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
+    <Property Id="REMEMBEREDINSTALLDIRUSER" Secure="yes">
+      <RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
+    </Property>
+    <SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
+    <SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
 
     {{ if (iconPath) { }}
     <Icon Id="${iconId}" SourceFile="${iconPath}"/>

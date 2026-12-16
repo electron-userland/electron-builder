@@ -334,11 +334,19 @@ describe("MSI project (.wxs)", () => {
             .find(it => it != null)
           // keyed by the upgrade code, the one id every version shares, so the next version finds what this one wrote
           expect(key).toMatch(/^Software\\[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/)
-          // read from the hive the configured scope writes to
-          expect(all).toContain(`<RegistrySearch Id="RememberedInstallDir" Root="${msi.perMachine ? "HKLM" : "HKCU"}" Key="${key}" Name="InstallLocation" Type="raw"/>`)
-          // a directory on the command line wins over the remembered one
+          // read from both hives, whatever the configured scope: ALLUSERS at install time decides which one HKMU wrote to
+          expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          // a directory on the command line wins over the remembered one, and HKLM over HKCU (the user one only applies while APPLICATIONFOLDER is unset)
+          const machine = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderMachine"`))
+          const user = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderUser"`))
+          expect(machine).toBeGreaterThan(-1)
+          expect(user).toBeGreaterThan(machine)
           expect(all).toContain(
-            `<SetProperty Action="SetRememberedApplicationFolder" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIR]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIR AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+            `<SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+          )
+          expect(all).toContain(
+            `<SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
           )
           // a component with a registry key path has no generated GUID
           expect(all.some(it => /^<Component Id="RememberInstallLocation" Guid="[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}" Directory="APPLICATIONFOLDER">$/.test(it))).toBe(true)
@@ -349,7 +357,7 @@ describe("MSI project (.wxs)", () => {
     test("two builds of a product share the registry key and the component GUID", async ({ expect, tmpDir }) => {
       const pick = (project: string) => lines(project).filter(it => it.startsWith(`<Component Id="RememberInstallLocation"`) || it.startsWith(`<RegistrySearch`))
       const first = pick(await renderProject(tmpDir, { schema: "v3", msi: {} }))
-      expect(first).toHaveLength(2)
+      expect(first).toHaveLength(3)
       expect(pick(await renderProject(tmpDir, { schema: "v3", msi: {} }))).toEqual(first)
     })
   })
