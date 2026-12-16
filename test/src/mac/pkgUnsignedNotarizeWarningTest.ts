@@ -3,6 +3,8 @@ import { findIdentity } from "app-builder-lib/src/codeSign/mac/macCodeSign.js"
 import { PkgTarget } from "app-builder-lib/src/targets/mac/pkg.js"
 import { Arch, exec, Executables, log } from "builder-util"
 import { writeFile } from "fs/promises"
+import { existsSync } from "fs"
+import * as path from "path"
 import { afterEach, beforeEach, vi } from "vitest"
 
 // productbuild and keychain lookups are stubbed: these tests run on every host
@@ -118,5 +120,23 @@ describe("pkg without a Developer ID Installer identity", () => {
     await target.build("/out/mac/My.app", Arch.x64)
     expect(unsignedWarnings()).toHaveLength(0)
     expect(vi.mocked(exec).mock.calls[0][1]).toContain("--sign")
+  })
+  test("warns once per packager when the pkg is built for several archs", async ({ expect, tmpDir }) => {
+    stubAppleIdCredentials()
+    const target = makePkgTarget(await tmpDir.createTempDir({ prefix: "pkg-unsigned" }), undefined)
+    await target.build("/out/mac/My.app", Arch.x64)
+    await target.build("/out/mac-arm64/My.app", Arch.arm64)
+    expect(unsignedWarnings()).toHaveLength(1)
+    expect(notarizeIfProvided).toHaveBeenCalledTimes(2)
+  })
+
+  test("partially set credentials still reject after the intermediate files are removed", async ({ expect, tmpDir }) => {
+    vi.stubEnv("APPLE_ID", "dev@example.com")
+    const outDir = await tmpDir.createTempDir({ prefix: "pkg-unsigned" })
+    const target = makePkgTarget(outDir, undefined)
+    await expect(target.build("/out/mac/My.app", Arch.x64)).rejects.toThrow(/APPLE_APP_SPECIFIC_PASSWORD/)
+    expect(existsSync(path.join(outDir, "com.example.my.pkg"))).toBe(false)
+    expect(existsSync(path.join(outDir, "distribution.xml"))).toBe(false)
+    expect(unsignedWarnings()).toHaveLength(0)
   })
 })
