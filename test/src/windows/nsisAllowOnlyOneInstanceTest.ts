@@ -72,7 +72,7 @@ async function compileCheckAppRunning(dir: string, name: string, isUninstaller: 
       // the generated command-line flag, not run here
       "!define isUpdated '$R9 == 1'",
       "!include allowOnlyOneInstallerInstance.nsh",
-      ...["appProcessCheckFailed", "appRunning", "appClosing", "appCannotBeClosed"].map(it => `LangString ${it} 1033 "${it}"`),
+      ...["appRunning", "appClosing", "appCannotBeClosed"].map(it => `LangString ${it} 1033 "${it}"`),
       `OutFile "${path.join(dir, `${name}.exe`)}"`,
       ...(isUninstaller
         ? [
@@ -138,8 +138,6 @@ async function compileFindProcessProbe(dir: string): Promise<string> {
     "  ${endIf}",
     "!macroend",
     "!include allowOnlyOneInstallerInstance.nsh",
-    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE and FIND_PROCESS insert
-    'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
     `OutFile "${probe}"`,
     "Section",
     "  ReadEnvStr $INSTDIR PROBE_INSTDIR",
@@ -193,8 +191,6 @@ async function compileKillProcessProbe(dir: string): Promise<string> {
     "!include allowOnlyOneInstallerInstance.nsh",
     // declared by the template without a customCheckAppRunning
     "Var pid",
-    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE and FIND_PROCESS insert
-    'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
     `OutFile "${probe}"`,
     "Section",
     // the PID that the taskkill command line of KILL_PROCESS spares, as GetProcessInfo sets it in the installer
@@ -273,8 +269,6 @@ async function compileCustomKillProbe(dir: string): Promise<string> {
     "!include allowOnlyOneInstallerInstance.nsh",
     // declared by the template without a customCheckAppRunning
     "Var pid",
-    // the message of ABORT_PROCESS_CHECK, which IS_POWERSHELL_AVAILABLE inserts
-    'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
     `OutFile "${probe}"`,
     "Section",
     // the PID that the taskkill command line of KILL_PROCESS spares, as GetProcessInfo sets it in the uninstaller
@@ -423,8 +417,6 @@ async function compileFallbackProbe(dir: string, isPerMachine: boolean): Promise
     // declared by IS_POWERSHELL_AVAILABLE and by the template without a customCheckAppRunning
     "Var IsPowerShellAvailable",
     "Var pid",
-    // the message of ABORT_PROCESS_CHECK, which FIND_PROCESS inserts
-    'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
     `OutFile "${probe}"`,
     "Section",
     // the PID that KILL_PROCESS spares, as GetProcessInfo sets it in the installer
@@ -451,6 +443,152 @@ function run(file: string, env: NodeJS.ProcessEnv): Promise<number | null> {
     child.on("error", reject)
     child.on("exit", code => resolve(code))
   })
+}
+
+// APP_PROCESS_QUERY_TIMEOUT of the probes that run a stand-in, which leaves a stand-in time to start and answer on a loaded machine, and
+// the statement of a stand-in that waits without output until nsExec's inactivity timeout ends it
+const STAND_IN_TIMEOUT = 5000
+const HANG = "Sleep 20000"
+
+// the NSIS statement a PowerShell stand-in runs for each command of the check: `SetErrorLevel <code>` exits with that code, HANG waits
+interface PowerShellStandInAnswers {
+  probe: string
+  policy: string
+  find: string
+  kill: string
+}
+
+// A powershell.exe stand-in for the real nsExec path of the check, as the scripted stub of nsisPowerShellAvailabilityTest.ts: it appends
+// the kind of each command it gets to the file in STAND_IN_LOG, one line each (probe, policy, find, kill, or kill -Force for a forced
+// KILL_PROCESS), then runs the statement given for that kind. It ends no process, as a PowerShell that keeps failing or hanging.
+async function compilePowerShellStandIn(dir: string, name: string, answers: PowerShellStandInAnswers): Promise<string> {
+  const standIn = path.join(dir, `${name}.exe`)
+  // a part of its command line that only that command holds; a forced kill holds the part of a kill as well
+  const kinds = [
+    ["Get-ExecutionPolicy", "policy"],
+    ["catch { exit 3 }", "find"],
+    ["Stop-Process", "kill"],
+    ["ProcessId -Force", "kill -Force"],
+  ]
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `OutFile "${standIn}"`,
+    "!include LogicLib.nsh",
+    '!include "WordFunc.nsh"',
+    "!insertmacro WordFind",
+    "Section",
+    '  StrCpy $R1 "probe"',
+    ...kinds.flatMap(([part, kind]) => ["  ClearErrors", `  \${WordFind} "$CMDLINE" "${part}" "E+1" $R0`, "  ${IfNot} ${Errors}", `    StrCpy $R1 "${kind}"`, "  ${EndIf}"]),
+    "  ReadEnvStr $R2 STAND_IN_LOG",
+    "  FileOpen $R3 $R2 a",
+    "  FileSeek $R3 0 END",
+    '  FileWrite $R3 "$R1$\\r$\\n"',
+    "  FileClose $R3",
+    '  ${If} $R1 == "probe"',
+    `    ${answers.probe}`,
+    '  ${ElseIf} $R1 == "policy"',
+    `    ${answers.policy}`,
+    '  ${ElseIf} $R1 == "find"',
+    `    ${answers.find}`,
+    "  ${Else}",
+    `    ${answers.kill}`,
+    "  ${EndIf}",
+    "SectionEnd",
+  ])
+  return standIn
+}
+
+// The installer's running-app check, the template's own, for the app under the given image name, with the stand-in in place of
+// PowerShell and APP_PROCESS_QUERY_TIMEOUT set to STAND_IN_TIMEOUT: a customCheckAppRunning, which CHECK_APP_RUNNING inserts once it has
+// set $PowerShellPath, sets the stand-in and inserts what CHECK_APP_RUNNING inserts without it. The real tasklist command of FIND_PROCESS
+// keeps the time the template defines: a tasklist that times out counts the app as not running, so a tasklist slower than STAND_IN_TIMEOUT
+// (on a loaded machine) would change the result. Silent, as a /S run: the probe exits with 0 when the check is done, and with 2 when the
+// app runs and cannot be closed (the default answer, Cancel, of the Retry/Cancel dialog).
+async function compileStandInCheck(dir: string, name: string, standIn: string, imageName: string): Promise<string> {
+  const probe = path.join(dir, `${name}.exe`)
+  const plugins = await getNsisPluginsPath(undefined, dir)
+  // a copy of the template whose tasklist command, per machine and per user, has the template's own APP_PROCESS_QUERY_TIMEOUT
+  const tasklist = "nsExec::ExecToStack /OEM /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} "
+  expect(templateContent.split(tasklist)).toHaveLength(3)
+  const templateTimeout = templateContent.match(/^!define \/ifndef APP_PROCESS_QUERY_TIMEOUT (\d+)$/m)![1]
+  const template = path.join(dir, path.basename(templatePath))
+  await fs.writeFile(
+    template,
+    templateContent.replaceAll(tasklist, () => `nsExec::ExecToStack /OEM /TIMEOUT=${templateTimeout} `)
+  )
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `!addincludedir "${path.dirname(templatePath)}"`,
+    `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
+    "!include LogicLib.nsh",
+    `!define APP_PROCESS_QUERY_TIMEOUT ${STAND_IN_TIMEOUT}`,
+    '!define APP_GUID "nsis-process-check-test"',
+    '!define INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+    `!define APP_EXECUTABLE_FILENAME "${imageName}"`,
+    '!define PRODUCT_NAME "Test App"',
+    // the generated command-line flag: not an update
+    "!define isUpdated '$R9 == 1'",
+    "!macro customCheckAppRunning",
+    `  StrCpy $PowerShellPath "${standIn}"`,
+    "  !insertmacro IS_POWERSHELL_AVAILABLE",
+    "  !insertmacro _CHECK_APP_RUNNING",
+    "!macroend",
+    `!include "${template}"`,
+    // included and declared by the template without a customCheckAppRunning
+    "!include getProcessInfo.nsh",
+    "Var pid",
+    ...["appRunning", "appClosing", "appCannotBeClosed"].map(it => `LangString ${it} 1033 "${it}"`),
+    `OutFile "${probe}"`,
+    "Section",
+    "  !insertmacro CHECK_APP_RUNNING",
+    "SectionEnd",
+  ])
+  return probe
+}
+
+interface StandInRun {
+  exitCode: number | null
+  // the kinds of the commands the stand-in got, in order
+  commands: Array<string>
+}
+
+// runs a probe of compileStandInCheck, its stand-in logging to <name>.log in the directory
+async function runStandInCheck(probe: string, dir: string, name: string): Promise<StandInRun> {
+  const log = path.join(dir, `${name}.log`)
+  const exitCode = await run(probe, { ...process.env, TEMP: dir, TMP: dir, STAND_IN_LOG: log })
+  const commands = await fs.readFile(log, "utf8").then(
+    text => text.split(/\r?\n/).filter(line => line !== ""),
+    () => []
+  )
+  return { exitCode, commands }
+}
+
+// A cmd.exe stand-in for the tasklist command of FIND_PROCESS: it writes a row of the app, Test App.exe, to its standard output, the pipe
+// nsExec reads (by the handle Windows hands it, not through the C runtime handle table node fills), then exits with 0, or with STAND_IN_HANG
+// set waits without output until nsExec's inactivity timeout ends it.
+async function compileTasklistStandIn(dir: string): Promise<string> {
+  const standIn = path.join(dir, "tasklist-stand-in.exe")
+  await makensis(dir, [
+    "Unicode true",
+    "RequestExecutionLevel user",
+    "SilentInstall silent",
+    `OutFile "${standIn}"`,
+    "Section",
+    `  StrCpy $0 '"Test App.exe","4242","Console","1","10.000 K"$\\r$\\n'`,
+    "  StrLen $1 $0",
+    // STD_OUTPUT_HANDLE; the row in the ANSI code page, which holds each of its characters
+    "  System::Call 'kernel32::GetStdHandle(i -11) p .r2'",
+    "  System::Call 'kernel32::WriteFile(p r2, m r0, i r1, *i .r3, p 0)'",
+    "  ReadEnvStr $4 STAND_IN_HANG",
+    '  StrCmp $4 "" +2',
+    "    Sleep 120000",
+    "SectionEnd",
+  ])
+  return standIn
 }
 
 let templateContent: string
@@ -502,17 +640,18 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(availabilityMacro).toMatch(/\$\{if\} \$0 == 37\s+nsExec::Exec [^\n]*Get-ExecutionPolicy -Scope Process/)
     })
 
-    // Maintainer decision (#10410): only a probe timeout aborts; any other non-sentinel result keeps the tasklist fallback (#10442)
+    // Maintainer decision: a probe timeout selects tasklist detection with path-filtered kills (2), any other non-sentinel result keeps the
+    // tasklist fallback (#10442), and no PowerShell or tasklist failure ends the check
     test("treats every non-sentinel first result except a timeout as unavailable", () => {
       expect(availabilityMacro).toMatch(/\$\{if\} \$0 == 37[\s\S]*?\$\{elseIf\} \$0 != "timeout"\s+StrCpy \$0 1\s+\$\{endIf\}/)
     })
 
-    test("aborts only on a timeout", () => {
-      expect(instructions(availabilityMacro)).toContain('${if} $0 == "timeout" !insertmacro ABORT_PROCESS_CHECK ${endIf}')
-      expect(availabilityMacro.match(/!insertmacro ABORT_PROCESS_CHECK/g)).toHaveLength(1)
-      // neither a crash exit code (e.g. 0xC0000142), nsExec "error" nor exit 0/1 may reach the abort
+    test("selects 2 on a timeout and never ends the check", () => {
+      expect(instructions(availabilityMacro)).toContain('${if} $0 == "timeout" StrCpy $0 2 ${elseIf} $0 != 0 StrCpy $0 1 ${endIf}')
+      expect(availabilityMacro).not.toMatch(/\b(Quit|Abort|SetErrorLevel)\b/)
+      // neither a crash exit code (e.g. 0xC0000142), nsExec "error" nor exit 0/1 selects 2
+      expect(availabilityMacro.match(/StrCpy \$0 2/g)).toHaveLength(1)
       expect(availabilityMacro).not.toMatch(/\$\{andIf\} \$0 != "error"/)
-      expect(availabilityMacro).not.toMatch(/\$0 != 1\b/)
     })
   })
 
@@ -527,7 +666,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     })
   })
 
-  describe("FIND_PROCESS macro — tasklist path (PowerShell unavailable, or its query exits with 3)", () => {
+  describe("FIND_PROCESS macro — tasklist path (PowerShell unavailable or hung at the probe, or its query fails)", () => {
     test("does NOT use find.exe (substring match) for process detection", () => {
       // find.exe does an unanchored substring search and causes false positives
       // when another running process name *contains* the app name
@@ -556,17 +695,23 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       expect(lines.slice(start, start + 11).map(line => line.replace(/ `.*$/, ""))).toEqual([
         `System::Call 'kernel32::SetEnvironmentVariable(t "${IMAGE_NAME_ENV}", t r2)'`,
         "!ifdef INSTALL_MODE_PER_ALL_USERS",
-        "nsExec::ExecToStack /OEM",
+        "nsExec::ExecToStack /OEM /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}",
         "!else",
         "StrCpy $3 $processUserName",
         `System::Call 'kernel32::SetEnvironmentVariable(t "${USER_NAME_ENV}", t r3)'`,
-        "nsExec::ExecToStack /OEM",
+        "nsExec::ExecToStack /OEM /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}",
         `System::Call 'kernel32::SetEnvironmentVariable(t "${USER_NAME_ENV}", p 0)'`,
         "!endif",
         `System::Call 'kernel32::SetEnvironmentVariable(t "${IMAGE_NAME_ENV}", p 0)'`,
         // the exit code of the command, then its output
-        "Pop $0",
+        "Pop $3",
       ])
+    })
+
+    // a tasklist that times out or does not start counts as one that cannot list processes: no row is read, also not one it wrote before
+    // it timed out
+    test("counts a tasklist that times out or does not start as not running, whatever it wrote", () => {
+      expect(instructions(findProcessMacro)).toContain('Pop $3 Pop $0 ${if} $3 == "timeout" ${orIf} $3 == "error" StrCpy $0 "" ${endIf} StrLen $1 $0')
     })
   })
 
@@ -588,10 +733,10 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         // the query and its result: the exit code, "timeout" or "error"
         "nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}",
         "Pop $0",
-        // or tasklist per machine or per user, its exit code and its output
-        "nsExec::ExecToStack /OEM",
-        "nsExec::ExecToStack /OEM",
-        "Pop $0",
+        // or tasklist per machine or per user, its exit code ("timeout" or "error" as well) and its output
+        "nsExec::ExecToStack /OEM /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}",
+        "nsExec::ExecToStack /OEM /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}",
+        "Pop $3",
         "Pop $0",
         // the registers, then the result
         "Pop $3",
@@ -944,8 +1089,10 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         .split("\n")
         .map(line => line.trim())
         .filter(line => /cmd\.exe|\$CmdPath/i.test(line))
-      // /D: no AutoRun command, /V:OFF: no delayed expansion, /S: cmd.exe removes only the outer quotes; $SYSDIR is the only NSIS variable
-      const tasklist = (filters: string) => `nsExec::ExecToStack /OEM \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" ${filters} /FO CSV /NH"\``
+      // /D: no AutoRun command, /V:OFF: no delayed expansion, /S: cmd.exe removes only the outer quotes; $SYSDIR is the only NSIS variable,
+      // and APP_PROCESS_QUERY_TIMEOUT the only define
+      const tasklist = (filters: string) =>
+        `nsExec::ExecToStack /OEM /TIMEOUT=\${APP_PROCESS_QUERY_TIMEOUT} \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" ${filters} /FO CSV /NH"\``
       expect(lines).toEqual([
         // for custom scripts
         'StrCpy $CmdPath "$SYSDIR\\cmd.exe"',
@@ -1239,64 +1386,233 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       }
       expect(results).toEqual(expected)
     })
+
+    // A PowerShell that hangs at the availability probe (#10359): the check finds the app by image name through tasklist, runs no PowerShell
+    // query, and ends processes only through the path-filtered PowerShell command, here the stand-in, which hangs as well and ends nothing.
+    // An app that keeps running reaches the Retry/Cancel dialog: no taskkill ends it by image name, which the FIND_PROCESS after each
+    // KILL_PROCESS would see. The app is a sleeper under an image name of its own.
+    test.ifWindows(
+      "a probe that times out selects tasklist detection and path-filtered kills: the check passes while the app does not run, and an app that keeps running reaches the Retry/Cancel dialog",
+      { timeout: 180_000 },
+      async ({ expect, tmpDir }) => {
+        const dir = await tmpDir.getTempDir({ prefix: "nsis-probe-timeout" })
+        await fs.mkdir(dir, { recursive: true })
+        const imageName = `probe-timeout-app-${process.pid}.exe`
+        const appExe = path.join(dir, imageName)
+        await fs.copyFile(await compileSleeper(dir), appExe)
+        const answers = { find: "SetErrorLevel 1", kill: HANG }
+        const probeHangs = await compileStandInCheck(
+          dir,
+          "probe-hangs",
+          await compilePowerShellStandIn(dir, "powershell-probe-hangs", { ...answers, probe: HANG, policy: "SetErrorLevel 0" }),
+          imageName
+        )
+        const policyHangs = await compileStandInCheck(
+          dir,
+          "policy-hangs",
+          await compilePowerShellStandIn(dir, "powershell-policy-hangs", { ...answers, probe: "SetErrorLevel 37", policy: HANG }),
+          imageName
+        )
+        const results: Record<string, StandInRun> = {
+          "the availability probe hangs, the app does not run": await runStandInCheck(probeHangs, dir, "probe-hangs-not-running"),
+          "the policy probe hangs, the app does not run": await runStandInCheck(policyHangs, dir, "policy-hangs-not-running"),
+        }
+        const app = spawn(appExe, [], { stdio: "ignore" })
+        // also after a failed spawn, which emits no exit event
+        const closed = new Promise(resolve => app.once("close", resolve))
+        try {
+          await new Promise((resolve, reject) => {
+            app.once("spawn", resolve)
+            app.once("error", reject)
+          })
+          results["the availability probe hangs, the app runs"] = await runStandInCheck(probeHangs, dir, "probe-hangs-running")
+        } finally {
+          app.kill()
+          await closed
+        }
+        expect(results).toEqual({
+          "the availability probe hangs, the app does not run": { exitCode: 0, commands: ["probe"] },
+          "the policy probe hangs, the app does not run": { exitCode: 0, commands: ["probe", "policy"] },
+          // the KILL_PROCESS after the prompt that the app runs, then the forced one of each of the two rounds of the force/retry loop
+          "the availability probe hangs, the app runs": { exitCode: 2, commands: ["probe", "kill", "kill -Force", "kill -Force"] },
+        })
+      }
+    )
+
+    // A process query that fails leaves the check to tasklist, which finds the app by image name, and KILL_PROCESS stays path-filtered (the
+    // stand-in ends nothing, as a PowerShell whose Get-CimInstance call keeps failing). The stand-in answers the probes as PowerShell does,
+    // and the query with 3 (its Get-CimInstance call failed), with 0xC0000142 (PowerShell crashes at startup) or not at all (it hangs).
+    test.ifWindows(
+      "a process query that fails, crashes or hangs leaves the check to tasklist: the check passes while the app does not run, and an app that keeps running reaches the Retry/Cancel dialog",
+      { timeout: 180_000 },
+      async ({ expect, tmpDir }) => {
+        const dir = await tmpDir.getTempDir({ prefix: "nsis-query-failure" })
+        await fs.mkdir(dir, { recursive: true })
+        const imageName = `query-failure-app-${process.pid}.exe`
+        const appExe = path.join(dir, imageName)
+        await fs.copyFile(await compileSleeper(dir), appExe)
+        // [name, the answer of the stand-in to the query]
+        const failures = [
+          ["exit code 3", "SetErrorLevel 3"],
+          ["0xC0000142", "SetErrorLevel -1073741502"],
+          ["hang", HANG],
+        ] as const
+        const probes: Array<string> = []
+        for (const [index, [, find]] of failures.entries()) {
+          const standIn = await compilePowerShellStandIn(dir, `powershell-query-${index}`, { probe: "SetErrorLevel 37", policy: "SetErrorLevel 0", find, kill: "SetErrorLevel 0" })
+          probes.push(await compileStandInCheck(dir, `query-${index}`, standIn, imageName))
+        }
+        const results: Record<string, Array<StandInRun>> = {}
+        for (const [index, [name]] of failures.entries()) {
+          results[name] = [await runStandInCheck(probes[index], dir, `query-${index}-not-running`)]
+        }
+        const app = spawn(appExe, [], { stdio: "ignore" })
+        // also after a failed spawn, which emits no exit event
+        const closed = new Promise(resolve => app.once("close", resolve))
+        try {
+          await new Promise((resolve, reject) => {
+            app.once("spawn", resolve)
+            app.once("error", reject)
+          })
+          for (const [index, [name]] of failures.entries()) {
+            results[name].push(await runStandInCheck(probes[index], dir, `query-${index}-running`))
+          }
+        } finally {
+          app.kill()
+          await closed
+        }
+        // the query of each FIND_PROCESS, the KILL_PROCESS after the prompt that the app runs, then the two rounds of the force/retry loop,
+        // each a query, the forced KILL_PROCESS and a query
+        const running = ["probe", "policy", "find", "kill", "find", "kill -Force", "find", "find", "kill -Force", "find"]
+        expect(results).toEqual(
+          Object.fromEntries(
+            failures.map(([name]) => [
+              name,
+              [
+                { exitCode: 0, commands: ["probe", "policy", "find"] },
+                { exitCode: 2, commands: running },
+              ],
+            ])
+          )
+        )
+      }
+    )
+
+    // A tasklist that hangs, with a stand-in in place of cmd.exe, which starts tasklist: FIND_PROCESS without PowerShell (as
+    // IS_POWERSHELL_AVAILABLE found none) ends it after APP_PROCESS_QUERY_TIMEOUT and counts the app as not running, as for a tasklist that
+    // cannot list processes: the row the stand-in wrote before is not read. A stand-in that exits after the row shows that the row
+    // reaches FIND_PROCESS.
+    test.ifWindows("a tasklist that hangs counts the app as not running, also after it wrote a row of the app", { timeout: 180_000 }, async ({ expect, tmpDir }) => {
+      const dir = await tmpDir.getTempDir({ prefix: "nsis-tasklist-timeout" })
+      await fs.mkdir(dir, { recursive: true })
+      const standIn = await compileTasklistStandIn(dir)
+      const probe = path.join(dir, "tasklist-timeout.exe")
+      // the PowerShell command, which does not run without PowerShell, and cmd.exe, which starts tasklist per machine and per user
+      const query = /^[ \t]*nsExec::Exec .*"\$PowerShellPath".*$/m
+      const cmd = '"$SYSDIR\\cmd.exe"'
+      expect(findProcessMacro.split(cmd)).toHaveLength(3)
+      await makensis(dir, [
+        "Unicode true",
+        "RequestExecutionLevel user",
+        "SilentInstall silent",
+        "!include LogicLib.nsh",
+        `!define APP_PROCESS_QUERY_TIMEOUT ${STAND_IN_TIMEOUT}`,
+        // declared by IS_POWERSHELL_AVAILABLE and CHECK_APP_RUNNING
+        "Var IsPowerShellAvailable",
+        "Var processUserName",
+        ...filterVariableMacros(),
+        findProcessMacro.replace(query, () => '    Push "1"').replaceAll(cmd, () => `"${standIn}"`),
+        `OutFile "${probe}"`,
+        "Section",
+        "  StrCpy $IsPowerShellAvailable 1",
+        '  StrCpy $processUserName "user"',
+        '  !insertmacro FIND_PROCESS "Test App.exe" $R1',
+        "  SetErrorLevel $R1",
+        "SectionEnd",
+      ])
+      const env = { ...process.env, TEMP: dir, TMP: dir }
+      expect({
+        "the row, then the exit": await run(probe, env),
+        "the row, then a hang": await run(probe, { ...env, STAND_IN_HANG: "1" }),
+      }).toEqual({ "the row, then the exit": RUNNING, "the row, then a hang": NOT_RUNNING })
+    })
   })
 
-  test("bounds every PowerShell invocation with an inactivity timeout", () => {
+  test("bounds every PowerShell and tasklist invocation with an inactivity timeout", () => {
     const calls = templateContent.split("\n").filter(line => line.includes("nsExec::Exec") && line.includes('"$PowerShellPath"'))
     expect(calls).toHaveLength(4)
     for (const call of calls) {
       expect(call).toContain("/TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT}")
     }
+    // tasklist per machine and per user, through cmd.exe
+    const tasklistCalls = templateContent.split("\n").filter(line => line.includes("nsExec::ExecToStack") && line.includes("tasklist.exe"))
+    expect(tasklistCalls).toHaveLength(2)
+    for (const call of tasklistCalls) {
+      expect(call).toContain("nsExec::ExecToStack /OEM /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} ")
+    }
     expect(templateContent).toContain("!define /ifndef APP_PROCESS_QUERY_TIMEOUT 120000")
   })
 
-  // Check ordered branches, not just the presence of an abort somewhere in the file.
+  // Check ordered branches, not just the presence of a branch somewhere in the file.
   const instructions = (body: string) => body.replace(/#.*$/gm, "").replace(/\s+/g, " ").trim()
 
-  // 0 and 1 are the answer of the query, 3 (its catch) is a query whose Get-CimInstance call failed: the rows of tasklist decide for that
-  // call, as without PowerShell. A timeout, a launch error ("error") and any other exit code end the check. Only
+  // 0 and 1 are the answer of the query. Every other result counts as 3 (its catch, a query whose Get-CimInstance call failed): the rows
+  // of tasklist decide, as without PowerShell, also after a timeout, a launch error ("error") or any other exit code. Only
   // IS_POWERSHELL_AVAILABLE sets $IsPowerShellAvailable, which alone selects taskkill in KILL_PROCESS, so a failed query never reaches taskkill.
-  test("FIND aborts on every result but 0, 1 and 3, leaves 3 to the rows of tasklist, and never reaches taskkill", () => {
+  test("FIND leaves every result but 0 and 1 to the rows of tasklist, and never reaches taskkill", () => {
     expect(instructions(findProcessMacro)).toContain(
-      'Pop $0 ${if} $0 != 0 ${andIf} $0 != 1 ${andIf} $0 != 3 !insertmacro ABORT_PROCESS_CHECK ${endIf} ${endIf} ${if} $IsPowerShellAvailable != 0 ${orIf} $0 == 3 StrCpy $2 ""'
+      'Pop $0 ${if} $0 != 0 ${andIf} $0 != 1 StrCpy $0 3 ${endIf} ${endIf} ${if} $IsPowerShellAvailable != 0 ${orIf} $0 == 3 StrCpy $2 ""'
     )
-    expect(findProcessMacro.match(/!insertmacro ABORT_PROCESS_CHECK/g)).toHaveLength(1)
     expect(withoutComments(findProcessMacro)).not.toMatch(/taskkill/i)
     expect(withoutComments(templateContent).match(/StrCpy \$IsPowerShellAvailable /g)).toHaveLength(1)
     const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)![0]
-    expect(instructions(killMacro)).toContain('${if} $IsPowerShellAvailable != 0 !ifdef INSTALL_MODE_PER_ALL_USERS nsExec::Exec `"$SYSDIR\\taskkill.exe"')
+    expect(instructions(killMacro)).toContain('${else} !ifdef INSTALL_MODE_PER_ALL_USERS nsExec::Exec `"$SYSDIR\\taskkill.exe"')
   })
 
   // FIND_PROCESS, which follows each KILL_PROCESS in the check, decides whether the app runs
   test("KILL leaves every result of PowerShell to the recheck, a timeout and a launch error included, and restores the registers", () => {
     const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)![0]
     expect(instructions(killMacro)).toContain("!macro KILL_PROCESS _FILE _FORCE Push $0 Push $1")
-    expect(instructions(killMacro)).toMatch(
-      / nsExec::Exec \/TIMEOUT=\$\{APP_PROCESS_QUERY_TIMEOUT\} `[^`]+` !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES Pop \$1 \$\{endIf\} \$\{if\} \$IsPowerShellAvailable != 0 /
-    )
-    expect(killMacro).not.toContain("ABORT_PROCESS_CHECK")
+    expect(instructions(killMacro)).toMatch(/ nsExec::Exec \/TIMEOUT=\$\{APP_PROCESS_QUERY_TIMEOUT\} `[^`]+` !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES Pop \$1 \$\{else\} /)
     expect(instructions(killMacro)).toMatch(/Pop \$1 \$\{endIf\} Pop \$1 Pop \$0 !macroend$/)
     expect(killMacro).not.toMatch(/StrCpy\s+\$IsPowerShellAvailable/)
     expect(killMacro).toContain('StrCpy $0 "/F"')
     expect(killMacro).toContain('/FI "USERNAME eq $processUserName"')
   })
 
-  test("either availability probe timeout aborts before the normalizing fallback, nothing else does", () => {
+  // after a probe that timed out (2), KILL ends processes only through the path-filtered PowerShell command, with its own force flag
+  test("KILL selects PowerShell and its force flag where PowerShell is available or a probe timed out, and taskkill only otherwise", () => {
+    const killMacro = instructions(templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)![0])
+    expect(killMacro).toContain('${if} $0 == 1 ${if} $IsPowerShellAvailable == 0 ${orIf} $IsPowerShellAvailable == 2 StrCpy $0 "-Force" ${else} StrCpy $0 "/F" ${endIf}')
+    expect(killMacro).toContain(
+      '${if} $IsPowerShellAvailable == 0 ${orIf} $IsPowerShellAvailable == 2 !insertmacro SET_PROCESS_PATH_FILTER_VARIABLES nsExec::Exec /TIMEOUT=${APP_PROCESS_QUERY_TIMEOUT} `"$PowerShellPath"'
+    )
+    // the force flag, the command and nothing else
+    expect(killMacro.match(/\$IsPowerShellAvailable/g)).toHaveLength(4)
+  })
+
+  test("either availability probe timeout selects 2 before the normalizing fallback, every other result but 0 selects 1", () => {
     const availability = instructions(templateContent.match(/!macro IS_POWERSHELL_AVAILABLE[\s\S]*?!macroend/)![0])
     expect(availability).toMatch(/Pop \$0 \$\{if\} \$0 == 37 nsExec::Exec/)
     expect(availability).toContain(
-      'Pop $0 ${elseIf} $0 != "timeout" StrCpy $0 1 ${endIf} ${if} $0 == "timeout" !insertmacro ABORT_PROCESS_CHECK ${endIf} ${if} $0 != 0 StrCpy $0 1 ${endIf} StrCpy $IsPowerShellAvailable $0'
+      'Pop $0 ${elseIf} $0 != "timeout" StrCpy $0 1 ${endIf} ${if} $0 == "timeout" StrCpy $0 2 ${elseIf} $0 != 0 StrCpy $0 1 ${endIf} StrCpy $IsPowerShellAvailable $0'
     )
   })
 
-  test("failure shows a localized check-failed message and quits even in silent mode", async () => {
-    const abort = instructions(templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0])
-    expect(abort).toBe('!macro ABORT_PROCESS_CHECK MessageBox MB_OK|MB_ICONEXCLAMATION "$(appProcessCheckFailed)" /SD IDOK SetErrorLevel 2 Quit !macroend')
-    const messages = await fs.readFile(path.join(path.dirname(templatePath), "../messages.yml"), "utf8")
-    const message = messages.match(/^appProcessCheckFailed:\n(?:[ \t]+.*\n)+/m)?.[0]
-    expect(message).toContain("Could not check whether ${PRODUCT_NAME} is running.")
-    expect(message).toContain("Setup will now exit.")
-    expect(message).not.toMatch(/Retry/i)
+  // No PowerShell or tasklist failure ends the check: only the app that runs, when the user cancels the prompt that it runs, or when it
+  // cannot be closed (the Retry/Cancel dialog of the force/retry loop, which silent runs answer with Cancel)
+  test("only the prompts of the running app quit, with exit code 2", () => {
+    const code = withoutComments(templateContent)
+    expect(code.match(/^\s*(Quit|Abort)\b/gm)?.map(it => it.trim())).toEqual([
+      // ALLOW_ONLY_ONE_INSTALLER_INSTANCE, which another instance of the installer runs
+      "Abort",
+      "Quit",
+      "Quit",
+    ])
+    const body = instructions(templateContent.match(/!macro _CHECK_APP_RUNNING_BODY[\s\S]*?!macroend/)![0])
+    expect(body).toContain('MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDOK doStopProcess${LABEL_SUFFIX} SetErrorLevel 2 Quit')
+    expect(body).toContain('MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY loop${LABEL_SUFFIX} SetErrorLevel 2 Quit')
+    expect(code.match(/SetErrorLevel/g)).toHaveLength(2)
   })
 
   test("FIND distinguishes CIM query failures from an absent process", () => {
@@ -1307,13 +1623,11 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
 
   // FIND_PROCESS with a result of its query pushed in place of the PowerShell command, and the real tasklist command, per user. The probe
   // passes the image name of the app in the register FIND_PROCESS returns in: $R0, or $0, which FIND_PROCESS pops the result of the query
-  // into. It exits with the result, with 2 when the check ends (ABORT_PROCESS_CHECK), or with FIND_REGISTERS_CHANGED when FIND_PROCESS
-  // leaves one of $0-$3 or the stack other than it found it. The app is a sleeper under an image name of its own; node starts the probes,
-  // as electron-updater starts the installer of an update.
-  const CHECK_ABORTED = 2
+  // into. It exits with the result, or with FIND_REGISTERS_CHANGED when FIND_PROCESS leaves one of $0-$3 or the stack other than it found
+  // it. The app is a sleeper under an image name of its own; node starts the probes, as electron-updater starts the installer of an update.
   const FIND_REGISTERS_CHANGED = 20
   test.runIf(process.platform === "win32")(
-    "native FIND results: 0 and 1 are the answer, the rows of tasklist decide after a failed query (3), and every other result ends the check",
+    "native FIND results: 0 and 1 are the answer, and the rows of tasklist decide after every other result, a failed query (3), a timeout, a launch error or another exit code",
     { timeout: 180_000 },
     async ({ expect, tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "nsis-find-result" })
@@ -1330,9 +1644,12 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         ["3", "$0", NOT_RUNNING, RUNNING],
         ["0", "$R0", RUNNING, RUNNING],
         ["1", "$R0", NOT_RUNNING, NOT_RUNNING],
-        ["7", "$R0", CHECK_ABORTED, CHECK_ABORTED],
-        ["timeout", "$R0", CHECK_ABORTED, CHECK_ABORTED],
-        ["error", "$R0", CHECK_ABORTED, CHECK_ABORTED],
+        ["7", "$R0", NOT_RUNNING, RUNNING],
+        // 0xC0000142, a PowerShell that crashes at startup
+        ["-1073741502", "$R0", NOT_RUNNING, RUNNING],
+        ["timeout", "$R0", NOT_RUNNING, RUNNING],
+        ["timeout", "$0", NOT_RUNNING, RUNNING],
+        ["error", "$R0", NOT_RUNNING, RUNNING],
       ] as const
       const label = (result: string, register: string) => `${result}, image name and result in ${register}`
       const probes: Array<string> = []
@@ -1345,11 +1662,11 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
           "RequestExecutionLevel user",
           "SilentInstall silent",
           "!include LogicLib.nsh",
+          // the time of the real tasklist command, as the template defines it
+          templateContent.match(/^!define \/ifndef APP_PROCESS_QUERY_TIMEOUT .*$/m)![0],
           // declared by IS_POWERSHELL_AVAILABLE and CHECK_APP_RUNNING
           "Var IsPowerShellAvailable",
           "Var processUserName",
-          'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
-          templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0],
           ...filterVariableMacros(),
           findProcessMacro.replace(query, `    Push "${result}"`),
           `OutFile "${probe}"`,
@@ -1404,13 +1721,14 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     }
   )
 
-  // FIND_PROCESS per user after a failed query (3), with an output of tasklist read from PROBE_TASKLIST_OUTPUT in place of the tasklist
-  // command; the probe exits with the result. cmd.exe started in a UNC current directory writes that directory and three lines before the
-  // output of tasklist, the directory in double quotes in German Windows (the lines below). A real run shows none of them here: Windows in
-  // English writes the directory in single quotes, and the cmd.exe of a probe that node starts writes its own lines to the handles node
-  // hands the probe, not to the pipe nsExec reads.
+  // FIND_PROCESS per user after a failed query (3), with an output of tasklist read from PROBE_TASKLIST_OUTPUT and its result ("timeout",
+  // "error" or an exit code) from PROBE_TASKLIST_RESULT in place of the tasklist command; the probe exits with the result. cmd.exe started
+  // in a UNC current directory writes that directory and three lines before the output of tasklist, the directory in double quotes in
+  // German Windows (the lines below). A real run shows none of them here: Windows in English writes the directory in single quotes, and the
+  // cmd.exe of a probe that node starts writes its own lines to the handles node hands the probe, not to the pipe nsExec reads. nsExec
+  // pushes the output read so far also when the command times out or ends with "error", which counts as no output.
   test.runIf(process.platform === "win32")(
-    "native tasklist output: a line that starts with a double quote is a row, the UNC directory cmd.exe writes before the output is none",
+    "native tasklist output: a line that starts with a double quote is a row, the UNC directory cmd.exe writes before the output is none, and no output of a tasklist that times out or does not start is read",
     { timeout: 180_000 },
     async ({ expect, tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "nsis-tasklist-output" })
@@ -1428,11 +1746,11 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         // declared by IS_POWERSHELL_AVAILABLE and CHECK_APP_RUNNING
         "Var IsPowerShellAvailable",
         "Var processUserName",
-        'LangString appProcessCheckFailed 1033 "appProcessCheckFailed"',
-        templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0],
         ...filterVariableMacros(),
-        // the output, then the exit code, as nsExec::ExecToStack pushes them
-        findProcessMacro.replace(query, () => '    Push "3"').replace(tasklist, () => "    ReadEnvStr $0 PROBE_TASKLIST_OUTPUT\n    Push $0\n    Push 0"),
+        // the output, then the result, as nsExec::ExecToStack pushes them
+        findProcessMacro
+          .replace(query, () => '    Push "3"')
+          .replace(tasklist, () => "    ReadEnvStr $0 PROBE_TASKLIST_OUTPUT\n    Push $0\n    ReadEnvStr $0 PROBE_TASKLIST_RESULT\n    Push $0"),
         `OutFile "${probe}"`,
         "Section",
         "  StrCpy $IsPowerShellAvailable 0",
@@ -1447,20 +1765,30 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         "UNC-Pfade werden nicht unterstützt.",
         "Stattdessen wird das Windows-Verzeichnis als aktuelles Verzeichnis gesetzt.",
       ]
-      const outputs = {
-        "UNC directory, then a row": [...uncDirectory, '"Test App.exe","4242","Console","1","10.000 K"'],
-        "UNC directory, then the INFO line": [...uncDirectory, "INFORMATION: Es werden keine Aufgaben mit den angegebenen Kriterien ausgeführt."],
+      const row = '"Test App.exe","4242","Console","1","10.000 K"'
+      // [the result of the command, the lines of its output]
+      const outputs: Record<string, [string, Array<string>]> = {
+        "UNC directory, then a row": ["0", [...uncDirectory, row]],
+        "UNC directory, then the INFO line": ["0", [...uncDirectory, "INFORMATION: Es werden keine Aufgaben mit den angegebenen Kriterien ausgeführt."]],
+        "a row, then the timeout": ["timeout", [row]],
+        "a row, then a launch error": ["error", [row]],
       }
       const results: Record<string, number | null> = {}
-      for (const [label, lines] of Object.entries(outputs)) {
-        results[label] = await run(probe, { ...process.env, PROBE_TASKLIST_OUTPUT: lines.map(it => `${it}\r\n`).join("") })
+      for (const [label, [result, lines]] of Object.entries(outputs)) {
+        results[label] = await run(probe, { ...process.env, PROBE_TASKLIST_RESULT: result, PROBE_TASKLIST_OUTPUT: lines.map(it => `${it}\r\n`).join("") })
       }
-      expect(results).toEqual({ "UNC directory, then a row": RUNNING, "UNC directory, then the INFO line": NOT_RUNNING })
+      expect(results).toEqual({
+        "UNC directory, then a row": RUNNING,
+        "UNC directory, then the INFO line": NOT_RUNNING,
+        "a row, then the timeout": NOT_RUNNING,
+        "a row, then a launch error": NOT_RUNNING,
+      })
     }
   )
 
-  // [first probe, policy probe, exit code of the compiled installer: 10 + $IsPowerShellAvailable, or 2 when it aborts].
-  // Only a timeout aborts; crash codes such as 0xC0000142 (-1073741502) and every other non-sentinel result use the tasklist fallback.
+  // [first probe, policy probe, exit code of the compiled installer: 10 + $IsPowerShellAvailable].
+  // A timeout of either probe selects 2 (tasklist detection, path-filtered kills); crash codes such as 0xC0000142 (-1073741502) and every
+  // other non-sentinel result select 1, the tasklist fallback. No result ends the check.
   for (const [probe, policy, expected] of [
     ["37", "0", 10],
     ["37", "1", 11],
@@ -1470,8 +1798,8 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
     ["7", "0", 11],
     ["-1073741502", "0", 11],
     ["3221225794", "0", 11],
-    ["timeout", "0", 2],
-    ["37", "timeout", 2],
+    ["timeout", "0", 12],
+    ["37", "timeout", 12],
     ["37", "error", 11],
     ["37", "7", 11],
     ["37", "-1073741502", 11],
@@ -1489,8 +1817,6 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         "SilentInstall silent",
         `OutFile "${exe}"`,
         '!include "LogicLib.nsh"',
-        'LangString appProcessCheckFailed 1033 "Process check failed."',
-        templateContent.match(/!macro ABORT_PROCESS_CHECK[\s\S]*?!macroend/)![0],
         availability,
         "Section",
         "!insertmacro IS_POWERSHELL_AVAILABLE",

@@ -14,21 +14,22 @@ exports[`allowOnlyOneInstallerInstance.nsh > snapshot of FIND_PROCESS macro 1`] 
     !insertmacro SET_PROCESS_PATH_FILTER_VARIABLES
     nsExec::Exec /TIMEOUT=\${APP_PROCESS_QUERY_TIMEOUT} \`"$PowerShellPath" -NoProfile -NonInteractive -C "$$env:PSModulePath = $$PSHOME + '\\Modules'; try { if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_PID -and $$_.ProcessId -ne $$env:ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID -and $$_.Path -and ($processPathFilter)}).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 3 }"\`
     !insertmacro REMOVE_PROCESS_PATH_FILTER_VARIABLES
-    # 0: a process of the app runs, 1: none runs, 3: Get-CimInstance failed (the catch of the query). A timeout, "error" (PowerShell did
-    # not start) and any other exit code end the check: the query has neither found the app nor ruled it out.
+    # 0: a process of the app runs, 1: none runs. Every other result has neither found the app nor ruled it out, and counts as 3, a query
+    # whose Get-CimInstance call failed (the catch of the query): a timeout, "error" (PowerShell did not start) and any other exit code, such
+    # as 0xC0000142 when PowerShell crashes at startup. No result of the query ends the check.
     Pop $0
     \${if} $0 != 0
     \${andIf} $0 != 1
-    \${andIf} $0 != 3
-      !insertmacro ABORT_PROCESS_CHECK
+      StrCpy $0 3
     \${endIf}
   \${endIf}
-  # tasklist finds the app by its image name when IS_POWERSHELL_AVAILABLE found no PowerShell, and after a query that failed (without
-  # PowerShell, $0 holds the value of the caller and the first condition holds). tasklist queries WMI as well: a tasklist that cannot list
-  # processes (such as when the WMI service is disabled) writes no row of the file, so the app counts as not running. FIND_PROCESS leaves
-  # $IsPowerShellAvailable as it is: KILL_PROCESS runs the path-filtered PowerShell command also after a query that failed, which ends
-  # nothing where Get-CimInstance keeps failing (an app that tasklist finds and that keeps running reaches the Retry/Cancel dialog of the
-  # force/retry loop), and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell.
+  # tasklist finds the app by its image name when IS_POWERSHELL_AVAILABLE found no PowerShell or a probe timed out (no PowerShell command
+  # runs then), and after a query that failed (without the query, $0 holds the value of the caller and the first condition holds). tasklist
+  # queries WMI as well: a tasklist that cannot list processes (such as when the WMI service is disabled) writes no row of the file, so the
+  # app counts as not running, as it does when tasklist times out or does not start. FIND_PROCESS leaves $IsPowerShellAvailable as it is:
+  # KILL_PROCESS runs the path-filtered PowerShell command also after a query that failed and after a probe that timed out, which ends
+  # nothing where Get-CimInstance keeps failing or PowerShell keeps hanging (an app that tasklist finds and that keeps running reaches the
+  # Retry/Cancel dialog of the force/retry loop), and runs taskkill only when IS_POWERSHELL_AVAILABLE found no PowerShell or has not run.
   \${if} $IsPowerShellAvailable != 0
   \${orIf} $0 == 3
     # tasklist puts the image name of its filter unescaped into a WQL string in single quotes, which a single quote in the name would end:
@@ -55,18 +56,24 @@ exports[`allowOnlyOneInstallerInstance.nsh > snapshot of FIND_PROCESS macro 1`] 
     # of either name. /D: no AutoRun command of the registry; /V:OFF: no delayed expansion of a ! in a name, which the registry can turn on.
     System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME", t r2)'
     !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::ExecToStack /OEM \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" /FI "IMAGENAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME%" /FO CSV /NH"\`
+      nsExec::ExecToStack /OEM /TIMEOUT=\${APP_PROCESS_QUERY_TIMEOUT} \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" /FI "IMAGENAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME%" /FO CSV /NH"\`
     !else
       # processes of the user of the process token
       StrCpy $3 $processUserName
       System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME", t r3)'
-      nsExec::ExecToStack /OEM \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" /FI "USERNAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME%" /FI "IMAGENAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME%" /FO CSV /NH"\`
+      nsExec::ExecToStack /OEM /TIMEOUT=\${APP_PROCESS_QUERY_TIMEOUT} \`"$SYSDIR\\cmd.exe" /D /V:OFF /S /C ""$SYSDIR\\tasklist.exe" /FI "USERNAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME%" /FI "IMAGENAME eq %ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME%" /FO CSV /NH"\`
       System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_USERNAME", p 0)'
     !endif
     System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_TASKLIST_FILTER_IMAGENAME", p 0)'
-    # the exit code (0 whether or not a process matches), then the output, cut at NSIS_MAX_STRLEN characters
+    # the exit code (0 whether or not a process matches), "timeout" or "error" (cmd.exe did not start), then the output, cut at
+    # NSIS_MAX_STRLEN characters. A tasklist that times out or does not start counts as one that cannot list processes: none of its output
+    # is read, also not a row it wrote before it timed out.
+    Pop $3
     Pop $0
-    Pop $0
+    \${if} $3 == "timeout"
+    \${orIf} $3 == "error"
+      StrCpy $0 ""
+    \${endIf}
     # The file runs when a line of the output starts with a double quote, as each row of a process does. The IMAGENAME filter matches the
     # whole image name, ignoring case (its only wildcard, a trailing *, is no character of a file name), so each row is a process of the
     # file, and the name in a row is not compared, as tasklist writes each character of the name that the OEM code page cannot hold as ?.
