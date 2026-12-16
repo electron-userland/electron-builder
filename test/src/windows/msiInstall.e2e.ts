@@ -345,9 +345,16 @@ describe.heavy.ifWindows("msi install", () => {
         for (const dir of [path.join(programFiles(), PER_USER.name), path.join(programFiles(), PER_USER.productName), perUserLayout(PER_USER).installDir]) {
           expect(existsSync(dir), `nothing is installed in ${dir}`).toBe(false)
         }
+        // registered once where the cleanup as SYSTEM looks (HKLM or the Uninstall key of SYSTEM), so a failed run is cleaned up
+        const entries = queryMsiUninstallEntries(PER_USER.productName, "system")
+        expect(entries).toEqual([
+          { hive: expect.stringMatching(/^HK(LM|CU)$/), productCode: expect.stringMatching(PRODUCT_CODE), displayName: PER_USER.productName, displayVersion: "1.0.0.0" },
+        ])
+        console.log(`a per-user install of SYSTEM is registered in ${entries[0]?.hive}`)
 
         await msiexec(expect, tmpDir, "uninstall-system", ["/x", msi.file], "system")
         expect(existsSync(installDir), `${installDir} is removed`).toBe(false)
+        expect(queryMsiUninstallEntries(PER_USER.productName, "system")).toEqual([])
       },
       "system"
     )

@@ -213,8 +213,10 @@ describe("runMsiexec as SYSTEM", () => {
     expect(options?.env?.EB_TASK_ARGUMENTS).toBe('/i "C:\\tmp\\EB MSI 1.0.0.msi" /qn /norestart /l*v C:\\tmp\\install.log')
     expect(options?.env?.EB_TASK_TIMEOUT_SECONDS).toBe("60")
     expect(options?.env?.EB_TASK_NAME).toMatch(/^electron-builder-test-\d+-\d+$/)
-    // longer than the deadline of the script, which stops the task itself
-    expect(options?.timeout).toBe(120 * 1000)
+    // the task outlasts the deadline of the script, which stops it and reports the timeout itself
+    expect(script).toContain("-ExecutionTimeLimit (New-TimeSpan -Seconds ($timeout + 60))")
+    // and PowerShell outlasts the task
+    expect(options?.timeout).toBe(180 * 1000)
   })
 
   test("runs again while another installation is in progress (1618)", async () => {
@@ -264,6 +266,7 @@ describe("uninstallMsiProducts", () => {
     expect(powershell).toHaveBeenCalledTimes(2)
     expect(powershell.mock.calls[1][0]).toBe("powershell.exe")
     expect(powershell.mock.calls[1][2]?.env?.EB_MSI_DISPLAY_NAME).toBe("EB MSI")
+    expect(powershell.mock.calls[1][2]?.env?.EB_MSI_USER_UNINSTALL_KEY).toBe("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
     expect(installer).not.toHaveBeenCalled()
   })
 
@@ -301,12 +304,15 @@ describe("uninstallMsiProducts", () => {
 
   test("uninstalls as SYSTEM, which alone can remove a per-user installation of SYSTEM", async ({ tmpDir }) => {
     const logDir = await tmpDir.createTempDir({ prefix: "msi-cleanup" })
-    powershell.mockReturnValueOnce(JSON.stringify([first])).mockReturnValueOnce('{"lastTaskResult":0}')
+    powershell.mockReturnValueOnce(JSON.stringify([{ ...first, hive: "HKCU" }])).mockReturnValueOnce('{"lastTaskResult":0}')
 
     await expect(uninstallMsiProducts("EB MSI", logDir, "system")).resolves.toBeUndefined()
 
     expect(installer).not.toHaveBeenCalled()
     expect(powershell).toHaveBeenCalledTimes(2)
+    // the products are listed with the Uninstall key of SYSTEM, where a per-user product of SYSTEM is registered, not of the runner user
+    expect(powershell.mock.calls[0][2]?.env?.EB_MSI_DISPLAY_NAME).toBe("EB MSI")
+    expect(powershell.mock.calls[0][2]?.env?.EB_MSI_USER_UNINSTALL_KEY).toBe("Registry::HKEY_USERS\\S-1-5-18\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
     expect(powershell.mock.calls[1][2]?.env?.EB_TASK_ARGUMENTS).toMatch(/^\/x \{0A1B2C3D-0000-1111-2222-333344445555\} \/qn \/norestart \/l\*v /)
   })
 })

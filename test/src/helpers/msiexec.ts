@@ -16,7 +16,8 @@ export interface MsiexecResult {
 export interface MsiUninstallEntry {
   /**
    * HKLM: the 64-bit view, where Windows Installer registers an x64 product, per-machine or per-user. HKLM32: WOW6432Node.
-   * HKCU: the key of the user, which Windows Installer does not write for either scope.
+   * HKCU: the key of the user (of LocalSystem when {@link queryMsiUninstallEntries} is asked for "system"), which Windows
+   * Installer did not write for either scope in the elevated session of the GitHub runner.
    */
   readonly hive: "HKLM" | "HKLM32" | "HKCU"
   /** The name of the key, which Windows Installer names after the ProductCode: `{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}`. */
@@ -110,11 +111,14 @@ export function parseMsiUninstallEntries(json: string): Array<MsiUninstallEntry>
   })
 }
 
+/** The registry key of LocalSystem (SID S-1-5-18), which HKCU is for a program that runs as SYSTEM. */
+const LOCAL_SYSTEM_USER_KEY = "Registry::HKEY_USERS\\S-1-5-18"
+
 const QUERY_UNINSTALL_ENTRIES_SCRIPT = [
   "$roots = @(",
   "  @{ hive = 'HKLM'; path = 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall' },",
   "  @{ hive = 'HKLM32'; path = 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall' },",
-  "  @{ hive = 'HKCU'; path = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall' }",
+  "  @{ hive = 'HKCU'; path = $env:EB_MSI_USER_UNINSTALL_KEY }",
   ")",
   "$entries = @()",
   "foreach ($root in $roots) {",
@@ -137,10 +141,6 @@ function runPowerShell(script: string, env: NodeJS.ProcessEnv = process.env, tim
   })
 }
 
-/**
- * The Uninstall registry keys whose DisplayName is `displayName` (the MSI ProductName), per-machine and per-user. A major upgrade
- * that works leaves one; a product installed twice (e.g. with a different UpgradeCode) shows up as two.
- */
 /**
  * The command line of `args` as the C runtime (and msiexec) splits it again: an argument that is empty or has a space, a
  * tab or a quote is quoted, a quote in it is escaped, and so are the backslashes before a quote or before the closing quote.
@@ -178,7 +178,9 @@ const RUN_AS_SYSTEM_SCRIPT = [
   "$timeout = [int]$env:EB_TASK_TIMEOUT_SECONDS",
   "$action = New-ScheduledTaskAction -Execute $env:EB_TASK_FILE -Argument $env:EB_TASK_ARGUMENTS",
   "$principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM' -LogonType ServiceAccount -RunLevel Highest",
-  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds $timeout)",
+  // the limit of the task starts before $deadline and outlasts it, so the script stops the task and reports a timeout as one,
+  // not Task Scheduler with a termination code that would read as the exit code of msiexec
+  "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds ($timeout + 60))",
   "Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null",
   "try {",
   "  Start-ScheduledTask -TaskName $name",
@@ -215,14 +217,26 @@ function runAsSystem(file: string, args: ReadonlyArray<string>, timeoutMs: numbe
       EB_TASK_ARGUMENTS: windowsCommandLine(args),
       EB_TASK_TIMEOUT_SECONDS: String(timeoutSeconds),
     },
-    // the script stops the task at its own deadline; this one is for PowerShell itself
-    (timeoutSeconds + 60) * 1000
+    // the script stops the task at its own deadline, and Task Scheduler 60 s after it; this one is for PowerShell itself
+    (timeoutSeconds + 120) * 1000
   )
   return parseScheduledTaskResult(output)
 }
 
-export function queryMsiUninstallEntries(displayName: string): Array<MsiUninstallEntry> {
-  return parseMsiUninstallEntries(runPowerShell(QUERY_UNINSTALL_ENTRIES_SCRIPT, { ...process.env, EB_MSI_DISPLAY_NAME: displayName }))
+/**
+ * The Uninstall registry keys whose DisplayName is `displayName` (the MSI ProductName), per-machine and per-user. A major upgrade
+ * that works leaves one; a product installed twice (e.g. with a different UpgradeCode) shows up as two.
+ * `account` is the user whose own Uninstall key (hive "HKCU") is read: the current user's, or that of LocalSystem
+ * (HKEY_USERS\S-1-5-18), where a per-user product that SYSTEM installed can be registered and the current user's HKCU never shows it.
+ */
+export function queryMsiUninstallEntries(displayName: string, account: MsiexecAccount = "current"): Array<MsiUninstallEntry> {
+  return parseMsiUninstallEntries(
+    runPowerShell(QUERY_UNINSTALL_ENTRIES_SCRIPT, {
+      ...process.env,
+      EB_MSI_DISPLAY_NAME: displayName,
+      EB_MSI_USER_UNINSTALL_KEY: `${account === "system" ? LOCAL_SYSTEM_USER_KEY : "HKCU:"}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`,
+    })
+  )
 }
 
 /** What an install test needs to know about the Windows session it runs in, as {@link queryWindowsSession} finds it. */
@@ -268,7 +282,7 @@ export function queryWindowsSession(): WindowsSession {
 export async function uninstallMsiProducts(displayName: string, logDir: string, account: MsiexecAccount = "current"): Promise<void> {
   let entries: Array<MsiUninstallEntry>
   try {
-    entries = queryMsiUninstallEntries(displayName)
+    entries = queryMsiUninstallEntries(displayName, account)
   } catch (error: any) {
     console.warn(`Cannot list the installed "${displayName}" products: ${error.message}`)
     return
