@@ -157,9 +157,37 @@ The directory is remembered: the installer writes it to the registry value `Inst
 - **Downgrades are blocked.** Installing an older MSI over a newer one fails with `A newer version of "<product name>" is already installed.` Uninstall the newer version first.
 - **Versions are compared on major.minor.patch only.** Builds that differ only in a prerelease tag or a build number count as the same version and replace each other, whichever is installed second.
 - **Upgrades and the downgrade check stay within one installation context.** A per-machine MSI does not find a per-user installation, or the other way round, so both stay installed. Keep `perMachine` (and `ALLUSERS`) the same across versions, and remove per-user installations before you deploy per-machine.
-- **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that matches this version and any later one, such as the main executable with a file version greater than or equal to the deployed version, or look the product up by its `upgradeCode` and compare its version.
+- **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that matches this version and any later one, such as the main executable with a file version greater than or equal to the deployed version, or look the product up by its `upgradeCode` and compare its version. The [`InstallLocation` registry value](#detecting-the-install-directory) is stable across versions and says where the app is installed.
 - **Uninstall.** `msiexec /x` takes the `.msi` that was installed, or its product code (`msiexec /x {PRODUCT-CODE} /qn`).
 - **Auto-update.** `electron-updater` does not update an MSI installation, and the `msi` target writes no update metadata (`latest.yml`). Deploy a new version by installing its MSI. An MSI built on its own contains no `app-update.yml`, so `electron-updater` stays inactive in it. When the same build also makes an `nsis` or `nsis-web` target, the MSI contains `app-update.yml`, and an MSI-installed app that calls `autoUpdater` downloads and runs the NSIS installer, which installs next to or over the MSI's files. Build the MSI in a separate build, or don't call `autoUpdater` in an MSI installation.
+
+### Detecting the install directory
+
+The value that [remembers the install directory](#install-directory) can serve as a detection source for a deployment tool, for example a registry or script detection rule of an Intune [Win32 app](https://learn.microsoft.com/en-us/intune/intune-service/apps/apps-win32-add#step-4-detection-rules) or a Configuration Manager [deployment type](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/create-applications#bkmk_dt-detect). Unlike the product code, its location stays the same in every version:
+
+- **Key:** `Software\<upgrade code>`, the upgrade code in upper case and without braces, under `HKLM` or `HKCU` (see below).
+- **Value:** `InstallLocation`, a string with the install directory.
+
+For `upgradeCode: "{A1234567-BCDE-F012-3456-789ABCDEF012}"`, the per-machine value is `HKLM\Software\A1234567-BCDE-F012-3456-789ABCDEF012`, `InstallLocation`.
+
+**Finding the upgrade code.** If [`msi.upgradeCode`](#upgrade-code) is set, that is the code. Otherwise it is derived from `appId` (by default `com.electron.` followed by the `name` in `package.json` in lower case): it is the name-based (version 5) UUID of the `appId` in the namespace `d752fe43-5d44-44d5-9fc9-6dd1bf19d5cc`. For example:
+
+```sh
+npx uuid@11 v5 com.example.myapp d752fe43-5d44-44d5-9fc9-6dd1bf19d5cc
+# 9e5d26b2-619f-56d7-a125-918712f338a8, so the key is Software\9E5D26B2-619F-56D7-A125-918712F338A8
+```
+
+The built `.msi` also has it as `UpgradeCode` in its `Property` table, which [Orca](https://learn.microsoft.com/en-us/windows/win32/msi/orca-exe) shows. A change of `appId` without an explicit `upgradeCode` changes the derived code, and with it the key.
+
+**Which hive.** The value is written to `HKLM` when the installation is per-machine and to `HKCU` of the installing user when it is per-user, and the scope is decided at install time, not by `perMachine` alone: `ALLUSERS=1` on the command line, or "everyone" on the scope page of the assisted installer, makes a `perMachine: false` build write `HKLM`. Check the hive that matches how you deploy, or both. An `HKCU` value is only visible in that user's context, so a rule that looks for it must be evaluated as that user. When the same app is installed both per-machine and per-user on one machine, both hives have a value, each with its own directory.
+
+**32-bit builds.** An `ia32` MSI is a 32-bit package, so on 64-bit Windows its `HKLM` value is in the 32-bit registry view (`HKLM\Software\WOW6432Node\<upgrade code>`). Both tools have a setting for that: "Associated with a 32-bit app on 64-bit clients" in Intune, "This registry key is associated with a 32-bit application on 64-bit systems" in Configuration Manager. `x64` and `arm64` builds write the 64-bit view.
+
+**Limits.**
+
+- The value says that a version is installed and where, not which version. A newer or an older version writes the same value, so a rule on its existence alone also matches an outdated installation and the tool won't install the new version over it. To detect a minimum version, combine it with the file version of the main executable in that directory, for example in a detection script.
+- An MSI built with electron-builder 27.0 or older does not write the value. A machine that only has such a version installed has no value until it is upgraded with a newer MSI; until all machines are, keep a detection rule that does not depend on it.
+- The value belongs to the installed product and is removed with it on uninstall.
 
 ## Complete Example
 
