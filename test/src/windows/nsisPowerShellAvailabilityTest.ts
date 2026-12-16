@@ -9,8 +9,8 @@ const templates = path.resolve(__dirname, "../../../packages/app-builder-lib/tem
 // exit codes of the probe installer: 10 + $IsPowerShellAvailable
 const AVAILABLE = 10
 const NOT_AVAILABLE = 11
-// the installer quits with this exit code when a probe times out (ABORT_PROCESS_CHECK)
-const ABORTED = 2
+// a probe timed out: tasklist detection with path-filtered kills
+const PROBE_TIMED_OUT = 12
 // 0xC0000142 (STATUS_DLL_INIT_FAILED), the exit code of a PowerShell that fails at startup, as nsExec reports it (a signed integer)
 const CRASH_EXIT_CODE = -1073741502
 
@@ -20,8 +20,8 @@ async function makensis(dir: string, script: string[], nsis?: ToolsetConfig["nsi
 }
 
 // Runs IS_POWERSHELL_AVAILABLE of allowOnlyOneInstallerInstance.nsh with $PowerShellPath set to powerShell and exits with
-// 10 + $IsPowerShellAvailable (0 = available, 1 = not available). The path is compiled in rather than passed on the command line,
-// which ${GetOptions} would cut at a space or at the option delimiter.
+// 10 + $IsPowerShellAvailable (0 = available, 1 = not available, 2 = a probe timed out). The path is compiled in rather than passed on the
+// command line, which ${GetOptions} would cut at a space or at the option delimiter.
 async function compileProbe(dir: string, name: string, powerShell: string, nsis?: ToolsetConfig["nsis"], timeout?: number): Promise<string> {
   const probe = path.join(dir, `${name}.exe`)
   const plugins = await getNsisPluginsPath(nsis, dir)
@@ -33,14 +33,13 @@ async function compileProbe(dir: string, name: string, powerShell: string, nsis?
       "SilentInstall silent",
       `!addincludedir "${templates}"`,
       `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
-      // the documented override of the 30 s default, so that the probe of a hanging PowerShell times out quickly
+      // the documented override of the 120 s default, so that the probe of a hanging PowerShell times out quickly
       ...(timeout == null ? [] : [`!define APP_PROCESS_QUERY_TIMEOUT ${timeout}`]),
       "!include LogicLib.nsh",
       // a custom check skips getProcessInfo.nsh (and its unused $pid), CHECK_APP_RUNNING isn't inserted
       "!macro customCheckAppRunning",
       "!macroend",
       "!include allowOnlyOneInstallerInstance.nsh",
-      'LangString appProcessCheckFailed 1033 "Process check failed. Setup will now exit."',
       "Var PowerShellPath",
       `OutFile "${probe}"`,
       "Section",
@@ -137,8 +136,9 @@ describe("IS_POWERSHELL_AVAILABLE", { concurrent: false }, () => {
     expect(await run(await compileProbe(dir, "probe-missing", path.join(dir, "missing", "powershell.exe")), env)).toBe(NOT_AVAILABLE)
   })
 
-  // Maintainer decision (#10410): only a timeout aborts. A PowerShell that crashes or answers with anything else is "unavailable", so that
-  // the tasklist fallback (#10442) still applies. These run the real nsExec against a stand-in, not an injected result.
+  // Maintainer decision: a timeout of either probe selects tasklist detection with path-filtered kills (2), and no PowerShell or tasklist
+  // failure ends the check. A PowerShell that crashes or answers with anything else is "unavailable", which selects the tasklist fallback
+  // (#10442). These run the real nsExec against a stand-in program, not a result pushed in place of nsExec.
   describe.runIf(process.platform === "win32")("unexpected PowerShell results", () => {
     const sentinel = "SetErrorLevel 37"
     // [name, availability probe, policy probe, exit code of the probe installer, probe timeout in ms (only for a hang)]
@@ -147,8 +147,8 @@ describe("IS_POWERSHELL_AVAILABLE", { concurrent: false }, () => {
       ["the availability probe exits with an unexpected code", "SetErrorLevel 7", "SetErrorLevel 0", NOT_AVAILABLE],
       ["the policy probe crashes at startup (0xC0000142)", sentinel, `SetErrorLevel ${CRASH_EXIT_CODE}`, NOT_AVAILABLE],
       ["the policy probe exits with an unexpected code", sentinel, "SetErrorLevel 7", NOT_AVAILABLE],
-      ["the availability probe hangs", "Sleep 20000", "SetErrorLevel 0", ABORTED, 1500],
-      ["the policy probe hangs", sentinel, "Sleep 20000", ABORTED, 1500],
+      ["the availability probe hangs", "Sleep 20000", "SetErrorLevel 0", PROBE_TIMED_OUT, 1500],
+      ["the policy probe hangs", sentinel, "Sleep 20000", PROBE_TIMED_OUT, 1500],
     ] as const
 
     for (const [name, availability, policy, expected, timeout] of cases) {
