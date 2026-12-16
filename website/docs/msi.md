@@ -102,24 +102,36 @@ WiX compiler warnings are treated as errors by default. Set to `false` if you're
 
 ## Silent Installation
 
-MSI packages support standard Windows Installer command-line flags for silent deployment:
+MSI packages take the standard Windows Installer (`msiexec`) command line:
 
 ```cmd
-# Silent install (no UI)
-MyApp-Setup.msi /quiet
+rem Silent install (no UI); /quiet is the same as /qn
+msiexec /i "MyApp 1.0.0.msi" /qn
 
-# Passive install (progress bar only)
-MyApp-Setup.msi /passive
+rem Passive install (progress bar only)
+msiexec /i "MyApp 1.0.0.msi" /passive
 
-# Silent uninstall
-msiexec /x {PRODUCT-CODE} /quiet
+rem Silent install with a verbose log
+msiexec /i "MyApp 1.0.0.msi" /qn /l*v "%TEMP%\MyApp-install.log"
 
-# Install per-machine
-MyApp-Setup.msi /quiet ALLUSERS=1
+rem Install per-machine
+msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1
 
-# Install to custom path
-MyApp-Setup.msi /quiet INSTALLDIR="C:\MyCustomPath\MyApp"
+rem Install to a custom directory
+msiexec /i "MyApp 1.0.0.msi" /qn INSTALLDIR="C:\MyCustomPath\MyApp"
+
+rem Silent uninstall, with the .msi that was installed, or its product code
+msiexec /x "MyApp 1.0.0.msi" /qn
+msiexec /x {PRODUCT-CODE} /qn
 ```
+
+### Install directory
+
+`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
+
+An MSI built with electron-builder 26.18.1 or older does not read `INSTALLDIR`, only `APPLICATIONFOLDER`, and there `APPLICATIONFOLDER` is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
+
+The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
 
 ## Complete Example
 
