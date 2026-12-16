@@ -257,8 +257,8 @@ describe.heavy.ifWindows("msi install", () => {
   // INSTALLDIR given to a repair of the installed product does not move the app. `msiexec /fa` drops the properties of its command
   // line (its log shows only REINSTALL and REINSTALLMODE), so it never reaches the condition; it is checked here for the files only.
   // `/i` with REINSTALL=ALL REINSTALLMODE=a is the same repair and keeps INSTALLDIR, so it runs the condition: the action is skipped
-  // and APPLICATIONFOLDER keeps the directory of the install. The files cannot show the condition: with `AND NOT Installed` removed,
-  // the reinstalled file still comes back in the directory of the install (checked on Windows CI), so the log is checked.
+  // and APPLICATIONFOLDER keeps the directory of the install. The log, not the files, is what shows the condition: a reinstall writes
+  // the components where they are installed, so the checks of the files alone could pass without it.
   test("per-machine: INSTALLDIR sets the install directory, a repair does not move it", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const root = await tmpDir.getTempDir({ prefix: "msi-installdir" })
