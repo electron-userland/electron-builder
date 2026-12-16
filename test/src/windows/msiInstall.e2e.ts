@@ -9,7 +9,7 @@ import { hashFile } from "builder-util-runtime"
 import { Arch, Platform } from "electron-builder"
 import { existsSync } from "fs"
 import { move } from "fs-extra"
-import { readdir, readFile } from "fs/promises"
+import { readdir, readFile, rm } from "fs/promises"
 import { homedir } from "os"
 import * as path from "path"
 import { TmpDir } from "temp-file"
@@ -253,11 +253,36 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
-  // website/docs/msi.md documents `INSTALLDIR="C:\..."`, but template.xml on master defines APPLICATIONFOLDER only, so INSTALLDIR
-  // is ignored. #10735 makes the documented property work. Whichever of the two lands second turns this into a real check: in
-  // the test above, after its `msiexec /x`, install the same MSI with `INSTALLDIR=<another directory without spaces>`, check
-  // the files and the registration, and uninstall. That needs no build of its own, so no snapshot entry either.
-  test.todo("per-machine: INSTALLDIR sets the install directory (pending #10735)")
+  // template.xml copies INSTALLDIR to APPLICATIONFOLDER with a SetProperty conditioned on `INSTALLDIR AND NOT Installed`. The
+  // repair (`/fa`, every file reinstalled) runs with the product installed, so an INSTALLDIR on its command line must not move the
+  // app: the file deleted before it comes back in the directory of the install, and nothing is written to the other directory.
+  test("per-machine: INSTALLDIR sets the install directory, a repair does not move it", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const root = await tmpDir.getTempDir({ prefix: "msi-installdir" })
+      const installDir = path.join(root, "InstallDirApp")
+      const repairDir = path.join(root, "RepairDirApp")
+      // child_process quotes an argument with a space as a whole, and msiexec does not read "PROPERTY=a b" as a property
+      expect(root).not.toMatch(/\s/)
+      const layout = perMachineLayout(PER_MACHINE, installDir)
+      const msi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
+
+      await msiexec(expect, tmpDir, "install", ["/i", msi.file, `INSTALLDIR=${installDir}`])
+      await expectInstalled(expect, layout, msi)
+      expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
+      const productCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
+
+      await rm(layout.asar)
+      await msiexec(expect, tmpDir, "repair", ["/fa", msi.file, `INSTALLDIR=${repairDir}`])
+      await expectInstalled(expect, layout, msi)
+      expect(existsSync(repairDir), `nothing is installed in ${repairDir}`).toBe(false)
+      expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
+      expect(expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")).toBe(productCode)
+
+      await msiexec(expect, tmpDir, "uninstall", ["/x", msi.file])
+      expectRemoved(expect, PER_MACHINE, layout)
+      expect(existsSync(repairDir)).toBe(false)
+    })
+  )
 
   // The default scope. In the elevated session of the runner it still installs per-user: MSIINSTALLPERUSER=1 with ALLUSERS=2
   // selects the per-user context whatever the privileges of the user are.
