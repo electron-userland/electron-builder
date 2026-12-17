@@ -17,13 +17,13 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 
-$kind = switch ($env:CHECK) {
-  'install-msi' { 'msi' }
-  'install-nsis' { 'nsis' }
-  default { throw "Unknown check: $($env:CHECK)" }
+function Get-CheckKind([string]$Check) {
+  switch ($Check) {
+    'install-msi' { return 'msi' }
+    'install-nsis' { return 'nsis' }
+    default { throw "Unknown check: $Check" }
+  }
 }
-$installCheck = "$kind installs as SYSTEM"
-$scopeCheck = "$kind per-machine"
 
 function Add-Result([string]$Status, [string]$Check, [string]$File, [string]$Message) {
   $line = ($Status, $Check, $File, ($Message -replace '[\t\r\n]+', ' ')) -join "`t"
@@ -74,12 +74,13 @@ function Invoke-AsSystem([string]$File, [string[]]$Arguments) {
 }
 
 # msiexec as SYSTEM, again while another installation holds the Windows Installer mutex (1618), as a Windows update can on a runner
+$msiexecRetryDelaySeconds = 10
 function Invoke-MsiexecAsSystem([string[]]$Arguments) {
   for ($attempt = 0; $attempt -lt 12; $attempt++) {
     $code = Invoke-AsSystem "$env:SystemRoot\System32\msiexec.exe" $Arguments
     if ($code -ne 1618) { return $code }
-    Write-Host "another installation is in progress (1618), retrying in 10 s"
-    Start-Sleep -Seconds 10
+    Write-Host "another installation is in progress (1618), retrying in $msiexecRetryDelaySeconds s"
+    Start-Sleep -Seconds $msiexecRetryDelaySeconds
   }
   return $code
 }
@@ -98,6 +99,14 @@ function Get-MsiProperty([string]$File, [string]$Property) {
   $value = if ($null -eq $record) { $null } else { Invoke-Member $record 'StringData' 'GetProperty' @(1) }
   Invoke-Member $view 'Close' 'InvokeMethod' $null | Out-Null
   return $value
+}
+
+# The ProductState of a product code (5: installed) and, when installed, its AssignmentType ('1': for the machine)
+function Get-MsiProductScope([string]$ProductCode) {
+  $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
+  $state = Invoke-Member $windowsInstaller 'ProductState' 'GetProperty' @($ProductCode)
+  $assignment = if ($state -eq 5) { Invoke-Member $windowsInstaller 'ProductInfo' 'GetProperty' @($ProductCode, 'AssignmentType') } else { $null }
+  return @{ State = $state; Assignment = $assignment }
 }
 
 # The Uninstall keys: the 64-bit and 32-bit views of HKEY_LOCAL_MACHINE, and the key of SYSTEM (HKEY_USERS\S-1-5-18), where a
@@ -140,73 +149,103 @@ function Uninstall-NsisEntry([string]$Key) {
   while ((Test-Path -LiteralPath $Key) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
 }
 
-$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-  throw 'Running an installer as SYSTEM needs an elevated session, as a GitHub-hosted Windows runner has'
-}
-
-$installers = @(Get-ChildItem -LiteralPath $env:INSTALLERS -File | Where-Object { $_.Extension -eq ".$($kind -replace 'nsis', 'exe')" })
-if ($installers.Count -eq 0) {
-  Add-Result 'failed' $installCheck '(artifact)' "no .$($kind -replace 'nsis', 'exe') directly in the downloaded artifact"
-  exit 0
-}
 $systemProfiles = @("$env:SystemRoot\System32\config\systemprofile", "$env:SystemRoot\SysWOW64\config\systemprofile")
 
-foreach ($installer in $installers) {
-  $file = $installer.FullName
-  $name = $installer.Name
-  Write-Host "::group::$name"
+# Installs one MSI as SYSTEM, records "msi installs as SYSTEM" and "msi per-machine", and uninstalls it again
+function Test-MsiInstaller([string]$File, [string]$Name) {
+  $installCheck = 'msi installs as SYSTEM'
+  $scopeCheck = 'msi per-machine'
+  # read before the install: what is installed is uninstalled again by its ProductCode, also when a check below throws
   try {
-    if ($kind -eq 'msi') {
-      $code = Invoke-MsiexecAsSystem @('/i', $file, '/q')
-      if ($code -ne 0 -and $code -ne 3010) {
-        Add-Result 'failed' $installCheck $name "msiexec /i <file> /q $(Format-ExitCode $code) as SYSTEM"
-        continue
-      }
-      Add-Result 'verified' $installCheck $name "msiexec /i <file> /q exited with code $code as SYSTEM"
-      $productCode = Get-MsiProperty $file 'ProductCode'
-      try {
-        $windowsInstaller = New-Object -ComObject WindowsInstaller.Installer
-        $state = Invoke-Member $windowsInstaller 'ProductState' 'GetProperty' @($productCode)
-        $assignment = if ($state -eq 5) { Invoke-Member $windowsInstaller 'ProductInfo' 'GetProperty' @($productCode, 'AssignmentType') } else { $null }
-        Write-Host "$productCode`: ProductState $state, AssignmentType $assignment"
-        if ($state -eq 5 -and $assignment -eq '1') {
-          Add-Result 'verified' $scopeCheck $name "installed for the machine ($productCode)"
-        } else {
-          Add-Result 'failed' $scopeCheck $name "not installed for the machine (ProductState $state, AssignmentType $assignment): run as SYSTEM, a per-user MSI installs into the profile of SYSTEM, where no user and no detection rule on the ProductCode finds it. Set msi.perMachine: true, or deploy it in user context"
-        }
-      } finally {
-        $code = Invoke-MsiexecAsSystem @('/x', $productCode, '/q')
-        if ($code -ne 0 -and $code -ne 3010) { Write-Host "::warning::msiexec /x $productCode /q $(Format-ExitCode $code) as SYSTEM" }
-      }
+    $productCode = Get-MsiProperty $File 'ProductCode'
+  } catch {
+    $productCode = $null
+    Write-Host "Windows Installer cannot read the ProductCode: $_"
+  }
+  $code = Invoke-MsiexecAsSystem @('/i', $File, '/q')
+  try {
+    if ($code -ne 0 -and $code -ne 3010) {
+      Add-Result 'failed' $installCheck $Name "msiexec /i <file> /q $(Format-ExitCode $code) as SYSTEM"
+      return
+    }
+    Add-Result 'verified' $installCheck $Name "msiexec /i <file> /q exited with code $code as SYSTEM"
+    if (-not $productCode) {
+      Add-Result 'failed' $scopeCheck $Name 'Windows Installer cannot read the ProductCode of the MSI, so neither its install scope nor a detection rule can be checked, and it is not uninstalled'
+      return
+    }
+    $scope = Get-MsiProductScope $productCode
+    Write-Host "$productCode`: ProductState $($scope.State), AssignmentType $($scope.Assignment)"
+    if ($scope.State -eq 5 -and $scope.Assignment -eq '1') {
+      Add-Result 'verified' $scopeCheck $Name "installed for the machine ($productCode)"
     } else {
-      $before = @(Get-UninstallKeys)
-      $code = Invoke-AsSystem $file @('/S')
-      $new = @(Get-UninstallKeys | Where-Object { $before -notcontains $_ })
-      try {
-        if ($code -ne 0) {
-          Add-Result 'failed' $installCheck $name "<file> /S $(Format-ExitCode $code) as SYSTEM"
-          continue
-        }
-        Add-Result 'verified' $installCheck $name "<file> /S exited with code 0 as SYSTEM"
-        $locations = @($new | ForEach-Object { "$_ (InstallLocation: $(Get-RegistryValue $_ 'InstallLocation'))" })
-        Write-Host "new Uninstall entries: $($locations -join '; ')"
-        $machine = @($new | Where-Object { $_ -like '*HKEY_LOCAL_MACHINE*' } | Where-Object {
-          $location = Get-RegistryValue $_ 'InstallLocation'
-          -not ($location -and ($systemProfiles | Where-Object { $location.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }))
-        })
-        if ($machine.Count -gt 0) {
-          Add-Result 'verified' $scopeCheck $name "installed for the machine: $(Get-RegistryValue $machine[0] 'InstallLocation')"
-        } elseif ($new.Count -gt 0) {
-          Add-Result 'failed' $scopeCheck $name "installed per user, for SYSTEM: $($locations -join '; '). Set nsis.perMachine: true"
-        } else {
-          Add-Result 'failed' $scopeCheck $name "no new Uninstall entry in HKEY_LOCAL_MACHINE or for SYSTEM. Set nsis.perMachine: true"
-        }
-      } finally {
-        foreach ($key in $new) { Uninstall-NsisEntry $key }
-      }
+      Add-Result 'failed' $scopeCheck $Name "not installed for the machine (ProductState $($scope.State), AssignmentType $($scope.Assignment)): run as SYSTEM, a per-user MSI installs into the profile of SYSTEM, where no user and no detection rule on the ProductCode finds it. Set msi.perMachine: true, or deploy it in user context"
     }
   } finally {
-    Write-Host "::endgroup::"
+    # also after a failed or stopped install, which may have left the product installed (1605: it is not installed)
+    if ($productCode) {
+      $uninstallCode = Invoke-MsiexecAsSystem @('/x', $productCode, '/q')
+      if ($uninstallCode -ne 0 -and $uninstallCode -ne 3010 -and $uninstallCode -ne 1605) {
+        Write-Host "::warning::msiexec /x $productCode /q $(Format-ExitCode $uninstallCode) as SYSTEM"
+      }
+    }
   }
+}
+
+# Runs one NSIS installer with /S as SYSTEM, records "nsis installs as SYSTEM" and "nsis per-machine", and uninstalls what it
+# registered again
+function Test-NsisInstaller([string]$File, [string]$Name) {
+  $installCheck = 'nsis installs as SYSTEM'
+  $scopeCheck = 'nsis per-machine'
+  $before = @(Get-UninstallKeys)
+  $code = Invoke-AsSystem $File @('/S')
+  $new = @(Get-UninstallKeys | Where-Object { $before -notcontains $_ })
+  try {
+    if ($code -ne 0) {
+      Add-Result 'failed' $installCheck $Name "<file> /S $(Format-ExitCode $code) as SYSTEM"
+      return
+    }
+    Add-Result 'verified' $installCheck $Name "<file> /S exited with code 0 as SYSTEM"
+    $locations = @($new | ForEach-Object { "$_ (InstallLocation: $(Get-RegistryValue $_ 'InstallLocation'))" })
+    Write-Host "new Uninstall entries: $($locations -join '; ')"
+    $machine = @($new | Where-Object { $_ -like '*HKEY_LOCAL_MACHINE*' } | Where-Object {
+      $location = Get-RegistryValue $_ 'InstallLocation'
+      -not ($location -and ($systemProfiles | Where-Object { $location.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }))
+    })
+    if ($machine.Count -gt 0) {
+      Add-Result 'verified' $scopeCheck $Name "installed for the machine: $(Get-RegistryValue $machine[0] 'InstallLocation')"
+    } elseif ($new.Count -gt 0) {
+      Add-Result 'failed' $scopeCheck $Name "installed per user, for SYSTEM: $($locations -join '; '). Set nsis.perMachine: true"
+    } else {
+      Add-Result 'failed' $scopeCheck $Name "no new Uninstall entry in HKEY_LOCAL_MACHINE or for SYSTEM. Set nsis.perMachine: true"
+    }
+  } finally {
+    foreach ($key in $new) { Uninstall-NsisEntry $key }
+  }
+}
+
+function Invoke-Main {
+  $kind = Get-CheckKind $env:CHECK
+  $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+  if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Running an installer as SYSTEM needs an elevated session, as a GitHub-hosted Windows runner has'
+  }
+  $extension = if ($kind -eq 'msi') { '.msi' } else { '.exe' }
+  $installers = @(Get-ChildItem -LiteralPath $env:INSTALLERS -File | Where-Object { $_.Extension -eq $extension })
+  if ($installers.Count -eq 0) {
+    Add-Result 'failed' "$kind installs as SYSTEM" '(artifact)' "no $extension directly in the downloaded artifact"
+    return
+  }
+  foreach ($installer in $installers) {
+    Write-Host "::group::$($installer.Name)"
+    try {
+      if ($kind -eq 'msi') { Test-MsiInstaller $installer.FullName $installer.Name } else { Test-NsisInstaller $installer.FullName $installer.Name }
+    } finally {
+      Write-Host "::endgroup::"
+    }
+  }
+}
+
+# dot-sourced by test/src/mdmTestWorkflowTest.ts, which tests the functions with the Windows-only ones replaced
+if ($MyInvocation.InvocationName -ne '.') {
+  Invoke-Main
 }
