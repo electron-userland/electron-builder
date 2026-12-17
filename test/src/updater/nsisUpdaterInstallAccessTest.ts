@@ -82,7 +82,7 @@ describe("NsisUpdater.installAccess", () => {
     expect(await fsExtra.readdir(installFolder)).toEqual(["TestApp.exe"])
   })
 
-  // as on macOS: an error that says nothing about the user's rights does not stop updates
+  // an error that says nothing about the user's rights does not stop updates
   test.for([
     ["an error with another code", refusal("EBUSY")],
     ["an error without a code", new Error("open failed")],
@@ -117,8 +117,8 @@ describe("NsisUpdater.allowAdministratorPrompt, download", () => {
   const INSTALLER = Buffer.from("electron-builder install access test installer payload, not a real executable")
   const INSTALLER_NAME = "TestApp Setup 1.1.0.exe"
 
-  /** An updater that found the update 1.1.0 of a local update server, and that server. */
-  async function updaterWithUpdate(tmpDir: TmpDir) {
+  /** A local update server with the update 1.1.0, and an updater of `<tmp>/TestApp/TestApp.exe` that uses it. */
+  async function updaterAndServer(tmpDir: TmpDir) {
     const root = await tmpDir.getTempDir({ prefix: "nsis-install-access-server" })
     const sha512 = createHash("sha512").update(INSTALLER).digest("base64")
     await fsExtra.outputFile(
@@ -129,12 +129,18 @@ describe("NsisUpdater.allowAdministratorPrompt, download", () => {
     const server = await createLocalServer(root)
     const { updater, installFolder } = await createUpdater(tmpDir)
     updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url: server.url })
-    updater.autoDownload = false
     const errors: Array<Error> = []
     updater.on("error", (e: Error) => errors.push(e))
-    await updater.checkForUpdates()
     const requested = () => server.requests.map(it => it.pathname)
     return { updater, installFolder, errors, requested, close: () => server.server.close() }
+  }
+
+  /** An updater that found the update 1.1.0 of a local update server, and that server. */
+  async function updaterWithUpdate(tmpDir: TmpDir) {
+    const result = await updaterAndServer(tmpDir)
+    result.updater.autoDownload = false
+    await result.updater.checkForUpdates()
+    return result
   }
 
   test("false: an update that needs an administrator is rejected before anything is downloaded", config, async ({ expect, tmpDir }) => {
@@ -152,6 +158,33 @@ describe("NsisUpdater.allowAdministratorPrompt, download", () => {
       expect(message).toContain("allowAdministratorPrompt is false")
       expect(message).toContain("come from whoever installed it")
       expect(message.endsWith(DOCS)).toBe(true)
+      expect(errors).toEqual([error])
+      // the installer was not requested
+      expect(requested()).toEqual(["/latest.yml"])
+    } finally {
+      close()
+    }
+  })
+
+  test("false: the download that checkForUpdates starts with autoDownload is rejected, after update-available", config, async ({ expect, tmpDir }) => {
+    const { updater, installFolder, errors, requested, close } = await updaterAndServer(tmpDir)
+    try {
+      refuseCreateIn(installFolder, refusal("EACCES"))
+      updater.allowAdministratorPrompt = false
+      expect(updater.autoDownload).toBe(true)
+      const events: Array<string> = []
+      updater.on("update-available", () => events.push("update-available"))
+      updater.on("error", (e: Error & { code?: string }) => events.push(`error ${e.code}`))
+      const result = await updater.checkForUpdates()
+      expect(result?.isUpdateAvailable).toBe(true)
+      const downloadPromise = result?.downloadPromise
+      expect(downloadPromise).not.toBeNull()
+      const error = await downloadPromise?.then(
+        () => null,
+        (e: unknown) => e
+      )
+      expect(error).toMatchObject({ code: "ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR" })
+      expect(events).toEqual(["update-available", "error ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR"])
       expect(errors).toEqual([error])
       // the installer was not requested
       expect(requested()).toEqual(["/latest.yml"])
