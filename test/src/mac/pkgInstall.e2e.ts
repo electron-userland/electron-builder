@@ -1,4 +1,4 @@
-// Installs the pkg the `pkg` target builds the way a device management tool (Jamf, Intune, a shell script run by launchd) does:
+// Installs the pkg the `pkg` target builds the way a device management tool (its agent, or a shell script run by launchd) does:
 // as root, from the command line, with no signed-in user behind it: `sudo env -i PATH=… installer -pkg <file> -target /`. Then
 // checks what macOS made of it: the receipt, the installed Info.plist, the environment of the postinstall script, an upgrade over
 // a running copy, a downgrade, and where the app goes when a stray copy of it is on the disk. macArchive.e2e.ts builds and expands
@@ -7,7 +7,7 @@
 // Behavior that device management admins trip over is recorded here as it is today (snapshots), not changed: the pkg is
 // relocatable by default, a downgrade keeps the newer app, and a prerelease version reaches CFBundleShortVersionString. Signature,
 // trusted timestamp and staple checks need signing credentials, so they run only where the signing environment variables are set
-// and are skipped in this repository's CI; the unsigned pkg every other test builds is their known-bad case.
+// and are skipped in this repository's CI; the unsigned pkg the first test builds, and the app it installs, are their known-bad cases.
 //
 // Refs #10758
 
@@ -21,7 +21,8 @@ import { chmod, mkdir, readdir, readFile, writeFile } from "fs/promises"
 import { homedir } from "os"
 import * as path from "path"
 import { TmpDir } from "temp-file"
-import { beforeEach, ExpectStatic, vi } from "vitest"
+import { setTimeout as sleep } from "timers/promises"
+import { afterEach, beforeEach, ExpectStatic, vi } from "vitest"
 import { app, EXTENDED_TIMEOUT } from "../helpers/packTester"
 
 const options = { timeout: EXTENDED_TIMEOUT } as const
@@ -62,9 +63,19 @@ interface CommandResult {
   readonly stderr: string
 }
 
-function run(file: string, args: ReadonlyArray<string>): Promise<CommandResult> {
+/**
+ * `signal`: the signal of the test (`context.signal`), aborted when the test times out. vitest does not wait for the body of a
+ * timed-out test, so without it an install or a Spotlight wait could still be running when the next test starts. Commands that
+ * the cleanup hooks run pass none.
+ */
+function run(file: string, args: ReadonlyArray<string>, signal?: AbortSignal): Promise<CommandResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] })
+    // not even started: spawn with an aborted signal starts the process before it kills it
+    if (signal?.aborted) {
+      reject(new Error(`${file} not started: the test was aborted`))
+      return
+    }
+    const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], signal })
     let stdout = ""
     let stderr = ""
     child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
@@ -79,21 +90,21 @@ function describeResult(command: string, result: CommandResult): string {
 }
 
 /** `sudo -n`: never waits for a password, so a developer machine without passwordless sudo fails at once */
-function sudo(args: ReadonlyArray<string>): Promise<CommandResult> {
-  return run("sudo", ["-n", ...args])
+function sudo(args: ReadonlyArray<string>, signal?: AbortSignal): Promise<CommandResult> {
+  return run("sudo", ["-n", ...args], signal)
 }
 
 /**
  * Installs `pkg` as a device management tool does: root, the command line, and an environment with nothing but PATH in it.
  * `extraEnv` puts variables back, for the control runs that show what a signed-in user's environment changes.
  */
-function installAsMdm(pkg: string, extraEnv: Readonly<Record<string, string>> = {}): Promise<CommandResult> {
+function installAsMdm(signal: AbortSignal, pkg: string, extraEnv: Readonly<Record<string, string>> = {}): Promise<CommandResult> {
   const env = Object.entries({ PATH: MDM_PATH, ...extraEnv }).map(([name, value]) => `${name}=${value}`)
-  return sudo(["env", "-i", ...env, "/usr/sbin/installer", "-verboseR", "-pkg", pkg, "-target", "/"])
+  return sudo(["env", "-i", ...env, "/usr/sbin/installer", "-verboseR", "-pkg", pkg, "-target", "/"], signal)
 }
 
-async function expectInstalled(expect: ExpectStatic, pkg: string, extraEnv?: Readonly<Record<string, string>>): Promise<void> {
-  const result = await installAsMdm(pkg, extraEnv)
+async function expectInstalled(expect: ExpectStatic, signal: AbortSignal, pkg: string, extraEnv?: Readonly<Record<string, string>>): Promise<void> {
+  const result = await installAsMdm(signal, pkg, extraEnv)
   expect(result.code, describeResult(`installer -pkg ${pkg}`, result)).toBe(0)
 }
 
@@ -144,7 +155,7 @@ async function readBundleInfo(appPath: string): Promise<BundleInfo | null> {
   return { bundleId: text("CFBundleIdentifier"), shortVersion: text("CFBundleShortVersionString"), bundleVersion: text("CFBundleVersion") }
 }
 
-/** The version a device management inventory compares: dot-separated integers, as in CFBundleShortVersionString of Apple's own apps */
+/** The version a device management inventory compares: dot-separated integers, as in CFBundleShortVersionString of the apps that ship with macOS */
 function isDotSeparatedIntegers(version: string): boolean {
   return /^\d+(\.\d+){0,2}$/.test(version)
 }
@@ -188,7 +199,7 @@ async function checkPkgSignature(pkg: string): Promise<Signature> {
 interface AppSignature {
   readonly valid: boolean
   readonly developerId: boolean
-  /** a secure timestamp from Apple's timestamp server (`Timestamp=`), not just the signing time of the machine (`Signed Time=`) */
+  /** a secure timestamp from the timestamp server of the certificate issuer (`Timestamp=`), not just the signing time of the machine (`Signed Time=`) */
   readonly secureTimestamp: boolean
 }
 
@@ -201,6 +212,23 @@ async function checkAppSignature(appPath: string): Promise<AppSignature> {
     developerId: /^Authority=Developer ID Application: /m.test(details.stderr),
     secureTimestamp: /^Timestamp=/m.test(details.stderr),
   }
+}
+
+/** The installed app is signed for distribution: the whole bundle verifies, by a Developer ID Application certificate, with a secure timestamp */
+function isSignedForDistribution(signature: AppSignature): boolean {
+  return signature.valid && signature.developerId && signature.secureTimestamp
+}
+
+/**
+ * Gatekeeper accepts the pkg for installation because of its Developer ID signature (`source=Developer ID` or `source=Notarized
+ * Developer ID`). An exit code of 0 alone is not enough: with assessments turned off (`spctl --master-disable`), spctl accepts
+ * any pkg, with `override=security disabled` in place of the source.
+ */
+async function gatekeeperAcceptsInstall(pkg: string): Promise<boolean> {
+  // spctl writes the assessment to stderr
+  const result = await run("spctl", ["--assess", "--type", "install", "-vv", pkg])
+  console.log(describeResult(`spctl --assess --type install ${pkg}`, result))
+  return result.code === 0 && /^source=(Notarized )?Developer ID$/m.test(result.stderr)
 }
 
 function shellQuote(value: string): string {
@@ -320,14 +348,17 @@ async function buildAppCopy(expect: ExpectStatic, version: string, destination: 
   )
 }
 
-async function expectSuccess(expect: ExpectStatic, file: string, args: ReadonlyArray<string>): Promise<CommandResult> {
-  const result = await run(file, args)
+async function expectSuccess(expect: ExpectStatic, file: string, args: ReadonlyArray<string>, signal?: AbortSignal): Promise<CommandResult> {
+  const result = await run(file, args, signal)
   expect(result.code, describeResult(`${file} ${args.join(" ")}`, result)).toBe(0)
   return result
 }
 
 /** Starts the installed app as the user running the test and waits until Electron is ready. The fixture app opens no window then. */
-async function launchApp(appPath: string): Promise<{
+async function launchApp(
+  appPath: string,
+  signal: AbortSignal
+): Promise<{
   readonly pid: number
   readonly isRunning: () => boolean
   readonly stop: () => void
@@ -336,6 +367,7 @@ async function launchApp(appPath: string): Promise<{
   const child = spawn(executable, [], {
     env: { ...process.env, SNAP_LAUNCH_TEST: "1" },
     stdio: ["ignore", "pipe", "pipe"],
+    signal,
   })
   let exited = false
   child.on("exit", () => (exited = true))
@@ -349,6 +381,10 @@ async function launchApp(appPath: string): Promise<{
         resolve()
       }
     }
+    child.on("error", error => {
+      clearTimeout(timer)
+      reject(error)
+    })
     child.stdout.on("data", onData)
     child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()))
     child.on("exit", code => {
@@ -377,22 +413,22 @@ async function spotlightIndexingEnabled(): Promise<boolean> {
 }
 
 /** Waits until Spotlight finds a bundle with the product's identifier at `appPath` */
-async function waitForSpotlight(appPath: string, timeoutMs: number): Promise<boolean> {
+async function waitForSpotlight(appPath: string, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    await run("mdimport", [appPath])
-    const found = await run("mdfind", [`kMDItemCFBundleIdentifier == '${APP_ID}'`])
+    await run("mdimport", [appPath], signal)
+    const found = await run("mdfind", [`kMDItemCFBundleIdentifier == '${APP_ID}'`], signal)
     if (found.stdout.split("\n").includes(appPath)) {
       return true
     }
-    await new Promise(resolve => setTimeout(resolve, 2000))
+    await sleep(2000, undefined, { signal })
   }
   return false
 }
 
 /**
  * Removes everything the tests install: running copies, the app in /Applications, the stray copy, the receipt, and the
- * LaunchServices registrations. Never throws, so it can run in a `finally` after a failed assertion.
+ * LaunchServices registrations. Never throws, so a failed step does not keep the others, or the hooks after it, from running.
  */
 async function removeInstalledState(): Promise<void> {
   const steps: Array<[string, ReadonlyArray<string>]> = [
@@ -410,16 +446,6 @@ async function removeInstalledState(): Promise<void> {
   }
 }
 
-/** Runs `test` with nothing of the product installed before it (an aborted earlier run can leave it) and after it, pass or fail */
-async function withCleanMachine(test: () => Promise<void>): Promise<void> {
-  await removeInstalledState()
-  try {
-    await test()
-  } finally {
-    await removeInstalledState()
-  }
-}
-
 // These tests build pkgs without signing: the environment of a developer may have signing credentials and identities in the
 // keychain, and only the gated test below is about signatures.
 function stubUnsignedBuild(): void {
@@ -432,202 +458,220 @@ function stubUnsignedBuild(): void {
 // heavy: the tests install into the same /Applications path, and only one `installer` runs on a machine at a time.
 // arm64 only: the builds are arm64, to launch the app natively, and the snapshots name the arch.
 describe.heavy.ifMac.ifEnv(process.arch === "arm64")("pkg install as a device management tool runs it", () => {
+  let cleanupNeeded = false
+
+  // Nothing of the product is installed before a test (an aborted earlier run can leave it) or after it, pass, fail or time out.
+  // The cleanup is a hook, not a `finally` in the test: vitest awaits hooks before the next test starts, but not the body of a
+  // test that timed out (the commands of that body stop through its signal, see run()).
   beforeEach(async context => {
-    // installer -target / needs root. The macOS runners of GitHub Actions have passwordless sudo; a developer machine may not,
+    // installer -target / needs root. The hosted macOS CI runners have passwordless sudo; a developer machine may not,
     // and there these tests are skipped instead of waiting for a password. In CI, a missing sudo is a failure.
     if (!isCI && (await sudo(["true"])).code !== 0) {
       context.skip()
     }
+    cleanupNeeded = true
+    await removeInstalledState()
   })
 
-  test("installs as root without a user session: receipt, Info.plist and the postinstall environment", options, ({ expect, tmpDir }) =>
-    withCleanMachine(async () => {
-      stubUnsignedBuild()
-      const recordFile = path.join(await tmpDir.createTempDir({ prefix: "postinstall-record" }), "record.txt")
-      const pkg = await buildPkg(expect, tmpDir, {
-        version: "1.0.0",
-        postinstall: recordingPostinstall(recordFile),
-      })
+  afterEach(async () => {
+    // the vitest config does not set `unstubEnvs`: without this, the signing variables the unsigned tests remove stay removed
+    // for the signed test
+    vi.unstubAllEnvs()
+    if (cleanupNeeded) {
+      cleanupNeeded = false
+      await removeInstalledState()
+    }
+  })
 
-      // the unsigned pkg is the known-bad case of the signature checks of the gated test below
-      expect(await checkPkgSignature(pkg.file)).toEqual({
-        pkgSignedByDeveloperId: false,
-        pkgTrustedTimestamp: false,
-        pkgStapled: false,
-      })
-
-      // installer(8) as root installs an unsigned pkg: nothing on this path checks the signature, the device management tool must
-      await expectInstalled(expect, pkg.file)
-      await expectReceiptMatchesBundle(expect, "1.0.0")
-      expect(await hashFile(path.join(APPLICATIONS_APP, "Contents", "Resources", "app.asar"))).toBe(pkg.asarHash)
-      expect(await productBundlesInApplications()).toEqual([`${PRODUCT_NAME}.app`])
-
-      expect(existsSync(recordFile), "the postinstall script ran").toBe(true)
-      const record = parseRecord(await readFile(recordFile, "utf8"))
-      console.log(`postinstall environment of an install as a device management tool runs it: ${JSON.stringify(record)}`)
-      expect(record.uid).toBe("0")
-      // whatever installer puts there, it is not the HOME of the user who started the test, and sudo left no trace
-      expect(record.home).not.toBe(homedir())
-      expect(record.sudo_user).toBe("<unset>")
-      expect(record.install_location).toBe("/Applications")
+  test("installs as root without a user session: receipt, Info.plist and the postinstall environment", options, async ({ expect, tmpDir, signal }) => {
+    stubUnsignedBuild()
+    const recordFile = path.join(await tmpDir.createTempDir({ prefix: "postinstall-record" }), "record.txt")
+    const pkg = await buildPkg(expect, tmpDir, {
+      version: "1.0.0",
+      postinstall: recordingPostinstall(recordFile),
     })
-  )
+
+    // the unsigned pkg is the known-bad case of the pkg checks of the gated signed test below
+    expect(await checkPkgSignature(pkg.file)).toEqual({
+      pkgSignedByDeveloperId: false,
+      pkgTrustedTimestamp: false,
+      pkgStapled: false,
+    })
+    expect(await gatekeeperAcceptsInstall(pkg.file)).toBe(false)
+
+    // installer(8) as root installs an unsigned pkg: nothing on this path checks the signature, the device management tool must
+    await expectInstalled(expect, signal, pkg.file)
+    await expectReceiptMatchesBundle(expect, "1.0.0")
+    expect(await hashFile(path.join(APPLICATIONS_APP, "Contents", "Resources", "app.asar"))).toBe(pkg.asarHash)
+    expect(await productBundlesInApplications()).toEqual([`${PRODUCT_NAME}.app`])
+
+    // The installed unsigned app is the known-bad case of the app check of the signed test. It is not plain unsigned: the
+    // Electron binaries come signed, and electron-builder signs the Electron Framework again ad hoc after it embeds the ASAR
+    // integrity digest. What codesign makes of it is recorded as it is today; the check is that it is not signed for distribution.
+    const appSignature = await checkAppSignature(APPLICATIONS_APP)
+    expect(appSignature).toMatchSnapshot()
+    expect(isSignedForDistribution(appSignature)).toBe(false)
+
+    expect(existsSync(recordFile), "the postinstall script ran").toBe(true)
+    const record = parseRecord(await readFile(recordFile, "utf8"))
+    console.log(`postinstall environment of an install as a device management tool runs it: ${JSON.stringify(record)}`)
+    expect(record.uid).toBe("0")
+    // whatever installer puts there, it is not the HOME of the user who started the test, and sudo left no trace
+    expect(record.home).not.toBe(homedir())
+    expect(record.sudo_user).toBe("<unset>")
+    expect(record.install_location).toBe("/Applications")
+  })
 
   // The check above has teeth only if an install that needs the HOME of a signed-in user fails here. The control run with the HOME
   // and USER of the user shows that the environment, not the script, makes the difference.
-  test("a postinstall that needs a user HOME fails the install (known-bad)", options, ({ expect, tmpDir }) =>
-    withCleanMachine(async () => {
-      stubUnsignedBuild()
-      const pkg = await buildPkg(expect, tmpDir, {
-        version: "1.0.0",
-        postinstall: NEEDS_USER_HOME_POSTINSTALL,
-      })
-
-      const asMdm = await installAsMdm(pkg.file)
-      expect(asMdm.code, describeResult("installer -pkg (as a device management tool)", asMdm)).not.toBe(0)
-
-      await removeInstalledState()
-      const user = process.env.USER ?? path.basename(homedir())
-      await expectInstalled(expect, pkg.file, {
-        HOME: homedir(),
-        USER: user,
-      })
-      expect(existsSync(path.join(homedir(), "Library", "Application Support", PRODUCT_NAME))).toBe(true)
+  test("a postinstall that needs a user HOME fails the install (known-bad)", options, async ({ expect, tmpDir, signal }) => {
+    stubUnsignedBuild()
+    const pkg = await buildPkg(expect, tmpDir, {
+      version: "1.0.0",
+      postinstall: NEEDS_USER_HOME_POSTINSTALL,
     })
-  )
+
+    const asMdm = await installAsMdm(signal, pkg.file)
+    expect(asMdm.code, describeResult("installer -pkg (as a device management tool)", asMdm)).not.toBe(0)
+
+    await removeInstalledState()
+    const user = process.env.USER ?? path.basename(homedir())
+    await expectInstalled(expect, signal, pkg.file, {
+      HOME: homedir(),
+      USER: user,
+    })
+    expect(existsSync(path.join(homedir(), "Library", "Application Support", PRODUCT_NAME))).toBe(true)
+  })
 
   // The device management tool does not ask the user to quit the app (must-close works in Installer.app only), so an upgrade lands
   // on a running copy. The downgrade starts where the upgrade ends (1.0.1 installed), so one test covers both.
-  test("upgrade over a running copy, then a downgrade", options, ({ expect, tmpDir }) =>
-    withCleanMachine(async () => {
-      stubUnsignedBuild()
-      const oldPkg = await buildPkg(expect, tmpDir, { version: "1.0.0" })
-      const newPkg = await buildPkg(expect, tmpDir, { version: "1.0.1" })
-      expect(newPkg.asarHash).not.toBe(oldPkg.asarHash)
+  test("upgrade over a running copy, then a downgrade", options, async ({ expect, tmpDir, signal }) => {
+    stubUnsignedBuild()
+    const oldPkg = await buildPkg(expect, tmpDir, { version: "1.0.0" })
+    const newPkg = await buildPkg(expect, tmpDir, { version: "1.0.1" })
+    expect(newPkg.asarHash).not.toBe(oldPkg.asarHash)
 
-      await expectInstalled(expect, oldPkg.file)
-      await expectReceiptMatchesBundle(expect, "1.0.0")
+    await expectInstalled(expect, signal, oldPkg.file)
+    await expectReceiptMatchesBundle(expect, "1.0.0")
 
-      const running = await launchApp(APPLICATIONS_APP)
-      try {
-        await expectInstalled(expect, newPkg.file)
-        await expectReceiptMatchesBundle(expect, "1.0.1")
-        expect(await hashFile(path.join(APPLICATIONS_APP, "Contents", "Resources", "app.asar"))).toBe(newPkg.asarHash)
-        expect(await productBundlesInApplications()).toEqual([`${PRODUCT_NAME}.app`])
-        console.log(`the 1.0.0 process ${running.pid} is ${running.isRunning() ? "still running" : "gone"} after the upgrade`)
-      } finally {
-        running.stop()
-      }
-
-      // Recorded as it is today: what a downgrade does to the receipt and to the app.
-      const downgrade = await installAsMdm(oldPkg.file)
-      console.log(describeResult("installer -pkg (downgrade)", downgrade))
-      expect({
-        installerExitCode: downgrade.code,
-        receiptVersion: (await readReceipt())?.version ?? null,
-        installedVersion: (await readBundleInfo(APPLICATIONS_APP))?.shortVersion ?? null,
-      }).toMatchSnapshot()
+    const running = await launchApp(APPLICATIONS_APP, signal)
+    try {
+      // the scenario of the test: the 1.0.0 process is running when installer starts
+      expect(running.isRunning(), "the 1.0.0 app is running when the upgrade starts").toBe(true)
+      await expectInstalled(expect, signal, newPkg.file)
+      await expectReceiptMatchesBundle(expect, "1.0.1")
+      expect(await hashFile(path.join(APPLICATIONS_APP, "Contents", "Resources", "app.asar"))).toBe(newPkg.asarHash)
       expect(await productBundlesInApplications()).toEqual([`${PRODUCT_NAME}.app`])
-    })
-  )
+      // Recorded as it is today: whether installer left the old process running (it does not quit apps)
+      expect({ oldProcessRunningAfterUpgrade: running.isRunning() }).toMatchSnapshot()
+    } finally {
+      running.stop()
+    }
+
+    // Recorded as it is today: what a downgrade does to the receipt and to the app.
+    const downgrade = await installAsMdm(signal, oldPkg.file)
+    console.log(describeResult("installer -pkg (downgrade)", downgrade))
+    expect({
+      installerExitCode: downgrade.code,
+      receiptVersion: (await readReceipt())?.version ?? null,
+      installedVersion: (await readBundleInfo(APPLICATIONS_APP))?.shortVersion ?? null,
+    }).toMatchSnapshot()
+    expect(await productBundlesInApplications()).toEqual([`${PRODUCT_NAME}.app`])
+  })
 
   // pkgbuild makes a component relocatable unless told otherwise, and electron-builder keeps that default (pkg.isRelocatable): when
   // a bundle with the same identifier is somewhere else on the disk, installer upgrades it there instead of installing into
   // /Applications (#4753, #5135). Installer finds the copy through Spotlight, so the test makes sure Spotlight has it first.
-  test("relocation: a stray copy of the app is present", options, ({ expect, tmpDir }) =>
-    withCleanMachine(async () => {
-      stubUnsignedBuild()
-      const indexingWasEnabled = await spotlightIndexingEnabled()
-      try {
-        if (!indexingWasEnabled) {
-          // the macOS runners of GitHub Actions turn Spotlight indexing off
-          await expectSuccess(expect, "sudo", ["-n", "mdutil", "-i", "on", "/"])
+  test("relocation: a stray copy of the app is present", options, async ({ expect, tmpDir, signal, onTestFinished }) => {
+    stubUnsignedBuild()
+    if (!(await spotlightIndexingEnabled())) {
+      // The hosted macOS CI runners turn Spotlight indexing off. It is turned off again in a hook, which vitest awaits
+      // before the next test also when this one times out.
+      onTestFinished(async () => {
+        const restore = await sudo(["mdutil", "-i", "off", "/"])
+        if (restore.code !== 0) {
+          console.warn(describeResult("sudo mdutil -i off / (restoring Spotlight indexing)", restore))
         }
-        const relocatablePkg = await buildPkg(expect, tmpDir, {
-          version: "1.0.1",
-        })
-        const fixedPkg = await buildPkg(expect, tmpDir, {
-          version: "1.0.1",
-          pkg: { isRelocatable: false },
-        })
-        // an older copy of the app outside /Applications, as a person who copied it somewhere, or a build output, leaves one
-        const strayCopy = path.join(await tmpDir.createTempDir({ prefix: "stray-copy" }), `${PRODUCT_NAME}.app`)
-        await buildAppCopy(expect, "1.0.0", strayCopy)
-
-        const placeStrayCopy = async () => {
-          await mkdir(STRAY_DIR, { recursive: true })
-          await expectSuccess(expect, "ditto", [strayCopy, STRAY_APP])
-          await run(LSREGISTER, ["-f", STRAY_APP])
-          expect(await waitForSpotlight(STRAY_APP, 180_000), `Spotlight finds ${STRAY_APP}`).toBe(true)
-        }
-
-        // the default: recorded as it is today
-        await placeStrayCopy()
-        await expectInstalled(expect, relocatablePkg.file)
-        expect(await locateVersions()).toMatchSnapshot()
-
-        // isRelocatable: false is the check: /Applications gets the app, the stray copy is left alone
-        await removeInstalledState()
-        await placeStrayCopy()
-        await expectInstalled(expect, fixedPkg.file)
-        expect(await locateVersions()).toEqual({
-          "/Applications": "1.0.1",
-          "stray copy": "1.0.0",
-        })
-        await expectReceiptMatchesBundle(expect, "1.0.1")
-      } finally {
-        if (!indexingWasEnabled) {
-          await sudo(["mdutil", "-i", "off", "/"])
-        }
-      }
+      })
+      await expectSuccess(expect, "sudo", ["-n", "mdutil", "-i", "on", "/"], signal)
+    }
+    const relocatablePkg = await buildPkg(expect, tmpDir, {
+      version: "1.0.1",
     })
-  )
+    const fixedPkg = await buildPkg(expect, tmpDir, {
+      version: "1.0.1",
+      pkg: { isRelocatable: false },
+    })
+    // an older copy of the app outside /Applications, as a person who copied it somewhere, or a build output, leaves one
+    const strayCopy = path.join(await tmpDir.createTempDir({ prefix: "stray-copy" }), `${PRODUCT_NAME}.app`)
+    await buildAppCopy(expect, "1.0.0", strayCopy)
+
+    const placeStrayCopy = async () => {
+      await mkdir(STRAY_DIR, { recursive: true })
+      await expectSuccess(expect, "ditto", [strayCopy, STRAY_APP], signal)
+      await run(LSREGISTER, ["-f", STRAY_APP], signal)
+      expect(await waitForSpotlight(STRAY_APP, 180_000, signal), `Spotlight finds ${STRAY_APP}`).toBe(true)
+    }
+
+    // the default: recorded as it is today, with where the receipt points (what an inventory reads after the install)
+    await placeStrayCopy()
+    await expectInstalled(expect, signal, relocatablePkg.file)
+    expect({ ...(await locateVersions()), receiptLocation: (await readReceipt())?.location ?? null }).toMatchSnapshot()
+
+    // isRelocatable: false is the check: /Applications gets the app, the stray copy is left alone
+    await removeInstalledState()
+    await placeStrayCopy()
+    await expectInstalled(expect, signal, fixedPkg.file)
+    expect(await locateVersions()).toEqual({
+      "/Applications": "1.0.1",
+      "stray copy": "1.0.0",
+    })
+    await expectReceiptMatchesBundle(expect, "1.0.1")
+  })
 
   // package.json `version` becomes CFBundleShortVersionString and the receipt version as it is. Device management inventories
   // compare dot-separated integers. Recorded as it is today.
-  test("a prerelease version reaches CFBundleShortVersionString", options, ({ expect, tmpDir }) =>
-    withCleanMachine(async () => {
-      stubUnsignedBuild()
-      const pkg = await buildPkg(expect, tmpDir, {
-        version: "1.2.0-beta.1",
-      })
-      await expectInstalled(expect, pkg.file)
-
-      const bundle = await readBundleInfo(APPLICATIONS_APP)
-      const receiptVersion = (await readReceipt())?.version ?? null
-      expect({
-        CFBundleShortVersionString: bundle?.shortVersion,
-        CFBundleVersion: bundle?.bundleVersion,
-        receiptVersion,
-        dotSeparatedIntegers: bundle == null ? null : isDotSeparatedIntegers(bundle.shortVersion),
-      }).toMatchSnapshot()
-      // the check, with its known-good case: a release version passes it
-      expect(isDotSeparatedIntegers("1.2.0")).toBe(true)
+  test("a prerelease version reaches CFBundleShortVersionString", options, async ({ expect, tmpDir, signal }) => {
+    stubUnsignedBuild()
+    const pkg = await buildPkg(expect, tmpDir, {
+      version: "1.2.0-beta.1",
     })
-  )
+    await expectInstalled(expect, signal, pkg.file)
+
+    const bundle = await readBundleInfo(APPLICATIONS_APP)
+    const receiptVersion = (await readReceipt())?.version ?? null
+    expect({
+      CFBundleShortVersionString: bundle?.shortVersion,
+      CFBundleVersion: bundle?.bundleVersion,
+      receiptVersion,
+      dotSeparatedIntegers: bundle == null ? null : isDotSeparatedIntegers(bundle.shortVersion),
+    }).toMatchSnapshot()
+    // the check, with its known-good case: a release version passes it
+    expect(isDotSeparatedIntegers("1.2.0")).toBe(true)
+  })
 
   // Needs a Developer ID Application certificate (CSC_LINK) and a Developer ID Installer certificate (CSC_INSTALLER_LINK); the
-  // staple check also needs notarization credentials. None of these are in this repository's CI. The known-bad case, an unsigned
-  // pkg, is checked in the first test.
-  test.ifEnv(hasSigningEnv)("signed pkg: signature, trusted timestamp and staple", options, async ({ expect, tmpDir }) =>
-    withCleanMachine(async () => {
-      const pkg = await buildPkg(expect, tmpDir, { version: "1.0.0" })
+  // staple and Gatekeeper checks also need notarization credentials. None of these are in this repository's CI. The known-bad
+  // cases, the unsigned pkg and the app it installs, are checked in the first test.
+  test.ifEnv(hasSigningEnv)("signed pkg: signature, trusted timestamp and staple", options, async ({ expect, tmpDir, signal }) => {
+    const pkg = await buildPkg(expect, tmpDir, { version: "1.0.0" })
 
-      const signature = await checkPkgSignature(pkg.file)
-      expect(signature.pkgSignedByDeveloperId).toBe(true)
-      expect(signature.pkgTrustedTimestamp).toBe(true)
-      expect(signature.pkgStapled).toBe(hasNotarizationEnv)
-      if (hasNotarizationEnv) {
-        await expectSuccess(expect, "spctl", ["--assess", "--type", "install", "-vv", pkg.file])
-      }
+    const signature = await checkPkgSignature(pkg.file)
+    expect(signature.pkgSignedByDeveloperId).toBe(true)
+    expect(signature.pkgTrustedTimestamp).toBe(true)
+    expect(signature.pkgStapled).toBe(hasNotarizationEnv)
+    if (hasNotarizationEnv) {
+      expect(await gatekeeperAcceptsInstall(pkg.file)).toBe(true)
+    }
 
-      await expectInstalled(expect, pkg.file)
-      await expectReceiptMatchesBundle(expect, "1.0.0")
-      expect(await checkAppSignature(APPLICATIONS_APP)).toEqual({
-        valid: true,
-        developerId: true,
-        secureTimestamp: true,
-      })
+    await expectInstalled(expect, signal, pkg.file)
+    await expectReceiptMatchesBundle(expect, "1.0.0")
+    const appSignature = await checkAppSignature(APPLICATIONS_APP)
+    expect(appSignature).toEqual({
+      valid: true,
+      developerId: true,
+      secureTimestamp: true,
     })
-  )
+    expect(isSignedForDistribution(appSignature)).toBe(true)
+  })
 })

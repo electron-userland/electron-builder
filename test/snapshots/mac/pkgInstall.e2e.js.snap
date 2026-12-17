@@ -192,6 +192,14 @@ exports[`pkg install as a device management tool runs it > installs as root with
 }
 `;
 
+exports[`pkg install as a device management tool runs it > installs as root without a user session: receipt, Info.plist and the postinstall environment 3`] = `
+{
+  "developerId": true,
+  "secureTimestamp": true,
+  "valid": false,
+}
+`;
+
 exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 1`] = `
 {
   "mac": [
@@ -323,6 +331,7 @@ exports[`pkg install as a device management tool runs it > relocation: a stray c
 exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 6`] = `
 {
   "/Applications": null,
+  "receiptLocation": "Applications",
   "stray copy": "1.0.1",
 }
 `;
@@ -511,6 +520,12 @@ exports[`pkg install as a device management tool runs it > upgrade over a runnin
 `;
 
 exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 5`] = `
+{
+  "oldProcessRunningAfterUpgrade": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 6`] = `
 {
   "installedVersion": "1.0.1",
   "installerExitCode": 0,
