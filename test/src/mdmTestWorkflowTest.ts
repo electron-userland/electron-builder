@@ -252,7 +252,7 @@ bashTests("verify.sh", () => {
         ["failed", "relocatable.pkg"],
       ])
     )
-    expect(scope.find(it => it[2] === "relocatable.pkg")?.[3]).toMatch(/^verification failed: relocatable \(com\.example\.mdm\)/)
+    expect(scope.find(it => it[2] === "relocatable.pkg")?.[3]).toMatch(/^verification failed: relocatable \("com\.example\.mdm"\)/)
     expect(scope.find(it => it[2] === "good.pkg")?.[3]).toContain("not relocatable")
     expect(result.results.at(-1)).toEqual(["failed", "verify --mdm on linux", "(exit code)", "the electron-builder of the checked-out repository exited with code 1"])
   })
@@ -293,14 +293,14 @@ bashTests("verify.sh", () => {
       "  • cannot be verified  check=MDM signature timestamp file=mdm-installers/a.exe reason=needs Windows",
       "  ⨯ cannot be verified  check=MDM upgrade code file=mdm-installers/a.msi reason=needs Windows Installer",
       "  ⨯ verification failed  check=update manifest YAML file=mdm-installers/sub dir/latest.yml reason=not valid",
-      "  • verified        check=MDM install scope file=mdm-installers/a.pkg result=not relocatable: installs to /Applications",
+      '  • verified        check=MDM install scope file=mdm-installers/a.pkg result=not relocatable: installs to "/Applications"',
       "",
     ].join("\n")
     const result = await verify(tmpDir, await fakeWorkspace(tmpDir, log, 1), await newDir(tmpDir, "mdm-installers"), { CHECK: "verify-windows" })
     expect(result.results).toEqual([
       ["failed", "verify --mdm on windows / MDM upgrade code", "a.msi", "cannot be verified: needs Windows Installer"],
       ["failed", "verify --mdm on windows / update manifest YAML", "latest.yml", "verification failed: not valid"],
-      ["verified", "verify --mdm on windows / MDM install scope", "a.pkg", "not relocatable: installs to /Applications"],
+      ["verified", "verify --mdm on windows / MDM install scope", "a.pkg", 'not relocatable: installs to "/Applications"'],
       ["failed", "verify --mdm on windows", "(exit code)", "the electron-builder of the checked-out repository exited with code 1"],
     ])
   })
