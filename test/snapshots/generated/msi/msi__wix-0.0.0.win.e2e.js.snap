@@ -1,5 +1,29 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`msi > assisted 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "Test MSI Assisted 1.1.0.msi",
+      "safeArtifactName": "Test-MSI-Assisted-1.1.0.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi > assisted per-machine 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "Test MSI Assisted Machine 1.1.0.msi",
+      "safeArtifactName": "Test-MSI-Assisted-Machine-1.1.0.msi",
+    },
+  ],
+}
+`;
+
 exports[`msi > msi 1`] = `
 {
   "win": [

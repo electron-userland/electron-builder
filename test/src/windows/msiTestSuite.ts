@@ -193,7 +193,8 @@ export function registerMsiTests(toolsets: ToolsetConfig): void {
       }
     ))
 
-  test.skip("assisted", ({ expect }) =>
+  // the only cases that link WixUIExtension with the template
+  test("assisted", ({ expect }) =>
     app(expect, {
       targets: target,
       config: {
@@ -203,11 +204,25 @@ export function registerMsiTests(toolsets: ToolsetConfig): void {
           // version: "1.0.0",
         },
         productName: "Test MSI Assisted",
-        // test lzx (currently, doesn't work on wine)
+        // lzx
         compression: "maximum",
         msi: {
           oneClick: false,
           menuCategory: "TestMenuDirectory",
+        },
+      },
+    }))
+
+  test("assisted per-machine", ({ expect }) =>
+    app(expect, {
+      targets: target,
+      config: {
+        toolsets,
+        appId: "build.electron.test.msi.assisted.perMachine",
+        productName: "Test MSI Assisted Machine",
+        msi: {
+          oneClick: false,
+          perMachine: true,
         },
       },
     }))
