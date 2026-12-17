@@ -133,7 +133,7 @@ const QUERY_UNINSTALL_ENTRIES_SCRIPT = [
 ].join("\n")
 
 // -EncodedCommand (base64 of UTF-16LE): the script reaches PowerShell whatever the quoting rules of the command line are
-function runPowerShell(script: string, env: NodeJS.ProcessEnv = process.env, timeoutMs = 2 * 60 * 1000): string {
+export function runPowerShell(script: string, env: NodeJS.ProcessEnv = process.env, timeoutMs = 2 * 60 * 1000): string {
   return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
     encoding: "utf8",
     env,
@@ -206,7 +206,7 @@ const RUN_AS_SYSTEM_SCRIPT = [
  * SYSTEM` would do the same), starts it, waits for it to end and deletes it. Needs an elevated session. The program runs in
  * session 0, without a window and with the environment of SYSTEM: its paths must be absolute.
  */
-function runAsSystem(file: string, args: ReadonlyArray<string>, timeoutMs: number): number {
+export function runAsSystem(file: string, args: ReadonlyArray<string>, timeoutMs: number): number {
   const timeoutSeconds = Math.ceil(timeoutMs / 1000)
   const output = runPowerShell(
     RUN_AS_SYSTEM_SCRIPT,
