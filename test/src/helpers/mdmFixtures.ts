@@ -19,6 +19,10 @@ export interface XarOptions {
   readonly toc?: string
   /** Replaces the compressed table of contents, e.g. with bytes that are not zlib data. */
   readonly compressedToc?: Buffer
+  /** Replaces the header size the header declares (the header written stays 28 bytes). */
+  readonly headerSize?: number
+  /** Replaces the compressed table of contents size the header declares. */
+  readonly tocSize?: bigint
 }
 
 interface TocNode {
@@ -63,9 +67,9 @@ export async function writeXarPackage(file: string, entries: ReadonlyArray<XarEn
 
   const header = Buffer.alloc(28)
   header.write("xar!", 0, "latin1")
-  header.writeUInt16BE(28, 4)
+  header.writeUInt16BE(options.headerSize ?? 28, 4)
   header.writeUInt16BE(1, 6)
-  header.writeBigUInt64BE(BigInt(compressedToc.length), 8)
+  header.writeBigUInt64BE(options.tocSize ?? BigInt(compressedToc.length), 8)
   header.writeBigUInt64BE(BigInt(toc.length), 16)
   header.writeUInt32BE(0, 24)
   await mkdir(path.dirname(file), { recursive: true })

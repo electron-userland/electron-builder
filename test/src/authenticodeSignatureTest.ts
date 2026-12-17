@@ -401,6 +401,19 @@ describe("readAuthenticodeTimestampWithPowerShell", () => {
     await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toMatchObject({ type: "invalid", reason: expect.stringContaining("HashMismatch") })
   })
 
+  test("a timestamp on a signature Windows does not report Valid is not a trusted timestamp", async ({ expect }) => {
+    const timestamped = { TimeStamperCertificate: { Subject: "CN=Example Timestamp Responder" } }
+    mockExecFile(null, signatureJson({ ...timestamped, Status: AuthenticodeSignatureStatus.NotTrusted }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({
+      type: "invalid",
+      reason: "timestamped by CN=Example Timestamp Responder, but Windows does not trust the signature (status: NotTrusted)",
+    })
+    mockExecFile(null, signatureJson({ ...timestamped, Status: AuthenticodeSignatureStatus.UnknownError }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toMatchObject({ type: "invalid", reason: expect.stringContaining("(status: UnknownError)") })
+    mockExecFile(null, signatureJson({ ...timestamped, Status: "Valid" }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toMatchObject({ type: "invalid", reason: expect.stringContaining("(status: unknown)") })
+  })
+
   test("a PowerShell failure is unreadable", async ({ expect }) => {
     mockExecFile(Object.assign(new Error("Command failed"), { code: 1 }), "", "boom")
     await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: exited with code 1\nboom" })

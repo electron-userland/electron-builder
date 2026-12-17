@@ -872,6 +872,37 @@ describe("MDM checks", () => {
       expect(JSON.stringify(byPkg)).not.toContain("SECRET-TOKEN-1234")
     })
 
+    test("every size the archive declares is bounded, and a malformed location is not read as 0", async ({ expect, tmpDir }) => {
+      const outDir = await tmpDir.createTempDir()
+      const entry = (data: string) => `<?xml version="1.0"?><xar><toc><file id="1"><name>PackageInfo</name><type>file</type>${data}</file></toc></xar>`
+      const location = (offset: string, length: string) => entry(`<data><offset>${offset}</offset><length>${length}</length><encoding style="application/octet-stream"/></data>`)
+      const info = packageInfo()
+      await writeXarPackage(path.join(outDir, "ShortHeader.pkg"), [{ name: "PackageInfo", content: info }], { headerSize: 27 })
+      await writeXarPackage(path.join(outDir, "HugeToc.pkg"), [{ name: "PackageInfo", content: info }], { tocSize: BigInt(16 * 1024 * 1024 + 1) })
+      // valid XML that inflates past the 16 MiB cap of the table of contents
+      await writeXarPackage(path.join(outDir, "TocBomb.pkg"), [], {
+        toc: `<?xml version="1.0"?><xar><toc>${" ".repeat(16 * 1024 * 1024 + 1)}</toc></xar>`,
+      })
+      await writeXarPackage(path.join(outDir, "HugePackageInfo.pkg"), [], { toc: location("0", String(4 * 1024 * 1024 + 1)) })
+      // a valid PackageInfo that inflates past the 4 MiB cap
+      await writeXarPackage(path.join(outDir, "PackageInfoBomb.pkg"), [{ name: "PackageInfo", content: info.replace("<payload", `${" ".repeat(4 * 1024 * 1024 + 1)}<payload`) }])
+      await writeXarPackage(path.join(outDir, "NegativeOffset.pkg"), [], { toc: location("-1", "1") })
+      await writeXarPackage(path.join(outDir, "EmptyLocation.pkg"), [], { toc: location("", "") })
+      await writeXarPackage(path.join(outDir, "NoLength.pkg"), [], { toc: entry('<data><offset>0</offset><encoding style="application/octet-stream"/></data>') })
+      const byPkg = Object.fromEntries((await runMdm(outDir)).filter(it => it.check === MDM.installScope).map(it => [path.basename(it.file), [it.status, it.message]]))
+      const badLocation = ["failed", "not a flat installer package: a PackageInfo entry without a valid location"]
+      expect(byPkg).toEqual({
+        "ShortHeader.pkg": ["failed", "not a flat installer package: a xar header of 27 bytes"],
+        "HugeToc.pkg": ["failed", `not a flat installer package: a xar header with a table of contents of ${16 * 1024 * 1024 + 1} bytes`],
+        "TocBomb.pkg": ["failed", "not a flat installer package: the xar table of contents cannot be read"],
+        "HugePackageInfo.pkg": badLocation,
+        "PackageInfoBomb.pkg": ["failed", "not a flat installer package: a PackageInfo entry cannot be decompressed"],
+        "NegativeOffset.pkg": badLocation,
+        "EmptyLocation.pkg": badLocation,
+        "NoLength.pkg": badLocation,
+      })
+    })
+
     test("a relocated bundle without an id and a PackageInfo without an install location are still named", async ({ expect, tmpDir }) => {
       const outDir = await tmpDir.createTempDir()
       await writeXarPackage(path.join(outDir, "My.pkg"), [{ name: "PackageInfo", content: '<pkg-info identifier="com.example.app"><relocate><bundle/></relocate></pkg-info>' }])
@@ -930,10 +961,10 @@ describe("MDM checks", () => {
       expect(actual.codesignTimestampProblem("/tmp/My.app: code object is not signed at all")).toBe("not signed")
 
       const pkgutil = (lines: Array<string>) => actual.pkgutilTimestampProblem(['Package "My.pkg":', ...lines].join("\n"))
-      const developerId = "   Status: signed by a certificate trusted by macOS"
-      expect(pkgutil([developerId, "   Signed with a trusted timestamp on: 2026-12-17 10:00:00 +0000"])).toBeNull()
-      expect(pkgutil([developerId, "   Signed with untrusted timestamp on: 2026-12-17 10:00:00 +0000"])).toBe("signed with an untrusted timestamp")
-      expect(pkgutil([developerId, "   Certificate Chain:"])).toBe("signed without a trusted timestamp")
+      const trusted = "   Status: signed by a certificate trusted by macOS"
+      expect(pkgutil([trusted, "   Signed with a trusted timestamp on: 2026-12-17 10:00:00 +0000"])).toBeNull()
+      expect(pkgutil([trusted, "   Signed with untrusted timestamp on: 2026-12-17 10:00:00 +0000"])).toBe("signed with an untrusted timestamp")
+      expect(pkgutil([trusted, "   Certificate Chain:"])).toBe("signed without a trusted timestamp")
       expect(pkgutil(["   Status: no signature"])).toBe("pkgutil --check-signature: no signature")
     })
   })
@@ -966,6 +997,17 @@ describe("MDM checks", () => {
         "Unsigned.exe": ["failed", "carries no Authenticode signature (status: NotSigned) (win.sign is false in the configuration)"],
         "Unreadable.msi": ["unverifiable", "Get-AuthenticodeSignature failed: exited with code 1"],
       })
+    })
+
+    test("win.sign: null is named as an opt-out like win.sign: false, and a signed configuration gets no hint", async ({ expect, tmpDir }) => {
+      const outDir = await tmpDir.createTempDir()
+      await write(path.join(outDir, "Unsigned.exe"), "stub")
+      const messageWith = async (config: any) =>
+        (
+          await runMdm(outDir, config, { timestamps: { "Unsigned.exe": { type: "invalid", reason: "carries no Authenticode signature (status: NotSigned)" } }, msiProperties: {} })
+        ).find(it => it.check === MDM.timestamp)?.message
+      expect(await messageWith({ win: { sign: null } })).toBe("carries no Authenticode signature (status: NotSigned) (win.sign is false in the configuration)")
+      expect(await messageWith({})).toBe("carries no Authenticode signature (status: NotSigned)")
     })
 
     test("an MSI must install per machine, or per machine when run as SYSTEM, and carry an UpgradeCode", async ({ expect, tmpDir }) => {

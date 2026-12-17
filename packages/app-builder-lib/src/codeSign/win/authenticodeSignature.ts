@@ -116,7 +116,8 @@ export type AuthenticodeTimestampReader = (file: string) => Promise<Authenticode
 
 /**
  * Reads the timestamp of a file's Authenticode signature (an installer, an `.msi`) with `Get-AuthenticodeSignature`, which
- * reads every file type Windows signs: Windows only.
+ * reads every file type Windows signs: Windows only. A timestamp counts only when Windows reports the signature `Valid`
+ * (a timestamped signature with any other status, e.g. `NotTrusted`, is invalid).
  */
 export async function readAuthenticodeTimestampWithPowerShell(file: string): Promise<AuthenticodeTimestampInfo> {
   const result = await runGetAuthenticodeSignature(file)
@@ -133,7 +134,14 @@ export async function readAuthenticodeTimestampWithPowerShell(file: string): Pro
     return { type: "invalid", reason: "the signature does not match the file (HashMismatch: it was modified after signing)" }
   }
   const timestamper = getProperty(getProperty(data, "TimeStamperCertificate"), "Subject")
-  return typeof timestamper === "string" ? { type: "timestamped", timestamper } : { type: "not timestamped" }
+  if (typeof timestamper !== "string") {
+    return { type: "not timestamped" }
+  }
+  // Windows verifies the timestamp countersignature as part of the signature: only a Valid status means both are trusted
+  if (numericStatus !== AuthenticodeSignatureStatus.Valid) {
+    return { type: "invalid", reason: `timestamped by ${timestamper}, but Windows does not trust the signature (status: ${authenticodeSignatureStatusName(numericStatus)})` }
+  }
+  return { type: "timestamped", timestamper }
 }
 
 /**

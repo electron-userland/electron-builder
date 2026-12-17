@@ -262,7 +262,10 @@ export async function readPackageInfos(pkg: string): Promise<PackageInfoRead> {
     }
     const headerSize = header.readUInt16BE(4)
     const tocSize = header.readBigUInt64BE(8)
-    if (headerSize < XAR_HEADER_SIZE || tocSize === BigInt(0) || tocSize > BigInt(MAX_XAR_TOC_SIZE)) {
+    if (headerSize < XAR_HEADER_SIZE) {
+      return invalid(`a xar header of ${headerSize} bytes`)
+    }
+    if (tocSize === BigInt(0) || tocSize > BigInt(MAX_XAR_TOC_SIZE)) {
       return invalid(`a xar header with a table of contents of ${tocSize} bytes`)
     }
     const compressedToc = await read(headerSize, Number(tocSize))
@@ -292,9 +295,19 @@ export async function readPackageInfos(pkg: string): Promise<PackageInfoRead> {
     const packageInfos: Array<string> = []
     for (const entry of packageInfoEntries) {
       const data = entry.elementOrNull("data")
-      const offset = Number(data?.elementValueOrEmpty("offset"))
-      const length = Number(data?.elementValueOrEmpty("length"))
-      if (data == null || !Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || length > MAX_PACKAGE_INFO_SIZE) {
+      // digits only: an empty or missing <offset> / <length> is not 0, and a sign is not a location
+      const offsetText = data?.elementValueOrEmpty("offset").trim() ?? ""
+      const lengthText = data?.elementValueOrEmpty("length").trim() ?? ""
+      const offset = Number(offsetText)
+      const length = Number(lengthText)
+      if (
+        data == null ||
+        !/^\d+$/.test(offsetText) ||
+        !/^\d+$/.test(lengthText) ||
+        !Number.isSafeInteger(offset) ||
+        !Number.isSafeInteger(length) ||
+        length > MAX_PACKAGE_INFO_SIZE
+      ) {
         return invalid("a PackageInfo entry without a valid location")
       }
       const stored = await read(heapStart + offset, length)
