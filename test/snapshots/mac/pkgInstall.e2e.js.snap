@@ -1,0 +1,519 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`pkg install as a device management tool runs it > a postinstall that needs a user HOME fails the install (known-bad) 1`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.0-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > a postinstall that needs a user HOME fails the install (known-bad) 2`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.0",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > a prerelease version reaches CFBundleShortVersionString 1`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.2.0-beta.1-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.2.0-beta.1-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > a prerelease version reaches CFBundleShortVersionString 2`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.2.0-beta.1",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > a prerelease version reaches CFBundleShortVersionString 3`] = `
+{
+  "CFBundleShortVersionString": "1.2.0-beta.1",
+  "CFBundleVersion": "1.2.0-beta.1",
+  "dotSeparatedIntegers": false,
+  "receiptVersion": "1.2.0-beta.1",
+}
+`;
+
+exports[`pkg install as a device management tool runs it > installs as root without a user session: receipt, Info.plist and the postinstall environment 1`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.0-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > installs as root without a user session: receipt, Info.plist and the postinstall environment 2`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.0",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 1`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.1-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.1-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 2`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.1",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 3`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.1-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.1-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 4`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.1",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 5`] = `
+{
+  "mac": [],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > relocation: a stray copy of the app is present 6`] = `
+{
+  "/Applications": null,
+  "stray copy": "1.0.1",
+}
+`;
+
+exports[`pkg install as a device management tool runs it > signed pkg: signature, trusted timestamp and staple 1`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.0-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > signed pkg: signature, trusted timestamp and staple 2`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.0",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 1`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.0-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 2`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.0",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 3`] = `
+{
+  "mac": [
+    {
+      "arch": "arm64",
+      "file": "EB Pkg E2E-1.0.1-arm64.pkg",
+      "safeArtifactName": "eb-pkg-e2e-1.0.1-arm64.pkg",
+    },
+  ],
+}
+`;
+
+exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 4`] = `
+{
+  "CFBundleDisplayName": "EB Pkg E2E",
+  "CFBundleExecutable": "EB Pkg E2E",
+  "CFBundleIconFile": "icon.icns",
+  "CFBundleIdentifier": "build.electron.test.pkg.install",
+  "CFBundleInfoDictionaryVersion": "6.0",
+  "CFBundleName": "EB Pkg E2E",
+  "CFBundlePackageType": "APPL",
+  "CFBundleShortVersionString": "1.0.1",
+  "ElectronAsarIntegrity": {
+    "Resources/app.asar": {
+      "algorithm": "SHA256",
+      "hash": "hash",
+    },
+  },
+  "LSApplicationCategoryType": "your.app.category.type",
+  "LSEnvironment": {
+    "MallocNanoZone": "0",
+  },
+  "NSAppTransportSecurity": {
+    "NSAllowsLocalNetworking": true,
+    "NSExceptionDomains": {
+      "127.0.0.1": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+      "localhost": {
+        "NSIncludesSubdomains": false,
+        "NSTemporaryExceptionAllowsInsecureHTTPLoads": true,
+        "NSTemporaryExceptionAllowsInsecureHTTPSLoads": false,
+        "NSTemporaryExceptionMinimumTLSVersion": "1.0",
+        "NSTemporaryExceptionRequiresForwardSecrecy": false,
+      },
+    },
+  },
+  "NSAudioCaptureUsageDescription": "This app needs access to audio capture",
+  "NSBluetoothAlwaysUsageDescription": "This app needs access to Bluetooth",
+  "NSBluetoothPeripheralUsageDescription": "This app needs access to Bluetooth",
+  "NSHighResolutionCapable": true,
+  "NSPrefersDisplaySafeAreaCompatibilityMode": false,
+  "NSPrincipalClass": "AtomApplication",
+  "NSSupportsAutomaticGraphicsSwitching": true,
+}
+`;
+
+exports[`pkg install as a device management tool runs it > upgrade over a running copy, then a downgrade 5`] = `
+{
+  "installedVersion": "1.0.1",
+  "installerExitCode": 0,
+  "receiptVersion": "1.0.0",
+}
+`;
