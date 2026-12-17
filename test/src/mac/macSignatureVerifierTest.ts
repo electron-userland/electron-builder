@@ -79,7 +79,12 @@ describe("macSignatureVerifier", () => {
   test("pkgutilSignatureProblem accepts any signed status, and rejects a missing, invalid or revoked signature", ({ expect }) => {
     const pkgutil = (status: string) => `Package "My.pkg":\n   Status: ${status}\n   Certificate Chain:\n`
     // any valid signature counts, even one by an untrusted or expired certificate
-    for (const status of ["signed by a certificate trusted by macOS", "signed by a certificate trusted by macOS", "signed by untrusted certificate", "signed Apple Software"]) {
+    for (const status of [
+      "signed by a developer certificate issued by Apple for distribution",
+      "signed by a certificate trusted by macOS",
+      "signed by untrusted certificate",
+      "signed Apple Software",
+    ]) {
       expect(pkgutilSignatureProblem(pkgutil(status)), status).toBeNull()
     }
     expect(pkgutilSignatureProblem(pkgutil("no signature"))).toBe("pkgutil --check-signature: no signature")
@@ -213,6 +218,8 @@ describe.ifMac("macSignatureVerifier with Apple's tools", () => {
   test("an ad-hoc signature and no signature have no trusted timestamp", async ({ expect, tmpDir }) => {
     const binary = path.join(await tmpDir.createTempDir(), "tool")
     await copyFile("/usr/bin/true", binary)
+    // the copy keeps the platform signature embedded in the Mach-O file: remove it to get an unsigned binary
+    await exec("/usr/bin/codesign", ["--remove-signature", binary])
     expect(await checkCodeSignatureTimestamp(binary)).toBe("not signed")
     await exec("/usr/bin/codesign", ["--sign", "-", "--force", binary])
     expect(await checkCodeSignatureTimestamp(binary)).toContain("ad-hoc signed")
