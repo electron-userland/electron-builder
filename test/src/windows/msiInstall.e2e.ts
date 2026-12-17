@@ -1,7 +1,8 @@
 // Installs the MSI the `msi` target builds, with msiexec on the Windows runner (an elevated session), and checks what Windows
 // Installer did with it: where the files went, how the product is registered, what an upgrade and a downgrade do, and that an
 // uninstall removes the install directory, both shortcuts and the registration. The msi suite (msiTestSuite.ts) compiles the same
-// project but never installs it.
+// project but never installs it. The "Intune:" tests install the way Intune runs a line-of-business MSI (as SYSTEM, `/q` and
+// nothing else) and evaluate its detection rules (#10758).
 //
 // Every test builds the MSI it installs (two for the upgrade): the tmpDir fixture, which holds them, ends with the test.
 
@@ -17,10 +18,16 @@ import { beforeEach, ExpectStatic } from "vitest"
 import {
   decodeMsiLog,
   describeMsiexecResult,
+  evaluateIntuneDetectionRules,
+  IntuneDetectionRule,
   MsiexecAccount,
+  MsiIdentity,
+  MsiUninstallEntry,
   queryMsiUninstallEntries,
   queryWindowsSession,
+  readMsiIdentity,
   runMsiexec,
+  runMsiexecAsIs,
   uninstallMsiProducts,
   WindowsSession,
 } from "../helpers/msiexec"
@@ -112,8 +119,11 @@ function systemProfilePrograms(): string {
   return path.join(systemProfile(), "AppData", "Local", "Programs")
 }
 
-/** Builds the MSI of `product` at `version` and keeps it, with the hashes of the app it packages, in the temp dir of the test. */
-async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduct, version: string): Promise<BuiltMsi> {
+/**
+ * Builds the MSI of `product` at `version` and keeps it, with the hashes of the app it packages, in the temp dir of the test.
+ * `upgradeCode`: msi.upgradeCode, which otherwise is derived from the appId.
+ */
+async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduct, version: string, upgradeCode?: string): Promise<BuiltMsi> {
   let built: BuiltMsi | null = null
   await app(
     expect,
@@ -125,7 +135,7 @@ async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduc
         extraMetadata: { name: product.name, version },
         // the fourth field of the MSI ProductVersion: otherwise taken from the BUILD_NUMBER-like variables of a CI system
         buildNumber: "0",
-        msi: { perMachine: product.perMachine },
+        msi: { perMachine: product.perMachine, ...(upgradeCode == null ? {} : { upgradeCode }) },
       },
     },
     {
@@ -187,6 +197,40 @@ function expectRemoved(expect: ExpectStatic, product: MsiProduct, layout: Instal
 }
 
 /**
+ * Runs msiexec as SYSTEM with `args` and nothing else, the way Intune runs a line-of-business MSI (`/i <file> /q`, `/x <ProductCode> /q`),
+ * and fails unless it exits with 0. There is no log: the message has the exit code only.
+ */
+async function intuneMsiexec(expect: ExpectStatic, args: ReadonlyArray<string>): Promise<void> {
+  const result = await runMsiexecAsIs(args, undefined, "system")
+  expect(result.code, await describeMsiexecResult(result)).toBe(0)
+}
+
+/** Every Uninstall entry of `product`: HKLM in both views, the Uninstall key of SYSTEM and that of the runner user. */
+function allUninstallEntries(product: MsiProduct): Array<MsiUninstallEntry> {
+  return [...queryMsiUninstallEntries(product.productName, "system"), ...queryMsiUninstallEntries(product.productName).filter(it => it.hive === "HKCU")]
+}
+
+function uninstallKeyPath(productCode: string): string {
+  return `SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${productCode}`
+}
+
+/**
+ * The detection rules an Intune admin sets for the version `identity` of an app installed per-machine: its MSI product code and
+ * version, the version of its executable `exe`, and DisplayVersion of its Uninstall key.
+ */
+function intuneDetectionRules(identity: MsiIdentity, exe: string): Array<IntuneDetectionRule> {
+  return [
+    { type: "msiProductCode", productCode: identity.productCode, productVersion: identity.productVersion },
+    { type: "fileVersion", path: exe, version: identity.productVersion },
+    { type: "registryValue", keyPath: uninstallKeyPath(identity.productCode), valueName: "DisplayVersion", version: identity.productVersion },
+  ]
+}
+
+async function detect(tmpDir: TmpDir, rules: ReadonlyArray<IntuneDetectionRule>): Promise<Array<boolean>> {
+  return evaluateIntuneDetectionRules(rules, await tmpDir.createTempDir({ prefix: "intune-detect" }))
+}
+
+/**
  * Runs `run` with no installation of `product` before it (an aborted earlier run can leave one) and none after it, whether it
  * passes or fails: a product left installed turns the install of the next test into an upgrade. `account` uninstalls: a per-user
  * installation can only be removed by the account that has it.
@@ -207,7 +251,7 @@ describe.heavy.ifWindows("msi install", () => {
   // administrator can register a task that runs as SYSTEM. The GitHub runner is elevated; a normal shell on a developer machine
   // is not, and there only the per-user test runs.
   beforeEach(context => {
-    if ((context.task.name.startsWith("per-machine:") || context.task.name.startsWith("SYSTEM:")) && !windowsSession().elevated) {
+    if (["per-machine:", "SYSTEM:", "Intune:"].some(prefix => context.task.name.startsWith(prefix)) && !windowsSession().elevated) {
       context.skip()
     }
   })
@@ -355,6 +399,123 @@ describe.heavy.ifWindows("msi install", () => {
         await msiexec(expect, tmpDir, "uninstall-system", ["/x", msi.file], "system")
         expect(existsSync(installDir), `${installDir} is removed`).toBe(false)
         expect(queryMsiUninstallEntries(PER_USER.productName, "system")).toEqual([])
+      },
+      "system"
+    )
+  )
+  // Intune runs a line-of-business MSI as SYSTEM with one argument added, /q: no /norestart, no log, no property. It then decides
+  // whether the app is installed with the detection rules an admin set, evaluated as SYSTEM too.
+  test("Intune: per-machine installs and upgrades with /q as SYSTEM, and the detection rules follow", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const layout = perMachineLayout(PER_MACHINE)
+      const oldMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
+      const newMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1")
+      const oldIdentity = readMsiIdentity(oldMsi.file)
+      const newIdentity = readMsiIdentity(newMsi.file)
+      // what makes 1.0.1 a major upgrade of 1.0.0: the versions share the UpgradeCode, and each has a ProductCode of its own
+      expect(newIdentity.upgradeCode).toBe(oldIdentity.upgradeCode)
+      expect(newIdentity.productCode).not.toBe(oldIdentity.productCode)
+      expect([oldIdentity.productVersion, newIdentity.productVersion]).toEqual(["1.0.0.0", "1.0.1.0"])
+      // the rules of both versions in one SYSTEM run: [1.0.0 product code, file version, registry, then the same for 1.0.1]
+      const rules = [...intuneDetectionRules(oldIdentity, layout.exe), ...intuneDetectionRules(newIdentity, layout.exe)]
+      expect(await detect(tmpDir, rules), "nothing is detected before the install").toEqual([false, false, false, false, false, false])
+
+      await intuneMsiexec(expect, ["/i", oldMsi.file, "/q"])
+      await expectInstalled(expect, layout, oldMsi)
+      expect(allUninstallEntries(PER_MACHINE)).toEqual([{ hive: "HKLM", productCode: oldIdentity.productCode, displayName: PER_MACHINE.productName, displayVersion: "1.0.0.0" }])
+      expect(await detect(tmpDir, rules), "1.0.0 is detected, 1.0.1 is not").toEqual([true, true, true, false, false, false])
+
+      await intuneMsiexec(expect, ["/i", newMsi.file, "/q"])
+      await expectInstalled(expect, layout, newMsi)
+      // one entry: the upgrade removed 1.0.0, so Apps & features (and an inventory that reads it) lists the app once
+      expect(allUninstallEntries(PER_MACHINE)).toEqual([{ hive: "HKLM", productCode: newIdentity.productCode, displayName: PER_MACHINE.productName, displayVersion: "1.0.1.0" }])
+      expect(await detect(tmpDir, rules), "1.0.1 is detected, 1.0.0 is not").toEqual([false, false, false, true, true, true])
+
+      // Intune uninstalls a line-of-business MSI by its product code
+      await intuneMsiexec(expect, ["/x", newIdentity.productCode, "/q"])
+      expectRemoved(expect, PER_MACHINE, layout)
+      expect(allUninstallEntries(PER_MACHINE)).toEqual([])
+      expect(await detect(tmpDir, rules), "nothing is detected after the uninstall").toEqual([false, false, false, false, false, false])
+    })
+  )
+
+  // The known-bad case of the UpgradeCode and single-entry checks above: a version built with another UpgradeCode (msi.upgradeCode
+  // set in one build only) is another product. Windows Installer installs it next to the old one, which stays registered.
+  test("Intune: a version with another UpgradeCode installs next to the old one", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const otherUpgradeCode = "6F2D3C1B-0E4A-4B5C-8D7E-9FA0B1C2D3E4"
+      const oldMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
+      const newMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1", otherUpgradeCode)
+      const oldIdentity = readMsiIdentity(oldMsi.file)
+      const newIdentity = readMsiIdentity(newMsi.file)
+      expect(newIdentity.upgradeCode).toBe(`{${otherUpgradeCode}}`)
+      expect(newIdentity.upgradeCode).not.toBe(oldIdentity.upgradeCode)
+
+      await intuneMsiexec(expect, ["/i", oldMsi.file, "/q"])
+      await intuneMsiexec(expect, ["/i", newMsi.file, "/q"])
+      const entries = allUninstallEntries(PER_MACHINE)
+      expect(entries.map(it => it.productCode).sort()).toEqual([oldIdentity.productCode, newIdentity.productCode].sort())
+      expect(entries.map(it => it.displayVersion).sort()).toEqual(["1.0.0.0", "1.0.1.0"])
+      // both versions pass their detection rules at once (the file rule of 1.0.0 aside: 1.0.1 overwrote the executable)
+      const layout = perMachineLayout(PER_MACHINE)
+      const rules = [...intuneDetectionRules(oldIdentity, layout.exe), ...intuneDetectionRules(newIdentity, layout.exe)]
+      expect(await detect(tmpDir, rules)).toEqual([true, false, true, true, true, true])
+    })
+  )
+
+  // Records what the default scope (perMachine: false) does when Intune installs it as SYSTEM with /q. It is not a check of what
+  // should happen: website/docs/msi.md warns about it, and changing the default is out of scope here (#10758). The app lands in the
+  // profile of SYSTEM, where no signed-in user finds it, while the rules that look at the MSI and at HKLM report it as installed.
+  test("Intune: per-user (the default) with /q as SYSTEM, as it is", options, ({ expect, tmpDir }) =>
+    withCleanMachine(
+      tmpDir,
+      PER_USER,
+      async () => {
+        const msi = await buildMsi(expect, tmpDir, PER_USER, "1.0.0")
+        const identity = readMsiIdentity(msi.file)
+        const exeName = `${PER_USER.productName}.exe`
+        const locations: Record<string, string> = {
+          "Program Files": path.join(programFiles(), PER_USER.productName),
+          "Program Files (package name)": path.join(programFiles(), PER_USER.name),
+          "SYSTEM profile": path.join(systemProfilePrograms(), PER_USER.name),
+          "runner user profile": perUserLayout(PER_USER).installDir,
+        }
+
+        const install = await runMsiexecAsIs(["/i", msi.file, "/q"], undefined, "system")
+        const [productCode, fileInProgramFiles, registry, fileInSystemProfile] = await detect(tmpDir, [
+          ...intuneDetectionRules(identity, path.join(locations["Program Files"], exeName)),
+          { type: "fileVersion", path: path.join(locations["SYSTEM profile"], exeName), version: identity.productVersion },
+        ])
+        expect({
+          msiScope: { ALLUSERS: identity.allUsers, MSIINSTALLPERUSER: identity.msiInstallPerUser },
+          exitCode: install.code,
+          installedIn: Object.keys(locations).filter(name => existsSync(path.join(locations[name], exeName))),
+          uninstallEntries: allUninstallEntries(PER_USER).map(it => `${it.hive} ${it.displayVersion}`),
+          detectedAsSystem: { productCode, fileInProgramFiles, registry, fileInSystemProfile },
+        }).toMatchInlineSnapshot(`
+          {
+            "detectedAsSystem": {
+              "fileInProgramFiles": false,
+              "fileInSystemProfile": true,
+              "productCode": true,
+              "registry": true,
+            },
+            "exitCode": 0,
+            "installedIn": [
+              "SYSTEM profile",
+            ],
+            "msiScope": {
+              "ALLUSERS": "2",
+              "MSIINSTALLPERUSER": "1",
+            },
+            "uninstallEntries": [
+              "HKLM 1.0.0.0",
+            ],
+          }
+        `)
+
+        await intuneMsiexec(expect, ["/x", identity.productCode, "/q"])
+        expect(allUninstallEntries(PER_USER)).toEqual([])
       },
       "system"
     )

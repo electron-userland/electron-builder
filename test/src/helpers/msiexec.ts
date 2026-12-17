@@ -1,5 +1,5 @@
 import { execFileSync } from "child_process"
-import { readFile } from "fs/promises"
+import { readFile, writeFile } from "fs/promises"
 import * as path from "path"
 import { runWindowsInstaller } from "../updater/blackboxInstallWindows"
 
@@ -9,7 +9,8 @@ const MSIEXEC_ALREADY_RUNNING = 1618
 export interface MsiexecResult {
   readonly args: ReadonlyArray<string>
   readonly code: number | null
-  readonly logFile: string
+  /** null: the command line has no `/l*v`, as {@link runMsiexecAsIs} runs it */
+  readonly logFile: string | null
 }
 
 /** An MSI product in an Uninstall registry key ("Apps & features"), as {@link queryMsiUninstallEntries} finds it. */
@@ -72,23 +73,42 @@ export type MsiexecAccount = "current" | "system"
  * Runs `msiexec <args> /qn /norestart /l*v <logFile>` as `account` and resolves with its exit code. Waits and runs it again while
  * another installation holds the Windows Installer mutex (exit code 1618), which a Windows update or another test can do on a CI runner.
  */
-export async function runMsiexec(args: ReadonlyArray<string>, logFile: string, timeoutMs = 5 * 60 * 1000, account: MsiexecAccount = "current"): Promise<MsiexecResult> {
+export async function runMsiexec(
+  args: ReadonlyArray<string>,
+  logFile: string,
+  timeoutMs = 5 * 60 * 1000,
+  account: MsiexecAccount = "current"
+): Promise<MsiexecResult & { readonly logFile: string }> {
   const allArgs = [...args, "/qn", "/norestart", "/l*v", logFile]
+  return { args: allArgs, code: await runMsiexecUntilNotBusy(allArgs, timeoutMs, account), logFile }
+}
+
+/**
+ * Runs `msiexec <args>` as `account`, with no argument added: no `/norestart` and no log. A device management tool runs an MSI that
+ * way, e.g. Intune a line-of-business MSI as SYSTEM with `/i <file> /q` (install) and `/x <ProductCode> /q` (uninstall). Waits for
+ * another installation (1618) like {@link runMsiexec}.
+ */
+export async function runMsiexecAsIs(args: ReadonlyArray<string>, timeoutMs = 5 * 60 * 1000, account: MsiexecAccount = "current"): Promise<MsiexecResult> {
+  return { args: [...args], code: await runMsiexecUntilNotBusy(args, timeoutMs, account), logFile: null }
+}
+
+async function runMsiexecUntilNotBusy(args: ReadonlyArray<string>, timeoutMs: number, account: MsiexecAccount): Promise<number | null> {
   let code: number | null = null
   for (let attempt = 0; attempt < 12; attempt++) {
-    code = account === "system" ? runAsSystem("msiexec.exe", allArgs, timeoutMs) : await runWindowsInstaller("msiexec.exe", allArgs, timeoutMs)
+    code = account === "system" ? runAsSystem("msiexec.exe", args, timeoutMs) : await runWindowsInstaller("msiexec.exe", args, timeoutMs)
     if (code !== MSIEXEC_ALREADY_RUNNING) {
       break
     }
     console.log(`msiexec ${args.join(" ")}: another installation is in progress (1618), retrying in 10 s`)
     await new Promise(resolve => setTimeout(resolve, 10 * 1000))
   }
-  return { args: allArgs, code, logFile }
+  return code
 }
 
 /** What an msiexec run did, with the tail of its log: the message of the assertion on its exit code. */
 export async function describeMsiexecResult(result: MsiexecResult): Promise<string> {
-  return `msiexec ${result.args.join(" ")} exited with code ${result.code}. Tail of ${result.logFile}:\n${await readMsiLogTail(result.logFile)}`
+  const summary = `msiexec ${result.args.join(" ")} exited with code ${result.code}.`
+  return result.logFile == null ? `${summary} (no log: the command line has no /l*v)` : `${summary} Tail of ${result.logFile}:\n${await readMsiLogTail(result.logFile)}`
 }
 
 /**
@@ -297,4 +317,157 @@ export async function uninstallMsiProducts(displayName: string, logDir: string, 
       console.warn(`Cannot uninstall ${entry.productCode} ("${displayName}"): ${error.message}`)
     }
   }
+}
+
+/** What identifies an MSI to Windows Installer and to a device management tool, from its Property table. */
+export interface MsiIdentity {
+  /** a new one for every build (Product/@Id="*"): a major upgrade replaces the product with this code by one with another */
+  readonly productCode: string
+  /** the same for every version of a product: a major upgrade finds the installed version by it */
+  readonly upgradeCode: string
+  readonly productVersion: string
+  /** the install scope of the package: "1" per-machine, "2" with MSIINSTALLPERUSER "1" per-user; null when it is not in the table */
+  readonly allUsers: string | null
+  readonly msiInstallPerUser: string | null
+}
+
+const GUID = /^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$/
+
+/** Parses what the script of {@link readMsiIdentity} prints: the Property table as one object. */
+export function parseMsiIdentity(json: string): MsiIdentity {
+  // trim: also removes a byte order mark, which JSON.parse does not accept
+  const parsed: unknown = JSON.parse(json.trim())
+  const properties = parsed != null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
+  const { ProductCode: productCode, UpgradeCode: upgradeCode, ProductVersion: productVersion, ALLUSERS: allUsers, MSIINSTALLPERUSER: msiInstallPerUser } = properties
+  if (typeof productCode !== "string" || !GUID.test(productCode) || typeof upgradeCode !== "string" || !GUID.test(upgradeCode) || typeof productVersion !== "string") {
+    throw new Error(`Unexpected MSI Property table: ${json.trim()}`)
+  }
+  return {
+    productCode,
+    upgradeCode,
+    productVersion,
+    allUsers: typeof allUsers === "string" ? allUsers : null,
+    msiInstallPerUser: typeof msiInstallPerUser === "string" ? msiInstallPerUser : null,
+  }
+}
+
+// WindowsInstaller.Installer has no type library that PowerShell can bind to, so its members are called through InvokeMember.
+// OpenDatabase mode 0: msiOpenDatabaseModeReadOnly.
+const READ_MSI_PROPERTIES_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "function Invoke-Member($target, [string]$name, [string]$kind, [object[]]$arguments) { $target.GetType().InvokeMember($name, $kind, $null, $target, $arguments) }",
+  "$installer = New-Object -ComObject WindowsInstaller.Installer",
+  "$database = Invoke-Member $installer 'OpenDatabase' 'InvokeMethod' @($env:EB_MSI_FILE, 0)",
+  "$view = Invoke-Member $database 'OpenView' 'InvokeMethod' @('SELECT `Property`, `Value` FROM `Property`')",
+  "Invoke-Member $view 'Execute' 'InvokeMethod' $null | Out-Null",
+  "$properties = [ordered]@{}",
+  "while ($true) {",
+  "  $record = Invoke-Member $view 'Fetch' 'InvokeMethod' $null",
+  "  if ($null -eq $record) { break }",
+  "  $properties[(Invoke-Member $record 'StringData' 'GetProperty' @(1))] = Invoke-Member $record 'StringData' 'GetProperty' @(2)",
+  "}",
+  "Invoke-Member $view 'Close' 'InvokeMethod' $null | Out-Null",
+  "ConvertTo-Json -InputObject ([pscustomobject]$properties) -Compress",
+].join("\n")
+
+/** The ProductCode, the UpgradeCode, the ProductVersion and the install scope of the MSI `file`, read from its Property table. */
+export function readMsiIdentity(file: string): MsiIdentity {
+  return parseMsiIdentity(runPowerShell(READ_MSI_PROPERTIES_SCRIPT, { ...process.env, EB_MSI_FILE: file }))
+}
+
+/**
+ * A detection rule of an Intune Win32 or line-of-business app, which the Intune Management Extension evaluates as SYSTEM, in the
+ * 64-bit view of the registry and of the file system, to decide whether the app is installed. Versions are compared as
+ * System.Version, a field that is not there counting as 0.
+ * - msiProductCode: the MSI product code is installed (MsiQueryProductState: INSTALLSTATE_DEFAULT), and, when `productVersion`
+ *   is given, its ProductVersion equals it.
+ * - fileVersion: the file exists and its version (the fixed file info of its version resource) equals `version`.
+ * - registryValue: the HKEY_LOCAL_MACHINE key `keyPath` has the value `valueName`, and it equals `version`.
+ */
+export type IntuneDetectionRule =
+  | { readonly type: "msiProductCode"; readonly productCode: string; readonly productVersion?: string }
+  | { readonly type: "fileVersion"; readonly path: string; readonly version: string }
+  | { readonly type: "registryValue"; readonly keyPath: string; readonly valueName: string; readonly version: string }
+
+const DETECTION_SCRIPT = [
+  "param([string]$RulesFile, [string]$ResultFile)",
+  "$ErrorActionPreference = 'Stop'",
+  "function Invoke-Member($target, [string]$name, [string]$kind, [object[]]$arguments) { $target.GetType().InvokeMember($name, $kind, $null, $target, $arguments) }",
+  // a field that is not there counts as 0: 1.0.0 equals 1.0.0.0
+  "function ConvertTo-FullVersion([string]$text) {",
+  "  $version = $null",
+  "  if (-not [version]::TryParse($text, [ref]$version)) { return $null }",
+  "  return New-Object version $version.Major, $version.Minor, ([math]::Max($version.Build, 0)), ([math]::Max($version.Revision, 0))",
+  "}",
+  "function Test-VersionEquals([string]$actual, [string]$expected) {",
+  "  $actualVersion = ConvertTo-FullVersion $actual",
+  "  $expectedVersion = ConvertTo-FullVersion $expected",
+  "  return $null -ne $actualVersion -and $null -ne $expectedVersion -and $actualVersion -eq $expectedVersion",
+  "}",
+  "$rules = @(ConvertFrom-Json -InputObject (Get-Content -LiteralPath $RulesFile -Raw -Encoding UTF8))",
+  "$installer = New-Object -ComObject WindowsInstaller.Installer",
+  "$results = @()",
+  "foreach ($rule in $rules) {",
+  "  $detected = $false",
+  "  switch ($rule.type) {",
+  "    'msiProductCode' {",
+  // INSTALLSTATE_DEFAULT (5): installed for the account that asks, here SYSTEM; -1 (unknown) for a product that is not
+  "      $detected = (Invoke-Member $installer 'ProductState' 'GetProperty' @($rule.productCode)) -eq 5",
+  "      if ($detected -and $null -ne $rule.productVersion) {",
+  "        $detected = Test-VersionEquals (Invoke-Member $installer 'ProductInfo' 'GetProperty' @($rule.productCode, 'VersionString')) $rule.productVersion",
+  "      }",
+  "    }",
+  "    'fileVersion' {",
+  "      if (Test-Path -LiteralPath $rule.path -PathType Leaf) {",
+  "        $info = (Get-Item -LiteralPath $rule.path).VersionInfo",
+  "        $detected = Test-VersionEquals ('{0}.{1}.{2}.{3}' -f $info.FileMajorPart, $info.FileMinorPart, $info.FileBuildPart, $info.FilePrivatePart) $rule.version",
+  "      }",
+  "    }",
+  "    'registryValue' {",
+  "      $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64').OpenSubKey($rule.keyPath)",
+  "      if ($null -ne $key) {",
+  "        try { $detected = Test-VersionEquals ([string]$key.GetValue($rule.valueName)) $rule.version } finally { $key.Close() }",
+  "      }",
+  "    }",
+  '    default { throw "Unknown detection rule type: $($rule.type)" }',
+  "  }",
+  "  $results += [bool]$detected",
+  "}",
+  "Set-Content -LiteralPath $ResultFile -Value (ConvertTo-Json -InputObject @($results) -Compress) -Encoding UTF8",
+].join("\r\n")
+
+/** Parses the result file of {@link evaluateIntuneDetectionRules}: one boolean per rule, in the order of the rules. */
+export function parseDetectionResults(json: string, ruleCount: number): Array<boolean> {
+  // trim: also removes the byte order mark that Set-Content -Encoding UTF8 writes
+  const parsed: unknown = JSON.parse(json.trim())
+  const results = Array.isArray(parsed) ? parsed : [parsed]
+  if (results.length !== ruleCount || !results.every(it => typeof it === "boolean")) {
+    throw new Error(`Unexpected detection results for ${ruleCount} rules: ${json.trim()}`)
+  }
+  return results as Array<boolean>
+}
+
+function windowsPowerShellExe(): string {
+  return path.win32.join(process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+}
+
+/**
+ * Evaluates `rules` as SYSTEM, as the Intune Management Extension does, and returns whether each one detects the app. The script,
+ * the rules and the result are files in `workDir`, which SYSTEM can read and write: the command line of the scheduled task stays
+ * short. Throws when PowerShell does not exit with 0, so that a script error never reads as "not detected".
+ */
+export async function evaluateIntuneDetectionRules(rules: ReadonlyArray<IntuneDetectionRule>, workDir: string): Promise<Array<boolean>> {
+  const scriptFile = path.join(workDir, "detect.ps1")
+  const rulesFile = path.join(workDir, "rules.json")
+  const resultFile = path.join(workDir, "result.json")
+  // a BOM: Windows PowerShell 5.1 reads a script without one in the ANSI code page
+  await writeFile(scriptFile, `\uFEFF${DETECTION_SCRIPT}`, "utf8")
+  await writeFile(rulesFile, JSON.stringify(rules), "utf8")
+  const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptFile, rulesFile, resultFile]
+  const code = runAsSystem(windowsPowerShellExe(), args, 2 * 60 * 1000)
+  if (code !== 0) {
+    throw new Error(`The detection script exited with code ${code} as SYSTEM: ${windowsCommandLine(args)}`)
+  }
+  return parseDetectionResults(await readFile(resultFile, "utf8"), rules.length)
 }

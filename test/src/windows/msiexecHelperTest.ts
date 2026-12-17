@@ -1,15 +1,22 @@
 import { execFileSync } from "child_process"
-import { writeFile } from "fs/promises"
+import { writeFileSync } from "fs"
+import { readFile, writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, expect, vi } from "vitest"
 import {
   decodeMsiLog,
   describeMsiexecResult,
+  evaluateIntuneDetectionRules,
+  IntuneDetectionRule,
+  parseDetectionResults,
+  parseMsiIdentity,
   parseMsiUninstallEntries,
   parseScheduledTaskResult,
   parseWindowsSession,
+  readMsiIdentity,
   readMsiLogTail,
   runMsiexec,
+  runMsiexecAsIs,
   uninstallMsiProducts,
   windowsCommandLine,
 } from "../helpers/msiexec"
@@ -314,5 +321,177 @@ describe("uninstallMsiProducts", () => {
     expect(powershell.mock.calls[0][2]?.env?.EB_MSI_DISPLAY_NAME).toBe("EB MSI")
     expect(powershell.mock.calls[0][2]?.env?.EB_MSI_USER_UNINSTALL_KEY).toBe("Registry::HKEY_USERS\\S-1-5-18\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
     expect(powershell.mock.calls[1][2]?.env?.EB_TASK_ARGUMENTS).toMatch(/^\/x \{0A1B2C3D-0000-1111-2222-333344445555\} \/qn \/norestart \/l\*v /)
+  })
+})
+
+// Intune runs a line-of-business MSI with one argument added: `msiexec /i <file> /q`. Anything runMsiexec adds would change the run.
+describe("runMsiexecAsIs", () => {
+  const installer = vi.mocked(runWindowsInstaller)
+  const powershell = vi.mocked(execFileSync)
+
+  afterEach(() => {
+    vi.useRealTimers()
+    installer.mockReset()
+    powershell.mockReset()
+  })
+
+  test("runs msiexec with the arguments it is given and nothing else", async () => {
+    installer.mockResolvedValue(0)
+
+    const result = await runMsiexecAsIs(["/i", "C:\\tmp\\EB MSI 1.0.0.msi", "/q"])
+
+    expect(result).toEqual({ args: ["/i", "C:\\tmp\\EB MSI 1.0.0.msi", "/q"], code: 0, logFile: null })
+    expect(installer.mock.calls).toEqual([["msiexec.exe", ["/i", "C:\\tmp\\EB MSI 1.0.0.msi", "/q"], 5 * 60 * 1000]])
+  })
+
+  test("as SYSTEM, the command line of the scheduled task has the arguments alone", async () => {
+    powershell.mockReturnValue('{"lastTaskResult":0}')
+
+    const result = await runMsiexecAsIs(["/x", "{0A1B2C3D-0000-1111-2222-333344445555}", "/q"], undefined, "system")
+
+    expect(result).toEqual({ args: ["/x", "{0A1B2C3D-0000-1111-2222-333344445555}", "/q"], code: 0, logFile: null })
+    expect(installer).not.toHaveBeenCalled()
+    expect(powershell.mock.calls[0][2]?.env?.EB_TASK_FILE).toBe("msiexec.exe")
+    expect(powershell.mock.calls[0][2]?.env?.EB_TASK_ARGUMENTS).toBe("/x {0A1B2C3D-0000-1111-2222-333344445555} /q")
+  })
+
+  test("runs again while another installation is in progress (1618)", async () => {
+    vi.useFakeTimers()
+    installer.mockResolvedValueOnce(1618).mockResolvedValueOnce(1603)
+
+    const pending = runMsiexecAsIs(["/i", "app.msi", "/q"])
+    await vi.advanceTimersByTimeAsync(10 * 1000)
+
+    expect((await pending).code).toBe(1603)
+    expect(installer).toHaveBeenCalledTimes(2)
+  })
+
+  test("a run without a log is described by its exit code, without reading a log", async () => {
+    const message = await describeMsiexecResult({ args: ["/i", "app.msi", "/q"], code: 1603, logFile: null })
+
+    expect(message).toBe("msiexec /i app.msi /q exited with code 1603. (no log: the command line has no /l*v)")
+  })
+})
+
+describe("MSI identity", () => {
+  const properties = {
+    ProductCode: "{0A1B2C3D-0000-1111-2222-333344445555}",
+    UpgradeCode: "{FFFFFFFF-0000-1111-2222-333344445555}",
+    ProductVersion: "1.0.1.0",
+    ProductName: "EB MSI",
+    ALLUSERS: "2",
+    MSIINSTALLPERUSER: "1",
+  }
+  const identity = {
+    productCode: properties.ProductCode,
+    upgradeCode: properties.UpgradeCode,
+    productVersion: "1.0.1.0",
+    allUsers: "2",
+    msiInstallPerUser: "1",
+  }
+
+  test("the codes, the version and the install scope, with or without a byte order mark", () => {
+    expect(parseMsiIdentity(`${JSON.stringify(properties)}\r\n`)).toEqual(identity)
+    expect(parseMsiIdentity(`\uFEFF${JSON.stringify(properties)}`)).toEqual(identity)
+  })
+
+  test("a package without ALLUSERS or MSIINSTALLPERUSER", () => {
+    const { ALLUSERS, MSIINSTALLPERUSER, ...perMachineDefault } = properties
+    expect([ALLUSERS, MSIINSTALLPERUSER]).toEqual(["2", "1"])
+    expect(parseMsiIdentity(JSON.stringify(perMachineDefault))).toEqual({ ...identity, allUsers: null, msiInstallPerUser: null })
+  })
+
+  test("a table without a ProductCode or an UpgradeCode in braces is an error, not an identity", () => {
+    expect(() => parseMsiIdentity(JSON.stringify({ ...properties, UpgradeCode: undefined }))).toThrow("Unexpected MSI Property table")
+    expect(() => parseMsiIdentity(JSON.stringify({ ...properties, ProductCode: "0A1B2C3D-0000-1111-2222-333344445555" }))).toThrow("Unexpected MSI Property table")
+    expect(() => parseMsiIdentity(JSON.stringify({ ...properties, ProductVersion: 1 }))).toThrow("Unexpected MSI Property table")
+    expect(() => parseMsiIdentity(JSON.stringify([properties]))).toThrow("Unexpected MSI Property table")
+    expect(() => parseMsiIdentity("Exception calling InvokeMember")).toThrow(SyntaxError)
+  })
+
+  test("reads the Property table of the file with PowerShell", () => {
+    const powershell = vi.mocked(execFileSync)
+    powershell.mockReturnValueOnce(JSON.stringify(properties))
+
+    expect(readMsiIdentity("C:\\tmp\\EB MSI 1.0.1.msi")).toEqual(identity)
+    expect(powershell.mock.calls[0][0]).toBe("powershell.exe")
+    expect(powershell.mock.calls[0][2]?.env?.EB_MSI_FILE).toBe("C:\\tmp\\EB MSI 1.0.1.msi")
+    const args = powershell.mock.calls[0][1]
+    const script = Buffer.from(String(args?.[args.length - 1]), "base64").toString("utf16le")
+    expect(script).toContain("'OpenDatabase' 'InvokeMethod' @($env:EB_MSI_FILE, 0)")
+    powershell.mockReset()
+  })
+})
+
+describe("Intune detection rules", () => {
+  const powershell = vi.mocked(execFileSync)
+  const rules: Array<IntuneDetectionRule> = [
+    { type: "msiProductCode", productCode: "{0A1B2C3D-0000-1111-2222-333344445555}", productVersion: "1.0.0.0" },
+    { type: "fileVersion", path: "C:\\Program Files\\EB MSI\\EB MSI.exe", version: "1.0.0.0" },
+    {
+      type: "registryValue",
+      keyPath: "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{0A1B2C3D-0000-1111-2222-333344445555}",
+      valueName: "DisplayVersion",
+      version: "1.0.0.0",
+    },
+  ]
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    powershell.mockReset()
+  })
+
+  test("one boolean per rule, with or without a byte order mark", () => {
+    expect(parseDetectionResults("[true,false,true]\r\n", 3)).toEqual([true, false, true])
+    expect(parseDetectionResults("\uFEFF[false]", 1)).toEqual([false])
+    // ConvertTo-Json of a one-element array prints the element alone in some hosts
+    expect(parseDetectionResults("true", 1)).toEqual([true])
+  })
+
+  test("a result that does not answer every rule with a boolean is an error, not a detection", () => {
+    expect(() => parseDetectionResults("[true,false]", 3)).toThrow("Unexpected detection results for 3 rules")
+    expect(() => parseDetectionResults('[true,"False",true]', 3)).toThrow("Unexpected detection results")
+    expect(() => parseDetectionResults("[]", 1)).toThrow("Unexpected detection results")
+  })
+
+  test("evaluates the rules as SYSTEM with a script and a rules file in the work dir", async ({ tmpDir }) => {
+    vi.stubEnv("SystemRoot", "C:\\Windows")
+    const workDir = await tmpDir.createTempDir({ prefix: "intune-detect" })
+    powershell.mockImplementation(() => {
+      // what the script writes as SYSTEM: Set-Content -Encoding UTF8 starts the file with a byte order mark
+      writeFileSync(path.join(workDir, "result.json"), "\uFEFF[true,false,true]\r\n")
+      return '{"lastTaskResult":0}'
+    })
+
+    expect(await evaluateIntuneDetectionRules(rules, workDir)).toEqual([true, false, true])
+
+    expect(powershell).toHaveBeenCalledTimes(1)
+    const env = powershell.mock.calls[0][2]?.env
+    expect(env?.EB_TASK_FILE).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    const files = ["detect.ps1", "rules.json", "result.json"].map(name => path.join(workDir, name))
+    expect(env?.EB_TASK_ARGUMENTS).toBe(windowsCommandLine(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ...files]))
+    expect(JSON.parse(await readFile(path.join(workDir, "rules.json"), "utf8"))).toEqual(rules)
+    const script = await readFile(path.join(workDir, "detect.ps1"), "utf8")
+    // Windows PowerShell 5.1 reads a script file without a byte order mark in the ANSI code page
+    expect(script.startsWith("\uFEFFparam([string]$RulesFile, [string]$ResultFile)")).toBe(true)
+    for (const type of ["msiProductCode", "fileVersion", "registryValue"]) {
+      expect(script).toContain(`'${type}' {`)
+    }
+    expect(script).toContain("OpenBaseKey('LocalMachine', 'Registry64')")
+    expect(script).toContain('default { throw "Unknown detection rule type: $($rule.type)" }')
+  })
+
+  test("a script that fails as SYSTEM is an error, not a rule that does not detect", async ({ tmpDir }) => {
+    const workDir = await tmpDir.createTempDir({ prefix: "intune-detect" })
+    powershell.mockReturnValue('{"lastTaskResult":1}')
+
+    await expect(evaluateIntuneDetectionRules(rules, workDir)).rejects.toThrow("The detection script exited with code 1 as SYSTEM")
+  })
+
+  test("a script that leaves no result is an error", async ({ tmpDir }) => {
+    const workDir = await tmpDir.createTempDir({ prefix: "intune-detect" })
+    powershell.mockReturnValue('{"lastTaskResult":0}')
+
+    await expect(evaluateIntuneDetectionRules(rules, workDir)).rejects.toThrow("ENOENT")
   })
 })

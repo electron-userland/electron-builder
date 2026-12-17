@@ -1,5 +1,65 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`msi install > Intune: a version with another UpgradeCode installs next to the old one 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E Machine 1.0.0.msi",
+      "safeArtifactName": "EB-MSI-E2E-Machine-1.0.0.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi install > Intune: a version with another UpgradeCode installs next to the old one 2`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E Machine 1.0.1.msi",
+      "safeArtifactName": "EB-MSI-E2E-Machine-1.0.1.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi install > Intune: per-machine installs and upgrades with /q as SYSTEM, and the detection rules follow 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E Machine 1.0.0.msi",
+      "safeArtifactName": "EB-MSI-E2E-Machine-1.0.0.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi install > Intune: per-machine installs and upgrades with /q as SYSTEM, and the detection rules follow 2`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E Machine 1.0.1.msi",
+      "safeArtifactName": "EB-MSI-E2E-Machine-1.0.1.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi install > Intune: per-user (the default) with /q as SYSTEM, as it is 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "EB MSI E2E User 1.0.0.msi",
+      "safeArtifactName": "EB-MSI-E2E-User-1.0.0.msi",
+    },
+  ],
+}
+`;
+
 exports[`msi install > SYSTEM: per-machine installs into Program Files, not into the SYSTEM profile 1`] = `
 {
   "win": [
