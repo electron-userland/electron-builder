@@ -22,6 +22,7 @@ import {
   queryWindowsSession,
   runMsiexec,
   uninstallMsiProducts,
+  windowsProgramFiles,
   WindowsSession,
 } from "../helpers/msiexec"
 import { app, EXTENDED_TIMEOUT } from "../helpers/packTester"
@@ -82,12 +83,8 @@ function layoutIn(installDir: string, startMenuPrograms: string, desktop: string
   }
 }
 
-function programFiles(): string {
-  return process.env.ProgramW6432 ?? process.env.ProgramFiles ?? "C:\\Program Files"
-}
-
 /** Where a per-machine x64 MSI installs: ProgramFiles64Folder, and the Start Menu and the Desktop of all users. */
-function perMachineLayout(product: MsiProduct, installDir = path.join(programFiles(), product.productName)): InstallLayout {
+function perMachineLayout(product: MsiProduct, installDir = path.join(windowsProgramFiles(), product.productName)): InstallLayout {
   return layoutIn(installDir, path.join(process.env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"), windowsSession().commonDesktop, product)
 }
 
@@ -296,7 +293,7 @@ describe.heavy.ifWindows("msi install", () => {
       // empty, the files and the shortcuts are in the profile of the user): what tells the scopes apart is where the files are.
       expectRegistered(expect, PER_USER, null, "1.0.0")
       for (const dirName of [PER_USER.name, PER_USER.productName]) {
-        expect(existsSync(path.join(programFiles(), dirName)), `nothing is installed in ${path.join(programFiles(), dirName)}`).toBe(false)
+        expect(existsSync(path.join(windowsProgramFiles(), dirName)), `nothing is installed in ${path.join(windowsProgramFiles(), dirName)}`).toBe(false)
       }
       expect(existsSync(perMachineLayout(PER_USER).startMenuShortcut)).toBe(false)
       expect(existsSync(perMachineLayout(PER_USER).desktopShortcut)).toBe(false)
@@ -342,7 +339,7 @@ describe.heavy.ifWindows("msi install", () => {
         expect(existsSync(exe), `${exe} is installed`).toBe(true)
         expect(await hashFile(exe)).toBe(msi.exeHash)
         expect(await hashFile(path.join(installDir, "resources", "app.asar"))).toBe(msi.asarHash)
-        for (const dir of [path.join(programFiles(), PER_USER.name), path.join(programFiles(), PER_USER.productName), perUserLayout(PER_USER).installDir]) {
+        for (const dir of [path.join(windowsProgramFiles(), PER_USER.name), path.join(windowsProgramFiles(), PER_USER.productName), perUserLayout(PER_USER).installDir]) {
           expect(existsSync(dir), `nothing is installed in ${dir}`).toBe(false)
         }
         // registered once where the cleanup as SYSTEM looks (HKLM or the Uninstall key of SYSTEM), so a failed run is cleaned up

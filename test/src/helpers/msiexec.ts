@@ -239,6 +239,11 @@ export function queryMsiUninstallEntries(displayName: string, account: MsiexecAc
   )
 }
 
+/** Program Files of the 64-bit view, where a per-machine x64 installer puts the app, as a 32-bit or a 64-bit process sees it. */
+export function windowsProgramFiles(): string {
+  return process.env.ProgramW6432 ?? process.env.ProgramFiles ?? "C:\\Program Files"
+}
+
 /** What an install test needs to know about the Windows session it runs in, as {@link queryWindowsSession} finds it. */
 export interface WindowsSession {
   /** Whether the process has the Administrators group enabled: `msiexec /qn` cannot ask for elevation, so a per-machine install needs it. */
