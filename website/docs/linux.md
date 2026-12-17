@@ -258,7 +258,7 @@ freebsd:
 
 Archives contain the unpacked app in a single folder named after the artifact (e.g. `MyApp-1.0.0/`). Users extract them where they want and start the executable in that folder.
 
-With `linux.tarGzAutoUpdate: true` and `publish` configured, the `tar.gz` archive is an auto-update target: it ships the files electron-updater's `TarGzUpdater` reads and is listed in `latest-linux.yml`, so an app extracted into a folder the user can write to updates itself in place. See [Auto Update → Linux tar.gz](./features/auto-update.md#linux-targz).
+With `linux.tarGzAutoUpdate: true` and `publish` configured, the `tar.gz` archive is an auto-update target: it ships the files electron-updater's `TarGzUpdater` reads and is listed in `latest-linux.yml`, so an app extracted into a folder the user can write to updates itself in place. An update replaces the whole folder that contains the app's executable: anything else that users put into that folder is removed with the previous version. See [Auto Update → Linux tar.gz](./features/auto-update.md#linux-targz).
 
 ```yaml
 linux:

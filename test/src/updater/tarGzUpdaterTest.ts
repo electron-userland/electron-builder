@@ -2,7 +2,7 @@ import { afterEach, vi } from "vitest"
 import * as childProcess from "child_process"
 import { spawn, spawnSync } from "child_process"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
-import { extractedApp, extractTarGz, extractTarGzSync } from "electron-updater/src/tarGzExtractor"
+import { extractedApp, extractTarGz, extractTarGzSync, TarGzLimits } from "electron-updater/src/tarGzExtractor"
 import { removeTarGzUpdateLeftovers, resolveTarGzInstallRoot, TAR_GZ_SWAP_SCRIPT, TarGzUpdater, tarGzInstallAccessError } from "electron-updater/src/TarGzUpdater"
 import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, utimes, writeFile } from "fs/promises"
 import * as fs from "fs"
@@ -10,10 +10,11 @@ import { existsSync } from "fs"
 import * as path from "path"
 import { gzipSync } from "zlib"
 
-// pass-through: lets the updater tests make an access check fail (also as root) and see how the swap helper is started
+// pass-through: lets the updater tests make an access check fail (also as root), the extraction tests change the file system right before
+// a file is opened, and the updater tests see how the swap helper is started
 vi.mock("fs", async importOriginal => {
   const actual = await importOriginal<typeof import("fs")>()
-  return { ...actual, accessSync: vi.fn(actual.accessSync) }
+  return { ...actual, accessSync: vi.fn(actual.accessSync), openSync: vi.fn(actual.openSync) }
 })
 vi.mock("child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("child_process")>()
@@ -29,6 +30,8 @@ interface TarEntry {
   readonly mode?: number
   /** a ustar prefix (POSIX names longer than 100 bytes) */
   readonly prefix?: string
+  /** changes the header before its checksum is computed, for fields no tar writer would write */
+  readonly patch?: (header: Buffer) => void
 }
 
 type TmpDirFixture = { getTempDir: (options: { prefix: string }) => Promise<string> }
@@ -45,7 +48,7 @@ function octal(value: number, length: number): string {
 }
 
 /** A tar header: written by hand, so that entries any tar writer refuses to create (absolute, `..`, escaping links) can be tested. */
-function tarHeader({ name, type = "0", data = "", linkname = "", mode = 0o644, prefix = "" }: TarEntry, corruptChecksum = false): Buffer {
+function tarHeader({ name, type = "0", data = "", linkname = "", mode = 0o644, prefix = "", patch }: TarEntry, corruptChecksum = false): Buffer {
   const header = Buffer.alloc(512)
   header.write(name, 0, 100, "utf8")
   header.write(octal(mode, 8), 100, "latin1")
@@ -59,6 +62,7 @@ function tarHeader({ name, type = "0", data = "", linkname = "", mode = 0o644, p
   header.write("ustar\0", 257, "latin1")
   header.write("00", 263, "latin1")
   header.write(prefix, 345, 155, "utf8")
+  patch?.(header)
   let checksum = header.reduce((sum, byte) => sum + byte, 0)
   if (corruptChecksum) {
     checksum++
@@ -84,8 +88,8 @@ function tarOf(entries: ReadonlyArray<TarEntry>, { end = true }: { end?: boolean
 
 function paxRecord(key: string, value: string): string {
   const body = ` ${key}=${value}\n`
-  let length = body.length + 1
-  while (`${length}${body}`.length !== length) {
+  let length = Buffer.byteLength(body) + 1
+  while (Buffer.byteLength(`${length}${body}`) !== length) {
     length++
   }
   return `${length}${body}`
@@ -277,6 +281,247 @@ describe.ifLinux("TarGzUpdater extraction", () => {
     await writeFile(file, "not gzip")
     await expectRejected(expect, file, staging, "cannot be decompressed")
     expect(() => extractTarGzSync(file, staging)).toThrow("cannot be decompressed")
+  })
+
+  it("drops the setgid and sticky bits of a directory", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "app/", type: "5", mode: 0o3755 }]))
+    await extractTarGz(file, staging)
+    expect((await stat(path.join(staging, "app"))).mode & 0o7777).toBe(0o755)
+  })
+
+  it("rejects a NUL character in an entry name", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "PaxHeader", type: "x", data: paxRecord("path", "app/a\0b") },
+        { name: "ignored", data: "x" },
+      ])
+    )
+    await expectRejected(expect, file, staging, "has a NUL character in its name")
+  })
+
+  it("rejects an entry after an end-of-archive block", async ({ tmpDir, expect }) => {
+    const archive = Buffer.concat([tarOf([{ name: "first", data: "x" }], { end: false }), Buffer.alloc(512), tarOf([{ name: "hidden", data: "x" }])])
+    const { staging, file } = await layout(tmpDir, archive)
+    await expectRejected(expect, file, staging, "an entry follows an end-of-archive block")
+    expect(existsSync(path.join(staging, "hidden"))).toBe(false)
+  })
+
+  it("rejects an extended header that is larger than 1 MiB", async ({ tmpDir, expect }) => {
+    const pax = paxRecord("comment", "x".repeat(1024 * 1024))
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "PaxHeader", type: "x", data: pax },
+        { name: "file", data: "x" },
+      ])
+    )
+    await expectRejected(expect, file, staging, "an extended header is too large")
+  })
+
+  it.for([
+    { name: "a length that is not a number", pax: "abc path=file\n" },
+    // without the check, a length of 0 never moves on to the next record
+    { name: "a length of 0", pax: "0 path=file\n" },
+    { name: "a length past its end", pax: "99 path=file\n" },
+    { name: "bytes after the last record", pax: `${paxRecord("path", "file")}trailing` },
+  ])("rejects a pax extended header with $name", async ({ pax }, { tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "PaxHeader", type: "x", data: pax },
+        { name: "ignored", data: "x" },
+      ])
+    )
+    await expectRejected(expect, file, staging, "a pax extended header is malformed")
+    expect(await readdir(staging)).toEqual([])
+  })
+
+  it.for(["1e1", "0x0a", ""])("rejects a pax size that is not decimal digits (%j)", async (size, { tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "PaxHeader", type: "x", data: paxRecord("size", size) },
+        { name: "file", data: "0123456789" },
+      ])
+    )
+    await expectRejected(expect, file, staging, "a pax extended header has a malformed size")
+  })
+
+  it("takes the size of an entry from a pax header", async ({ tmpDir, expect }) => {
+    // the header itself says 0: the pax size is what is read
+    const archive = Buffer.concat([
+      tarOf([{ name: "PaxHeader", type: "x", data: paxRecord("size", "10") }], { end: false }),
+      tarHeader({ name: "file" }),
+      Buffer.from("0123456789"),
+      Buffer.alloc(502 + 1024),
+    ])
+    const { staging, file } = await layout(tmpDir, archive)
+    await extractTarGz(file, staging)
+    expect(await readFile(path.join(staging, "file"), "utf8")).toBe("0123456789")
+  })
+
+  it("rejects a malformed octal number field", async ({ tmpDir, expect }) => {
+    // parseInt would read "0000644" and ignore the rest
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "file", data: "x", patch: header => header.write("0000644x", 100, "latin1") }]))
+    await expectRejected(expect, file, staging, 'a tar header has a malformed number field ("0000644x")')
+  })
+
+  it.for([
+    { name: "a file", entry: { name: "app", data: "x" } },
+    { name: "a symbolic link", entry: { name: "app", type: "2", linkname: "other" } },
+  ])("rejects $name that replaces a directory", async ({ entry }, { tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "app/", type: "5", mode: 0o755 }, { name: "app/kept", data: "x" }, entry]))
+    await expectRejected(expect, file, staging, 'the entry "app" replaces a directory')
+    expect(await readFile(path.join(staging, "app", "kept"), "utf8")).toBe("x")
+  })
+
+  it.for([
+    { name: "a file", entry: { name: "app", data: "x" } },
+    { name: "a symbolic link to a directory", entry: { name: "app", type: "2", linkname: "real" } },
+  ])("rejects a directory entry over $name", async ({ entry }, { tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "real/", type: "5", mode: 0o755 }, entry, { name: "app/", type: "5", mode: 0o755 }]))
+    await expectRejected(expect, file, staging, 'the directory entry "app/" replaces a file or a link')
+  })
+
+  it.for([
+    { name: "a file", entries: [{ name: "file", data: "x" }] },
+    {
+      name: "a symbolic link to a file",
+      entries: [
+        { name: "file", data: "x" },
+        { name: "link", type: "2", linkname: "file" },
+      ],
+    },
+  ])("rejects an entry written below $name", async ({ entries }, { tmpDir, expect }) => {
+    const parent = entries[entries.length - 1].name
+    const { staging, file } = await layout(tmpDir, tarOf([...entries, { name: `${parent}/below`, data: "x" }]))
+    await expectRejected(expect, file, staging, `the entry "${parent}/below" is written below a file`)
+  })
+
+  it.for([
+    { name: "a dangling symbolic link", entries: [{ name: "link", type: "2", linkname: "missing" }] },
+    {
+      name: "a symbolic link loop",
+      entries: [
+        { name: "link", type: "2", linkname: "other" },
+        { name: "other", type: "2", linkname: "link" },
+      ],
+    },
+  ])("rejects an entry written through $name", async ({ entries }, { tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([...entries, { name: "link/file", data: "x" }]))
+    await expectRejected(expect, file, staging, 'the entry "link/file" is written through a symbolic link that leads nowhere')
+    expect(existsSync(path.join(staging, "missing"))).toBe(false)
+  })
+
+  it.for([
+    { name: "the root directory", linkname: "./" },
+    { name: "a directory", linkname: "dir" },
+  ])("rejects a hard link to $name", async ({ linkname }, { tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "dir/", type: "5", mode: 0o755 },
+        { name: "hard", type: "1", linkname },
+      ])
+    )
+    await expectRejected(expect, file, staging, `the hard link "hard" names ${JSON.stringify(linkname)}, which is not a file`)
+    expect(existsSync(path.join(staging, "hard"))).toBe(false)
+  })
+
+  it.for([
+    { name: "an empty target", linkname: "" },
+    { name: "a NUL character in its target", linkname: "a\0b" },
+    // inside the staging directory when it is written, but the staging directory is not where the install is
+    { name: "an absolute target inside the staging directory", linkname: null },
+  ])("rejects a symbolic link with $name", async ({ linkname }, { tmpDir, expect }) => {
+    const { staging, file: archiveFile } = await layout(tmpDir, Buffer.alloc(0))
+    const target = linkname ?? path.join(await realpath(staging), "app", "file")
+    await writeFile(
+      archiveFile,
+      gzipSync(
+        tarOf([
+          { name: "app/", type: "5", mode: 0o755 },
+          { name: "app/file", data: "x" },
+          { name: "PaxHeader", type: "x", data: paxRecord("linkpath", target) },
+          { name: "app/link", type: "2" },
+        ])
+      )
+    )
+    await expectRejected(expect, archiveFile, staging, `the symbolic link "app/link" points to ${JSON.stringify(target)}, outside the update`)
+    expect(existsSync(path.join(staging, "app", "link"))).toBe(false)
+  })
+
+  it("does not write through a symbolic link that appears where a file is about to be created", async ({ tmpDir, expect }) => {
+    const { staging, outside, file } = await layout(tmpDir, tarOf([{ name: "raced", data: "written" }]))
+    const secret = path.join(outside, "secret")
+    const openSync = vi.mocked(fs.openSync)
+    const realOpenSync = openSync.getMockImplementation()
+    if (realOpenSync == null) {
+      throw new Error("fs.openSync is not mocked")
+    }
+    const raced = path.join(await realpath(staging), "raced")
+    // another process puts a link where the file is about to be created, after the checks and before the open
+    openSync.mockImplementation((target, flags, mode) => {
+      if (target === raced) {
+        fs.symlinkSync(secret, raced)
+      }
+      return realOpenSync(target, flags ?? "r", mode)
+    })
+    try {
+      await expect(extractTarGz(file, staging)).rejects.toThrow(expect.objectContaining({ code: "EEXIST" }))
+    } finally {
+      openSync.mockImplementation(realOpenSync)
+    }
+    expect(await readlink(raced)).toBe(secret)
+    expect(await readFile(secret, "utf8")).toBe("secret")
+  })
+
+  const EXTRACTS = [
+    { name: "in memory", inMemory: true, extract: (file: string, dir: string, limits: TarGzLimits) => Promise.resolve().then(() => extractTarGzSync(file, dir, limits)) },
+    { name: "streamed", inMemory: false, extract: extractTarGz },
+  ]
+
+  /** Three entries: 3584 bytes once decompressed. */
+  const THREE_ENTRIES: ReadonlyArray<TarEntry> = [
+    { name: "app/", type: "5", mode: 0o755 },
+    { name: "app/a", data: "a" },
+    { name: "app/b", data: "b" },
+  ]
+
+  it.for(EXTRACTS)("rejects an archive larger than the size limit once decompressed ($name)", async ({ extract, inMemory }, { tmpDir, expect }) => {
+    const archive = tarOf(THREE_ENTRIES)
+    const { staging, file } = await layout(tmpDir, archive)
+    const error: any = await extract(file, staging, { maxSize: archive.length - 1, maxEntries: 100 }).catch((e: unknown) => e)
+    expect(error?.code).toBe("ERR_UPDATER_INVALID_UPDATE_FILE")
+    expect(error?.message).toContain(`it is larger than ${archive.length - 1} bytes once decompressed`)
+    // in memory, the archive is not decompressed beyond the limit: nothing is written
+    if (inMemory) {
+      expect(await readdir(staging)).toEqual([])
+    }
+    // exactly at the limit
+    const atLimit = path.join(staging, "..", "at-limit")
+    await mkdir(atLimit)
+    await extract(file, atLimit, { maxSize: archive.length, maxEntries: 100 })
+    expect(await readFile(path.join(atLimit, "app", "b"), "utf8")).toBe("b")
+  })
+
+  it("decompresses in memory up to the largest Buffer when the size limit is above it", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "file", data: "x" }]))
+    extractTarGzSync(file, staging, { maxSize: 2 ** 53, maxEntries: 100 })
+    expect(await readFile(path.join(staging, "file"), "utf8")).toBe("x")
+  })
+
+  it.for(EXTRACTS)("rejects an archive with more entries than the limit ($name)", async ({ extract }, { tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf(THREE_ENTRIES))
+    const error: any = await extract(file, staging, { maxSize: 1024 * 1024, maxEntries: 2 }).catch((e: unknown) => e)
+    expect(error?.code).toBe("ERR_UPDATER_INVALID_UPDATE_FILE")
+    expect(error?.message).toContain("it has more than 2 entries")
+    expect(existsSync(path.join(staging, "app", "b"))).toBe(false)
+    const atLimit = path.join(staging, "..", "at-limit")
+    await mkdir(atLimit)
+    await extract(file, atLimit, { maxSize: 1024 * 1024, maxEntries: 3 })
+    expect(await readFile(path.join(atLimit, "app", "b"), "utf8")).toBe("b")
   })
 
   it("requires the app's executable as an executable file", async ({ tmpDir, expect }) => {
@@ -613,14 +858,18 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
     return { dir, installRoot }
   }
 
-  /** An updater whose downloaded update is the archive `archive`. */
-  async function updaterWithUpdate(dir: string, archive: Buffer): Promise<TarGzUpdater> {
+  /**
+   * An updater whose downloaded update is the archive `archive`; `verificationFailure` is what the check of the downloaded update right
+   * before the install finds (`null`: nothing, the update is unchanged).
+   */
+  async function updaterWithUpdate(dir: string, archive: Buffer, verificationFailure: string | null = null) {
     const file = path.join(dir, "cache", "update.tar.gz")
     await mkdir(path.dirname(file))
     await writeFile(file, gzipSync(archive))
     const updater = new TarGzUpdater(null, stubApp())
-    ;(updater as any).downloadedUpdateHelper = { file, cacheDir: path.dirname(file), verifyDownloadedFilesSync: () => null, clearSync: () => undefined }
-    return updater
+    const clearSync = vi.fn()
+    ;(updater as any).downloadedUpdateHelper = { file, cacheDir: path.dirname(file), verifyDownloadedFilesSync: () => verificationFailure, clearSync }
+    return Object.assign(updater, { clearSync })
   }
 
   /** Makes the access check of `file` fail with EACCES, as for a user without the permission. */
@@ -728,6 +977,20 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
     await expect(doInstall(updater)).rejects.toThrow(expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_FILE" }))
     expect(await stagingDirs(dir)).toEqual([])
     expect(calls).toEqual([])
+  })
+
+  it.for(INSTALLS)("does not install an update that changed since it was downloaded ($name)", async ({ install: doInstall }, { tmpDir, expect }) => {
+    const { dir } = await install(tmpDir)
+    const updater = await updaterWithUpdate(dir, tarOf(APP), "update.tar.gz changed since it was verified")
+    const errors: Array<any> = []
+    updater.on("error", (e: unknown) => errors.push(e))
+    const calls = captureSpawn()
+    expect(await doInstall(updater)).toBe(false)
+    expect(await stagingDirs(dir)).toEqual([])
+    expect(calls).toEqual([])
+    expect(errors).toEqual([expect.objectContaining({ code: "ERR_UPDATER_UPDATE_FILE_CHANGED", message: expect.stringContaining("update.tar.gz changed since it was verified") })])
+    // removed, to be downloaded again
+    expect(updater.clearSync).toHaveBeenCalledOnce()
   })
 
   it("removes the staging directory when /bin/sh cannot run the swap helper", async ({ tmpDir, expect }) => {

@@ -100,7 +100,8 @@ function stagingPrefix(installRoot: string): string {
 
 /**
  * The directory of the install that runs `executable`: the directory that contains it, resolved by realpath, so that a symbolic link to
- * the install (or to a directory on the way) is not what gets replaced.
+ * the install (or to a directory on the way) is not what gets replaced. The update replaces this whole directory, and the next start
+ * removes the previous one with everything in it.
  * @internal
  */
 export function resolveTarGzInstallRoot(executable: string): string {
@@ -169,9 +170,10 @@ export async function removeTarGzUpdateLeftovers(installRoot: string, log: Pick<
  * Updates an app installed from the Linux `tar.gz` target, into a folder the user can write to: electron-builder writes
  * `resources/package-type` = `tar.gz` into the archive when `linux.tarGzAutoUpdate` is set.
  *
+ * The install is the whole directory that contains the executable (see {@link resolveTarGzInstallRoot}): everything in it is replaced.
  * The archive is downloaded and verified as any update, extracted into a staging directory next to the install (by Node, with the
  * entry checks of `TarExtractor`), and swapped in by a detached helper ({@link TAR_GZ_SWAP_SCRIPT}) once the app exited. The next start
- * removes the previous version (`<install>.old`) and stale staging directories.
+ * removes the previous version (`<install>.old`, with any file that was put into the install) and stale staging directories.
  */
 export class TarGzUpdater extends BaseUpdater {
   constructor(options?: AllPublishOptions | null, app?: AppAdapter) {

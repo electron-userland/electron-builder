@@ -3,6 +3,7 @@ import * as nodeFs from "fs"
 import type { Stats } from "fs"
 import { createRequire } from "node:module"
 import * as path from "path"
+import { kMaxLength } from "buffer"
 import { createGunzip, gunzipSync } from "zlib"
 
 // import.meta is empty when a bundler inlines this module into a CommonJS bundle
@@ -55,6 +56,19 @@ export const TAR_GZ_UPDATE_DOCS = "https://www.electron.build/docs/features/auto
 const BLOCK_SIZE = 512
 /** A pax extended header or a GNU long name is read into memory: a few KiB in practice, this is far above any real one. */
 const MAX_METADATA_SIZE = 1024 * 1024
+
+/**
+ * How large the content of an update archive may be once decompressed, in bytes, and how many entries it may have: far above any Electron
+ * app (a few hundred MB and some thousand files), so that an archive that decompresses to much more (a gzip bomb) fails before it fills the
+ * disk or, for the install on quit, the memory.
+ * @internal
+ */
+export interface TarGzLimits {
+  readonly maxSize: number
+  readonly maxEntries: number
+}
+
+const LIMITS: TarGzLimits = { maxSize: 4 * 1024 * 1024 * 1024, maxEntries: 1_000_000 }
 
 /** What the next entry header takes from the pax extended header or the GNU long name/link entries before it. */
 interface EntryOverrides {
@@ -121,7 +135,7 @@ function parsePax(data: Buffer, overrides: EntryOverrides): void {
   while (offset < data.length) {
     const space = data.indexOf(0x20, offset)
     if (space === -1) {
-      break
+      throw invalidArchive("a pax extended header is malformed")
     }
     const length = parseInt(data.subarray(offset, space).toString("utf8"), 10)
     if (!Number.isSafeInteger(length) || length <= space - offset || offset + length > data.length) {
@@ -137,11 +151,11 @@ function parsePax(data: Buffer, overrides: EntryOverrides): void {
       } else if (key === "linkpath") {
         overrides.linkpath = value
       } else if (key === "size") {
-        const size = Number(value)
-        if (!Number.isSafeInteger(size) || size < 0) {
+        // decimal digits only: Number() would also take "0x10", "1e3" or ""
+        if (!/^[0-9]+$/.test(value)) {
           throw invalidArchive("a pax extended header has a malformed size")
         }
-        overrides.size = size
+        overrides.size = Number(value)
       }
     }
     offset += length
@@ -175,7 +189,9 @@ function lstatOrNull(file: string): Stats | null {
  *   leaves the app and comes back by its name in the staging directory leads elsewhere once the app is renamed to the install;
  * - a hard link must name a regular file that resolves inside the directory;
  * - device files, FIFOs and other special entries are rejected;
- * - file modes keep their permission bits only: no setuid, setgid or sticky bit.
+ * - file and directory modes keep their permission bits only: no setuid, setgid or sticky bit;
+ * - an archive with more than {@link TarGzLimits.maxEntries} entries is rejected (the size limit is applied by the decompression, see
+ *   {@link extractTarGz}).
  *
  * Fed with {@link write} and {@link end}; synchronous, so that both the install on quit (which cannot wait) and the asynchronous
  * install can use it.
@@ -187,11 +203,15 @@ export class TarExtractor {
   private headerLength = 0
   private overrides: EntryOverrides = {}
   private zeroBlocks = 0
+  private entries = 0
   private readonly directoryModes = new Map<string, number>()
   private readonly links: Array<string> = []
 
   /** @param root an existing, empty directory */
-  constructor(root: string) {
+  constructor(
+    root: string,
+    private readonly maxEntries: number = LIMITS.maxEntries
+  ) {
     this.rootReal = realpathSync.native(root)
   }
 
@@ -301,6 +321,10 @@ export class TarExtractor {
     if (this.zeroBlocks !== 0) {
       throw invalidArchive("an entry follows an end-of-archive block")
     }
+    this.entries++
+    if (this.entries > this.maxEntries) {
+      throw invalidArchive(`it has more than ${this.maxEntries} entries`)
+    }
 
     let checksum = 0
     for (let i = 0; i < BLOCK_SIZE; i++) {
@@ -327,10 +351,8 @@ export class TarExtractor {
   }
 
   private readEntry(header: EntryHeader): void {
+    // a size is never negative (octal, base-256 or pax digits); one above Number.MAX_SAFE_INTEGER is far beyond the size limit
     const { type, size } = header
-    if (!Number.isSafeInteger(size) || size < 0) {
-      throw invalidArchive(`the entry ${JSON.stringify(header.name)} has a malformed size`)
-    }
     switch (type) {
       // pax extended header for the next entry, GNU long name, GNU long link name
       case "x":
@@ -456,8 +478,8 @@ export class TarExtractor {
 
   private writeFile(header: EntryHeader): void {
     const target = this.prepareWrite(header.name)
-    // O_EXCL and O_NOFOLLOW: never through a link that appeared since prepareWrite
-    const fd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600)
+    // O_EXCL: fails on anything that appeared at the path since prepareWrite, and O_CREAT | O_EXCL never follows a symbolic link (POSIX)
+    const fd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
     try {
       fchmodSync(fd, header.mode & 0o777)
     } catch (e: any) {
@@ -504,11 +526,8 @@ export class TarExtractor {
   }
 
   private writeHardLink(header: EntryHeader): void {
-    const linkSegments = this.entrySegments(header.linkname)
-    if (linkSegments == null) {
-      throw invalidArchive(`the hard link ${JSON.stringify(header.name)} names the root directory`)
-    }
-    const source = path.join(this.rootReal, ...linkSegments)
+    // the root directory (`./`) is rejected below as a directory
+    const source = path.join(this.rootReal, ...(this.entrySegments(header.linkname) ?? []))
     let sourceReal: string
     try {
       sourceReal = realpathSync.native(source)
@@ -604,17 +623,26 @@ export function extractedApp(dir: string, executableName: string): string {
   return appDir
 }
 
+function tooLarge(maxSize: number): Error {
+  return invalidArchive(`it is larger than ${maxSize} bytes once decompressed`)
+}
+
 /**
  * Extracts a `.tar.gz` file into the existing, empty directory `dir`, in memory: for the install on quit, which cannot wait for a
- * stream. Use {@link extractTarGz} where the install can be asynchronous.
+ * stream. Use {@link extractTarGz} where the install can be asynchronous. The decompression stops at `limits.maxSize` bytes, or at the
+ * largest Buffer (`buffer.kMaxLength`, about 1 GiB on 32-bit systems) when that is smaller.
  */
-export function extractTarGzSync(file: string, dir: string): void {
-  const extractor = new TarExtractor(dir)
+export function extractTarGzSync(file: string, dir: string, limits: TarGzLimits = LIMITS): void {
+  const extractor = new TarExtractor(dir, limits.maxEntries)
   try {
+    const maxSize = Math.min(limits.maxSize, kMaxLength)
     let data: Buffer
     try {
-      data = gunzipSync(readFileSync(file))
+      data = gunzipSync(readFileSync(file), { maxOutputLength: maxSize })
     } catch (e: any) {
+      if (e?.code === "ERR_BUFFER_TOO_LARGE") {
+        throw tooLarge(maxSize)
+      }
       throw invalidArchive(`it cannot be decompressed (${e.message})`)
     }
     extractor.write(data)
@@ -625,17 +653,26 @@ export function extractTarGzSync(file: string, dir: string): void {
   }
 }
 
-/** Extracts a `.tar.gz` file into the existing, empty directory `dir`, streaming it. */
-export async function extractTarGz(file: string, dir: string): Promise<void> {
-  const extractor = new TarExtractor(dir)
+/**
+ * Extracts a `.tar.gz` file into the existing, empty directory `dir`, streaming it. It fails once more than `limits.maxSize` bytes are
+ * decompressed.
+ */
+export async function extractTarGz(file: string, dir: string, limits: TarGzLimits = LIMITS): Promise<void> {
+  const extractor = new TarExtractor(dir, limits.maxEntries)
+  const input = createReadStream(file)
   try {
     const gunzip = createGunzip()
-    const input = createReadStream(file)
     input.on("error", error => gunzip.destroy(error))
     input.pipe(gunzip)
+    let size = 0
     try {
       for await (const chunk of gunzip) {
-        extractor.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+        const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+        size += data.length
+        if (size > limits.maxSize) {
+          throw tooLarge(limits.maxSize)
+        }
+        extractor.write(data)
       }
     } catch (e: any) {
       // zlib's errors (Z_DATA_ERROR, Z_BUF_ERROR...): not a gzip file, or a damaged one
@@ -648,5 +685,8 @@ export async function extractTarGz(file: string, dir: string): Promise<void> {
   } catch (e) {
     extractor.abort()
     throw e
+  } finally {
+    // the read stream stays open when the extraction stops before its end
+    input.destroy()
   }
 }
