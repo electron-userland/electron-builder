@@ -124,6 +124,7 @@ jobs:
           CHECKS: ${{ inputs.checks }}
           EB_VERSION: ${{ inputs.electron-builder-version }}
           PROJECT_DIR: ${{ inputs.project-dir }}
+          CONFIG: ${{ inputs.config }}
           E2E_RUNNER: ${{ inputs.e2e-runner }}
           JAMF_URL: ${{ inputs.jamf-url }}
           JAMF_PACKAGE_ID: ${{ inputs.jamf-package-id }}
@@ -150,8 +151,12 @@ jobs:
               echo "::error::The verify checks need electron-builder-version: an exact version, e.g. 27.1.0"
               exit 1
             fi
-            if [[ "$PROJECT_DIR" == /* || "/$PROJECT_DIR/" == */../* ]]; then
-              echo "::error::project-dir is a directory in your repository: a relative path without '..'"
+            if [[ "$PROJECT_DIR" == /* || "$PROJECT_DIR" == *\\* || "$PROJECT_DIR" == [A-Za-z]:* || "/$PROJECT_DIR/" == */../* ]]; then
+              echo "::error::project-dir is a directory in your repository: a relative path with '/', without '..'"
+              exit 1
+            fi
+            if [[ "$CONFIG" == /* || "$CONFIG" == *\\* || "$CONFIG" == [A-Za-z]:* || "/$CONFIG/" == */../* ]]; then
+              echo "::error::config is a file in project-dir: a relative path with '/', without '..'"
               exit 1
             fi
           fi

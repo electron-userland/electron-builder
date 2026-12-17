@@ -12,10 +12,12 @@
 # Checks, each with its known-bad case in .github/workflows/mdm-readiness.yml:
 # - "pkg installs as root": the install exits 0 (known-bad: a postinstall that needs the HOME of a signed-in user).
 # - "pkg receipt and Info.plist": each component package has a receipt with the version of this pkg, the app bundle it lists is at
-#   the install location of the
-#   receipt, its CFBundleIdentifier and CFBundleShortVersionString are the identifier and version of the receipt (what MDM
-#   inventory and detection compare), and CFBundleShortVersionString and CFBundleVersion are one to three dot-separated integers
-#   (known-bad: a prerelease version such as 1.2.0-beta.1, which electron-builder copies from package.json).
+#   the install location of the receipt, its CFBundleIdentifier and CFBundleShortVersionString are the identifier and version of
+#   the receipt (what MDM inventory and detection compare), and CFBundleShortVersionString and CFBundleVersion are one to three
+#   dot-separated integers (known-bad: a prerelease version such as 1.2.0-beta.1, which electron-builder copies from package.json,
+#   once in CFBundleShortVersionString and once in CFBundleVersion). electron-builder builds the component package with the appId
+#   and CFBundleShortVersionString as its identifier and version, so the receipt comparisons fail only for a pkg built or changed
+#   by other tools; test/src/mdmTestWorkflowTest.ts has their known-bad cases.
 set -uo pipefail
 
 mode=${1:?install or jamf}
