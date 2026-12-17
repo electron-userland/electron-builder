@@ -479,6 +479,10 @@ describe("Intune detection rules", () => {
     }
     expect(script).toContain("OpenBaseKey('LocalMachine', 'Registry64')")
     expect(script).toContain('default { throw "Unknown detection rule type: $($rule.type)" }')
+    // @(ConvertFrom-Json ...) in Windows PowerShell 5.1 is one item that holds the whole array of rules
+    expect(script).not.toContain("@(ConvertFrom-Json")
+    expect(script).toContain("$rules = ConvertFrom-Json -InputObject")
+    expect(script).toContain("foreach ($rule in @($rules)) {")
   })
 
   test("a script that fails as SYSTEM is an error, not a rule that does not detect", async ({ tmpDir }) => {

@@ -405,10 +405,12 @@ const DETECTION_SCRIPT = [
   "  $expectedVersion = ConvertTo-FullVersion $expected",
   "  return $null -ne $actualVersion -and $null -ne $expectedVersion -and $actualVersion -eq $expectedVersion",
   "}",
-  "$rules = @(ConvertFrom-Json -InputObject (Get-Content -LiteralPath $RulesFile -Raw -Encoding UTF8))",
+  // Windows PowerShell 5.1 writes a JSON array to the pipeline as one object: @(ConvertFrom-Json ...) would be one item that holds
+  // every rule. Assigned first, $rules is the array itself (PowerShell 7 enumerates it), and @() keeps a single rule an array.
+  "$rules = ConvertFrom-Json -InputObject (Get-Content -LiteralPath $RulesFile -Raw -Encoding UTF8)",
   "$installer = New-Object -ComObject WindowsInstaller.Installer",
   "$results = @()",
-  "foreach ($rule in $rules) {",
+  "foreach ($rule in @($rules)) {",
   "  $detected = $false",
   "  switch ($rule.type) {",
   "    'msiProductCode' {",
