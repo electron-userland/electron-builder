@@ -1,6 +1,6 @@
 import { assertNoSymlinkLeaves, debug7z, exec, Executables, exists, ExternalLinkPolicy, log, statOrNull, unlinkIfExists } from "builder-util"
 import * as path from "path"
-import { create } from "tar"
+import { create, replace } from "tar"
 import type { CreateOptions, FileOption } from "tar"
 import { TmpDir } from "temp-file"
 import { CompressionLevel, Platform } from "../core.js"
@@ -30,10 +30,19 @@ type TarConfig = {
   tempDirManager: TmpDir
   archiveToolset: ToolsetConfig["archive"]
   buildResourcesDir: string
+  /** Entries taken from another directory instead of `dirToArchive` (whose files of the same paths are left out), e.g. a target's own resources. */
+  replacedEntries?: ReplacedTarEntries | null
+}
+
+export interface ReplacedTarEntries {
+  /** the directory the entries are read from */
+  readonly cwd: string
+  /** paths relative to `cwd`, and to `dirToArchive`, with `/` separators */
+  readonly paths: ReadonlyArray<string>
 }
 
 /** @internal */
-export async function tar({ compression, format, outFile, dirToArchive, isMacApp, tempDirManager, archiveToolset, buildResourcesDir }: TarConfig): Promise<void> {
+export async function tar({ compression, format, outFile, dirToArchive, isMacApp, tempDirManager, archiveToolset, buildResourcesDir, replacedEntries }: TarConfig): Promise<void> {
   const tarFile = await tempDirManager.getTempFile({ suffix: ".tar" })
   const tarArgs: CreateOptions & FileOption = {
     file: tarFile,
@@ -48,11 +57,20 @@ export async function tar({ compression, format, outFile, dirToArchive, isMacApp
     tarDirectory = path.basename(dirToArchive)
   }
 
+  const replaced = new Set(replacedEntries?.paths ?? [])
+  if (replaced.size > 0) {
+    // node-tar names the entries of `cwd` "./<path>" here (before the prefix)
+    tarArgs.filter = entryPath => !replaced.has(entryPath.replace(/^\.\//, ""))
+  }
   await Promise.all([
     create(tarArgs, [tarDirectory]),
     // remove file before - 7z doesn't overwrite file, but update
     unlinkIfExists(outFile),
   ])
+  if (replacedEntries != null && replaced.size > 0) {
+    // appended under the same prefix, so that the archive has one entry per path
+    await replace({ file: tarFile, portable: true, cwd: replacedEntries.cwd, prefix: tarArgs.prefix }, [...replaced])
+  }
 
   if (format === "tar.lz") {
     const archiveBinDir = await getArchiveToolsetBinDir(archiveToolset, buildResourcesDir)

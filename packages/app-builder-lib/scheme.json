@@ -3134,6 +3134,14 @@
             "string"
           ]
         },
+        "tarGzAutoUpdate": {
+          "default": false,
+          "description": "Whether the `tar.gz` target is an auto-update target: with `publish` configured, its archive ships `resources/app-update.yml` and\n`resources/package-type` (`tar.gz`), so that electron-updater updates an app installed from it with its `TarGzUpdater`, and the\narchive is added to `latest-linux*.yml` (next to the AppImage or the packages of the same build).\n\nOnly when `electronUpdaterCompatibility` excludes the electron-updater versions without the `TarGzUpdater` (before 7.0.0-alpha.17):\nthose would pick the `AppImageUpdater` for the install and fail. Otherwise the build warns and the target is built as without it.\n\nThe app must be installed into a folder the user can write to (e.g. `~/Applications`): the update is extracted next to it and\nswapped in. See [Linux tar.gz](https://www.electron.build/docs/features/auto-update#linux-targz).",
+          "type": [
+            "null",
+            "boolean"
+          ]
+        },
         "target": {
           "anyOf": [
             {

@@ -27,6 +27,11 @@ const isNextLaunchQueueMode = process.env.AUTO_UPDATER_TEST_NEXT_LAUNCH === "tru
 const isAutoInstallOnNextLaunchMode = process.env.AUTO_UPDATER_TEST_AUTO_INSTALL_ON_NEXT_LAUNCH === "true"
 const isInstallPendingMode = process.env.AUTO_UPDATER_TEST_INSTALL_PENDING === "true"
 
+// tar.gz update (TarGzUpdater): quitAndInstall relaunches the app, and the relaunched app (started by the swap helper with --updated)
+// waits until the updater has removed the previous version (<install>.old), then writes what it found to this file and quits.
+const isForceRunAfterMode = process.env.AUTO_UPDATER_TEST_FORCE_RUN_AFTER === "true"
+const relaunchMarker = process.env.AUTO_UPDATER_TEST_RELAUNCH_MARKER?.trim()
+
 // Custom update-file verification (AppUpdater.verifyUpdateFile). Unset = no hook installed (default stub).
 // "accept" / "reject" install a hook that logs what it was handed and then succeeds or fails.
 const verifyUpdateFileMode = process.env.AUTO_UPDATER_TEST_VERIFY_UPDATE_FILE?.trim()
@@ -177,6 +182,19 @@ async function isReady() {
     // Assigned in the same synchronous block as autoInstallEvent, and for the same reason: the automatic
     // pending-install check is scheduled on app.whenReady(), which has already resolved here, so the hook
     // must be in place before control returns to the event loop.
+    if (relaunchMarker && process.argv.includes("--updated")) {
+      // reading a property creates the updater, which removes the previous version once the app is ready
+      console.log(`Relaunched updater: ${autoUpdater.constructor.name}`)
+      const previous = `${root}.old`
+      const deadline = Date.now() + 60 * 1000
+      while (fs.existsSync(previous) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 200))
+      }
+      fs.writeFileSync(relaunchMarker, JSON.stringify({ version: app.getVersion(), argv: process.argv.slice(1), previousRemoved: !fs.existsSync(previous) }))
+      app.quit()
+      return
+    }
+
     if (verifyUpdateFileMode) {
       autoUpdater.verifyUpdateFile = async ({ updateFilePath, originalUpdateFileName, packageFilePath }) => {
         // A fresh download is handed the file under a temporary name; a cached or pending update is
@@ -203,9 +221,10 @@ async function isReady() {
     })
     autoUpdater.on("update-downloaded", () => {
       console.log("Update downloaded, starting quitAndInstall")
-      // isForceRunAfter must be false, do not auto-restart app as the unit tests will lose stdout piping/access.
+      // isForceRunAfter must be false, do not auto-restart app as the unit tests will lose stdout piping/access (except for the tar.gz
+      // relaunch test, whose relaunched app reports through AUTO_UPDATER_TEST_RELAUNCH_MARKER).
       // waitUntilNextLaunch queues the pending install and quits instead of running the installer.
-      autoUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: false, waitUntilNextLaunch: isNextLaunchQueueMode })
+      autoUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: isForceRunAfterMode, waitUntilNextLaunch: isNextLaunchQueueMode })
     })
     autoUpdater.on("update-not-available", () => {
       console.log("Update not available")

@@ -1,0 +1,49 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`linux > tar.gz - update, relaunch and remove the previous version - x64 1`] = `
+{
+  "linux": [
+    {
+      "arch": "x64",
+      "file": "TestApp.tar.gz",
+    },
+    {
+      "file": "latest-linux.yml",
+      "fileContent": {
+        "files": [
+          {
+            "sha512": "@sha512",
+            "url": "TestApp.tar.gz",
+          },
+        ],
+        "releaseDate": "@releaseDate",
+        "version": "1.0.0",
+      },
+    },
+  ],
+}
+`;
+
+exports[`linux > tar.gz - update, relaunch and remove the previous version - x64 2`] = `
+{
+  "linux": [
+    {
+      "arch": "x64",
+      "file": "TestApp.tar.gz",
+    },
+    {
+      "file": "latest-linux.yml",
+      "fileContent": {
+        "files": [
+          {
+            "sha512": "@sha512",
+            "url": "TestApp.tar.gz",
+          },
+        ],
+        "releaseDate": "@releaseDate",
+        "version": "1.0.1",
+      },
+    },
+  ],
+}
+`;

@@ -254,6 +254,18 @@ freebsd:
     - nss
 ```
 
+## Archives (`tar.gz`, `tar.xz`, `zip`, ...)
+
+Archives contain the unpacked app in a single folder named after the artifact (e.g. `MyApp-1.0.0/`). Users extract them where they want and start the executable in that folder.
+
+With `linux.tarGzAutoUpdate: true` and `publish` configured, the `tar.gz` archive is an auto-update target: it ships the files electron-updater's `TarGzUpdater` reads and is listed in `latest-linux.yml`, so an app extracted into a folder the user can write to updates itself in place. See [Auto Update → Linux tar.gz](./features/auto-update.md#linux-targz).
+
+```yaml
+linux:
+  target: tar.gz
+  tarGzAutoUpdate: true
+```
+
 ## FPM Passthrough Options
 
 The DEB, RPM, Pacman, APK, FreeBSD, and P5P targets are built using [FPM](https://github.com/jordansissel/fpm) internally. Pass additional FPM command-line arguments:

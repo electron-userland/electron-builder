@@ -1,0 +1,5 @@
+---
+"electron-updater": minor
+---
+
+feat(linux): `TarGzUpdater` updates an app installed from a `tar.gz` archive into a folder the user can write to, picked when `resources/package-type` is `tar.gz` (written by electron-builder with `linux.tarGzAutoUpdate`) (#10747). The archive is downloaded and verified like any update. Before the download, the updater checks that the user can write to the folder that contains the install, and fails with `ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE` if not. The archive is extracted without a `tar` command into a staging folder next to the install. Entries with absolute paths or `..`, links that lead outside the staging folder (checked by real path), special files, and archives without the app's executable fail with `ERR_UPDATER_INVALID_UPDATE_FILE`. After the app exits, a detached `/bin/sh` helper renames the install to `<install>.old` and the update into place, and rolls back if the second rename fails. It relaunches the app unless `isForceRunAfter` is `false`. The next start removes `<install>.old` and stale staging folders. No new dependency.

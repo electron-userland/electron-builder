@@ -344,7 +344,7 @@ export async function embeddedCacheDirConfig(distDir: string): Promise<Partial<G
   }
 }
 
-const LINUX_TARGETS = ["AppImage", "deb", "rpm", "pacman"]
+const LINUX_TARGETS = ["AppImage", "deb", "rpm", "pacman", "tar.gz"]
 
 async function handleInitialInstallPerOS({
   target,

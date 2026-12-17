@@ -1,0 +1,5 @@
+---
+"app-builder-lib": minor
+---
+
+feat(linux): `linux.tarGzAutoUpdate` makes the `tar.gz` target an auto-update target (#10747). With `publish` configured, the archive ships `resources/app-update.yml` and `resources/package-type` (`tar.gz`), and it is added to `latest-linux*.yml` next to the other Linux targets of the build. Both files are put into the archive only, not into the app directory that the other targets of the build package. Only when `electronUpdaterCompatibility` includes no electron-updater before 7.0.0-alpha.17, which has no `TarGzUpdater` (the default `">=7"` qualifies); otherwise the build warns and builds the archive as before. Off by default: without it nothing changes.
