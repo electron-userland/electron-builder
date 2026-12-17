@@ -342,7 +342,7 @@ exports[`pkg install as a device management tool runs it > signed pkg: signature
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.0-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.0-arm64.pkg",
     },
   ],
 }
