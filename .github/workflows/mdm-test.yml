@@ -1,0 +1,395 @@
+name: MDM readiness test
+
+# A reusable workflow for apps built with electron-builder: checks the installers of a build the way an MDM (Jamf, Intune)
+# deploys them. Documented at https://www.electron.build/docs/features/mdm-test-workflow, which also shows how to call it.
+#
+# Readiness tier, on GitHub-hosted runners, with no credentials: `electron-builder verify --mdm` on the installers, and real
+# installs: each pkg with `installer` as root, each MSI with `msiexec /i <file> /q` and each NSIS installer with `/S` as SYSTEM.
+#
+# E2E tier, experimental: only when the caller passes the label of its own self-hosted runner (an enrolled test Mac) and the API
+# client of its own Jamf Pro test instance. It never runs in the electron-builder repository, which holds no MDM credentials
+# and no devices.
+#
+# Versioned with electron-builder releases: pin the commit of a release tag. The scripts of each check come from the same commit
+# (.github/actions/mdm-test, through $/).
+on:
+  workflow_call:
+    inputs:
+      artifact-name:
+        description: "The name of the artifact of this run with the installers (.pkg, .msi, .exe) at its root, or a glob pattern: the matching artifacts are merged"
+        type: string
+        required: true
+      checks:
+        description: "The checks to run, separated by commas or spaces: verify-linux, verify-macos, verify-windows, install-pkg, install-msi, install-nsis"
+        type: string
+        required: true
+      electron-builder-version:
+        description: "The electron-builder version (from npm) that runs `verify --mdm`, e.g. the one your build uses. Required by the verify-* checks"
+        type: string
+        default: ''
+      project-dir:
+        description: "verify-*: the directory of your project in your repository, with its electron-builder configuration"
+        type: string
+        default: '.'
+      config:
+        description: "verify-*: a configuration file, relative to project-dir, for a build that does not use the default one"
+        type: string
+        default: ''
+      allow-unverified:
+        description: "verify-*: only warn about the checks of verify that cannot run on the runner (e.g. macOS signatures on Linux)"
+        type: boolean
+        default: false
+      report-only:
+        description: "Report failed checks in the job summary and the outputs without failing the jobs"
+        type: boolean
+        default: false
+      linux-runner:
+        description: "The runner label of the verify-linux job and of the job that validates the inputs"
+        type: string
+        default: ubuntu-latest
+      macos-runner:
+        description: "The runner label of the verify-macos and install-pkg jobs. install-pkg needs a GitHub-hosted runner"
+        type: string
+        default: macos-latest
+      windows-runner:
+        description: "The runner label of the verify-windows, install-msi and install-nsis jobs. The installs need a GitHub-hosted runner"
+        type: string
+        default: windows-latest
+      e2e-runner:
+        description: "Experimental: the label of your own self-hosted runner, an enrolled test Mac, to deploy the pkg through your Jamf Pro test instance. Empty: no e2e tier"
+        type: string
+        default: ''
+      jamf-url:
+        description: "e2e: the https URL of your Jamf Pro test instance (a sandbox, never a production instance)"
+        type: string
+        default: ''
+      jamf-package-id:
+        description: "e2e: the ID of the package record whose file the pkg replaces"
+        type: string
+        default: ''
+      jamf-policy-trigger:
+        description: "e2e: the custom event of the policy that installs that package on the test Mac"
+        type: string
+        default: ''
+    secrets:
+      JAMF_CLIENT_ID:
+        description: "e2e: the API client ID of your Jamf Pro test instance (needs Read Packages and Update Packages)"
+        required: false
+      JAMF_CLIENT_SECRET:
+        description: "e2e: the API client secret"
+        required: false
+    outputs:
+      verify-linux:
+        description: "The results of verify-linux, one '<verified|failed>: <check>: <file>: <message>' line each"
+        value: ${{ jobs.verify-linux.outputs.results }}
+      verify-macos:
+        description: "The results of verify-macos"
+        value: ${{ jobs.verify-macos.outputs.results }}
+      verify-windows:
+        description: "The results of verify-windows"
+        value: ${{ jobs.verify-windows.outputs.results }}
+      install-pkg:
+        description: "The results of install-pkg"
+        value: ${{ jobs.install-pkg.outputs.results }}
+      install-msi:
+        description: "The results of install-msi"
+        value: ${{ jobs.install-msi.outputs.results }}
+      install-nsis:
+        description: "The results of install-nsis"
+        value: ${{ jobs.install-nsis.outputs.results }}
+      e2e-jamf:
+        description: "The results of the experimental Jamf tier"
+        value: ${{ jobs.e2e-jamf.outputs.results }}
+
+# every job states what it needs; the caller grants at most that
+permissions: {}
+
+jobs:
+  plan:
+    name: Validate the inputs
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 5
+    outputs:
+      verify-linux: ${{ steps.plan.outputs.verify-linux }}
+      verify-macos: ${{ steps.plan.outputs.verify-macos }}
+      verify-windows: ${{ steps.plan.outputs.verify-windows }}
+      install-pkg: ${{ steps.plan.outputs.install-pkg }}
+      install-msi: ${{ steps.plan.outputs.install-msi }}
+      install-nsis: ${{ steps.plan.outputs.install-nsis }}
+      e2e-jamf: ${{ steps.plan.outputs.e2e-jamf }}
+    steps:
+      - name: Validate the inputs
+        id: plan
+        env:
+          CHECKS: ${{ inputs.checks }}
+          EB_VERSION: ${{ inputs.electron-builder-version }}
+          PROJECT_DIR: ${{ inputs.project-dir }}
+          E2E_RUNNER: ${{ inputs.e2e-runner }}
+          JAMF_URL: ${{ inputs.jamf-url }}
+          JAMF_PACKAGE_ID: ${{ inputs.jamf-package-id }}
+          JAMF_POLICY_TRIGGER: ${{ inputs.jamf-policy-trigger }}
+        run: |
+          set -euo pipefail
+          # no glob expansion of the words of the inputs
+          set -f
+          known="verify-linux verify-macos verify-windows install-pkg install-msi install-nsis"
+          selected=" "
+          for check in ${CHECKS//,/ }; do
+            if [[ " $known " != *" $check "* ]]; then
+              echo "::error::Unknown check '$check' in checks. Known: $known"
+              exit 1
+            fi
+            selected+="$check "
+          done
+          if [ "$selected" = " " ] && [ -z "$E2E_RUNNER" ]; then
+            echo "::error::checks names no check"
+            exit 1
+          fi
+          if [[ "$selected" == *" verify-"* ]]; then
+            if ! [[ "$EB_VERSION" =~ ^(workspace|[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?)$ ]]; then
+              echo "::error::The verify checks need electron-builder-version: an exact version, e.g. 27.1.0"
+              exit 1
+            fi
+            if [[ "$PROJECT_DIR" == /* || "/$PROJECT_DIR/" == */../* ]]; then
+              echo "::error::project-dir is a directory in your repository: a relative path without '..'"
+              exit 1
+            fi
+          fi
+          e2e=false
+          if [ -n "$E2E_RUNNER" ]; then
+            # the e2e tier needs an MDM, credentials and an enrolled device, which electron-builder does not hold
+            if [ "$GITHUB_REPOSITORY" = "electron-userland/electron-builder" ]; then
+              echo "::error::The e2e tier does not run in the electron-builder repository"
+              exit 1
+            fi
+            if ! [[ "$JAMF_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+              echo "::error::The e2e tier needs jamf-url: https://<host> of your Jamf Pro test instance, without a path"
+              exit 1
+            fi
+            if ! [[ "$JAMF_PACKAGE_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::The e2e tier needs jamf-package-id: the numeric ID of the package record"
+              exit 1
+            fi
+            if ! [[ "$JAMF_POLICY_TRIGGER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::The e2e tier needs jamf-policy-trigger: the custom event of the policy (letters, digits, '.', '_', '-')"
+              exit 1
+            fi
+            e2e=true
+          fi
+          for check in $known; do
+            if [[ "$selected" == *" $check "* ]]; then echo "$check=true"; else echo "$check=false"; fi
+          done >> "$GITHUB_OUTPUT"
+          echo "e2e-jamf=$e2e" >> "$GITHUB_OUTPUT"
+          echo "checks:$selected; e2e: $e2e"
+
+  verify-linux:
+    name: verify --mdm (Linux)
+    needs: plan
+    if: needs.plan.outputs.verify-linux == 'true'
+    runs-on: ${{ inputs.linux-runner }}
+    timeout-minutes: 30
+    permissions:
+      # the project configuration
+      contents: read
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: verify --mdm
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: verify-linux
+          installers: ${{ runner.temp }}/mdm-installers
+          electron-builder-version: ${{ inputs.electron-builder-version }}
+          project-dir: ${{ github.workspace }}/${{ inputs.project-dir }}
+          config: ${{ inputs.config }}
+          allow-unverified: ${{ inputs.allow-unverified }}
+          report-only: ${{ inputs.report-only }}
+
+  verify-macos:
+    name: verify --mdm (macOS)
+    needs: plan
+    if: needs.plan.outputs.verify-macos == 'true'
+    runs-on: ${{ inputs.macos-runner }}
+    timeout-minutes: 30
+    permissions:
+      # the project configuration
+      contents: read
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: verify --mdm
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: verify-macos
+          installers: ${{ runner.temp }}/mdm-installers
+          electron-builder-version: ${{ inputs.electron-builder-version }}
+          project-dir: ${{ github.workspace }}/${{ inputs.project-dir }}
+          config: ${{ inputs.config }}
+          allow-unverified: ${{ inputs.allow-unverified }}
+          report-only: ${{ inputs.report-only }}
+
+  verify-windows:
+    name: verify --mdm (Windows)
+    needs: plan
+    if: needs.plan.outputs.verify-windows == 'true'
+    runs-on: ${{ inputs.windows-runner }}
+    timeout-minutes: 30
+    permissions:
+      # the project configuration
+      contents: read
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: verify --mdm
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: verify-windows
+          installers: ${{ runner.temp }}/mdm-installers
+          electron-builder-version: ${{ inputs.electron-builder-version }}
+          project-dir: ${{ github.workspace }}/${{ inputs.project-dir }}
+          config: ${{ inputs.config }}
+          allow-unverified: ${{ inputs.allow-unverified }}
+          report-only: ${{ inputs.report-only }}
+
+  install-pkg:
+    name: Install the pkg as root (macOS)
+    needs: plan
+    if: needs.plan.outputs.install-pkg == 'true'
+    runs-on: ${{ inputs.macos-runner }}
+    timeout-minutes: 30
+    permissions: {}
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: Install as root
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: install-pkg
+          installers: ${{ runner.temp }}/mdm-installers
+          report-only: ${{ inputs.report-only }}
+
+  install-msi:
+    name: Install the MSI as SYSTEM (Windows)
+    needs: plan
+    if: needs.plan.outputs.install-msi == 'true'
+    runs-on: ${{ inputs.windows-runner }}
+    timeout-minutes: 30
+    permissions: {}
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: Install as SYSTEM
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: install-msi
+          installers: ${{ runner.temp }}/mdm-installers
+          report-only: ${{ inputs.report-only }}
+
+  install-nsis:
+    name: Install the NSIS installer as SYSTEM (Windows)
+    needs: plan
+    if: needs.plan.outputs.install-nsis == 'true'
+    runs-on: ${{ inputs.windows-runner }}
+    timeout-minutes: 30
+    permissions: {}
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: Install as SYSTEM
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: install-nsis
+          installers: ${{ runner.temp }}/mdm-installers
+          report-only: ${{ inputs.report-only }}
+
+  # Experimental. Runs on the caller's own enrolled test Mac (check-runner.sh refuses a GitHub-hosted runner) against the caller's
+  # own Jamf Pro test instance, with the credentials the caller passes as secrets.
+  e2e-jamf:
+    name: Deploy the pkg through Jamf Pro (experimental)
+    needs: plan
+    if: needs.plan.outputs.e2e-jamf == 'true'
+    runs-on: ${{ inputs.e2e-runner }}
+    timeout-minutes: 60
+    permissions: {}
+    outputs:
+      results: ${{ steps.check.outputs.results }}
+    steps:
+      - name: Download the installers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.artifact-name }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mdm-installers
+
+      - name: Deploy through Jamf Pro
+        id: check
+        uses: $/.github/actions/mdm-test
+        with:
+          check: e2e-jamf
+          installers: ${{ runner.temp }}/mdm-installers
+          report-only: ${{ inputs.report-only }}
+          jamf-url: ${{ inputs.jamf-url }}
+          jamf-package-id: ${{ inputs.jamf-package-id }}
+          jamf-policy-trigger: ${{ inputs.jamf-policy-trigger }}
+          jamf-client-id: ${{ secrets.JAMF_CLIENT_ID }}
+          jamf-client-secret: ${{ secrets.JAMF_CLIENT_SECRET }}

@@ -159,6 +159,8 @@ A check that needs a tool this host does not have is reported as skipped, so `ve
 
 The defaults stay as they are: a default pkg (relocatable) and a default MSI (per user) fail `--mdm`, and so does a prerelease version.
 
+To also install the installers the way an MDM does (as root and as SYSTEM) in GitHub Actions, call the [MDM test workflow](./features/mdm-test-workflow.md).
+
 In CI, verify before you publish, for example on macOS:
 
 ```bash
