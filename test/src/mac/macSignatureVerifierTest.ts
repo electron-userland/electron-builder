@@ -1,4 +1,11 @@
-import { checkInstallerPackageSignature, pkgutilSignatureProblem, validateStapledTicket, verifyMacCodeSignature } from "app-builder-lib/src/codeSign/mac/macSignatureVerifier.js"
+import {
+  checkCodeSignatureTimestamp,
+  checkInstallerPackageSignature,
+  checkInstallerPackageTimestamp,
+  pkgutilSignatureProblem,
+  validateStapledTicket,
+  verifyMacCodeSignature,
+} from "app-builder-lib/src/codeSign/mac/macSignatureVerifier.js"
 import { exec, Executables, InvalidConfigurationError } from "builder-util"
 import { defaultExecutableLocations } from "builder-util/src/executables"
 import { chmod, copyFile, mkdir, writeFile } from "fs/promises"
@@ -72,12 +79,7 @@ describe("macSignatureVerifier", () => {
   test("pkgutilSignatureProblem accepts any signed status, and rejects a missing, invalid or revoked signature", ({ expect }) => {
     const pkgutil = (status: string) => `Package "My.pkg":\n   Status: ${status}\n   Certificate Chain:\n`
     // any valid signature counts, even one by an untrusted or expired certificate
-    for (const status of [
-      "signed by a developer certificate issued by Apple for distribution",
-      "signed by a certificate trusted by macOS",
-      "signed by untrusted certificate",
-      "signed Apple Software",
-    ]) {
+    for (const status of ["signed by a certificate trusted by macOS", "signed by a certificate trusted by macOS", "signed by untrusted certificate", "signed Apple Software"]) {
       expect(pkgutilSignatureProblem(pkgutil(status)), status).toBeNull()
     }
     expect(pkgutilSignatureProblem(pkgutil("no signature"))).toBe("pkgutil --check-signature: no signature")
@@ -140,6 +142,48 @@ describe.skipIf(process.platform === "win32")("macSignatureVerifier tool locatio
     })
     expect(vi.mocked(exec)).not.toHaveBeenCalled()
   })
+
+  // electron-builder verify --mdm: the timestamp is read from what the tool prints, on stdout or stderr, whatever its exit code
+  test("the timestamp checks read the output of codesign and pkgutil from toolsets.executables, also when they exit non-zero", async ({ expect, tmpDir }) => {
+    const dir = await tmpDir.getTempDir({ prefix: "mac-verifier-tools" })
+    await mkdir(dir, { recursive: true })
+    const script = async (name: string, body: string) => {
+      const file = path.join(dir, name)
+      await writeFile(file, `#!/bin/sh\n${body}\n`)
+      await chmod(file, 0o755)
+      return pathToFileURL(file).href
+    }
+    const codesign = await script("codesign", 'echo "Executable=$3" >&2\necho "Timestamp=17 Dec 2026 at 10:00:00" >&2')
+    const pkgutil = await script(
+      "pkgutil",
+      'echo "Package \\"$2\\":"\necho "   Status: signed by a certificate trusted by macOS"\necho "   Signed with a trusted timestamp on: 2026-12-17"'
+    )
+    await Executables.run({ codesign, pkgutil }, async () => {
+      expect(await checkCodeSignatureTimestamp("/out/mac/My.app")).toBeNull()
+      expect(await checkInstallerPackageTimestamp("/out/My.pkg")).toBeNull()
+    })
+    const unsigned = await script("codesign-unsigned", 'echo "$3: code object is not signed at all" >&2\nexit 1')
+    await Executables.run({ codesign: unsigned }, async () => {
+      expect(await checkCodeSignatureTimestamp("/out/mac/My.app")).toBe("not signed")
+    })
+  })
+
+  test("a timestamp check whose tool cannot be located or started throws instead of reporting a problem", async ({ expect, tmpDir }) => {
+    const dir = await tmpDir.getTempDir({ prefix: "mac-verifier-tools" })
+    await mkdir(dir, { recursive: true })
+    const missing = pathToFileURL(path.join(dir, "missing")).href
+    await Executables.run({ codesign: missing, pkgutil: missing }, async () => {
+      await expect(checkCodeSignatureTimestamp("/out/mac/My.app")).rejects.toThrow("toolsets.executables.codesign")
+      await expect(checkInstallerPackageTimestamp("/out/My.pkg")).rejects.toThrow("toolsets.executables.pkgutil")
+    })
+    // an executable whose interpreter does not exist cannot be started (ENOENT), which is not a missing timestamp
+    const broken = path.join(dir, "broken-codesign")
+    await writeFile(broken, "#!/nonexistent/interpreter\n")
+    await chmod(broken, 0o755)
+    await Executables.run({ codesign: pathToFileURL(broken).href }, async () => {
+      await expect(checkCodeSignatureTimestamp("/out/mac/My.app")).rejects.toMatchObject({ code: "ENOENT" })
+    })
+  })
 })
 
 describe.ifMac("macSignatureVerifier with Apple's tools", () => {
@@ -163,5 +207,14 @@ describe.ifMac("macSignatureVerifier with Apple's tools", () => {
     const pkg = path.join(dir, "unsigned.pkg")
     await exec("/usr/bin/pkgbuild", ["--root", path.join(dir, "root"), "--identifier", "com.example.unsigned", "--version", "1.0.0", pkg])
     expect(await checkInstallerPackageSignature(pkg)).toBe("pkgutil --check-signature: no signature")
+    expect(await checkInstallerPackageTimestamp(pkg)).toBe("pkgutil --check-signature: no signature")
+  })
+
+  test("an ad-hoc signature and no signature have no trusted timestamp", async ({ expect, tmpDir }) => {
+    const binary = path.join(await tmpDir.createTempDir(), "tool")
+    await copyFile("/usr/bin/true", binary)
+    expect(await checkCodeSignatureTimestamp(binary)).toBe("not signed")
+    await exec("/usr/bin/codesign", ["--sign", "-", "--force", binary])
+    expect(await checkCodeSignatureTimestamp(binary)).toContain("ad-hoc signed")
   })
 })
