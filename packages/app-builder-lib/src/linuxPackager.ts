@@ -52,7 +52,7 @@ function isTarGzUpdateTarget(platformOptions: LinuxConfiguration, config: Config
   log.once("tar-gz-auto-update-compatibility").warn(
     {
       electronUpdaterCompatibility: range,
-      solution: `set electronUpdaterCompatibility to a range that starts at electron-updater ${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE} or later, e.g. ">=7"`,
+      solution: `set electronUpdaterCompatibility to a range that starts at electron-updater ${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE} or later, e.g. ">=${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}" (">=7" includes the 7.0.0 prereleases before it)`,
     },
     `linux.tarGzAutoUpdate is ignored: electronUpdaterCompatibility includes electron-updater versions before ${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}, which cannot update a tar.gz install, ` +
       "so the tar.gz archive is built without the auto-update files and is not added to latest-linux.yml. See https://www.electron.build/docs/features/auto-update#linux-targz"

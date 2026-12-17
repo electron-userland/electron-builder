@@ -1,10 +1,24 @@
+import { afterEach, vi } from "vitest"
+import * as childProcess from "child_process"
 import { spawn, spawnSync } from "child_process"
+import type { AppAdapter } from "electron-updater/src/AppAdapter"
 import { extractedApp, extractTarGz, extractTarGzSync } from "electron-updater/src/tarGzExtractor"
-import { removeTarGzUpdateLeftovers, resolveTarGzInstallRoot, TAR_GZ_SWAP_SCRIPT, tarGzInstallAccessError } from "electron-updater/src/TarGzUpdater"
+import { removeTarGzUpdateLeftovers, resolveTarGzInstallRoot, TAR_GZ_SWAP_SCRIPT, TarGzUpdater, tarGzInstallAccessError } from "electron-updater/src/TarGzUpdater"
 import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, utimes, writeFile } from "fs/promises"
+import * as fs from "fs"
 import { existsSync } from "fs"
 import * as path from "path"
 import { gzipSync } from "zlib"
+
+// pass-through: lets the updater tests make an access check fail (also as root) and see how the swap helper is started
+vi.mock("fs", async importOriginal => {
+  const actual = await importOriginal<typeof import("fs")>()
+  return { ...actual, accessSync: vi.fn(actual.accessSync) }
+})
+vi.mock("child_process", async importOriginal => {
+  const actual = await importOriginal<typeof import("child_process")>()
+  return { ...actual, spawn: vi.fn(actual.spawn) }
+})
 
 interface TarEntry {
   readonly name: string
@@ -187,6 +201,50 @@ describe.ifLinux("TarGzUpdater extraction", () => {
     expect(existsSync(path.join(outside, "written"))).toBe(false)
   })
 
+  it.for([
+    { name: "leaves the app one level below its top directory", linkname: "../outside-of-install" },
+    { name: "leaves the app and comes back by its name in the staging directory", linkname: "../app-1.0.1/libfoo.so.1" },
+    { name: "leaves the app through a link to the app directory", linkname: "self/../outside-of-install" },
+  ])("rejects a symbolic link that $name", async ({ linkname }, { tmpDir, expect }) => {
+    // the app directory becomes the install: "<install>/data" would point next to the install, or into a directory the install does not have
+    const { staging, file } = await layout(tmpDir, tarOf([...APP, { name: "app-1.0.1/self", type: "2", linkname: "." }, { name: "app-1.0.1/data", type: "2", linkname }]))
+    await expectRejected(expect, file, staging, /symbolic link app-1\.0\.1\/data resolves to .*, outside the app/)
+  })
+
+  it("keeps symbolic links that stay inside the app, also through other links and to a path that does not exist", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        ...APP,
+        { name: "app-1.0.1/lib/", type: "5", mode: 0o755 },
+        { name: "app-1.0.1/lib/up", type: "2", linkname: "../libfoo.so.1" },
+        { name: "app-1.0.1/self", type: "2", linkname: "." },
+        { name: "app-1.0.1/through", type: "2", linkname: "self/lib/../resources/package-type" },
+        { name: "app-1.0.1/dangling", type: "2", linkname: "lib/missing/file" },
+      ])
+    )
+    await extractTarGz(file, staging)
+    const appDir = extractedApp(staging, "TestApp")
+    expect(await readFile(path.join(appDir, "lib", "up"), "utf8")).toBe("lib")
+    expect(await readFile(path.join(appDir, "through"), "utf8")).toBe("tar.gz")
+    expect(await readlink(path.join(appDir, "dangling"))).toBe("lib/missing/file")
+  })
+
+  it("writes into a directory without write permission and keeps its owner's permissions", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "app/", type: "5", mode: 0o755 },
+        { name: "app/read-only/", type: "5", mode: 0o555 },
+        { name: "app/read-only/file", data: "x" },
+      ])
+    )
+    await extractTarGz(file, staging)
+    expect(await readFile(path.join(staging, "app", "read-only", "file"), "utf8")).toBe("x")
+    // owner rwx stays, so that the next update can move and remove the install
+    expect((await stat(path.join(staging, "app", "read-only"))).mode & 0o777).toBe(0o755)
+  })
+
   it("rejects a hard link to a file outside the staging directory", async ({ tmpDir, expect }) => {
     const { staging, file } = await layout(tmpDir, tarOf([...REDIRECTED, { name: "hard", type: "1", linkname: "escape/secret" }]))
     await expectRejected(expect, file, staging, /hard link "hard" names "escape\/secret", which resolves to .*outside/)
@@ -326,7 +384,21 @@ interface SwapResult {
   readonly stderr: string
 }
 
-function runSwap(args: { pid: number; install: string; staged: string; staging: string; relaunch: boolean; timeout?: number }): Promise<SwapResult> {
+interface SwapArgs {
+  readonly pid: number
+  readonly install: string
+  readonly staged: string
+  readonly staging: string
+  readonly relaunch: boolean
+  readonly timeout?: number
+  /** the PATH of the app, `null` for none; the PATH of the tests by default */
+  readonly appPath?: string | null
+  /** a directory put first on the helper's own PATH, for commands that stand in for mv */
+  readonly binDir?: string
+}
+
+function runSwap(args: SwapArgs): Promise<SwapResult> {
+  const appPath = args.appPath === undefined ? (process.env.PATH ?? null) : args.appPath
   return new Promise((resolve, reject) => {
     const child = spawn(
       "/bin/sh",
@@ -341,10 +413,13 @@ function runSwap(args: { pid: number; install: string; staged: string; staging: 
         "TestApp",
         args.relaunch ? "1" : "0",
         String(args.timeout ?? 30),
+        appPath == null ? "0" : "1",
+        appPath ?? "",
         "--no-sandbox",
         "a b",
       ],
-      { stdio: ["ignore", "ignore", "pipe"] }
+      // as the updater starts it
+      { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, PATH: args.binDir == null ? "/usr/bin:/bin" : `${args.binDir}:/usr/bin:/bin` } }
     )
     let stderr = ""
     child.stderr.on("data", data => (stderr += data.toString()))
@@ -389,6 +464,16 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     return { dir, install, staging, staged, launched, version }
   }
 
+  /**
+   * A directory with an `mv` that runs the real one, then runs `script` with the source and destination as `$1` and `$2` (an exit status
+   * other than 0 is the status of the mv), so that a test can make a rename fail or something appear between the renames.
+   */
+  async function mvWrapper(tmpDir: TmpDirFixture, script: string): Promise<string> {
+    const binDir = await newDir(tmpDir, "tar-gz-bin")
+    await writeFile(path.join(binDir, "mv"), `#!/bin/sh\n[ "$1" = -- ] && shift\nsrc=$1 dst=$2\n${script}\n`, { mode: 0o755 })
+    return binDir
+  }
+
   it("swaps the update in once the app exited, and relaunches it with its arguments and --updated", async ({ tmpDir, expect }) => {
     const { install, staging, staged, launched, version } = await swapLayout(tmpDir)
     const app = spawn("sleep", ["1"])
@@ -402,6 +487,20 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect(existsSync(staging)).toBe(false)
     expect(await waitFor(launched)).toBe(true)
     expect((await readFile(launched, "utf8")).trim()).toBe("new --no-sandbox a b --updated")
+  })
+
+  it.for([
+    { name: "the app's PATH", appPath: "/opt/app-tools/bin:/usr/bin:/bin", expected: "/opt/app-tools/bin:/usr/bin:/bin" },
+    { name: "no PATH when the app had none", appPath: null, expected: "<unset>" },
+  ])("relaunches the app with $name, not the helper's", async ({ appPath, expected }, { tmpDir, expect }) => {
+    const { install, staging, staged, launched } = await swapLayout(tmpDir)
+    // Node, not a shell script: a shell sets a PATH of its own when it has none
+    const script = `require("fs").writeFileSync(${JSON.stringify(launched)}, process.env.PATH ?? "<unset>")`
+    await writeFile(path.join(staged, "TestApp"), `#!${process.execPath}\n${script}\n`, { mode: 0o755 })
+    expect((await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: true, appPath })).status).toBe(0)
+    expect(await waitFor(launched)).toBe(true)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(await readFile(launched, "utf8")).toBe(expected)
   })
 
   it("does not relaunch the app when told not to", async ({ tmpDir, expect }) => {
@@ -445,11 +544,227 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect((await readFile(launched, "utf8")).trim()).toBe("old --no-sandbox a b")
   })
 
+  it("does not move the update into an install that reappeared after it was moved aside", async ({ tmpDir, expect }) => {
+    const { install, staging, staged, version } = await swapLayout(tmpDir)
+    // a directory at the install path: a plain mv would move the update into it, as a subdirectory
+    const binDir = await mvWrapper(tmpDir, `/bin/mv -- "$src" "$dst" || exit $?\nif [ "$src" = '${install}' ]; then mkdir -- "$src"; fi`)
+    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: false, binDir })
+    expect(result.status).toBe(7)
+    expect(result.stderr).toContain("cannot roll back")
+    expect(await readdir(install)).toEqual([])
+    expect(await version(staged)).toBe("new")
+    expect(await version(`${install}.old`)).toBe("old")
+  })
+
+  it("leaves the installed version in <install>.old and exits with 7 when the rollback fails", async ({ tmpDir, expect }) => {
+    const { install, staging, staged, launched, version } = await swapLayout(tmpDir)
+    // only the install can be moved: the update cannot be moved into place, nor the install back
+    const binDir = await mvWrapper(tmpDir, `if [ "$src" != '${install}' ]; then exit 1; fi\nexec /bin/mv -- "$src" "$dst"`)
+    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: true, binDir })
+    expect(result.status).toBe(7)
+    expect(result.stderr).toContain(`cannot roll back: the installed version is in ${install}.old`)
+    expect(existsSync(install)).toBe(false)
+    expect(await version(`${install}.old`)).toBe("old")
+    expect(await version(staged)).toBe("new")
+    // nothing to relaunch
+    expect(await waitFor(launched)).toBe(false)
+  })
+
   it("changes nothing when the install cannot be moved aside", async ({ tmpDir, expect }) => {
     const { dir, staging, staged, version } = await swapLayout(tmpDir)
     const result = await runSwap({ pid: exitedPid(), install: path.join(dir, "missing"), staged, staging, relaunch: false })
     expect(result.status).toBe(5)
     expect(await version(staged)).toBe("new")
     expect((await lstat(staging)).isDirectory()).toBe(true)
+  })
+})
+
+describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
+  const realAccessSync = vi.mocked(fs.accessSync).getMockImplementation()
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    vi.mocked(fs.accessSync).mockImplementation((file, mode) => realAccessSync?.(file, mode))
+  })
+
+  function stubApp(isPackaged = false): AppAdapter {
+    return {
+      name: "TestApp",
+      version: "1.0.0",
+      isPackaged,
+      appUpdateConfigPath: "/nonexistent/app-update.yml",
+      userDataPath: "/nonexistent",
+      baseCachePath: "/nonexistent",
+      whenReady: () => Promise.resolve(),
+      relaunch: () => undefined,
+      quit: () => undefined,
+      onQuit: () => undefined,
+    }
+  }
+
+  /** An install `<dir>/TestApp-1.0.0` whose executable `TestApp` is what process.execPath names. */
+  async function install(tmpDir: TmpDirFixture) {
+    const dir = await newDir(tmpDir, "tar-gz-updater")
+    const installRoot = path.join(dir, "TestApp-1.0.0")
+    await mkdir(installRoot)
+    await writeFile(path.join(installRoot, "TestApp"), "#!/bin/sh\n", { mode: 0o755 })
+    vi.spyOn(process, "execPath", "get").mockReturnValue(path.join(installRoot, "TestApp"))
+    return { dir, installRoot }
+  }
+
+  /** An updater whose downloaded update is the archive `archive`. */
+  async function updaterWithUpdate(dir: string, archive: Buffer): Promise<TarGzUpdater> {
+    const file = path.join(dir, "cache", "update.tar.gz")
+    await mkdir(path.dirname(file))
+    await writeFile(file, gzipSync(archive))
+    const updater = new TarGzUpdater(null, stubApp())
+    ;(updater as any).downloadedUpdateHelper = { file, cacheDir: path.dirname(file), verifyDownloadedFilesSync: () => null, clearSync: () => undefined }
+    return updater
+  }
+
+  /** Makes the access check of `file` fail with EACCES, as for a user without the permission. */
+  function denyAccess(file: string): void {
+    vi.mocked(fs.accessSync).mockImplementation((it, mode) => {
+      if (it === file) {
+        throw Object.assign(new Error(`EACCES: permission denied, access '${file}'`), { code: "EACCES" })
+      }
+      realAccessSync?.(it, mode)
+    })
+  }
+
+  function downloadOptions() {
+    const fileInfo = { url: new URL("https://example.com/TestApp-1.0.1.tar.gz"), info: { url: "TestApp-1.0.1.tar.gz", sha512: "sha512" } }
+    return { updateInfoAndProvider: { info: { version: "1.0.1" }, provider: { resolveFiles: () => [fileInfo] } } }
+  }
+
+  /** The staging directories next to the install. */
+  async function stagingDirs(dir: string): Promise<Array<string>> {
+    return (await readdir(dir)).filter(it => it.startsWith(".TestApp-1.0.0.update-"))
+  }
+
+  /** Records the swap helper's spawn instead of starting it. */
+  function captureSpawn() {
+    const calls: Array<{ command: string; args: ReadonlyArray<string>; options: childProcess.SpawnOptions }> = []
+    vi.mocked(childProcess.spawn).mockImplementationOnce(((command: string, args: ReadonlyArray<string>, options: childProcess.SpawnOptions) => {
+      calls.push({ command, args, options })
+      return { on: () => undefined, unref: () => undefined }
+    }) as any)
+    return calls
+  }
+
+  it("fails before the download when the user cannot write to the install's parent", async ({ tmpDir, expect }) => {
+    const { dir } = await install(tmpDir)
+    denyAccess(await realpath(dir))
+    const updater = new TarGzUpdater(null, stubApp())
+    const executeDownload = vi.spyOn(updater as any, "executeDownload")
+    const error: any = await (updater as any).doDownloadUpdate(downloadOptions()).catch((e: unknown) => e)
+    expect(error?.code).toBe("ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE")
+    expect(error?.message).toContain("https://www.electron.build/docs/features/auto-update#linux-targz")
+    expect(executeDownload).not.toHaveBeenCalled()
+  })
+
+  it("downloads the update when the user can write to the install's parent", async ({ tmpDir, expect }) => {
+    await install(tmpDir)
+    const updater = new TarGzUpdater(null, stubApp())
+    const executeDownload = vi.spyOn(updater as any, "executeDownload").mockResolvedValue([])
+    await (updater as any).doDownloadUpdate(downloadOptions())
+    expect(executeDownload).toHaveBeenCalledWith(expect.objectContaining({ fileExtension: "tar.gz" }))
+  })
+
+  const INSTALLS = [
+    {
+      name: "in memory, on quit",
+      install: (updater: any, isForceRunAfter = true) => Promise.resolve().then(() => updater.doInstall({ isSilent: false, isForceRunAfter, isAdminRightsRequired: false })),
+    },
+    { name: "streamed", install: (updater: any, isForceRunAfter = true) => updater.doInstallAsync({ isSilent: false, isForceRunAfter, isAdminRightsRequired: false }) },
+  ]
+
+  it.for(INSTALLS.flatMap(it => [true, false].map(isForceRunAfter => ({ ...it, isForceRunAfter }))))(
+    "starts the swap helper with the install, the update and the relaunch ($name, isForceRunAfter: $isForceRunAfter)",
+    async ({ install: doInstall, isForceRunAfter }, { tmpDir, expect }) => {
+      const { dir, installRoot } = await install(tmpDir)
+      vi.spyOn(process, "argv", "get").mockReturnValue(["/opt/TestApp/TestApp", "--no-sandbox", "--updated", "a b"])
+      vi.stubEnv("PATH", "/opt/app-tools/bin:/usr/bin")
+      const updater = await updaterWithUpdate(dir, tarOf(APP))
+      const calls = captureSpawn()
+      expect(await doInstall(updater, isForceRunAfter)).toBe(true)
+      const [staging] = await stagingDirs(dir)
+      expect(calls).toHaveLength(1)
+      const { command, args, options } = calls[0]
+      expect(command).toBe("/bin/sh")
+      expect(args.slice(0, 3)).toEqual(["-c", TAR_GZ_SWAP_SCRIPT, "electron-updater-tar-gz-swap"])
+      expect(args.slice(3)).toEqual([
+        String(process.pid),
+        installRoot,
+        path.join(dir, staging, "app-1.0.1"),
+        path.join(dir, staging),
+        "TestApp",
+        isForceRunAfter ? "1" : "0",
+        "120",
+        "1",
+        "/opt/app-tools/bin:/usr/bin",
+        // --updated once: the helper adds it
+        "--no-sandbox",
+        "a b",
+      ])
+      expect(options).toEqual(expect.objectContaining({ detached: true, env: expect.objectContaining({ PATH: "/usr/bin:/bin" }) }))
+    }
+  )
+
+  it("tells the swap helper that the app has no PATH", async ({ tmpDir, expect }) => {
+    const { dir } = await install(tmpDir)
+    vi.stubEnv("PATH", undefined)
+    const updater = await updaterWithUpdate(dir, tarOf(APP))
+    const calls = captureSpawn()
+    expect(await (updater as any).doInstallAsync({ isSilent: false, isForceRunAfter: true, isAdminRightsRequired: false })).toBe(true)
+    expect(calls[0].args.slice(10, 12)).toEqual(["0", ""])
+  })
+
+  it.for(INSTALLS)("removes the staging directory when the update cannot be extracted ($name)", async ({ install: doInstall }, { tmpDir, expect }) => {
+    const { dir } = await install(tmpDir)
+    const updater = await updaterWithUpdate(dir, tarOf([{ name: "/absolute", data: "x" }]))
+    const calls = captureSpawn()
+    await expect(doInstall(updater)).rejects.toThrow(expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_FILE" }))
+    expect(await stagingDirs(dir)).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  it("removes the staging directory when /bin/sh cannot run the swap helper", async ({ tmpDir, expect }) => {
+    const { dir } = await install(tmpDir)
+    denyAccess("/bin/sh")
+    const updater = await updaterWithUpdate(dir, tarOf(APP))
+    const calls = captureSpawn()
+    await expect((updater as any).doInstallAsync({ isSilent: false, isForceRunAfter: true, isAdminRightsRequired: false })).rejects.toThrow(
+      expect.objectContaining({ code: "ERR_UPDATER_TAR_GZ_SWAP_FAILED" })
+    )
+    expect(await stagingDirs(dir)).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  it("does not install when the install's parent is no longer writable", async ({ tmpDir, expect }) => {
+    const { dir } = await install(tmpDir)
+    const updater = await updaterWithUpdate(dir, tarOf(APP))
+    denyAccess(await realpath(dir))
+    const calls = captureSpawn()
+    await expect((updater as any).doInstallAsync({ isSilent: false, isForceRunAfter: true, isAdminRightsRequired: false })).rejects.toThrow(
+      expect.objectContaining({ code: "ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE" })
+    )
+    expect(await stagingDirs(dir)).toEqual([])
+    expect(calls).toEqual([])
+  })
+
+  it.for([
+    { isPackaged: true, removed: true },
+    { isPackaged: false, removed: false },
+  ])("removes the previous version at start only in a packaged app (isPackaged: $isPackaged)", async ({ isPackaged, removed }, { tmpDir, expect }) => {
+    const { installRoot } = await install(tmpDir)
+    await mkdir(`${installRoot}.old`)
+    new TarGzUpdater(null, stubApp(isPackaged))
+    // removal starts a tick after ready
+    for (let i = 0; i < 50 && existsSync(`${installRoot}.old`); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    expect(existsSync(`${installRoot}.old`)).toBe(!removed)
   })
 })

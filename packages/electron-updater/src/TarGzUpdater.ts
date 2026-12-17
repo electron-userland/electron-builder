@@ -30,8 +30,12 @@ const STALE_STAGING_MS = 10 * 60 * 1000
  * Every path is a positional parameter, never part of the script, so no command is built from a path:
  *
  * `$1` the PID of the app, `$2` the install directory, `$3` the extracted app directory, `$4` the staging directory that holds it,
- * `$5` the executable's name, `$6` `1` to relaunch the app, `$7` how many seconds to wait for the app to exit, then the arguments the app is
- * relaunched with (those it was started with, as Electron's `app.relaunch()` does; `--updated` is added after a successful swap).
+ * `$5` the executable's name, `$6` `1` to relaunch the app, `$7` how many seconds to wait for the app to exit, `$8` `1` when the app had
+ * a `PATH`, `$9` that `PATH`, then the arguments the app is relaunched with (those it was started with, as Electron's `app.relaunch()`
+ * does; `--updated` is added after a successful swap).
+ *
+ * The helper runs with `PATH=/usr/bin:/bin`, so that its own commands (`mv`, `rm`, `date`, `sleep`) come from the system directories;
+ * the relaunched app gets the app's `PATH` back (`$8`, `$9`), and else the environment of the app.
  *
  * It waits for the app to exit (without killing it), then renames the install to `<install>.old` and the extracted app to the install.
  * When the second rename fails, the first one is undone, so the installed version still starts. Exit codes: 3 the app did not exit in
@@ -40,10 +44,16 @@ const STALE_STAGING_MS = 10 * 60 * 1000
  * @internal
  */
 export const TAR_GZ_SWAP_SCRIPT = `
-pid=$1 install=$2 staged=$3 staging=$4 executable=$5 relaunch=$6 timeout=$7
-shift 7
+pid=$1 install=$2 staged=$3 staging=$4 executable=$5 relaunch=$6 timeout=$7 app_has_path=$8 app_path=$9
+shift 9
 old="$install.old"
 log() { printf 'electron-updater tar.gz swap: %s\\n' "$*" >&2; }
+start_app() {
+  (
+    if [ "$app_has_path" = 1 ]; then PATH=$app_path; export PATH; else unset PATH; fi
+    exec "$@" </dev/null >/dev/null 2>&1
+  ) &
+}
 deadline=$(( $(date +%s) + timeout ))
 while kill -0 "$pid" 2>/dev/null; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
@@ -75,9 +85,9 @@ else
 fi
 if [ "$relaunch" = 1 ]; then
   if [ "$status" = 0 ]; then
-    "$install/$executable" "$@" --updated </dev/null >/dev/null 2>&1 &
+    start_app "$install/$executable" "$@" --updated
   else
-    "$install/$executable" "$@" </dev/null >/dev/null 2>&1 &
+    start_app "$install/$executable" "$@"
   fi
 fi
 exit $status
@@ -288,14 +298,27 @@ export class TarGzUpdater extends BaseUpdater {
         "ERR_UPDATER_TAR_GZ_SWAP_FAILED"
       )
     }
-    const args = [String(process.pid), installRoot, appDir, staging, executableName, options.isForceRunAfter ? "1" : "0", String(SWAP_TIMEOUT_SECONDS), ...process.argv.slice(1)]
+    const appPath = process.env.PATH
+    const args = [
+      String(process.pid),
+      installRoot,
+      appDir,
+      staging,
+      executableName,
+      options.isForceRunAfter ? "1" : "0",
+      String(SWAP_TIMEOUT_SECONDS),
+      appPath == null ? "0" : "1",
+      appPath ?? "",
+      // the script adds --updated: once, also for a session that was itself relaunched by an update
+      ...process.argv.slice(1).filter(it => it !== "--updated"),
+    ]
     this.log.info(`Swapping the tar.gz update into ${installRoot} once the app exited`)
     const stderr = this.openSwapLog()
     try {
       const child = spawn(SHELL, ["-c", TAR_GZ_SWAP_SCRIPT, "electron-updater-tar-gz-swap", ...args], {
         detached: true,
         stdio: ["ignore", "ignore", stderr ?? "ignore"],
-        // the relaunched app gets the environment of this one; the helper's own commands come from the system directories
+        // the helper's own commands come from the system directories; it gives the relaunched app this PATH back (see TAR_GZ_SWAP_SCRIPT)
         env: { ...process.env, PATH: "/usr/bin:/bin" },
       })
       child.on("error", error => this.log.error(`The tar.gz swap helper failed: ${error.message}`))

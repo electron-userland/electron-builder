@@ -101,8 +101,10 @@ describe.ifLinux("tar.gz auto-update target", () => {
 
 describe("linux.tarGzAutoUpdate", () => {
   test.for([
-    { range: ">=7", supported: true },
+    // the 7.0.0 prereleases before alpha.17 have no TarGzUpdater
+    { range: ">=7", supported: false },
     { range: "^7.0.0", supported: true },
+    { range: ">=7.0.0", supported: true },
     { range: ">=7.0.0-alpha.17", supported: true },
     { range: ">=7.0.0-alpha.16", supported: false },
     { range: ">=6", supported: false },
@@ -121,11 +123,17 @@ describe("linux.tarGzAutoUpdate", () => {
   }
 
   test.for([
-    { name: "opted in, electron-updater 7", platformOptions: { tarGzAutoUpdate: true }, config: {}, writesUpdateInfo: true },
+    { name: "opted in, the default range", platformOptions: { tarGzAutoUpdate: true }, config: {}, writesUpdateInfo: false },
+    {
+      name: "opted in, a range with the TarGzUpdater",
+      platformOptions: { tarGzAutoUpdate: true },
+      config: { electronUpdaterCompatibility: ">=7.0.0-alpha.17" },
+      writesUpdateInfo: true,
+    },
     { name: "opted in, a range with older updaters", platformOptions: { tarGzAutoUpdate: true }, config: { electronUpdaterCompatibility: ">=6" }, writesUpdateInfo: false },
     {
       name: "opted in, linux range overrides the root one",
-      platformOptions: { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7" },
+      platformOptions: { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7.0.0" },
       config: { electronUpdaterCompatibility: ">=6" },
       writesUpdateInfo: true,
     },

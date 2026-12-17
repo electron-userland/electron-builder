@@ -264,6 +264,8 @@ With `linux.tarGzAutoUpdate: true` and `publish` configured, the `tar.gz` archiv
 linux:
   target: tar.gz
   tarGzAutoUpdate: true
+  # the TarGzUpdater is in electron-updater 7.0.0-alpha.17 and later
+  electronUpdaterCompatibility: ">=7.0.0-alpha.17"
 ```
 
 ## FPM Passthrough Options

@@ -42,6 +42,7 @@ const {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   symlinkSync,
   unlinkSync,
@@ -168,8 +169,10 @@ function lstatOrNull(file: string): Stats | null {
  * - an entry name that is absolute or has a `..` segment is rejected;
  * - every write goes to a path whose parent directory resolves (by realpath, at the time of the write) inside the directory, so a
  *   symbolic link of the archive cannot redirect a later entry;
- * - a symbolic link must point inside the directory, from its real parent directory, and, once all entries are written, resolve inside it
- *   (`verifyLinks`), since a link that pointed inside when it was written can be redirected by a later entry;
+ * - a symbolic link must point inside the directory, from its real parent directory; once all entries are written, it must lead inside
+ *   the app (the archive's single top-level directory, which becomes the install, see {@link appRootOf}) at every step of its
+ *   resolution (`verifyLink`), since a link that pointed inside when it was written can be redirected by a later entry, and a link that
+ *   leaves the app and comes back by its name in the staging directory leads elsewhere once the app is renamed to the install;
  * - a hard link must name a regular file that resolves inside the directory;
  * - device files, FIFOs and other special entries are rejected;
  * - file modes keep their permission bits only: no setuid, setgid or sticky bit.
@@ -258,7 +261,10 @@ export class TarExtractor {
     if (state.kind !== "end" && !(state.kind === "header" && this.headerLength === 0 && this.zeroBlocks <= 1 && Object.keys(this.overrides).length === 0)) {
       throw invalidArchive("the archive is truncated")
     }
-    this.verifyLinks()
+    const appRoot = appRootOf(this.rootReal)
+    for (const link of this.links) {
+      this.verifyLink(appRoot, link)
+    }
     // last, and deepest first: a directory without write permission is written into before its mode is set
     for (const [dir, mode] of [...this.directoryModes].reverse()) {
       // owner rwx stays, so that the install can be replaced and removed by the next update
@@ -519,37 +525,71 @@ export class TarExtractor {
     linkSync(sourceReal, target)
   }
 
-  /** Every symbolic link that resolves must resolve inside the root, now that no entry can change what it points to anymore. */
-  private verifyLinks(): void {
-    for (const link of this.links) {
-      let real: string
-      try {
-        real = realpathSync.native(link)
-      } catch {
-        // a dangling link (or a loop) leads nowhere
+  /**
+   * Follows the symbolic link `link` one segment of its target at a time, as the kernel resolves it, and requires every step to stay inside
+   * `appRoot`: a `..` is applied to the real directory reached so far (not to the text of the target), a link on the way is replaced by
+   * its real path, and the rest of a target below a path that does not exist (a dangling link) is checked as text. So a link cannot
+   * leave the app, even to come back to it by its name in the staging directory, which the install does not have.
+   */
+  private verifyLink(appRoot: string, link: string): void {
+    const stats = lstatOrNull(link)
+    if (stats == null || !stats.isSymbolicLink()) {
+      // a later entry replaced it
+      return
+    }
+    const target = readlinkSync(link)
+    let current = realpathSync.native(path.dirname(link))
+    let exists = true
+    for (const segment of target.split("/")) {
+      if (segment.length === 0 || segment === ".") {
         continue
       }
-      if (!isWithin(this.rootReal, real)) {
-        throw invalidArchive(`the symbolic link ${path.relative(this.rootReal, link)} resolves to ${real}, outside the update`)
+      if (segment === "..") {
+        current = path.dirname(current)
+      } else {
+        current = path.join(current, segment)
+        if (exists) {
+          const segmentStats = lstatOrNull(current)
+          if (segmentStats == null) {
+            exists = false
+          } else if (segmentStats.isSymbolicLink()) {
+            try {
+              current = realpathSync.native(current)
+            } catch {
+              // a dangling link or a loop: verified as a link of its own
+              exists = false
+            }
+          }
+        }
+      }
+      if (!isWithin(appRoot, current)) {
+        throw invalidArchive(`the symbolic link ${path.relative(this.rootReal, link)} resolves to ${current}, outside the app (its target is ${JSON.stringify(target)})`)
       }
     }
   }
 }
 
 /**
- * The app in an extracted archive: the archive's single top-level directory (`<name>-<version>/` in the archives that electron-builder
- * writes), or the extraction directory itself when the files are at the top level. It must hold the app's executable `executableName`
- * as an executable file, or the install would be replaced by something that does not start.
+ * The directory of an extracted archive that becomes the install: the archive's single top-level directory (`<name>-<version>/` in the
+ * archives that electron-builder writes), or the extraction directory itself when the files are at the top level.
  */
-export function extractedApp(dir: string, executableName: string): string {
-  let appDir = dir
+function appRootOf(dir: string): string {
   const entries = readdirSync(dir)
   if (entries.length === 1) {
     const only = path.join(dir, entries[0])
     if (lstatSync(only).isDirectory()) {
-      appDir = only
+      return only
     }
   }
+  return dir
+}
+
+/**
+ * The app in an extracted archive (see {@link appRootOf}). It must hold the app's executable `executableName`
+ * as an executable file, or the install would be replaced by something that does not start.
+ */
+export function extractedApp(dir: string, executableName: string): string {
+  const appDir = appRootOf(dir)
   const executable = path.join(appDir, executableName)
   let isExecutable: boolean
   try {
