@@ -1,4 +1,4 @@
-import { exec, Executables, InvalidConfigurationError, log } from "builder-util"
+import { exec, Executables, log } from "builder-util"
 import { mkdir, writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, vi } from "vitest"
@@ -93,9 +93,20 @@ describe("pkg bundle scripts in the component plist", () => {
     expect(bundle.BundlePostInstallScriptPath).toBe("postinstall.sh")
   })
 
-  test("two bundle scripts for one phase fail the build", async ({ expect, tmpDir }) => {
-    const outDir = await tmpDir.getTempDir({ prefix: "pkg-scripts" })
-    await expect(buildComponentPlist(outDir, ["postinstall.py", "postinstall.sh"])).rejects.toThrow(InvalidConfigurationError)
+  test("of two bundle scripts for one phase, the last in sorted order is registered, with a warning", async ({ expect, tmpDir }) => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
+    const { bundle } = await buildComponentPlist(await tmpDir.getTempDir({ prefix: "pkg-scripts" }), ["postinstall.bak", "postinstall.sh"])
+    expect(bundle.BundlePostInstallScriptPath).toBe("postinstall.sh")
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ phase: "postinstall", registered: "postinstall.sh" }), expect.any(String))
+  })
+
+  test("the registered bundle script does not depend on the directory listing order", async ({ expect }) => {
+    const { PkgTarget } = await import("app-builder-lib/src/targets/mac/pkg.js")
+    vi.spyOn(log, "warn").mockImplementation(() => undefined)
+    const target: any = new PkgTarget({ appInfo: {}, buildResourcesDir: "", getOptionsForTarget: () => ({}) } as any, "")
+    const packageInfo: any = {}
+    target.registerBundleScripts(packageInfo, ["postinstall.sh", "postinstall.bak"])
+    expect(packageInfo.BundlePostInstallScriptPath).toBe("postinstall.sh")
   })
 
   test("the migration warning is logged once per process, and not for a setup that keeps its behavior", async ({ expect, tmpDir }) => {
@@ -103,9 +114,23 @@ describe("pkg bundle scripts in the component plist", () => {
     const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
     // the pkg module is re-imported after resetModules, so the warning flag starts unset
     await buildComponentPlist(await tmpDir.getTempDir({ prefix: "pkg-scripts" }), ["postinstall.sh"])
+    // v26 registered postinstall.sh here too, and pkgbuild ran postinstall as the package script
+    await buildComponentPlist(await tmpDir.getTempDir({ prefix: "pkg-scripts" }), ["postinstall", "postinstall.sh", "preinstall.sh"])
     expect(warn).not.toHaveBeenCalled()
     await buildComponentPlist(await tmpDir.getTempDir({ prefix: "pkg-scripts" }), ["postinstall"])
     await buildComponentPlist(await tmpDir.getTempDir({ prefix: "pkg-scripts" }), ["my-postinstall-helper"])
     expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][1]).toContain("(postinstall) now run once")
+  })
+
+  test("the migration warning names the file v26 registered once, and separates it from the package scripts", async ({ expect, tmpDir }) => {
+    vi.resetModules()
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
+    // v26 counted a name containing both words as the preinstall script only
+    await buildComponentPlist(await tmpDir.getTempDir({ prefix: "pkg-scripts" }), ["postinstall", "preinstall-postinstall-x"])
+    expect(warn).toHaveBeenCalledTimes(1)
+    const message = warn.mock.calls[0][1]
+    expect(message).toContain("(postinstall) now run once")
+    expect(message).toContain("script (preinstall-postinstall-x)")
   })
 })

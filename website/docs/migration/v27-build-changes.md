@@ -38,7 +38,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
 | [macOS names are no longer NFD-normalized](#macos-productname-and-executablename-are-validated-not-sanitized) | Silent | Update tooling that matches the normalized on-disk bundle filename |
 | [NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM](#nsis-arm64-per-machine-program-files) | Warns | Only for an `arm64` installer without `x64` that can install per machine: a new per-machine installation on Windows on ARM goes to `Program Files` instead of `Program Files (x86)`, existing ones keep their folder. Update anything that expects the old folder, or pass `/D=<folder>` to the installer |
-| [pkg: bundle scripts are registered by exact name](#pkg-bundle-scripts) | Warns; two bundle scripts for one phase fail | Only for a `pkg` scripts directory with a file whose name contains `preinstall`/`postinstall` other than `preinstall.<ext>`/`postinstall.<ext>`: a file named exactly `preinstall`/`postinstall` now runs once, as the package script; name the bundle script `postinstall.<ext>` or call the helper from your script |
+| [pkg: bundle scripts are registered by exact name](#pkg-bundle-scripts) | Warns | Only for a `pkg` scripts directory where v26 registered a file other than `preinstall.<ext>`/`postinstall.<ext>` as the bundle script: a file named exactly `preinstall`/`postinstall` now runs once, as the package script (no action needed); rename a helper to `postinstall.<ext>` or call it from your script |
 | [Windows `publisherName` validated against the certificate](#windows-publishername-is-validated-against-the-signing-certificate) | Fails build | Update `publisherName` after a certificate rotation, or drop it. Custom `win.sign.sign` hooks (even with a certificate configured) and certificates without a CN now **require** it when `app-update.yml` is written (or set `win.verifyUpdateCodeSignature: false` if your updates are not Authenticode-signed) |
 | [Windows `publisherName` must be a distinguished name](#windows-publishername-must-be-a-distinguished-name) | Fails build, advisory | Set every `win.sign.publisherName` entry to a distinguished name (e.g. `"CN=My Company, O=My Company, C=US"`) — a bare name now **fails the build**, and electron-updater 7 never matches it. Without `publisherName`, the build now writes `CN=<common name>` of the certificate (a DN) instead of the bare Common Name |
 | [Quotes in a Windows `publisherName` value](#windows-publishername-value-syntax) | Fails build | Only if a pinned value holds a quote: write it as the certificate subject shows it (`CN="Acme ""Corp"""`; `CN=Acme Corp` does not match), or remove `publisherName` to let the build derive it |
@@ -401,7 +401,7 @@ An existing per-machine installation keeps its folder: a per-machine update or r
 
 ### pkg: bundle scripts are registered by exact name {#pkg-bundle-scripts}
 
-**How you'll find out:** **Warns during the build** of a `pkg` target, once, naming the files, with a link here. **Fails the build** when the scripts directory has two bundle scripts for one phase.
+**How you'll find out:** **Warns during the build** of a `pkg` target, once, naming the files whose registration changed, with a link here.
 
 The `pkg` target passes the scripts directory (`pkg.scripts`, default `build/pkg-scripts`) to `pkgbuild --scripts`. `pkgbuild` runs the files named exactly `preinstall` and `postinstall` as the scripts of the package. A component package can also have bundle scripts, which the component property list names (`BundlePreInstallScriptPath` / `BundlePostInstallScriptPath`) and which run in addition to the package scripts.
 
@@ -410,9 +410,11 @@ v26 registered every file whose name **contained** `preinstall` or `postinstall`
 - a file named exactly `preinstall` or `postinstall` was registered both as the package script and as the bundle script, and could run twice per install;
 - a helper such as `my-postinstall-helper` ran as the bundle script, and when several names matched, whichever came last in the directory listing won.
 
-v27 registers only `preinstall.<ext>` and `postinstall.<ext>` (one extension, for example `postinstall.sh`) as bundle scripts. A file named exactly `preinstall` or `postinstall` runs once, as the package script. Every other file is copied into the package for your scripts to call. Two bundle scripts for one phase (`postinstall.sh` and `postinstall.py`) fail the build with `InvalidConfigurationError`.
+v27 registers only `preinstall.<ext>` and `postinstall.<ext>` (one extension, for example `postinstall.sh`) as bundle scripts. A file named exactly `preinstall` or `postinstall` runs once, as the package script. Every other file is copied into the package for your scripts to call. When there are two bundle scripts for one phase (`postinstall.py` and `postinstall.sh`), the last in sorted order is registered, as in v26, and the build warns.
 
-**Action is required only if** the warning names a file you meant to run as a script: rename it to `preinstall.<ext>` / `postinstall.<ext>`, or call it from your `preinstall` / `postinstall` script. A `preinstall` / `postinstall` script that relied on running twice must do that work in one run.
+A setup whose registered bundle script is the same as in v26 (for example `postinstall` together with `postinstall.sh`) does not warn.
+
+**Action is required only if** the warning names a helper you meant to run as a script: rename it to `preinstall.<ext>` / `postinstall.<ext>`, or call it from your `preinstall` / `postinstall` script. For a file named exactly `preinstall` / `postinstall`, no action is needed unless it relied on running twice.
 
 ---
 
