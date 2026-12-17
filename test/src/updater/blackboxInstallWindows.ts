@@ -1,5 +1,5 @@
 import { ParallelsVmManager } from "app-builder-lib/internal"
-import { execFileSync, execSync, spawn } from "child_process"
+import { execFileSync, ExecFileSyncOptions, execSync, spawn } from "child_process"
 import { randomUUID } from "crypto"
 import { Arch } from "electron-builder"
 import { existsSync, outputFile, readFile, remove } from "fs-extra"
@@ -12,6 +12,12 @@ import { createLocalServer, getParallelsHostIP, sha256File, toVmHomePath } from 
 
 /** File name of the NSIS installer of the blackbox builds (`nsis.artifactName`, inherited by nsis-web), which is also its process image name. */
 export const NSIS_INSTALLER_IMAGE_NAME = "TestApp Setup.exe"
+/** The helper electron-updater starts the installer of an update that needs administrator rights through; it exits once it started it. */
+export const ELEVATE_IMAGE_NAME = "elevate.exe"
+/** The copy of the installed version's uninstaller that an NSIS installer runs before it installs over it (see installUtil.nsh). */
+export const OLD_UNINSTALLER_IMAGE_NAME = "old-uninstaller.exe"
+/** The installed version's uninstaller, which an NSIS installer runs in place when its copy (OLD_UNINSTALLER_IMAGE_NAME) does not start. */
+export const UNINSTALLER_IMAGE_NAME = "Uninstall TestApp.exe"
 /** `updaterCacheDirName` of the test app: the directory below %LOCALAPPDATA% where an nsis-web installer stores the package it installed. */
 export const UPDATER_STORE_DIR_NAME = "testapp-updater"
 
@@ -50,18 +56,35 @@ export async function clearWindowsUpdaterCaches(): Promise<void> {
   }
 }
 
-/** Waits until no process with the image name `imageName` runs anymore, e.g. until a detached update installer has finished. */
-export async function waitForWindowsProcessExit(imageName: string, timeoutMs = 2 * 60 * 1000): Promise<void> {
-  const deadline = Date.now() + timeoutMs
-  // CSV rows quote the image name; "no tasks" is reported as an INFO line without it
-  const quotedImageName = `"${imageName.toLowerCase()}"`
-  while (
-    execFileSync("tasklist", ["/FI", `IMAGENAME eq ${imageName}`, "/NH", "/FO", "CSV"], { encoding: "utf8" })
-      .toLowerCase()
-      .includes(quotedImageName)
-  ) {
-    if (Date.now() > deadline) {
-      throw new Error(`${imageName} is still running after ${timeoutMs} ms`)
+/**
+ * Waits until no process with an image name of `imageNames` runs anymore, e.g. until a detached update installer has finished, polling
+ * tasklist every second. Resolves with when each image of `imageNames` and `watchedImageNames` was last seen running, in ms after the wait
+ * began; an image that was not seen running has no entry. Fails after `timeoutMs`, naming the images of both that still run.
+ */
+export async function waitForWindowsProcessExit(
+  imageNames: string | ReadonlyArray<string>,
+  timeoutMs = 2 * 60 * 1000,
+  watchedImageNames: ReadonlyArray<string> = []
+): Promise<Map<string, number>> {
+  const awaited = typeof imageNames === "string" ? [imageNames] : imageNames
+  const start = Date.now()
+  const lastSeenMs = new Map<string, number>()
+  for (;;) {
+    // one CSV row per process, which quotes its image name
+    const processes = execFileSync("tasklist", ["/NH", "/FO", "CSV"], { encoding: "utf8" }).toLowerCase()
+    const elapsedMs = Date.now() - start
+    const isRunning = (imageName: string) => processes.includes(`"${imageName.toLowerCase()}"`)
+    for (const imageName of [...awaited, ...watchedImageNames]) {
+      if (isRunning(imageName)) {
+        lastSeenMs.set(imageName, elapsedMs)
+      }
+    }
+    const stillRunning = awaited.filter(isRunning)
+    if (stillRunning.length === 0) {
+      return lastSeenMs
+    }
+    if (elapsedMs > timeoutMs) {
+      throw new Error(`${[...stillRunning, ...watchedImageNames.filter(isRunning)].join(", ")} is still running after ${timeoutMs} ms`)
     }
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
@@ -112,7 +135,27 @@ export async function describeWindowsInstallDir(appPath: string): Promise<string
   if (!existsSync(appPath) && !existsSync(path.join(dir, "Uninstall TestApp.exe"))) {
     lines.push("  No app files in the install directory (neither TestApp.exe nor the uninstaller).")
   }
+  // nsis.installerDebugLogging: the old version's uninstaller and the installer log there, in UTF-16LE without a BOM (a Unicode NSIS, the
+  // default and every blackbox build, writes its text as it is)
+  const installLog = await readFile(path.join(dir, "install.log")).catch(() => null)
+  if (installLog != null) {
+    lines.push(`  install.log:\n${installLog.toString("utf16le")}`)
+  }
   return lines.join("\n")
+}
+
+/**
+ * Runs an installer or uninstaller with execFileSync. Its failure names it with its exit status (or the code of an error such as ETIMEDOUT)
+ * and how long it ran: a line logged right before it started reaches the log only after it exited, because vitest flushes the console
+ * output of a test in a microtask.
+ */
+function execInstallerSync(file: string, args: ReadonlyArray<string>, options: ExecFileSyncOptions): void {
+  const start = Date.now()
+  try {
+    execFileSync(file, args, options)
+  } catch (e: any) {
+    throw new Error(`${file} ${args.join(" ")} failed with status ${e.status ?? e.code} after ${Date.now() - start} ms`, { cause: e })
+  }
 }
 
 /**
@@ -132,7 +175,7 @@ export async function resetWindowsNativeInstall(installerImageName: string, path
   const uninstaller = path.join(installDir, "Uninstall TestApp.exe")
   if (existsSync(uninstaller)) {
     console.log("Uninstalling", uninstaller)
-    execFileSync(uninstaller, ["/S", "/C", "exit"], { stdio: "inherit", timeout: 2 * 60 * 1000 })
+    execInstallerSync(uninstaller, ["/S", "/C", "exit"], { stdio: "inherit", timeout: 2 * 60 * 1000 })
     // the uninstaller goes on from a copy of itself and removes its own file with the install directory
     const deadline = Date.now() + 30 * 1000
     while (existsSync(appExe) || existsSync(uninstaller)) {
@@ -167,14 +210,16 @@ export async function installWindowsNative(dirPath: string, perMachine: boolean)
   const uninstaller = path.join(localProgramsPath, "Uninstall TestApp.exe")
   if (existsSync(uninstaller)) {
     console.log("Uninstalling", uninstaller)
-    execFileSync(uninstaller, ["/S", "/C", "exit"], { stdio: "inherit" })
+    execInstallerSync(uninstaller, ["/S", "/C", "exit"], { stdio: "inherit" })
     await new Promise(resolve => setTimeout(resolve, 5000))
   }
+  // a log-enabled uninstaller (nsis.installerDebugLogging) leaves its install.log, which describeWindowsInstallDir would show for this test
+  await removeWindowsPath(path.join(localProgramsPath, "install.log"))
 
   const installerPath = path.join(dirPath, "TestApp Setup.exe")
   console.log("Installing windows", installerPath)
   // bounded, so an installer that doesn't exit fails this step instead of running into the test timeout
-  execFileSync(installerPath, ["/S"], { stdio: "inherit", timeout: 5 * 60 * 1000 })
+  execInstallerSync(installerPath, ["/S"], { stdio: "inherit", timeout: 5 * 60 * 1000 })
 
   return path.join(localProgramsPath, "TestApp.exe")
 }
@@ -223,7 +268,7 @@ export async function cleanupWindowsNative(perMachine?: boolean): Promise<void> 
       await remove(tmpScript).catch(() => {})
     }
   } else {
-    execFileSync(uninstaller, ["/S", "/C", "exit"], { stdio: "inherit" })
+    execInstallerSync(uninstaller, ["/S", "/C", "exit"], { stdio: "inherit" })
   }
   await new Promise(resolve => setTimeout(resolve, 5000))
 }
