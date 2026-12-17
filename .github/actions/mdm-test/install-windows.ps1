@@ -39,17 +39,24 @@ function Join-CommandLine([string[]]$Arguments) {
 }
 
 # Runs `file args` as LocalSystem and returns its exit code (the LastTaskResult of the task: the exit code of the program when it
-# ran, or an HRESULT of Task Scheduler when it could not start it). 267009 (SCHED_S_TASK_RUNNING) and 267011
+# ran, or an HRESULT of Task Scheduler when it could not start it), or $timedOut after stopping a program that did not end within
+# the timeout (e.g. one that waits for a click in session 0, where nobody sees it). 267009 (SCHED_S_TASK_RUNNING) and 267011
 # (SCHED_S_TASK_HAS_NOT_RUN) mean that the program has not ended yet.
-function Invoke-AsSystem([string]$File, [string[]]$Arguments, [int]$TimeoutSeconds = 900) {
+$timedOut = [long]::MinValue
+$timeoutSeconds = 600
+function Format-ExitCode([long]$Code) {
+  if ($Code -eq $timedOut) { "did not end within $timeoutSeconds s" } else { "exited with code $Code" }
+}
+
+function Invoke-AsSystem([string]$File, [string[]]$Arguments) {
   $name = "electron-builder-mdm-test-$PID-$([DateTime]::UtcNow.Ticks)"
   $action = New-ScheduledTaskAction -Execute $File -Argument (Join-CommandLine $Arguments)
   $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds ($TimeoutSeconds + 60))
+  $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds ($timeoutSeconds + 60))
   Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
   try {
     Start-ScheduledTask -TaskName $name
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $deadline = (Get-Date).AddSeconds($timeoutSeconds)
     while ($true) {
       Start-Sleep -Milliseconds 500
       $state = (Get-ScheduledTask -TaskName $name).State
@@ -57,7 +64,8 @@ function Invoke-AsSystem([string]$File, [string[]]$Arguments, [int]$TimeoutSecon
       if ($state -eq 'Ready' -and $result -ne 267009 -and $result -ne 267011) { return [long]$result }
       if ((Get-Date) -gt $deadline) {
         Stop-ScheduledTask -TaskName $name
-        throw "$File $Arguments did not end within $TimeoutSeconds s as SYSTEM (state $state, LastTaskResult $result)"
+        Write-Host "$File $Arguments did not end within $timeoutSeconds s as SYSTEM (state $state, LastTaskResult $result): stopped"
+        return $timedOut
       }
     }
   } finally {
@@ -126,7 +134,7 @@ function Uninstall-NsisEntry([string]$Key) {
   $argumentList = @($arguments -split '\s+' | Where-Object { $_ -ne '' })
   if ($argumentList -notcontains '/S') { $argumentList += '/S' }
   $code = Invoke-AsSystem $file $argumentList
-  if ($code -ne 0) { Write-Host "::warning::$commandLine exited with code $code as SYSTEM" }
+  if ($code -ne 0) { Write-Host "::warning::$commandLine $(Format-ExitCode $code) as SYSTEM" }
   # the uninstaller goes on from a copy of itself: wait until it removed its Uninstall entry
   $deadline = (Get-Date).AddMinutes(2)
   while ((Test-Path -LiteralPath $Key) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
@@ -152,7 +160,7 @@ foreach ($installer in $installers) {
     if ($kind -eq 'msi') {
       $code = Invoke-MsiexecAsSystem @('/i', $file, '/q')
       if ($code -ne 0 -and $code -ne 3010) {
-        Add-Result 'failed' $installCheck $name "msiexec /i <file> /q exited with code $code as SYSTEM"
+        Add-Result 'failed' $installCheck $name "msiexec /i <file> /q $(Format-ExitCode $code) as SYSTEM"
         continue
       }
       Add-Result 'verified' $installCheck $name "msiexec /i <file> /q exited with code $code as SYSTEM"
@@ -169,7 +177,7 @@ foreach ($installer in $installers) {
         }
       } finally {
         $code = Invoke-MsiexecAsSystem @('/x', $productCode, '/q')
-        if ($code -ne 0 -and $code -ne 3010) { Write-Host "::warning::msiexec /x $productCode /q exited with code $code as SYSTEM" }
+        if ($code -ne 0 -and $code -ne 3010) { Write-Host "::warning::msiexec /x $productCode /q $(Format-ExitCode $code) as SYSTEM" }
       }
     } else {
       $before = @(Get-UninstallKeys)
@@ -177,7 +185,7 @@ foreach ($installer in $installers) {
       $new = @(Get-UninstallKeys | Where-Object { $before -notcontains $_ })
       try {
         if ($code -ne 0) {
-          Add-Result 'failed' $installCheck $name "<file> /S exited with code $code as SYSTEM"
+          Add-Result 'failed' $installCheck $name "<file> /S $(Format-ExitCode $code) as SYSTEM"
           continue
         }
         Add-Result 'verified' $installCheck $name "<file> /S exited with code 0 as SYSTEM"
