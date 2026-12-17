@@ -1,6 +1,8 @@
 #!/bin/sh
 # The known-bad case of the "pkg installs as root" check of the MDM test workflow: a postinstall that writes per-user state into
 # the HOME of the person it expects to have double-clicked the pkg. An MDM installs with no user session, and this fails the install.
+# what the script gets from installer, in the install log (/var/log/install.log), which the workflow prints after a failed install
+echo "postinstall: HOME=${HOME-<unset>} USER=${USER-<unset>} id=$(id -u)" >&2
 case "$HOME" in
   /Users/*) mkdir -p "$HOME/Library/Application Support/MDM Readiness Test" ;;
   *) echo "postinstall: no user HOME (HOME=${HOME-<unset>})" >&2; exit 1 ;;

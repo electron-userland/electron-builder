@@ -72,6 +72,8 @@ The configuration is only read by `verify`: it runs `electron-builder verify --m
 
 One output per check (`verify-linux`, `verify-macos`, `verify-windows`, `install-pkg`, `install-msi`, `install-nsis`, `e2e-jamf`), with one line per result: `<verified|failed>: <check>: <file>: <message>`. The job summary has the same results as a table.
 
+For `verify-*`, each check of `verify --mdm` that passed or failed is a result of its own, e.g. `failed: verify --mdm on linux / MDM install scope: MyApp-1.0.0.pkg: verification failed: relocatable (…)`, and one more result has the exit code of `verify` (`verify --mdm on linux: (exit code)`). The checks that `verify` skipped, or could not run on the runner with `allow-unverified`, are in the log of the job only.
+
 ## Checks
 
 | Check | Runs on | What it does |
@@ -127,4 +129,14 @@ Intune is not supported yet.
 
 ## In the electron-builder repository
 
-`.github/workflows/mdm-readiness.yml` tests this workflow on itself, by hand and on pull requests that change it, its scripts (`.github/actions/mdm-test`), its fixture app (`test/fixtures/mdm-readiness`) or the static checks. It builds the fixture app twice: once configured for MDM, whose checks must all pass, and once with the known-bad case of each check (a relocatable pkg, a postinstall that needs a user `HOME`, a prerelease version, per-user MSI and NSIS installers, truncated installers, and no signatures), whose checks must each fail for their own reason.
+`.github/workflows/mdm-readiness.yml` tests this workflow on itself, by hand and on pull requests that change it, its scripts (`.github/actions/mdm-test`), its fixture app (`test/fixtures/mdm-readiness`), the code it checks (`verify --mdm`, the pkg, MSI and NSIS targets) or the composites it uses. It builds the fixture app configured for MDM, whose checks must all pass, and the known-bad case of each check, whose check must fail with its own reason, and no other check:
+
+| Check | Known-bad case |
+| --- | --- |
+| `verify-linux`: MDM install scope | a relocatable pkg (the default) |
+| pkg installs as root | a postinstall that needs a user `HOME` |
+| pkg receipt and Info.plist | a prerelease `CFBundleShortVersionString`, and separately a prerelease `CFBundleVersion` |
+| msi installs as SYSTEM, nsis installs as SYSTEM | truncated installers |
+| msi per-machine, nsis per-machine | the default, per-user MSI and NSIS installers |
+
+`verify --mdm` runs on Linux only there: its signature timestamp and notarization checks need signed and notarized installers, and the electron-builder repository's CI holds no signing or notarization credentials, so they skip. Its macOS and Windows checks are covered by the tests of `verify --mdm`, and the guards of the workflow's scripts (input validation, runner checks, the receipt comparisons, the msiexec retry, the NSIS uninstall) by `test/src/mdmTestWorkflowTest.ts`, with the macOS and Windows tools stubbed.

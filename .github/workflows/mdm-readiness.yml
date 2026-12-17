@@ -4,12 +4,17 @@ name: MDM readiness test of the reusable workflow
 # electron-builder of this commit, and calls mdm-test.yml twice:
 # - with installers configured for MDM (pkg.isRelocatable: false, msi.perMachine: true, nsis.perMachine: true), whose checks
 #   must all pass;
-# - with the known-bad case of each check (report-only), whose checks must fail, each for its own reason.
+# - with the known-bad case of each check (report-only), whose checks must fail, each with its own reason.
 # The defaults stay as they are: the known-bad installers are the default ones.
 #
-# Not on every pull request: only when the workflow, its scripts, the fixture or the static checks change, and by hand. It
-# installs as root and as SYSTEM on GitHub-hosted runners, and uses no secrets: nothing is signed, so the signature checks of
-# verify --mdm run only in the known-bad call, where unsigned installers must fail them. The e2e tier never runs here.
+# Not on every pull request: only when the workflow, its scripts, the fixture, the code it tests or the composites it uses change,
+# and by hand. It installs as root and as SYSTEM on GitHub-hosted runners, and uses no secrets.
+#
+# verify --mdm runs on Linux only here (verify-linux), where its signature timestamp and notarization checks skip: they need signed
+# and notarized installers, and this repository's CI holds no signing or notarization credentials. verify-macos and verify-windows
+# differ from verify-linux only in the runner and in those checks, which test/src/mac/verifyMdmMacTest.ts and
+# test/src/windows/verifyMdmMsiTest.ts cover. The scripts' guards are tested in test/src/mdmTestWorkflowTest.ts. The e2e tier never
+# runs here.
 on:
   workflow_dispatch:
   pull_request:
@@ -18,7 +23,17 @@ on:
       - .github/workflows/mdm-readiness.yml
       - .github/actions/mdm-test/**
       - test/fixtures/mdm-readiness/**
+      - .github/actions/pnpm/**
+      - .github/actions/setup-node/**
       - packages/app-builder-lib/src/util/mdmVerifier.ts
+      - packages/app-builder-lib/src/util/buildOutputVerifier.ts
+      - packages/app-builder-lib/src/targets/mac/pkg.ts
+      - packages/app-builder-lib/src/targets/win/MsiTarget.ts
+      - packages/app-builder-lib/src/targets/win/nsis/**
+      - packages/app-builder-lib/templates/msi/**
+      - packages/app-builder-lib/templates/nsis/**
+      - packages/electron-builder/src/cli/verify.ts
+      - test/src/mdmTestWorkflowTest.ts
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
@@ -60,12 +75,14 @@ jobs:
             cp "$RUNNER_TEMP"/app/dist/*.pkg "$out/"
           }
           build good -c.pkg.isRelocatable=false
-          # known-bad: the default, relocatable (verify-linux)
+          # known-bad: the default, relocatable (verify-linux: MDM install scope)
           build bad
           # known-bad: a postinstall that needs a user HOME (pkg installs as root)
-          build bad -c.pkg.isRelocatable=false -c.pkg.scripts=pkg-scripts-needs-home '-c.pkg.artifactName=mdm-readiness-test-needs-home-${version}.${ext}'
-          # known-bad: a prerelease version in Info.plist (pkg receipt and Info.plist)
-          build bad -c.pkg.isRelocatable=false -c.extraMetadata.version=1.2.0-beta.1
+          build bad -c.pkg.isRelocatable=false -c.pkg.scripts=pkg-scripts-needs-home '-c.pkg.artifactName=mdm-readiness-test-needs-home.${ext}'
+          # known-bad: a prerelease CFBundleShortVersionString (pkg receipt and Info.plist), with an integer CFBundleVersion
+          build bad -c.pkg.isRelocatable=false -c.extraMetadata.version=1.2.0-beta.1 -c.mac.bundleVersion=120 '-c.pkg.artifactName=mdm-readiness-test-prerelease-short-version.${ext}'
+          # known-bad: a prerelease CFBundleVersion (pkg receipt and Info.plist), with an integer CFBundleShortVersionString
+          build bad -c.pkg.isRelocatable=false -c.extraMetadata.version=1.2.0-beta.1 -c.mac.bundleShortVersion=1.2.0 '-c.pkg.artifactName=mdm-readiness-test-prerelease-bundle-version.${ext}'
           ls -l "$RUNNER_TEMP/good" "$RUNNER_TEMP/bad"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,8 +156,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The installers configured for MDM: every check passes. verify runs on Linux only here: on macOS and Windows its signature
-  # checks fail for these unsigned installers, which is what the known-bad call checks
+  # The installers configured for MDM: every check passes
   good:
     name: Installers configured for MDM
     needs: [build-mac, build-windows]
@@ -163,7 +179,7 @@ jobs:
     uses: $/.github/workflows/mdm-test.yml
     with:
       artifact-name: mdm-selftest-bad-*
-      checks: verify-linux, verify-macos, verify-windows, install-pkg, install-msi, install-nsis
+      checks: verify-linux, install-pkg, install-msi, install-nsis
       electron-builder-version: workspace
       project-dir: test/fixtures/mdm-readiness
       allow-unverified: true
@@ -186,26 +202,30 @@ jobs:
             ${{ needs.good.outputs.install-nsis }}
           BAD: |
             ${{ needs.known-bad.outputs.verify-linux }}
-            ${{ needs.known-bad.outputs.verify-macos }}
-            ${{ needs.known-bad.outputs.verify-windows }}
             ${{ needs.known-bad.outputs.install-pkg }}
             ${{ needs.known-bad.outputs.install-msi }}
             ${{ needs.known-bad.outputs.install-nsis }}
         run: |
           set -uo pipefail
           status=0
-          expect() { # expect <GOOD|BAD> <line prefix>
-            if ! grep -qF -- "$2" <<< "${!1}"; then
-              echo "::error::$1: no result '$2'"
+          expected_failures=()
+          # expect <GOOD|BAD> <line prefix> [<text in the same line>]: a result line starting with the prefix and holding the text
+          expect() {
+            local lines
+            lines=$(grep -F -- "$2" <<< "${!1}" | grep -F -- "${3:-}")
+            if [ -z "$lines" ]; then
+              echo "::error::$1: no result '$2'${3:+ with '$3'}"
               status=1
             fi
+            if [ "$1" = BAD ]; then expected_failures+=("$2"); fi
           }
           echo "Good:"; echo "$GOOD"; echo "Known-bad:"; echo "$BAD"
           if grep -q '^ *failed: ' <<< "$GOOD"; then
             echo "::error::A check failed for the installers configured for MDM"
             status=1
           fi
-          expect GOOD "verified: electron-builder verify --mdm on linux: (all):"
+          expect GOOD "verified: verify --mdm on linux / MDM install scope: mdm-readiness-test-1.0.0.pkg:" "not relocatable"
+          expect GOOD "verified: verify --mdm on linux: (exit code):"
           expect GOOD "verified: pkg installs as root: mdm-readiness-test-1.0.0.pkg:"
           expect GOOD "verified: pkg receipt and Info.plist: mdm-readiness-test-1.0.0.pkg:"
           expect GOOD "verified: msi installs as SYSTEM: mdm-readiness-test-1.0.0.msi:"
@@ -213,13 +233,26 @@ jobs:
           expect GOOD "verified: nsis installs as SYSTEM: mdm-readiness-test-1.0.0.exe:"
           expect GOOD "verified: nsis per-machine: mdm-readiness-test-1.0.0.exe:"
 
-          expect BAD "failed: electron-builder verify --mdm on linux: (all):"
-          expect BAD "failed: electron-builder verify --mdm on macos: (all):"
-          expect BAD "failed: electron-builder verify --mdm on windows: (all):"
-          expect BAD "failed: pkg installs as root: mdm-readiness-test-needs-home-1.0.0.pkg:"
-          expect BAD "failed: pkg receipt and Info.plist: mdm-readiness-test-1.2.0-beta.1.pkg:"
-          expect BAD "failed: msi installs as SYSTEM: mdm-readiness-test-truncated.msi:"
-          expect BAD "failed: msi per-machine: mdm-readiness-test-1.0.0.msi:"
-          expect BAD "failed: nsis installs as SYSTEM: mdm-readiness-test-truncated.exe:"
-          expect BAD "failed: nsis per-machine: mdm-readiness-test-1.0.0.exe:"
+          expect BAD "failed: verify --mdm on linux / MDM install scope: mdm-readiness-test-1.0.0.pkg:" "relocatable ("
+          expect BAD "failed: verify --mdm on linux: (exit code):"
+          expect BAD "failed: pkg installs as root: mdm-readiness-test-needs-home.pkg:" "exited with code"
+          expect BAD "failed: pkg receipt and Info.plist: mdm-readiness-test-prerelease-short-version.pkg:" 'CFBundleShortVersionString "1.2.0-beta.1" is not one to three dot-separated integers'
+          expect BAD "failed: pkg receipt and Info.plist: mdm-readiness-test-prerelease-bundle-version.pkg:" 'CFBundleVersion "1.2.0-beta.1" is not one to three dot-separated integers'
+          expect BAD "failed: msi installs as SYSTEM: mdm-readiness-test-truncated.msi:" "msiexec /i <file> /q exited with code"
+          expect BAD "failed: msi per-machine: mdm-readiness-test-1.0.0.msi:" "not installed for the machine"
+          expect BAD "failed: nsis installs as SYSTEM: mdm-readiness-test-truncated.exe:" "<file> /S"
+          expect BAD "failed: nsis per-machine: mdm-readiness-test-1.0.0.exe:" "Set nsis.perMachine: true"
+          # and no other failure: each known-bad installer fails its own check only, so a check that fails for another reason shows
+          while IFS= read -r line; do
+            line=${line#"${line%%[! ]*}"}
+            [[ "$line" == failed:* ]] || continue
+            known=false
+            for prefix in "${expected_failures[@]}"; do
+              if [[ "$line" == "$prefix"* ]]; then known=true; fi
+            done
+            if [ "$known" = false ]; then
+              echo "::error::BAD: an unexpected failure: $line"
+              status=1
+            fi
+          done <<< "$BAD"
           exit $status
