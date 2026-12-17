@@ -44,7 +44,7 @@ export interface NsisInstallAccess {
   /**
    * - `writable`: the current user can create files in the install folder (an app installed per user, an app that runs with
    *   administrator rights, or a per-machine folder that an administrator made writable), so an update installs with the user's own rights.
-   *   Also when it cannot be told whether the user can, as on macOS.
+   *   Also when it cannot be told whether the user can.
    * - `administrator-required`: the current user cannot (an app installed per machine, run by a standard user or by an administrator
    *   whose app does not run elevated). The update installer then needs elevation: Windows shows a User Account Control prompt, which
    *   asks a standard user for an administrator's name and password; see {@link NsisUpdater.allowAdministratorPrompt}.
@@ -736,8 +736,8 @@ export class NsisUpdater extends BaseUpdater {
    *
    * Node's `fs.access` does not read Windows ACLs, so it finds out by writing: it creates a file with a unique name in the install
    * folder and removes it. Nothing is downloaded and nothing else is changed. `EACCES`, `EPERM` and `EROFS` mean the user cannot write
-   * there. Any other error (including `ENOENT`, an install folder that is missing) means it cannot be told: that counts as `writable`,
-   * as on macOS, and is logged as a warning, so an error that says nothing about the user's rights (a full disk, a busy folder) does not
+   * there. Any other error (including `ENOENT`, an install folder that is missing) means it cannot be told: that counts as `writable`
+   * and is logged as a warning, so an error that says nothing about the user's rights (a full disk, a busy folder) does not
    * stop updates. It never throws.
    *
    * It tells what the folder allows, not what the update installer asks for: see the documentation for the installs where the two differ.
