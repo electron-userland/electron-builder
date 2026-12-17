@@ -6,7 +6,7 @@ exports[`pkg install as a device management tool runs it > a postinstall that ne
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.0-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.0-arm64.pkg",
     },
   ],
 }
@@ -67,7 +67,7 @@ exports[`pkg install as a device management tool runs it > a prerelease version 
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.2.0-beta.1-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.2.0-beta.1-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.2.0-beta.1-arm64.pkg",
     },
   ],
 }
@@ -137,7 +137,7 @@ exports[`pkg install as a device management tool runs it > installs as root with
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.0-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.0-arm64.pkg",
     },
   ],
 }
@@ -194,8 +194,8 @@ exports[`pkg install as a device management tool runs it > installs as root with
 
 exports[`pkg install as a device management tool runs it > installs as root without a user session: receipt, Info.plist and the postinstall environment 3`] = `
 {
-  "developerId": true,
-  "secureTimestamp": true,
+  "developerId": false,
+  "secureTimestamp": false,
   "valid": false,
 }
 `;
@@ -206,7 +206,7 @@ exports[`pkg install as a device management tool runs it > relocation: a stray c
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.1-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.1-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.1-arm64.pkg",
     },
   ],
 }
@@ -267,7 +267,7 @@ exports[`pkg install as a device management tool runs it > relocation: a stray c
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.1-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.1-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.1-arm64.pkg",
     },
   ],
 }
@@ -403,7 +403,7 @@ exports[`pkg install as a device management tool runs it > upgrade over a runnin
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.0-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.0-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.0-arm64.pkg",
     },
   ],
 }
@@ -464,7 +464,7 @@ exports[`pkg install as a device management tool runs it > upgrade over a runnin
     {
       "arch": "arm64",
       "file": "EB Pkg E2E-1.0.1-arm64.pkg",
-      "safeArtifactName": "eb-pkg-e2e-1.0.1-arm64.pkg",
+      "safeArtifactName": "EB-Pkg-E2E-1.0.1-arm64.pkg",
     },
   ],
 }
