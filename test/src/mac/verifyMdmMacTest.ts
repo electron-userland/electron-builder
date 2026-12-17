@@ -77,7 +77,7 @@ describe.ifMac("verify --mdm on macOS", () => {
     expect(statusesOf(results, "MDM notarization")).toEqual({ "AdHoc.app": "failed", "Prerelease.app": "failed", "Relocatable.pkg": "failed", "Fixed.pkg": "failed" })
     expect(statusesOf(results, "MDM Info.plist")).toEqual({ "AdHoc.app": "verified", "Prerelease.app": "failed" })
     expect(statusesOf(results, "MDM install scope")).toEqual({ "Relocatable.pkg": "failed", "Fixed.pkg": "verified" })
-    expect(message("MDM install scope", "Relocatable.pkg")).toContain("relocatable (org.electron-builder.test.mdm)")
+    expect(message("MDM install scope", "Relocatable.pkg")).toContain('relocatable ("org.electron-builder.test.mdm")')
   })
 
   test("the PackageInfo read from the xar archive is the one pkgutil expands", async ({ expect, tmpDir }) => {

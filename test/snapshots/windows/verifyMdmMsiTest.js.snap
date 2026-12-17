@@ -23,3 +23,33 @@ exports[`verify --mdm on Windows > the default MSI installs per user, which fail
   ],
 }
 `;
+
+exports[`verify --mdm on Windows > the install scope of an msiWrapped MSI is skipped, and the MSI is recognized as a wrapper 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "Test App ßW Setup 1.1.0.exe",
+      "safeArtifactName": "TestApp-Setup-1.1.0.exe",
+      "updateInfo": {
+        "sha512": "@sha512",
+        "size": "@size",
+      },
+    },
+    {
+      "arch": "x64",
+      "file": "Test App ßW 1.1.0.msi",
+      "safeArtifactName": "TestApp-1.1.0.msi",
+    },
+    {
+      "arch": "x64",
+      "file": "Test App ßW Setup 1.1.0.exe.blockmap",
+      "safeArtifactName": "TestApp-Setup-1.1.0.exe.blockmap",
+      "updateInfo": {
+        "sha512": "@sha512",
+        "size": "@size",
+      },
+    },
+  ],
+}
+`;

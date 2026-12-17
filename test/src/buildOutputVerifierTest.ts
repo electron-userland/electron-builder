@@ -15,6 +15,7 @@ import { createPublicKey } from "crypto"
 import { mkdir, readFile, symlink, writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, vi } from "vitest"
+import { deflateSync } from "zlib"
 import { packageInfo, writeInfoPlist, writeProductArchive, writeXarPackage } from "./helpers/mdmFixtures"
 
 // codesign / stapler / pkgutil run on macOS only
@@ -662,7 +663,9 @@ describe("MDM checks", () => {
         ? undefined
         : (file: string) => Promise.resolve(readers.timestamps![path.basename(file)] ?? ({ type: "invalid", reason: "unsigned fixture" } as const))
     const readMsiProperties =
-      readers.msiProperties == null ? undefined : (file: string) => Promise.resolve(readers.msiProperties![path.basename(file)] ?? ({ type: "read", properties: {} } as const))
+      readers.msiProperties == null
+        ? undefined
+        : (file: string) => Promise.resolve(readers.msiProperties![path.basename(file)] ?? ({ type: "read", properties: {}, wrapsInstaller: false } as const))
     return verifyBuildOutput({
       outDir,
       config,
@@ -744,12 +747,18 @@ describe("MDM checks", () => {
       await write(path.join(outDir, "mac", "Broken.app", "Contents", "Info.plist"), "<plist><dict><key>SECRET-TOKEN-1234</key>")
       await write(path.join(outDir, "mac", "Binary.app", "Contents", "Info.plist"), "bplist00 binary")
       await write(path.join(outDir, "mac", "Array.app", "Contents", "Info.plist"), "<plist><array><string>SECRET-TOKEN-1234</string></array></plist>")
+      // a dictionary that is not inside <plist>
+      await write(
+        path.join(outDir, "mac", "NotPlist.app", "Contents", "Info.plist"),
+        "<nonplist><dict><key>CFBundleIdentifier</key><string>com.example.app</string><key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string></dict></nonplist>"
+      )
       const results = (await runMdm(outDir)).filter(it => it.check === MDM.infoPlist)
       const byApp = Object.fromEntries(results.map(it => [path.basename(path.dirname(path.dirname(it.file))), [it.status, it.message]]))
       expect(byApp).toEqual({
         "Missing.app": ["failed", "the app has no Contents/Info.plist"],
         "Broken.app": ["failed", "Info.plist is not an XML property list with a dictionary"],
         "Array.app": ["failed", "Info.plist is not an XML property list with a dictionary"],
+        "NotPlist.app": ["failed", "Info.plist is not an XML property list with a dictionary"],
         "Binary.app": ["unverifiable", expect.stringContaining("binary property list")],
       })
       expect(JSON.stringify(results)).not.toContain("SECRET-TOKEN-1234")
@@ -805,11 +814,11 @@ describe("MDM checks", () => {
       const results = await runMdm(outDir)
       expect(results.find(it => it.check === MDM.installScope && path.basename(it.file) === "Relocatable.pkg")).toMatchObject({
         status: "failed",
-        message: expect.stringMatching(/^relocatable \(com\.example\.app\): .* instead of installing to \/Applications\. Set pkg\.isRelocatable to false$/),
+        message: expect.stringMatching(/^relocatable \("com\.example\.app"\): .* instead of installing to "\/Applications"\. Set pkg\.isRelocatable to false$/),
       })
       expect(results.find(it => it.check === MDM.installScope && path.basename(it.file) === "Fixed.pkg")).toMatchObject({
         status: "verified",
-        message: "not relocatable: installs to /Applications",
+        message: 'not relocatable: installs to "/Applications"',
       })
     })
 
@@ -889,6 +898,13 @@ describe("MDM checks", () => {
       await writeXarPackage(path.join(outDir, "NegativeOffset.pkg"), [], { toc: location("-1", "1") })
       await writeXarPackage(path.join(outDir, "EmptyLocation.pkg"), [], { toc: location("", "") })
       await writeXarPackage(path.join(outDir, "NoLength.pkg"), [], { toc: entry('<data><offset>0</offset><encoding style="application/octet-stream"/></data>') })
+      // a valid location past the end of the file, stored and compressed
+      await writeXarPackage(path.join(outDir, "PastEnd.pkg"), [{ name: "PackageInfo", content: info, encoding: "application/octet-stream" }], {
+        toc: location("1", String(Buffer.byteLength(info))),
+      })
+      await writeXarPackage(path.join(outDir, "CompressedPastEnd.pkg"), [{ name: "PackageInfo", content: info }], {
+        toc: entry(`<data><offset>${1024 * 1024}</offset><length>16</length><encoding style="application/x-gzip"/></data>`),
+      })
       const byPkg = Object.fromEntries((await runMdm(outDir)).filter(it => it.check === MDM.installScope).map(it => [path.basename(it.file), [it.status, it.message]]))
       const badLocation = ["failed", "not a flat installer package: a PackageInfo entry without a valid location"]
       expect(byPkg).toEqual({
@@ -900,13 +916,72 @@ describe("MDM checks", () => {
         "NegativeOffset.pkg": badLocation,
         "EmptyLocation.pkg": badLocation,
         "NoLength.pkg": badLocation,
+        "PastEnd.pkg": ["failed", "not a flat installer package: a PackageInfo entry points past the end of the file"],
+        "CompressedPastEnd.pkg": ["failed", "not a flat installer package: a PackageInfo entry points past the end of the file"],
       })
     })
 
     test("a relocated bundle without an id and a PackageInfo without an install location are still named", async ({ expect, tmpDir }) => {
       const outDir = await tmpDir.createTempDir()
       await writeXarPackage(path.join(outDir, "My.pkg"), [{ name: "PackageInfo", content: '<pkg-info identifier="com.example.app"><relocate><bundle/></relocate></pkg-info>' }])
-      expect((await runMdm(outDir)).find(it => it.check === MDM.installScope)?.message).toMatch(/^relocatable \(\(no id\)\): .* instead of installing to \/\. /)
+      expect((await runMdm(outDir)).find(it => it.check === MDM.installScope)?.message).toMatch(/^relocatable \(\(no id\)\): .* instead of installing to "\/"\. /)
+    })
+
+    test("an install location and bundle IDs from the package are escaped, shortened and counted in the message", async ({ expect, tmpDir }) => {
+      const outDir = await tmpDir.createTempDir()
+      const escapes = "\x1b]0;title\x07\x1b[2K\x1b[1A"
+      const relocatable = [`com.example${escapes}`, `com.example.${"a".repeat(100)}`, "b1", "b2", "b3", "b4", "b5"]
+      await writeXarPackage(path.join(outDir, "My.pkg"), [{ name: "PackageInfo", content: packageInfo({ installLocation: `/Applications${escapes}`, relocatable }) }])
+      const message = (await runMdm(outDir)).find(it => it.check === MDM.installScope)?.message ?? ""
+      expect([...message].filter(it => it.charCodeAt(0) < 0x20)).toEqual([])
+      expect(message).toMatch(
+        new RegExp(
+          `^relocatable \\("com\\.example\\\\u001b\\]0;title\\\\u0007\\\\u001b\\[2K\\\\u001b\\[1A", "com\\.example\\.a{52}\\.\\.\\.", "b1", "b2", "b3" and 2 more\\): .* instead of installing to "/Applications\\\\u001b\\]0;title\\\\u0007\\\\u001b\\[2K\\\\u001b\\[1A"\\. `
+        )
+      )
+    })
+
+    test("the number of PackageInfo entries and the bytes they inflate to are bounded, so entries sharing one compressed block cannot exhaust memory", async ({
+      expect,
+      tmpDir,
+    }) => {
+      const outDir = await tmpDir.createTempDir()
+      const components = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `c${i}.pkg/PackageInfo`, content: packageInfo() }))
+      await writeXarPackage(path.join(outDir, "Max.pkg"), components(64))
+      await writeXarPackage(path.join(outDir, "TooMany.pkg"), components(65))
+      // five entries pointing at one block that inflates to just under 4 MiB: each is within its own cap, together they are over 16 MiB
+      const large = packageInfo().replace("<payload", `${" ".repeat(4 * 1024 * 1024 - 1024 - Buffer.byteLength(packageInfo()))}<payload`)
+      const stored = deflateSync(large).length
+      const shared = (i: number) =>
+        `<file id="d${i}"><name>c${i}.pkg</name><type>directory</type><file id="f${i}"><name>PackageInfo</name><type>file</type><data><offset>0</offset><length>${stored}</length><encoding style="application/x-gzip"/></data></file></file>`
+      await writeXarPackage(path.join(outDir, "Shared.pkg"), [{ name: "PackageInfo", content: large }], {
+        toc: `<?xml version="1.0"?><xar><toc>${[0, 1, 2, 3, 4].map(shared).join("")}</toc></xar>`,
+      })
+      const byPkg = Object.fromEntries((await runMdm(outDir)).filter(it => it.check === MDM.installScope).map(it => [path.basename(it.file), [it.status, it.message]]))
+      expect(byPkg).toEqual({
+        "Max.pkg": ["verified", 'not relocatable: installs to "/Applications"'],
+        "TooMany.pkg": ["unverifiable", "the package has 65 PackageInfo entries, more than the 64 verify reads"],
+        "Shared.pkg": ["unverifiable", "the PackageInfo entries of the package hold more than the 16777216 bytes verify reads"],
+      })
+    })
+
+    test("installers with an upper-case extension are checked too", async ({ expect, tmpDir }) => {
+      const outDir = await tmpDir.createTempDir()
+      await writeProductArchive(path.join(outDir, "My.PKG"), packageInfo({ relocatable: ["com.example.app"] }))
+      await write(path.join(outDir, "My.MSI"), "msi")
+      const results = await runMdm(
+        outDir,
+        {},
+        { timestamps: {}, msiProperties: { "My.MSI": { type: "read", properties: { ALLUSERS: "1", UpgradeCode: UPGRADE_CODE }, wrapsInstaller: false } } }
+      )
+      expect(results.filter(it => it.check.startsWith("MDM")).map(it => [it.check, path.basename(it.file), it.status])).toEqual([
+        [MDM.timestamp, "My.PKG", "skipped"],
+        [MDM.notarization, "My.PKG", "skipped"],
+        [MDM.installScope, "My.PKG", "failed"],
+        [MDM.timestamp, "My.MSI", "failed"],
+        [MDM.installScope, "My.MSI", "verified"],
+        [MDM.upgradeCode, "My.MSI", "verified"],
+      ])
     })
 
     test("only the installers in the output folder are checked, not the Mac App Store pkg next to its app", async ({ expect, tmpDir }) => {
@@ -1013,12 +1088,12 @@ describe("MDM checks", () => {
     test("an MSI must install per machine, or per machine when run as SYSTEM, and carry an UpgradeCode", async ({ expect, tmpDir }) => {
       const outDir = await tmpDir.createTempDir()
       const msis: Record<string, MsiPropertyInfo> = {
-        "PerMachine.msi": { type: "read", properties: { ALLUSERS: "1", MSIINSTALLPERUSER: "1", UpgradeCode: UPGRADE_CODE } },
-        "Default.msi": { type: "read", properties: { ALLUSERS: "2", MSIINSTALLPERUSER: "1", UpgradeCode: UPGRADE_CODE } },
-        "DualPurpose.msi": { type: "read", properties: { ALLUSERS: "2", UpgradeCode: UPGRADE_CODE.toLowerCase() } },
-        "PerUser.msi": { type: "read", properties: {} },
-        "EmptyAllUsers.msi": { type: "read", properties: { ALLUSERS: "", UpgradeCode: "" } },
-        "Odd.msi": { type: "read", properties: { ALLUSERS: "3", UpgradeCode: "not-a-guid" } },
+        "PerMachine.msi": { type: "read", properties: { ALLUSERS: "1", MSIINSTALLPERUSER: "1", UpgradeCode: UPGRADE_CODE }, wrapsInstaller: false },
+        "Default.msi": { type: "read", properties: { ALLUSERS: "2", MSIINSTALLPERUSER: "1", UpgradeCode: UPGRADE_CODE }, wrapsInstaller: false },
+        "DualPurpose.msi": { type: "read", properties: { ALLUSERS: "2", UpgradeCode: UPGRADE_CODE.toLowerCase() }, wrapsInstaller: false },
+        "PerUser.msi": { type: "read", properties: {}, wrapsInstaller: false },
+        "EmptyAllUsers.msi": { type: "read", properties: { ALLUSERS: "", UpgradeCode: "" }, wrapsInstaller: false },
+        "Odd.msi": { type: "read", properties: { ALLUSERS: "3", UpgradeCode: "not-a-guid" }, wrapsInstaller: false },
         "Unreadable.msi": { type: "unreadable", reason: "reading the Property table failed: exited with code 1" },
       }
       for (const name of Object.keys(msis)) {
@@ -1046,8 +1121,29 @@ describe("MDM checks", () => {
       })
       const message = (check: string, file: string) => results.find(it => it.check === check && path.basename(it.file) === file)?.message
       expect(message(MDM.installScope, "Default.msi")).toContain("installs into the profile of SYSTEM, where no user sees it. Set msi.perMachine to true")
+      const perUser =
+        "per-user (no ALLUSERS): run as SYSTEM, as an MDM runs a device-context install, it installs into the profile of SYSTEM, where no user sees it. Set msi.perMachine to true, or deploy it in user context"
+      expect(message(MDM.installScope, "PerUser.msi")).toBe(perUser)
+      expect(message(MDM.installScope, "EmptyAllUsers.msi")).toBe(perUser)
+      expect(message(MDM.installScope, "Odd.msi")).toBe('ALLUSERS is "3", which is not 1 or 2, so the install scope is not defined')
       expect(message(MDM.upgradeCode, "PerUser.msi")).toContain("no UpgradeCode")
       expect(message(MDM.upgradeCode, "Odd.msi")).toBe('the UpgradeCode "not-a-guid" is not a GUID ({XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX})')
+    })
+
+    test("the install scope of an msiWrapped installer is skipped: the NSIS installer it runs decides it, not its Property table", async ({ expect, tmpDir }) => {
+      const outDir = await tmpDir.createTempDir()
+      await write(path.join(outDir, "My 1.0.0.msi"), "msi")
+      // what the msiWrapped template writes: MSIINSTALLPERUSER=1 and no ALLUSERS, which a plain MSI fails with
+      const wrapped = { MSIINSTALLPERUSER: "1", UpgradeCode: UPGRADE_CODE }
+      const results = await runMdm(outDir, {}, { timestamps: {}, msiProperties: { "My 1.0.0.msi": { type: "read", properties: wrapped, wrapsInstaller: true } } })
+      expect(results.filter(it => it.check === MDM.installScope || it.check === MDM.upgradeCode).map(it => [it.check, it.status, it.message])).toEqual([
+        [
+          MDM.installScope,
+          "skipped",
+          "an msiWrapped installer: the NSIS installer it runs decides the install scope, not its Property table, so msi.perMachine does not apply. Set nsis.perMachine to true for a device-context install",
+        ],
+        [MDM.upgradeCode, "verified", `UpgradeCode ${UPGRADE_CODE}`],
+      ])
     })
 
     test("off Windows the Windows checks are skipped", async ({ expect, tmpDir }) => {
