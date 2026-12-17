@@ -670,7 +670,8 @@ describe.skipIf(pwsh == null)("install-windows.ps1", () => {
       ["verified", "msi installs as SYSTEM", "app.msi", "msiexec /i <file> /q exited with code 0 as SYSTEM"],
       ["failed", "msi per-machine", "app.msi", expect.stringContaining("cannot read the ProductCode")],
     ])
-    expect(result.stdout).toContain("calls: /i C:\\i\\app.msi /q\n")
+    // the whole line, so an extra argument fails; Windows PowerShell ends lines with CRLF
+    expect(result.stdout).toMatch(/^calls: \/i C:\\i\\app\.msi \/q\r?$/m)
     expect(result.stdout).toContain("went on")
   })
 
