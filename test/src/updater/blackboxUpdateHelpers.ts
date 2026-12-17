@@ -19,10 +19,13 @@ import {
   cleanupWindowsNative,
   clearWindowsUpdaterCaches,
   describeWindowsInstallDir,
+  ELEVATE_IMAGE_NAME,
   installWindowsNative,
   installWindowsVm,
   NSIS_INSTALLER_IMAGE_NAME,
+  OLD_UNINSTALLER_IMAGE_NAME,
   readInstalledPackageType,
+  UNINSTALLER_IMAGE_NAME,
   UPDATER_STORE_DIR_NAME,
   waitForWindowsProcessExit,
   windowsLocalAppData,
@@ -559,7 +562,7 @@ export async function runTest(
 
         await updateHop(expect, { appPath, vm, updateConfigPath, packageManager, fromVersion: OLD_VERSION_NUMBER, toVersion: NEW_VERSION_NUMBER, assertLaunch: assertUpdateLaunch })
         if (assertPackageType != null) {
-          // the version probe can see the new app before the installer has written the marker
+          // the installer writes the marker after the app files; the poll of updateHop has already waited for it to exit, so this returns at once
           await waitForWindowsProcessExit(NSIS_INSTALLER_IMAGE_NAME)
           await assertPackageType()
         }
@@ -637,13 +640,19 @@ export async function updateHop(
     await result.assert(() => assertLaunch(result.stdout))
   }
 
-  await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: packageManager, expectedVersion: toVersion })
+  await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: packageManager, expectedVersion: toVersion, launchStdout: result.stdout })
 }
 
 /**
  * Poll until the installed binary reports the new version.
  * AUTO_UPDATER_TEST is disabled so the probe app quits immediately after printing its version
  * (no update cycle triggered), which also prevents a second installer from running in parallel.
+ *
+ * On native Windows no probe starts while the update installer runs: the installer kills an app that runs from the install directory
+ * and gives up when it runs again, and the installed version's uninstaller rolls back when a file it moves aside is in use, both with
+ * exit code 2. Once the installer has exited the installed version is final, so the first probe that exits decides, and a failure
+ * names what the probe printed, what the installer did, what the install directory holds and `launchStdout`, the stdout of the launch
+ * that started it. An installer that still runs at the deadline fails the poll there, without a probe.
  */
 export async function pollUntilNewVersionInstalled(
   expect: ExpectStatic,
@@ -653,12 +662,30 @@ export async function pollUntilNewVersionInstalled(
     updateConfigPath,
     packageManagerToTest,
     expectedVersion = NEW_VERSION_NUMBER,
-  }: { appPath: string; vm: VmManager | undefined; updateConfigPath: string; packageManagerToTest: string; expectedVersion?: string }
+    launchStdout,
+  }: { appPath: string; vm: VmManager | undefined; updateConfigPath: string; packageManagerToTest: string; expectedVersion?: string; launchStdout: string }
 ): Promise<void> {
   const pollDeadline = Date.now() + 6 * 60 * 1000
   const pollInterval = 5 * 1000
+  // native Windows: the installer, or elevate.exe, which starts the installer of an update that needs administrator rights and exits; and
+  // the installed version's uninstaller that the installer runs, a copy of it or, when the copy does not start, the file itself
+  const installerImageNames = [NSIS_INSTALLER_IMAGE_NAME, ELEVATE_IMAGE_NAME]
+  const uninstallerImageNames = [OLD_UNINSTALLER_IMAGE_NAME, UNINSTALLER_IMAGE_NAME]
+  // native Windows, for a failure
+  const describeUpdate = async () => `${await describeWindowsInstallDir(appPath)}\nStdout of the update launch:\n${launchStdout}`
+  // native Windows: when each of them was last seen running
+  const installerSeen =
+    vm == null && process.platform === "win32"
+      ? await waitForWindowsProcessExit(installerImageNames, pollDeadline - Date.now(), uninstallerImageNames).catch(async (error: Error) => {
+          // e.g. still running at the deadline: no probe, which the installer would kill
+          throw new Error(`The update did not install: ${error.message}.\n${await describeUpdate()}`, { cause: error })
+        })
+      : null
   let newVersion: string | undefined
-  while (Date.now() < pollDeadline) {
+  // native Windows, for a failure: what the last probe printed, or why it did not exit (at least one probe runs)
+  let lastProbe = ""
+  // at least one probe, also after an installer that exited right at the deadline
+  do {
     try {
       const probe = await launchAndWaitForQuit({
         appPath,
@@ -677,11 +704,14 @@ export async function pollUntilNewVersionInstalled(
         waitForExit: true,
       })
       newVersion = probe.version
-      if (newVersion === expectedVersion) {
+      lastProbe = `exit code ${probe.exitCode}, stdout:\n${probe.stdout}\nstderr:\n${probe.stderr}`
+      // native Windows: the installer has exited, so the installed version does not change anymore
+      if (newVersion === expectedVersion || installerSeen != null) {
         break
       }
       log.info({ installedVersion: newVersion, expected: expectedVersion, stdout: probe.stdout, stderr: probe.stderr }, "Installer still in progress, retrying...")
     } catch (err: any) {
+      lastProbe = err.message
       // NSIS replaces the exe non-atomically: it deletes the old binary before writing the new one,
       // so there is a brief window where TestApp.exe does not exist on disk (ENOENT), or is still held open (EBUSY).
       if ((err.code === "ENOENT" || err.code === "EBUSY") && (err.syscall === "spawn" || err.syscall?.startsWith("spawn "))) {
@@ -698,11 +728,24 @@ export async function pollUntilNewVersionInstalled(
     if (Date.now() + pollInterval < pollDeadline) {
       await new Promise(resolve => setTimeout(resolve, pollInterval))
     }
+  } while (Date.now() < pollDeadline)
+  // on native Windows, name what the installer did and what the install directory holds (e.g. no app at all when the installer exited half-way)
+  let failure: string | undefined
+  if (newVersion !== expectedVersion && installerSeen != null) {
+    const lastSeen = (imageName: string) => {
+      const ms = installerSeen.get(imageName)
+      return `  ${imageName}: ${ms == null ? "not seen running" : `last seen running ${ms} ms after the wait began`}`
+    }
+    failure = [
+      `The update did not install: ${path.basename(appPath)} reports ${newVersion ?? "no version"} instead of ${expectedVersion}, and no update installer runs anymore.`,
+      `Last probe of the app: ${lastProbe}`,
+      "Processes that tasklist listed, polled every second from the end of the update launch on:",
+      ...[...installerImageNames, ...uninstallerImageNames].map(lastSeen),
+      await describeUpdate(),
+    ].join("\n")
   }
-  // on native Windows, name what the install directory holds (e.g. no app at all when the installer exited half-way)
-  const installDirState = newVersion !== expectedVersion && vm == null && process.platform === "win32" ? await describeWindowsInstallDir(appPath) : undefined
   // toBe, not toMatch: toMatch rejects an undefined version (no probe got one) before it would show the message
-  expect(newVersion, installDirState).toBe(expectedVersion)
+  expect(newVersion, failure).toBe(expectedVersion)
 }
 
 /**
@@ -813,9 +856,9 @@ export async function runInstallOnNextLaunchTest(
         })
 
         // 4. Wait until the installed binary reports the new version (NSIS/AppImage installers run detached).
-        await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: packageManager })
+        await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: packageManager, launchStdout: installResult.stdout })
         if (process.platform === "win32" && isNsisTarget(target)) {
-          // the version probe can see the new app before the installer has written resources/package-type
+          // the installer writes resources/package-type after the app files; the poll has already waited for it to exit, so this returns at once
           await waitForWindowsProcessExit(NSIS_INSTALLER_IMAGE_NAME)
           expect(await readInstalledPackageType(appPath)).toBe(target)
         }
@@ -1002,7 +1045,7 @@ export async function runVerifyUpdateFileTest(context: TestContext, target: stri
       })
 
       // 4. The install completes (for AppImage, only possible if the deferred chmod actually ran).
-      await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: pm })
+      await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: pm, launchStdout: installed.stdout })
     },
   })
 }
@@ -1731,7 +1774,7 @@ export async function runWebInstallerUpdateTest(context: TestContext, toolsets: 
           },
         })
 
-        // the marker is written after the app files, the version probe can see v2 before that
+        // the marker is written after the app files; the poll of updateHop has already waited for the installer to exit, so this returns at once
         await waitForWindowsProcessExit(NSIS_INSTALLER_IMAGE_NAME)
         expect(await readInstalledPackageType(appPath)).toBe("nsis-web")
         expect(await hashFile(path.join(store, "package.7z"))).toBe(newPackageSha512)

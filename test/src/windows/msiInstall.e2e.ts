@@ -234,22 +234,33 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
-  // The directory of the app is the public property APPLICATIONFOLDER (the Directory/@Id of template.xml).
-  test("per-machine: APPLICATIONFOLDER sets the install directory", options, ({ expect, tmpDir }) =>
+  // The directory of the app is the public property APPLICATIONFOLDER (the Directory/@Id of template.xml); INSTALLDIR, which msi.md
+  // documents, sets it too and wins over it. The second installation reuses the build, so it needs no snapshot entry.
+  test("per-machine: APPLICATIONFOLDER and INSTALLDIR set the install directory, INSTALLDIR wins", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const customDir = path.join(await tmpDir.getTempDir({ prefix: "msi-custom-dir" }), "CustomApp")
+      const installDir = path.join(await tmpDir.getTempDir({ prefix: "msi-installdir" }), "InstallDirApp")
       // child_process quotes an argument with a space as a whole, and msiexec does not read "PROPERTY=a b" as a property
-      expect(customDir).not.toMatch(/\s/)
-      const layout = perMachineLayout(PER_MACHINE, customDir)
+      expect(`${customDir}${installDir}`).not.toMatch(/\s/)
+      const defaultDir = perMachineLayout(PER_MACHINE).installDir
       const msi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
 
       await msiexec(expect, tmpDir, "install", ["/i", msi.file, `APPLICATIONFOLDER=${customDir}`])
-      await expectInstalled(expect, layout, msi)
-      expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, customDir), msi)
+      expect(existsSync(defaultDir)).toBe(false)
       expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
 
       await msiexec(expect, tmpDir, "uninstall", ["/x", msi.file])
-      expectRemoved(expect, PER_MACHINE, layout)
+      expectRemoved(expect, PER_MACHINE, perMachineLayout(PER_MACHINE, customDir))
+
+      await msiexec(expect, tmpDir, "install-installdir", ["/i", msi.file, `APPLICATIONFOLDER=${customDir}`, `INSTALLDIR=${installDir}`])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, installDir), msi)
+      expect(existsSync(customDir), `nothing is installed in ${customDir}`).toBe(false)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+      expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
+
+      await msiexec(expect, tmpDir, "uninstall-installdir", ["/x", msi.file])
+      expectRemoved(expect, PER_MACHINE, perMachineLayout(PER_MACHINE, installDir))
     })
   )
 
@@ -323,12 +334,6 @@ describe.heavy.ifWindows("msi install", () => {
       expectRemoved(expect, PER_USER, perMachineLayout(PER_USER, dir))
     })
   )
-
-  // website/docs/msi.md documents `INSTALLDIR="C:\..."`, but template.xml on master defines APPLICATIONFOLDER only, so INSTALLDIR
-  // is ignored. #10735 makes the documented property work. Whichever of the two lands second turns this into a real check: in
-  // the test above, after its `msiexec /x`, install the same MSI with `INSTALLDIR=<another directory without spaces>`, check
-  // the files and the registration, and uninstall. That needs no build of its own, so no snapshot entry either.
-  test.todo("per-machine: INSTALLDIR sets the install directory (pending #10735)")
 
   // The default scope. In the elevated session of the runner it still installs per-user: MSIINSTALLPERUSER=1 with ALLUSERS=2
   // selects the per-user context whatever the privileges of the user are.
