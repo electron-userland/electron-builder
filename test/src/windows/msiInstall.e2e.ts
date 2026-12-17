@@ -2,7 +2,8 @@
 // Installer did with it: where the files went, how the product is registered, what an upgrade and a downgrade do, and that an
 // uninstall removes the install directory, both shortcuts and the registration. The msi suite (msiTestSuite.ts) compiles the same
 // project but never installs it. The "Intune:" tests install the way Intune runs a line-of-business MSI (as SYSTEM, `/q` and
-// nothing else) and evaluate its detection rules (#10758).
+// nothing else) and evaluate detection rules as SYSTEM: the product code, by which Intune detects a line-of-business MSI, and the
+// file version and registry rules an admin sets for a Win32 app (#10758).
 //
 // Every test builds the MSI it installs (two for the upgrade): the tmpDir fixture, which holds them, ends with the test.
 
@@ -207,7 +208,22 @@ async function intuneMsiexec(expect: ExpectStatic, args: ReadonlyArray<string>):
 
 /** Every Uninstall entry of `product`: HKLM in both views, the Uninstall key of SYSTEM and that of the runner user. */
 function allUninstallEntries(product: MsiProduct): Array<MsiUninstallEntry> {
-  return [...queryMsiUninstallEntries(product.productName, "system"), ...queryMsiUninstallEntries(product.productName).filter(it => it.hive === "HKCU")]
+  return [...queryMsiUninstallEntries(product.productName, "system"), ...runnerUserUninstallEntries(product)]
+}
+
+function runnerUserUninstallEntries(product: MsiProduct): Array<MsiUninstallEntry> {
+  return queryMsiUninstallEntries(product.productName).filter(it => it.hive === "HKCU")
+}
+
+/**
+ * {@link allUninstallEntries} as "<where> <DisplayVersion>", for a snapshot: "HKCU" alone would not say whose key has the entry, so
+ * the Uninstall key of SYSTEM is "SYSTEM HKCU" and that of the runner user "runner HKCU".
+ */
+function describeUninstallEntries(product: MsiProduct): Array<string> {
+  return [
+    ...queryMsiUninstallEntries(product.productName, "system").map(it => `${it.hive === "HKCU" ? "SYSTEM HKCU" : it.hive} ${it.displayVersion}`),
+    ...runnerUserUninstallEntries(product).map(it => `runner HKCU ${it.displayVersion}`),
+  ]
 }
 
 function uninstallKeyPath(productCode: string): string {
@@ -215,8 +231,9 @@ function uninstallKeyPath(productCode: string): string {
 }
 
 /**
- * The detection rules an Intune admin sets for the version `identity` of an app installed per-machine: its MSI product code and
- * version, the version of its executable `exe`, and DisplayVersion of its Uninstall key.
+ * Detection rules for the version `identity` of an app installed per-machine: its MSI product code and version (how Intune detects a
+ * line-of-business MSI), and the rules an admin sets for a Win32 app: the version of its executable `exe`, and DisplayVersion of its
+ * Uninstall key.
  */
 function intuneDetectionRules(identity: MsiIdentity, exe: string): Array<IntuneDetectionRule> {
   return [
@@ -403,8 +420,9 @@ describe.heavy.ifWindows("msi install", () => {
       "system"
     )
   )
-  // Intune runs a line-of-business MSI as SYSTEM with one argument added, /q: no /norestart, no log, no property. It then decides
-  // whether the app is installed with the detection rules an admin set, evaluated as SYSTEM too.
+  // Intune runs a line-of-business MSI as SYSTEM with one argument added, /q: no /norestart, no log, no property. Whether the app
+  // is installed is then decided as SYSTEM too: by the product code for a line-of-business MSI, by the file or registry rules an
+  // admin sets for a Win32 app.
   test("Intune: per-machine installs and upgrades with /q as SYSTEM, and the detection rules follow", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const layout = perMachineLayout(PER_MACHINE)
@@ -490,7 +508,7 @@ describe.heavy.ifWindows("msi install", () => {
           msiScope: { ALLUSERS: identity.allUsers, MSIINSTALLPERUSER: identity.msiInstallPerUser },
           exitCode: install.code,
           installedIn: Object.keys(locations).filter(name => existsSync(path.join(locations[name], exeName))),
-          uninstallEntries: allUninstallEntries(PER_USER).map(it => `${it.hive} ${it.displayVersion}`),
+          uninstallEntries: describeUninstallEntries(PER_USER),
           detectedAsSystem: { productCode, fileInProgramFiles, registry, fileInSystemProfile },
         }).toMatchInlineSnapshot(`
           {

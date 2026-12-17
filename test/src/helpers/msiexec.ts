@@ -377,9 +377,11 @@ export function readMsiIdentity(file: string): MsiIdentity {
 }
 
 /**
- * A detection rule of an Intune Win32 or line-of-business app, which the Intune Management Extension evaluates as SYSTEM, in the
- * 64-bit view of the registry and of the file system, to decide whether the app is installed. Versions are compared as
- * System.Version, a field that is not there counting as 0.
+ * A detection rule that decides whether an app is installed, evaluated as SYSTEM in the 64-bit view of the registry and of the
+ * file system. Intune detects a line-of-business MSI by its product code (the MDM agent, through the EnterpriseDesktopAppManagement
+ * CSP); the file and registry rules model the detection rules an admin sets for a Win32 app, which the Intune Management Extension
+ * evaluates. Versions are compared as System.Version, a field that is not there counting as 0, which may not be exactly how Intune
+ * compares them.
  * - msiProductCode: the MSI product code is installed (MsiQueryProductState: INSTALLSTATE_DEFAULT), and, when `productVersion`
  *   is given, its ProductVersion equals it.
  * - fileVersion: the file exists and its version (the fixed file info of its version resource) equals `version`.
@@ -455,7 +457,7 @@ function windowsPowerShellExe(): string {
 }
 
 /**
- * Evaluates `rules` as SYSTEM, as the Intune Management Extension does, and returns whether each one detects the app. The script,
+ * Evaluates `rules` as SYSTEM, as Intune does, and returns whether each one detects the app. The script,
  * the rules and the result are files in `workDir`, which SYSTEM can read and write: the command line of the scheduled task stays
  * short. Throws when PowerShell does not exit with 0, so that a script error never reads as "not detected".
  */
