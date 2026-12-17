@@ -10,11 +10,15 @@ import type { Configuration } from "../configuration.js"
 import type { VerificationResult, VerificationStatus } from "./buildOutputVerifier.js"
 
 /**
- * The properties of an `.msi` the MDM checks read from its Property table (absent when the table has no such row):
- * - `read` — the table was read
+ * What the MDM checks read from an `.msi`:
+ * - `read` — the database was read: the properties of its Property table the checks use (absent when the table has no such row), and
+ *   whether it is an msiWrapped installer (`wrapsInstaller`: it has the `RunInstaller` custom action of the msiWrapped template, which
+ *   runs the embedded `WrappedExe` NSIS installer)
  * - `unreadable` — the database could not be opened or queried (`reason` says why)
  */
-export type MsiPropertyInfo = { readonly type: "read"; readonly properties: Readonly<Record<string, string>> } | { readonly type: "unreadable"; readonly reason: string }
+export type MsiPropertyInfo =
+  | { readonly type: "read"; readonly properties: Readonly<Record<string, string>>; readonly wrapsInstaller: boolean }
+  | { readonly type: "unreadable"; readonly reason: string }
 
 export type MsiPropertyReader = (file: string) => Promise<MsiPropertyInfo>
 
@@ -97,12 +101,23 @@ const BUNDLE_VERSION = /^\d+(\.\d+){0,2}$/
 const BUNDLE_IDENTIFIER = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$/
 const MAX_INFO_PLIST_SIZE = 1024 * 1024
 
+/** A value read from the (untrusted) output, quoted and shortened for a message: JSON escapes its control characters, so no terminal escape sequence reaches the log. */
+function quote(value: string): string {
+  return JSON.stringify(value.length > 64 ? `${value.substring(0, 64)}...` : value)
+}
+
+/** At most five items of a list for a message, and how many more there are. */
+function shortList(items: ReadonlyArray<string>): string {
+  const shown = items.slice(0, 5).join(", ")
+  return items.length > 5 ? `${shown} and ${items.length - 5} more` : shown
+}
+
 /** A value of the (untrusted) Info.plist, quoted and shortened for a message. */
 function describeValue(value: PlistValue): string {
   if (value === undefined) {
     return "(missing)"
   }
-  return typeof value === "string" ? `(${JSON.stringify(value.length > 64 ? `${value.substring(0, 64)}...` : value)})` : `(a <${value.element}>, not a <string>)`
+  return typeof value === "string" ? `(${quote(value)})` : `(a <${value.element}>, not a <string>)`
 }
 
 /** A value of the top-level dictionary of a property list: the text of a `<string>`, the element name of any other value, or undefined. */
@@ -212,14 +227,16 @@ async function checkPkgInstallScope(pkg: string): Promise<VerificationResult> {
     }
     locations.add(info.attributes?.["install-location"] ?? "/")
     for (const bundle of info.elementOrNull("relocate")?.getElements("bundle") ?? []) {
-      relocatable.push(bundle.attributes?.id ?? "(no id)")
+      const id = bundle.attributes?.id
+      relocatable.push(id == null ? "(no id)" : quote(id))
     }
   }
-  const location = [...locations].join(", ")
+  // the install location and bundle IDs come from the package: quoted, shortened and counted, never as they are
+  const location = shortList([...locations].map(quote))
   if (relocatable.length > 0) {
     return result(
       "failed",
-      `relocatable (${relocatable.join(", ")}): Installer updates a copy of the app with the same bundle ID wherever it finds one on the Mac, e.g. a stray copy in a user's Downloads, instead of installing to ${location}. Set pkg.isRelocatable to false`
+      `relocatable (${shortList(relocatable)}): Installer updates a copy of the app with the same bundle ID wherever it finds one on the Mac, e.g. a stray copy in a user's Downloads, instead of installing to ${location}. Set pkg.isRelocatable to false`
     )
   }
   return result("verified", `not relocatable: installs to ${location}`)
@@ -231,6 +248,10 @@ const XAR_MAGIC = 0x78617221 // "xar!"
 const XAR_HEADER_SIZE = 28
 const MAX_XAR_TOC_SIZE = 16 * 1024 * 1024
 const MAX_PACKAGE_INFO_SIZE = 4 * 1024 * 1024
+// many entries of the table of contents can point at one small compressed block: the number of PackageInfo entries and the bytes all
+// of them inflate to are bounded too, not only each one (productbuild writes one component package per pkg-ref, a few at most)
+const MAX_PACKAGE_INFO_COUNT = 64
+const MAX_PACKAGE_INFOS_TOTAL_SIZE = 16 * 1024 * 1024
 
 type PackageInfoRead =
   | { readonly type: "read"; readonly packageInfos: Array<string> }
@@ -292,7 +313,11 @@ export async function readPackageInfos(pkg: string): Promise<PackageInfoRead> {
       }
     }
 
+    if (packageInfoEntries.length > MAX_PACKAGE_INFO_COUNT) {
+      return { type: "unsupported", reason: `the package has ${packageInfoEntries.length} PackageInfo entries, more than the ${MAX_PACKAGE_INFO_COUNT} verify reads` }
+    }
     const packageInfos: Array<string> = []
+    let totalSize = 0
     for (const entry of packageInfoEntries) {
       const data = entry.elementOrNull("data")
       // digits only: an empty or missing <offset> / <length> is not 0, and a sign is not a location
@@ -315,18 +340,24 @@ export async function readPackageInfos(pkg: string): Promise<PackageInfoRead> {
         return invalid("a PackageInfo entry points past the end of the file")
       }
       const encoding = data.elementOrNull("encoding")?.attributes?.style ?? "application/octet-stream"
+      let content: Buffer
       if (encoding === "application/octet-stream") {
-        packageInfos.push(stored.toString("utf8"))
+        content = stored
       } else if (encoding === "application/x-gzip") {
         // xar's "gzip" is zlib (deflate with a zlib header)
         try {
-          packageInfos.push(inflateSync(stored, { maxOutputLength: MAX_PACKAGE_INFO_SIZE }).toString("utf8"))
+          content = inflateSync(stored, { maxOutputLength: MAX_PACKAGE_INFO_SIZE })
         } catch {
           return invalid("a PackageInfo entry cannot be decompressed")
         }
       } else {
         return { type: "unsupported", reason: `a PackageInfo is stored with the ${JSON.stringify(encoding.substring(0, 64))} encoding, which verify does not read` }
       }
+      totalSize += content.length
+      if (totalSize > MAX_PACKAGE_INFOS_TOTAL_SIZE) {
+        return { type: "unsupported", reason: `the PackageInfo entries of the package hold more than the ${MAX_PACKAGE_INFOS_TOTAL_SIZE} bytes verify reads` }
+      }
+      packageInfos.push(content.toString("utf8"))
     }
     return { type: "read", packageInfos }
   } finally {
@@ -372,7 +403,14 @@ async function checkMsiProperties(msi: string, readMsiProperties: MsiPropertyRea
   const { ALLUSERS: allUsers, MSIINSTALLPERUSER: installPerUser, UpgradeCode: upgradeCode } = read.properties
   const asSystem = "run as SYSTEM, as an MDM runs a device-context install, it installs into the profile of SYSTEM, where no user sees it"
   let scope: VerificationResult
-  if (allUsers === "1") {
+  if (read.wrapsInstaller) {
+    // the wrapper only runs the NSIS installer, as a deferred custom action, and that installer decides where the app goes
+    scope = result(
+      MDM_CHECKS.installScope,
+      "skipped",
+      "an msiWrapped installer: the NSIS installer it runs decides the install scope, not its Property table, so msi.perMachine does not apply. Set nsis.perMachine to true for a device-context install"
+    )
+  } else if (allUsers === "1") {
     scope = result(MDM_CHECKS.installScope, "verified", "per-machine (ALLUSERS=1)")
   } else if (allUsers === "2" && installPerUser === "1") {
     scope = result(
@@ -422,12 +460,24 @@ const MSI_PROPERTIES_COMMAND =
   `if (@(${MSI_PROPERTIES.map(it => `'${it}'`).join(", ")}) -ccontains $name) { $properties[$name] = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 2) } ` +
   "}; " +
   "[void]$view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null); " +
-  "$json = $properties | ConvertTo-Json -Compress " +
+  // the RunInstaller custom action of the msiWrapped template, when the database has a CustomAction table (_Tables lists its tables)
+  "$wrapsInstaller = $false; " +
+  "$tables = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @('SELECT `Name` FROM `_Tables` WHERE `Name` = ''CustomAction''')); " +
+  "[void]$tables.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $tables, $null); " +
+  "if ($null -ne $tables.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $tables, $null)) { " +
+  "$actions = $database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $database, @('SELECT `Action` FROM `CustomAction` WHERE `Action` = ''RunInstaller'' AND `Source` = ''WrappedExe''')); " +
+  "[void]$actions.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $actions, $null); " +
+  "$wrapsInstaller = $null -ne $actions.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $actions, $null); " +
+  "[void]$actions.GetType().InvokeMember('Close', 'InvokeMethod', $null, $actions, $null) " +
+  "}; " +
+  "[void]$tables.GetType().InvokeMember('Close', 'InvokeMethod', $null, $tables, $null); " +
+  "$json = @{ properties = $properties; wrapsInstaller = $wrapsInstaller } | ConvertTo-Json -Compress " +
   "} catch { Write-Error -Message (ConvertTo-AsciiEscaped ($_ | Out-String)); exit 1 }; " +
   "ConvertTo-AsciiEscaped $json"
 
 /**
- * Reads the install scope and upgrade identity properties of an `.msi` from its Property table with Windows Installer: Windows only.
+ * Reads the install scope and upgrade identity properties of an `.msi` from its Property table, and whether it is an msiWrapped
+ * installer, with Windows Installer: Windows only.
  * Windows PowerShell is started from `toolsets.executables.powershell` or its default location, without the credential variables of
  * the environment.
  */
@@ -449,16 +499,19 @@ export function readMsiPropertiesWithWindowsInstaller(file: string): Promise<Msi
           resolve({ type: "unreadable", reason: `cannot parse the Property table output (${e.message})` })
           return
         }
+        const table: unknown = parsed != null && typeof parsed === "object" ? Reflect.get(parsed, "properties") : null
+        if (parsed == null || typeof parsed !== "object" || table == null || typeof table !== "object") {
+          resolve({ type: "unreadable", reason: "the Property table output has no properties object" })
+          return
+        }
         const properties: Record<string, string> = {}
-        if (parsed != null && typeof parsed === "object") {
-          for (const name of MSI_PROPERTIES) {
-            const value: unknown = Reflect.get(parsed, name)
-            if (typeof value === "string") {
-              properties[name] = value
-            }
+        for (const name of MSI_PROPERTIES) {
+          const value: unknown = Reflect.get(table, name)
+          if (typeof value === "string") {
+            properties[name] = value
           }
         }
-        resolve({ type: "read", properties })
+        resolve({ type: "read", properties, wrapsInstaller: Reflect.get(parsed, "wrapsInstaller") === true })
       })
     } catch (e: any) {
       // PowerShell cannot be located or started

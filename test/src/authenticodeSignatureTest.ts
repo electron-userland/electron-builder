@@ -397,8 +397,12 @@ describe("readAuthenticodeTimestampWithPowerShell", () => {
   test("an unsigned file and a signature that does not match the file are invalid, whatever their timestamp", async ({ expect }) => {
     mockExecFile(null, signatureJson({ SignerCertificate: null, Status: AuthenticodeSignatureStatus.NotSigned }))
     await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({ type: "invalid", reason: "carries no Authenticode signature (status: NotSigned)" })
+    const hashMismatch = { type: "invalid", reason: "the signature does not match the file (HashMismatch: it was modified after signing)" }
     mockExecFile(null, signatureJson({ Status: AuthenticodeSignatureStatus.HashMismatch, TimeStamperCertificate: { Subject: "CN=Example Timestamp Responder" } }))
-    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toMatchObject({ type: "invalid", reason: expect.stringContaining("HashMismatch") })
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual(hashMismatch)
+    // without a timestamp too: a modified file is invalid, not merely "not timestamped"
+    mockExecFile(null, signatureJson({ Status: AuthenticodeSignatureStatus.HashMismatch }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual(hashMismatch)
   })
 
   test("a timestamp on a signature Windows does not report Valid is not a trusted timestamp", async ({ expect }) => {
@@ -434,10 +438,14 @@ describe("readMsiPropertiesWithWindowsInstaller", () => {
 
   test("reads the install scope and upgrade properties, read-only, with the file passed in the environment and no credentials", async ({ expect }) => {
     vi.stubEnv("CSC_KEY_PASSWORD", "s3cr3t")
-    mockExecFile(null, '{"ALLUSERS":"2","MSIINSTALLPERUSER":"1","UpgradeCode":"{5D3B3E4A-9F61-4C3B-8C1E-2B9A7E0D6F11}","Other":"x","ProductCode":7}')
+    mockExecFile(
+      null,
+      '{"properties":{"ALLUSERS":"2","MSIINSTALLPERUSER":"1","UpgradeCode":"{5D3B3E4A-9F61-4C3B-8C1E-2B9A7E0D6F11}","Other":"x","ProductCode":7},"wrapsInstaller":false}'
+    )
     await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({
       type: "read",
       properties: { ALLUSERS: "2", MSIINSTALLPERUSER: "1", UpgradeCode: "{5D3B3E4A-9F61-4C3B-8C1E-2B9A7E0D6F11}" },
+      wrapsInstaller: false,
     })
     const { file, args, options } = lastExecFileCall()
     expect(file).toBe(POWERSHELL)
@@ -451,10 +459,26 @@ describe("readMsiPropertiesWithWindowsInstaller", () => {
   })
 
   test("an MSI without those properties reads as empty", async ({ expect }) => {
-    mockExecFile(null, "{}")
-    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: {} })
-    mockExecFile(null, "null")
-    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: {} })
+    mockExecFile(null, '{"properties":{},"wrapsInstaller":false}')
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: {}, wrapsInstaller: false })
+  })
+
+  test("an msiWrapped installer is recognized by the RunInstaller custom action of its template, looked up only when it has a CustomAction table", async ({ expect }) => {
+    mockExecFile(null, '{"properties":{"MSIINSTALLPERUSER":"1"},"wrapsInstaller":true}')
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: { MSIINSTALLPERUSER: "1" }, wrapsInstaller: true })
+    const script = decodeScript(lastExecFileCall().args)
+    expect(script).toContain("SELECT `Name` FROM `_Tables` WHERE `Name` = ''CustomAction''")
+    expect(script).toContain("SELECT `Action` FROM `CustomAction` WHERE `Action` = ''RunInstaller'' AND `Source` = ''WrappedExe''")
+    // only true is true
+    mockExecFile(null, '{"properties":{},"wrapsInstaller":"true"}')
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: {}, wrapsInstaller: false })
+  })
+
+  test("output without a properties object is unreadable, not an MSI without properties", async ({ expect }) => {
+    for (const output of ["null", "{}", '{"ALLUSERS":"1"}', '{"properties":"ALLUSERS=1","wrapsInstaller":false}', '{"properties":null}']) {
+      mockExecFile(null, output)
+      await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "unreadable", reason: "the Property table output has no properties object" })
+    }
   })
 
   test("a failure, unparsable output and PowerShell that cannot be located are unreadable", async ({ expect }) => {
