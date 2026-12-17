@@ -1,4 +1,4 @@
-import { Arch, debug, escapeForXml, exec, Executables, statOrNull, use } from "builder-util"
+import { Arch, debug, escapeForXml, exec, Executables, InvalidConfigurationError, log, statOrNull, use } from "builder-util"
 import { deepAssign, Nullish } from "builder-util-runtime"
 import { readdirSync } from "fs"
 import { readFile, unlink, writeFile } from "fs/promises"
@@ -276,14 +276,7 @@ export class PkgTarget extends Target {
 
     const scriptsDir = resolveScriptsDir(this.packager.buildResourcesDir, options.scripts)
     if (scriptsDir && (await statOrNull(scriptsDir))?.isDirectory()) {
-      const dirContents = readdirSync(scriptsDir)
-      dirContents.forEach(name => {
-        if (name.includes("preinstall")) {
-          packageInfo.BundlePreInstallScriptPath = name
-        } else if (name.includes("postinstall")) {
-          packageInfo.BundlePostInstallScriptPath = name
-        }
-      })
+      this.registerBundleScripts(packageInfo, readdirSync(scriptsDir).sort())
       args.push("--scripts", scriptsDir)
     }
     if (plistInfo.length > 0) {
@@ -294,7 +287,45 @@ export class PkgTarget extends Target {
 
     await exec(Executables.resolve("pkgbuild"), args)
   }
+
+  /**
+   * `pkgbuild --scripts` runs files named exactly `preinstall` / `postinstall` as the package scripts. A bundle script
+   * (`BundlePreInstallScriptPath` / `BundlePostInstallScriptPath` in the component plist) runs in addition to them, so
+   * registering the same file there would run it twice. Only `preinstall.<ext>` / `postinstall.<ext>` are registered as
+   * bundle scripts; every other file in the scripts directory is copied for the scripts to call.
+   */
+  private registerBundleScripts(packageInfo: any, names: Array<string>) {
+    const changed: Array<string> = []
+    for (const phase of ["preinstall", "postinstall"] as const) {
+      const bundleScriptName = new RegExp(`^${phase}\\.[^.]+$`)
+      const bundleScripts = names.filter(name => bundleScriptName.test(name))
+      if (bundleScripts.length > 1) {
+        throw new InvalidConfigurationError(
+          `The pkg scripts directory has more than one ${phase} bundle script (${bundleScripts.join(", ")}); keep one. See ${PKG_SCRIPTS_MIGRATION_URL}`
+        )
+      }
+      if (bundleScripts.length === 1) {
+        packageInfo[phase === "preinstall" ? "BundlePreInstallScriptPath" : "BundlePostInstallScriptPath"] = bundleScripts[0]
+      }
+      // v26 registered every name containing the phase as the bundle script, including the package script itself
+      changed.push(...names.filter(name => name.includes(phase) && !bundleScripts.includes(name)))
+    }
+    if (changed.length > 0 && !warnedPkgScriptsChange) {
+      warnedPkgScriptsChange = true
+      log.warn(
+        { files: changed },
+        "electron-builder v27: these pkg scripts are no longer registered as the app bundle's preinstall/postinstall script. " +
+          "A script named exactly preinstall or postinstall now runs once, as the package script pkgbuild runs; other names only run when one of your scripts calls them. " +
+          `Name a bundle script preinstall.<ext> or postinstall.<ext> (for example postinstall.sh), or call the file from your preinstall/postinstall script. See ${PKG_SCRIPTS_MIGRATION_URL}`
+      )
+    }
+  }
 }
+
+const PKG_SCRIPTS_MIGRATION_URL = "https://www.electron.build/docs/migration/v27-build-changes#pkg-bundle-scripts"
+
+/** Emitted once per process; a build can build several pkg targets. */
+let warnedPkgScriptsChange = false
 
 export function prepareProductBuildArgs(identity: Identity | null, keychain: string | Nullish): Array<string> {
   const args: Array<string> = []
