@@ -563,46 +563,41 @@ describe("update file picked by its name, not by its API asset URL", () => {
     expect(file?.url.href).toBe(`https://api.github.com/repos/${MOCK_OWNER}/${repo}/releases/assets/${2001 + suffixes.indexOf(expected)}`)
   })
 
-  // as the Linux updaters and MacUpdater look for their file (the extension, then the first file of none of the other types):
-  // latest-linux.yml and latest-mac.yml list the files of every target
+  // as the Linux updaters and MacUpdater look for their file (by the extension of its type): latest-linux.yml and latest-mac.yml list the
+  // files of every target
   test.for([
     {
       name: "a deb app gets the deb listed after the AppImage and the rpm",
       extension: "deb",
-      not: ["AppImage", "rpm", "pacman"],
       fileNames: ["my-app-1.1.0.AppImage", "my-app-1.1.0.rpm", "my-app-1.1.0.deb"],
       expected: "my-app-1.1.0.deb",
     },
     {
-      name: "an AppImage app gets its AppImage named without the extension, not the deb or the rpm listed before it",
+      name: "an AppImage app gets no file from a release whose only file besides a deb and an rpm is named without the extension",
       extension: "AppImage",
-      not: ["rpm", "deb", "pacman"],
       fileNames: ["my-app-1.1.0.deb", "my-app-1.1.0.rpm", "my-app-1.1.0"],
-      expected: "my-app-1.1.0",
+      expected: undefined,
     },
     {
       name: "an AppImage app gets no file from a release with only a deb and an rpm",
       extension: "AppImage",
-      not: ["rpm", "deb", "pacman"],
       fileNames: ["my-app-1.1.0.deb", "my-app-1.1.0.rpm"],
       expected: undefined,
     },
     {
       name: "a mac app gets the zip listed after the dmg",
       extension: "zip",
-      not: ["pkg", "dmg"],
       fileNames: ["my-app-1.1.0.dmg", "my-app-1.1.0-mac.zip"],
       expected: "my-app-1.1.0-mac.zip",
     },
     {
       name: "a mac app gets no file from a release with only a dmg and a pkg",
       extension: "zip",
-      not: ["pkg", "dmg"],
       fileNames: ["my-app-1.1.0.dmg", "my-app-1.1.0.pkg"],
       expected: undefined,
     },
-  ])("$name", async ({ extension, not, fileNames, expected }, { expect }) => {
-    expect(findFile(await resolveReleaseFiles(fileNames), extension, not)?.info.url).toBe(expected)
+  ])("$name", async ({ extension, fileNames, expected }, { expect }) => {
+    expect(findFile(await resolveReleaseFiles(fileNames), extension)?.info.url).toBe(expected)
   })
 })
 
