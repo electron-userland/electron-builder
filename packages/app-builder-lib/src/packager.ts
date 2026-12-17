@@ -8,6 +8,7 @@ import {
   getArtifactArchName,
   InvalidConfigurationError,
   log,
+  mapConcurrently,
   MAX_FILE_REQUESTS,
   orNullIfFileNotExist,
   sanitizeDirPath,
@@ -42,7 +43,6 @@ import { resolveFunction } from "./util/resolve.js"
 import { installOrRebuild, nodeGypRebuild, resolveBuildFromSource } from "./util/installOrRebuild.js"
 import { PACKAGE_VERSION } from "./version.js"
 import { AsyncEventEmitter, HandlerType } from "./util/asyncEventEmitter.js"
-import asyncPool from "tiny-async-pool"
 import { determinePackageManagerEnv, PM } from "./node-module-collector/index.js"
 import _fsExtra from "fs-extra"
 const { chmod, mkdirs, outputFile } = _fsExtra
@@ -700,7 +700,7 @@ export class Packager {
       }
     }
 
-    await asyncPool(poolCount, packPromises, async it => {
+    await mapConcurrently(poolCount, packPromises, async it => {
       if (this.cancellationToken.cancelled) {
         return
       }

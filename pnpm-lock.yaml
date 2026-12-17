@@ -218,17 +218,14 @@ importers:
         specifier: ^3.1.0
         version: 3.1.0
       semver:
-        specifier: ~7.7.3
-        version: 7.7.3
+        specifier: ~7.8.6
+        version: 7.8.6
       tar:
         specifier: ^8.0.2
         version: 8.0.2
       temp-file:
         specifier: ^3.4.0
         version: 3.4.0
-      tiny-async-pool:
-        specifier: 1.3.0
-        version: 1.3.0
       undici:
         specifier: ^7.30.1
         version: 7.30.1
@@ -266,9 +263,6 @@ importers:
       '@types/semver':
         specifier: 7.7.1
         version: 7.7.1
-      '@types/tiny-async-pool':
-        specifier: ^1
-        version: 1.0.5
       '@types/unzipper':
         specifier: ^0.10.11
         version: 0.10.11
@@ -326,8 +320,8 @@ importers:
         specifier: ^3.4.0
         version: 3.4.0
       tiny-async-pool:
-        specifier: 1.3.0
-        version: 1.3.0
+        specifier: 2.1.0
+        version: 2.1.0
     devDependencies:
       '@types/cross-spawn':
         specifier: 6.0.6
@@ -342,8 +336,8 @@ importers:
         specifier: 0.5.4
         version: 0.5.4
       '@types/tiny-async-pool':
-        specifier: ^1.0.5
-        version: 1.0.5
+        specifier: ^2.0.3
+        version: 2.0.3
 
   packages/builder-util-runtime:
     dependencies:
@@ -529,8 +523,8 @@ importers:
         specifier: ^4.1.2
         version: 4.1.2
       semver:
-        specifier: ~7.7.3
-        version: 7.7.3
+        specifier: ~7.8.6
+        version: 7.8.6
       tiny-typed-emitter:
         specifier: ^2.1.0
         version: 2.1.0
@@ -4312,8 +4306,8 @@ packages:
   '@types/source-map-support@0.5.4':
     resolution: {integrity: sha512-9zGujX1sOPg32XLyfgEB/0G9ZnrjthL/Iv1ZfuAjj8LEilHZEpQSQs1scpRXPhHzGYgWiLz9ldF1cI8JhL+yMw==}
 
-  '@types/tiny-async-pool@1.0.5':
-    resolution: {integrity: sha512-8hqr+s4rBthBtb+k02NXejl7BGVbj7CD/ZB2rMSvoSjXO52aXbtm9q/JEey5uDjzADs/zXEo7bU9iX+M6glAUA==}
+  '@types/tiny-async-pool@2.0.3':
+    resolution: {integrity: sha512-n3l1s538tKo9RBoHs4I3DG/VmD3VYhF5mHcgu1sU4Lq7JCNBtxnpBy3OkWSbZsp5r5QOuplh2UkXXXwufoAuNQ==}
 
   '@types/tough-cookie@4.0.5':
     resolution: {integrity: sha512-/Ad8+nIOV7Rl++6f1BdKxFSMgmoqEoYbHRpPcx3JEfv8VRsQe9Z4mCXeJBzxs7mbHY/XOZZuXlRNfhpVPbs6ZA==}
@@ -8182,10 +8176,6 @@ packages:
     resolution: {integrity: sha512-0Ju4+6A8iOnpL/Thra7dZsSlOHYAHIeMxfhWQRI1/VLcT3WDBZKKtQt/QkBOsiIN9ZpuvHE6cGZ0x4glCMmfiA==}
     engines: {node: '>=12'}
 
-  semver@5.7.2:
-    resolution: {integrity: sha512-cBznnQ9KjJqU67B52RMC65CMarK2600WFnbkcaiwWq3xy/5haFJlshgnpjovMVJ+Hff49d8GEn0b87C5pDQ10g==}
-    hasBin: true
-
   semver@6.3.1:
     resolution: {integrity: sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==}
     hasBin: true
@@ -8197,6 +8187,11 @@ packages:
 
   semver@7.7.3:
     resolution: {integrity: sha512-SdsKMrI9TdgjdweUSR9MweHA4EJ8YxHn8DFaDisvhVlUOe4BF1tLD7GAj0lIqWVl+dPb/rExr0Btby5loQm20Q==}
+    engines: {node: '>=10'}
+    hasBin: true
+
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -8594,8 +8589,8 @@ packages:
   thunky@1.1.0:
     resolution: {integrity: sha512-eHY7nBftgThBqOyHGVN+l8gF0BucP09fMo0oO/Lb0w1OF80dJv+lDVpXG60WMQvkcxAkNybKsrEIE3ZtKGmPrA==}
 
-  tiny-async-pool@1.3.0:
-    resolution: {integrity: sha512-01EAw5EDrcVrdgyCLgoSPvqznC0sVxDSVeiOz09FUpjh71G79VCqneOr+xvt7T1r76CF6ZZfPjHorN2+d+3mqA==}
+  tiny-async-pool@2.1.0:
+    resolution: {integrity: sha512-ltAHPh/9k0STRQqaoUX52NH4ZQYAJz24ZAEwf1Zm+HYg3l9OXTWeqWKyYsHu40wF/F0rxd2N2bk5sLvX2qlSvg==}
 
   tiny-invariant@1.3.3:
     resolution: {integrity: sha512-+FbBPE1o9QAYvviau/qC5SE3caw21q3xkvWKBtja5vgqOWIHHJ3ioaq1VPfn/Szqctz2bU/oYeKd9/z5BL+PVg==}
@@ -12603,7 +12598,7 @@ snapshots:
       env-paths: 3.0.0
       graceful-fs: 4.2.11
       progress: 2.0.3
-      semver: 7.7.3
+      semver: 7.8.6
       sumchecker: 3.0.1
     optionalDependencies:
       undici: 7.30.1
@@ -12633,7 +12628,7 @@ snapshots:
       debug: 4.4.3
       isbinaryfile: 4.0.10
       plist: 3.1.0
-      semver: 7.7.3
+      semver: 7.8.6
     transitivePeerDependencies:
       - supports-color
 
@@ -12654,7 +12649,7 @@ snapshots:
       junk: 4.0.1
       plist: 3.1.0
       resedit: 2.0.3
-      semver: 7.7.3
+      semver: 7.8.6
       yargs-parser: 22.0.0
     transitivePeerDependencies:
       - supports-color
@@ -14095,7 +14090,7 @@ snapshots:
     dependencies:
       source-map: 0.6.1
 
-  '@types/tiny-async-pool@1.0.5': {}
+  '@types/tiny-async-pool@2.0.3': {}
 
   '@types/tough-cookie@4.0.5': {}
 
@@ -17236,14 +17231,14 @@ snapshots:
 
   node-abi@4.35.0:
     dependencies:
-      semver: 7.7.3
+      semver: 7.8.6
 
   node-addon-api@7.1.1:
     optional: true
 
   node-api-version@0.2.1:
     dependencies:
-      semver: 7.7.3
+      semver: 7.8.6
 
   node-emoji@2.2.0:
     dependencies:
@@ -17263,7 +17258,7 @@ snapshots:
       graceful-fs: 4.2.11
       nopt: 9.0.0
       proc-log: 6.1.0
-      semver: 7.7.3
+      semver: 7.8.6
       tar: 7.5.24
       tinyglobby: 0.2.17
       undici: 6.29.1
@@ -18596,13 +18591,13 @@ snapshots:
     dependencies:
       semver: 7.7.3
 
-  semver@5.7.2: {}
-
   semver@6.3.1: {}
 
   semver@7.7.2: {}
 
   semver@7.7.3: {}
+
+  semver@7.8.6: {}
 
   send@0.19.2:
     dependencies:
@@ -18714,7 +18709,7 @@ snapshots:
 
   simple-update-notifier@2.0.0:
     dependencies:
-      semver: 7.7.3
+      semver: 7.8.6
 
   sirv@2.0.4:
     dependencies:
@@ -19016,9 +19011,7 @@ snapshots:
 
   thunky@1.1.0: {}
 
-  tiny-async-pool@1.3.0:
-    dependencies:
-      semver: 5.7.2
+  tiny-async-pool@2.1.0: {}
 
   tiny-invariant@1.3.3: {}
 
