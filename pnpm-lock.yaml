@@ -188,8 +188,8 @@ importers:
         specifier: ^1.7.0
         version: 1.7.0
       semver:
-        specifier: ~7.7.3
-        version: 7.7.3
+        specifier: ~7.8.6
+        version: 7.8.6
       tar:
         specifier: ^7.5.7
         version: 7.5.11
@@ -549,8 +549,8 @@ importers:
         specifier: ^4.1.2
         version: 4.1.2
       semver:
-        specifier: ~7.7.3
-        version: 7.7.3
+        specifier: ~7.8.6
+        version: 7.8.6
       tiny-typed-emitter:
         specifier: ^2.1.0
         version: 2.1.0
@@ -9113,6 +9113,11 @@ packages:
 
   semver@7.7.3:
     resolution: {integrity: sha512-SdsKMrI9TdgjdweUSR9MweHA4EJ8YxHn8DFaDisvhVlUOe4BF1tLD7GAj0lIqWVl+dPb/rExr0Btby5loQm20Q==}
+    engines: {node: '>=10'}
+    hasBin: true
+
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
     engines: {node: '>=10'}
     hasBin: true
 
@@ -21144,6 +21149,8 @@ snapshots:
   semver@7.7.2: {}
 
   semver@7.7.3: {}
+
+  semver@7.8.6: {}
 
   send@0.19.2:
     dependencies:
