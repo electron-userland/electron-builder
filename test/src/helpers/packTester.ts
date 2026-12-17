@@ -730,7 +730,7 @@ function sortArtifacts(a: ArtifactCreated, b: ArtifactCreated): number {
 
   // Senary sort: by publish provider. Update-info yml files emitted per publisher share
   // basename/arch/updateInfo/safeArtifactName, so without this their relative order depends on
-  // async write completion in writeUpdateInfoFiles (asyncPool) and is nondeterministic.
+  // async write completion in writeUpdateInfoFiles (mapConcurrently) and is nondeterministic.
   const providerCompare = (a.publishConfig?.provider ?? "").localeCompare(b.publishConfig?.provider ?? "", "en")
   if (providerCompare !== 0) {
     return providerCompare

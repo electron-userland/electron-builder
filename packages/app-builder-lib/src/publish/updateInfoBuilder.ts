@@ -1,5 +1,4 @@
-import asyncPool from "tiny-async-pool"
-import { Arch, createUpdateManifestSignatures, derivePublicKeyPem, exists, log, safeStringifyJson, serializeToYaml } from "builder-util"
+import { Arch, createUpdateManifestSignatures, derivePublicKeyPem, exists, log, mapConcurrently, safeStringifyJson, serializeToYaml } from "builder-util"
 import { computeUpdateManifestKeyId, deepAssign, GenericServerOptions, PublishConfiguration, UpdateFileInfo, UpdateInfo, WindowsUpdateInfo } from "builder-util-runtime"
 import type { KeyObject } from "crypto"
 import fsExtra from "fs-extra"
@@ -331,7 +330,7 @@ export async function writeUpdateInfoFiles(updateInfoFileTasks: Array<UpdateInfo
 
   // Phase 2: write and emit (which schedules the upload of) exactly the bytes that were verified
   const concurrency = 4
-  await asyncPool(concurrency, manifests, async ({ task, fileContent }) => {
+  await mapConcurrently(concurrency, manifests, async ({ task, fileContent }) => {
     await fsExtra.outputFile(task.file, fileContent)
     await packager.emitArtifactCreated({
       file: task.file,
