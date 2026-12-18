@@ -9,6 +9,7 @@ import { DifferentialDownloaderOptions } from "./differentialDownloader/Differen
 import { FileWithEmbeddedBlockMapDifferentialDownloader } from "./differentialDownloader/FileWithEmbeddedBlockMapDifferentialDownloader"
 import { findFile, Provider } from "./providers/Provider"
 import { DOWNLOAD_PROGRESS, ResolvedUpdateFileInfo } from "./types"
+import { throwIfCancelled } from "./util"
 
 export class AppImageUpdater extends BaseUpdater {
   constructor(options?: AllPublishOptions | null, app?: any) {
@@ -69,6 +70,8 @@ export class AppImageUpdater extends BaseUpdater {
       await new FileWithEmbeddedBlockMapDifferentialDownloader(fileInfo.info, this.httpExecutor, downloadOptions).download()
       return false
     } catch (e: any) {
+      // a user cancellation is not a differential failure: no fallback to a full download
+      throwIfCancelled(e, downloadUpdateOptions.cancellationToken)
       this._logger.error(`Cannot download differentially, fallback to full download: ${e.stack || e}`)
       // during test (developer machine mac) we must throw error
       return process.platform === "linux"
