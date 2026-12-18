@@ -84,7 +84,7 @@ nsis:
 msiWrapped:
   upgradeCode: "{A1234567-BCDE-F012-3456-789ABCDEF012}"
   impersonate: false
-  wrappedInstallerArgs: "/SILENT"
+  wrappedInstallerArgs: "/S"
 ```
 
 ## Configuration
