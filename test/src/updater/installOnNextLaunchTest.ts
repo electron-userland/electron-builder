@@ -1,5 +1,6 @@
 import { CancellationToken, hashFile } from "builder-util-runtime"
 import type { UpdateInfo, WindowsUpdateInfo } from "builder-util-runtime"
+import fs from "fs"
 import { mkdir, outputFile, outputJson, pathExists, readJson } from "fs-extra"
 import { Lazy } from "lazy-val"
 import * as path from "path"
@@ -119,6 +120,18 @@ async function seedDownloadedWebUpdate(
   await helper.setDownloadedFile(installerPath, packagePath, updateInfo, fileInfo, fileName, true)
   expect(helper.markInstallOnNextLaunchSync(makeLogger())).toBe(true)
   return { installerPath, packagePath, sha512, packageSha512, updateInfo }
+}
+
+// The current user cannot create files in the install folder of the app (the folder of process.execPath), as NsisUpdater.installAccess()
+// finds out by trying. Restored by vi.restoreAllMocks().
+function denyCreatingFilesInInstallFolder() {
+  const openSync = fs.openSync
+  vi.spyOn(fs, "openSync").mockImplementation((file: fs.PathLike, flags?: fs.OpenMode, mode?: fs.Mode | null) => {
+    if (flags === "wx" && path.dirname(String(file)) === path.dirname(process.execPath)) {
+      throw Object.assign(new Error(`EACCES: permission denied, open '${String(file)}'`), { code: "EACCES" })
+    }
+    return openSync(file, flags ?? "r", mode)
+  })
 }
 
 describe("install on next launch", { concurrent: false }, () => {
@@ -821,6 +834,36 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(app.quitCalls).toBe(1)
     })
 
+    // see nsisUpdaterInstallAccessTest for the install on quit and quitAndInstall
+    for (const allowAdministratorPrompt of [false, true]) {
+      test(`NsisUpdater ${allowAdministratorPrompt ? "starts" : "does not start"} the installer of a pending update that needs an administrator with allowAdministratorPrompt ${allowAdministratorPrompt}`, async () => {
+        const seeded = await seedDownloadedUpdate(helper, { fileName: "TestApp-Setup-1.0.1.exe" })
+        expect(helper.markInstallOnNextLaunchSync(log)).toBe(true)
+        const { updater, app, doInstall } = createUpdater(seeded.updateInfo, NsisUpdater)
+        vi.spyOn(updater as any, "verifyInstallerSignatureOnLaunch").mockResolvedValue({ response: "success" })
+        // run the real NsisUpdater.doInstall, only the installer spawn is stubbed
+        doInstall.mockRestore()
+        const spawnLog = vi.spyOn(updater as any, "spawnLog").mockResolvedValue(true)
+        const errors: Error[] = []
+        updater.on("error", error => errors.push(error))
+        denyCreatingFilesInInstallFolder()
+        ;(updater as NsisUpdater).allowAdministratorPrompt = allowAdministratorPrompt
+
+        await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(allowAdministratorPrompt)
+        await new Promise(resolve => setImmediate(resolve))
+
+        if (allowAdministratorPrompt) {
+          expect(errors).toEqual([])
+          expect(spawnLog).toHaveBeenCalledWith(seeded.installerPath, expect.arrayContaining(["--updated"]))
+          expect(app.quitCalls).toBe(1)
+        } else {
+          expect(errors).toEqual([expect.objectContaining({ code: "ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR" })])
+          expect(spawnLog).not.toHaveBeenCalled()
+          expect(app.quitCalls).toBe(0)
+        }
+      })
+    }
+
     test("does not install a pending web-installer update whose package verifyUpdateFile rejects", async () => {
       const seeded = await seedDownloadedWebUpdate(helper, { version: "1.0.1" })
       helper = new DownloadedUpdateHelper(cacheDir, log)
@@ -930,6 +973,36 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(app.quitCalls).toBe(1)
       expect(await helper.getPendingInstallInfo()).toBeNull()
     })
+
+    for (const allowAdministratorPrompt of [false, true]) {
+      test(`${allowAdministratorPrompt ? "starts" : "does not start"} the installer of a marked update that needs an administrator with allowAdministratorPrompt ${allowAdministratorPrompt}`, async context => {
+        const updateInfo = await markWithQuitAndInstall()
+        const { updater, app, ready, doInstall } = await launchNsisUpdater(context, updateInfo)
+        // run the real NsisUpdater.doInstall, only the installer spawn is stubbed
+        doInstall.mockRestore()
+        const startInstaller = vi.spyOn(updater as any, "startInstaller")
+        const spawnLog = vi.spyOn(updater as any, "spawnLog").mockResolvedValue(true)
+        const errors: Error[] = []
+        updater.on("error", error => errors.push(error))
+        denyCreatingFilesInInstallFolder()
+        updater.allowAdministratorPrompt = allowAdministratorPrompt
+
+        ready()
+        await vi.waitFor(() => expect(startInstaller).toHaveBeenCalledTimes(1))
+        await new Promise(resolve => setImmediate(resolve))
+        await new Promise(resolve => setImmediate(resolve))
+
+        if (allowAdministratorPrompt) {
+          expect(errors).toEqual([])
+          expect(spawnLog).toHaveBeenCalledTimes(1)
+          expect(app.quitCalls).toBe(1)
+        } else {
+          expect(errors).toEqual([expect.objectContaining({ code: "ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR" })])
+          expect(spawnLog).not.toHaveBeenCalled()
+          expect(app.quitCalls).toBe(0)
+        }
+      })
+    }
 
     test("applies what the app configures in its own ready handler, registered after the updater was built", async context => {
       const updateInfo = await markWithQuitAndInstall()
