@@ -81,6 +81,7 @@
     "dotenv-expand": "^13.0.0",
     "ejs": "^7.0.2",
     "electron-publish": "workspace:*",
+    "fflate": "^0.8.3",
     "fs-extra": "^11.3.0",
     "hosted-git-info": "^4.1.0",
     "isbinaryfile": "^5.0.0",
