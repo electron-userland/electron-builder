@@ -112,8 +112,8 @@ export const MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD = 256
  *
  * Why: an update whose changes are scattered (a compressed archive, an ASAR without aligned files) can plan hundreds of
  * ranges with gaps of tens of KiB between them. Each range costs a request and, past the requests read ahead, a round trip;
- * the writer also pauses 1 s after every 100 ranges. 2 % more bytes cost at most 2 % more transfer time on any link, while
- * a plan with half the ranges saves seconds on a high-latency one.
+ * the writer also pauses 1 s after every 100 ranges. At most 2 % more bytes means about 2 % more transfer time on a
+ * bandwidth-bound link, while a plan with half the ranges saves seconds on a high-latency one.
  */
 export const BUDGETED_DOWNLOAD_GAP_MAX = 128 * 1024
 
@@ -130,7 +130,7 @@ export function downloadGapCoalesceThreshold(isUseMultipleRangeRequest: boolean 
 
 // Each interior gap costs one request. Buying the smallest first saves the most requests per byte. Gaps under
 // DOWNLOAD_GAP_COALESCE_THRESHOLD are not counted: they are always downloaded through, so the threshold returned is
-// never below it. Count sizes (at most 120 KiB distinct sizes) rather than sorting an entry for every gap.
+// never below it. Count sizes (at most 120 Ki distinct sizes) rather than sorting an entry for every gap.
 function budgetedGapLimit(operations: Array<Operation>): { threshold: number; atThreshold: number } {
   const counts = new Map<number, number>()
   let previousDownloadEnd: number | undefined

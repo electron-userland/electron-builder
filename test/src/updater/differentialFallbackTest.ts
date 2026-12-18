@@ -3,6 +3,7 @@ import { CancellationToken, CURRENT_APP_INSTALLER_FILE_NAME, DownloadOptions, Ht
 import { AppImageUpdater, BaseUpdater, NsisUpdater } from "electron-updater"
 import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
 import { DifferentialDownloader } from "electron-updater/src/differentialDownloader/DifferentialDownloader"
+import { BUDGETED_DOWNLOAD_GAP_MAX } from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
 import { createHash } from "crypto"
 import fs from "fs"
 import fsExtra from "fs-extra"
@@ -244,16 +245,19 @@ describe("differential download failures fall back to a verified full download, 
     }
   })
 
-  // an 8 KiB gap between two changed runs of 25 × 8 KiB: within the 2 % budget of a single-range host, kept on a multipart one
-  for (const mode of ["single", "multipart", "retry"] as const) {
+  // an 8 KiB gap between two changed runs of 25 × 8 KiB: within the 2 % budget of a single-range host, kept on a multipart one.
+  // "retry-wide": a gap longer than BUDGETED_DOWNLOAD_GAP_MAX, kept as a COPY by the single-range plan of the retry too.
+  for (const mode of ["single", "multipart", "retry", "retry-wide"] as const) {
     test(`a single-range host downloads through gaps within the byte budget (${mode})`, async ({ tmpDir }) => {
-      const gap = Buffer.alloc(8192, "g")
-      const changed = Buffer.alloc(25 * gap.length, "x")
+      const isWide = mode === "retry-wide"
+      const isRetry = mode === "retry" || isWide
+      const gap = Buffer.alloc(isWide ? BUDGETED_DOWNLOAD_GAP_MAX + 4096 : 8192, "g")
+      const changed = Buffer.alloc((isWide ? 2 : 25) * gap.length, "x")
       const old = Buffer.concat([Buffer.alloc(gap.length, "z"), gap])
       const data = Buffer.concat([changed, gap, changed])
       const url = await startServer(
         (_req, res, ranges) => {
-          if (mode === "retry" && ranges != null && ranges.length > 1) {
+          if (isRetry && ranges != null && ranges.length > 1) {
             res.writeHead(501).end()
             return true
           }
@@ -262,7 +266,7 @@ describe("differential download failures fall back to a verified full download, 
         data,
         { data, oldMap: gzippedBlockMapOf(old, gap.length), newMap: gzippedBlockMapOf(data, gap.length) }
       )
-      const { updater } = await createUpdater(tmpDir, url, { multiRange: mode === "multipart" || mode === "retry", cacheOldInstaller: old })
+      const { updater } = await createUpdater(tmpDir, url, { multiRange: mode === "multipart" || isRetry, cacheOldInstaller: old })
       const totals: number[] = []
       updater.on("download-progress", info => totals.push(info.total))
       await updater.checkForUpdates()
@@ -275,13 +279,13 @@ describe("differential download failures fall back to a verified full download, 
       const multi = `bytes=${first}, ${last}`
       const merged = `bytes=0-${data.length - 1}`
       // the retry after a rejected multi-range request is planned for a single-range host
-      const expected = { single: [merged], multipart: [multi], retry: [multi, merged] }
+      const expected = { single: [merged], multipart: [multi], retry: [multi, merged], "retry-wide": [multi, `bytes=${first}`, `bytes=${last}`] }
       expect(rangeRequests().map(req => req.range)).toEqual(expected[mode])
       // A multipart response that finishes in the first clock tick need not report progress.
       if (mode === "multipart") {
         expect(totals.every(total => total === changed.length * 2)).toBe(true)
       } else {
-        expect(totals.at(-1)).toBe(data.length)
+        expect(totals.at(-1)).toBe(isWide ? changed.length * 2 : data.length)
       }
     })
   }

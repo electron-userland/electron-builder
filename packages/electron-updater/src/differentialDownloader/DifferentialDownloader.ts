@@ -158,10 +158,17 @@ export abstract class DifferentialDownloader {
       throw new Error(`version is different (${oldBlockMap.version} - ${newBlockMap.version}), full download is required`)
     }
 
+    return this.downloadBlockOperations(computeOperations(oldBlockMap, newBlockMap, this.logger))
+  }
+
+  /**
+   * Downloads the plan of `blockOperations` (one operation per run of blocks, before any gap is downloaded through). If a multipart
+   * request is rejected, the same operations are planned again for a single-range host, whose gaps are larger.
+   */
+  private downloadBlockOperations(blockOperations: Array<Operation>): Promise<void> {
     // download through small COPY gaps: fewer ranges = fewer requests on single-range hosts, while a multipart host
-    // only charges a few bytes of framing per range. Planned for the current host mode, which a rejected multipart
-    // request turns to single-range before this runs again.
-    const operations = coalesceDownloadGaps(computeOperations(oldBlockMap, newBlockMap, this.logger), downloadGapCoalesceThreshold(this.isUseMultipleRangeRequest))
+    // only charges a few bytes of framing per range (coalesceDownloadGaps does not modify blockOperations)
+    const operations = coalesceDownloadGaps(blockOperations, downloadGapCoalesceThreshold(this.isUseMultipleRangeRequest))
     // a plan can hold an operation per block: it is serialized only for a logger that receives debug messages
     if (isDebugLogged(this.logger)) {
       this.logger.debug(JSON.stringify(operations, null, 2))
@@ -205,8 +212,7 @@ export abstract class DifferentialDownloader {
       // fails on its first request instead of streaming the whole file per range.
       this.logger.warn(`${e.message}: retrying with one range per request`)
       this.isUseMultipleRangeRequest = false
-      // planned again: the gaps a single-range host downloads through are larger than a multipart host's
-      return this.doDownload(oldBlockMap, newBlockMap)
+      return this.downloadBlockOperations(blockOperations)
     })
   }
 
