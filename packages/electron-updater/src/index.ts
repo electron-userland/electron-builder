@@ -18,6 +18,7 @@ export { KeygenProvider } from "./providers/KeygenProvider.js"
 export { PrivateGitHubProvider } from "./providers/PrivateGitHubProvider.js"
 export { ProviderRuntimeOptions } from "./providers/Provider.js"
 export { AppImageUpdater, AppUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater }
+export { MacInstallAccess } from "./MacUpdater.js"
 export { NoOpLogger } from "./util.js"
 
 export { Provider } from "./providers/Provider.js"
@@ -75,6 +76,13 @@ export const autoUpdater: AppUpdater = new Proxy({} as AppUpdater, {
       _autoUpdater = doLoadAutoUpdater()
     }
     return Reflect.set(_autoUpdater, prop, value, _autoUpdater)
+  },
+  // for `autoUpdater instanceof MacUpdater` (or NsisUpdater, AppUpdater, ...), which asks for the prototype and not for a property
+  getPrototypeOf() {
+    if (_autoUpdater === undefined) {
+      _autoUpdater = doLoadAutoUpdater()
+    }
+    return Reflect.getPrototypeOf(_autoUpdater)
   },
 })
 

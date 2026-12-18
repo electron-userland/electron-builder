@@ -33,8 +33,17 @@ Module._load = function (request, ...args) {
 }
 `
 
+// `instanceof` comes first: it has to find the platform updater by itself, before any property of autoUpdater is read
 const ENTRY = `
-import { autoUpdater } from ${JSON.stringify(toPosix(path.join(PACKAGES_DIR, "electron-updater/src/index.ts")))}
+import { autoUpdater, AppImageUpdater, AppUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater } from ${JSON.stringify(toPosix(path.join(PACKAGES_DIR, "electron-updater/src/index.ts")))}
+// as documented in "macOS: apps the current user cannot replace" of the auto-update page
+if (autoUpdater instanceof MacUpdater) {
+  autoUpdater.allowAdministratorPrompt = false
+  const { status } = autoUpdater.installAccess()
+  console.log("MAC=" + autoUpdater.allowAdministratorPrompt + " " + ["writable", "administrator-required", "read-only-volume"].includes(status))
+}
+const updaters = { AppUpdater, AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater }
+console.log("INSTANCEOF=" + Object.keys(updaters).filter(name => autoUpdater instanceof updaters[name]).join(","))
 console.log("UPDATER=" + autoUpdater.constructor.name)
 `
 
@@ -104,10 +113,14 @@ describe("autoUpdater inlined into a bundled main process", () => {
           env: { ...process.env, FAKE_PLATFORM: platform, FAKE_RESOURCES_PATH: resourcesPath },
           encoding: "utf8",
         })
-        expect({ platform, packageType, status: result.status, output: result.stdout + result.stderr }).toMatchObject({
+        const output = result.stdout + result.stderr
+        expect({ platform, packageType, status: result.status, output }).toMatchObject({
           status: 0,
           output: expect.stringMatching(new RegExp(`^UPDATER=.*${updater}`, "m")),
         })
+        // `autoUpdater instanceof <its class>` is how an app reaches the members of one platform's updater
+        expect({ platform, packageType, instanceOf: /^INSTANCEOF=(.*)$/m.exec(output)?.[1] }).toEqual({ platform, packageType, instanceOf: `AppUpdater,${updater}` })
+        expect({ platform, macBranch: /^MAC=(.*)$/m.exec(output)?.[1] }).toEqual({ platform, macBranch: platform === "darwin" ? "false true" : undefined })
       }
     })
   }
