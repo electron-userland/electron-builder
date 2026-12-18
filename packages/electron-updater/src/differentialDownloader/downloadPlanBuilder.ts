@@ -106,9 +106,57 @@ export const DOWNLOAD_GAP_COALESCE_THRESHOLD = 8 * 1024
  */
 export const MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD = 256
 
-/** The gap threshold for a host, from the same `isUseMultipleRangeRequest` decision the downloader takes. */
-export function downloadGapCoalesceThreshold(isUseMultipleRangeRequest: boolean | undefined): number {
-  return isUseMultipleRangeRequest ? MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD : DOWNLOAD_GAP_COALESCE_THRESHOLD
+/**
+ * On a single-range host, COPY gaps from {@link DOWNLOAD_GAP_COALESCE_THRESHOLD} up to this many bytes are downloaded through
+ * as well, smallest first, while their bytes total at most 1/{@link DOWNLOAD_GAP_BUDGET_DIVISOR} of the plan's DOWNLOAD bytes.
+ *
+ * Why: an update whose changes are scattered (a compressed archive, an ASAR without aligned files) can plan hundreds of
+ * ranges with gaps of tens of KiB between them. Each range costs a request and, past the requests read ahead, a round trip;
+ * the writer also pauses 1 s after every 100 ranges. At most 2 % more bytes means about 2 % more transfer time on a
+ * bandwidth-bound link, while a plan with half the ranges saves seconds on a high-latency one.
+ */
+export const BUDGETED_DOWNLOAD_GAP_MAX = 128 * 1024
+
+/** See {@link BUDGETED_DOWNLOAD_GAP_MAX}: the extra bytes are at most 2 % of the plan's DOWNLOAD bytes. */
+export const DOWNLOAD_GAP_BUDGET_DIVISOR = 50
+
+/**
+ * The gap policy for a host, from the same `isUseMultipleRangeRequest` decision the downloader takes: the multipart
+ * threshold, or `"budgeted"` on a single-range host (see {@link coalesceDownloadGaps}).
+ */
+export function downloadGapCoalesceThreshold(isUseMultipleRangeRequest: boolean | undefined): number | "budgeted" {
+  return isUseMultipleRangeRequest ? MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD : "budgeted"
+}
+
+// Each interior gap costs one request. Buying the smallest first saves the most requests per byte. Gaps under
+// DOWNLOAD_GAP_COALESCE_THRESHOLD are not counted: they are always downloaded through, so the threshold returned is
+// never below it. Count sizes (at most 120 Ki distinct sizes) rather than sorting an entry for every gap.
+function budgetedGapLimit(operations: Array<Operation>): { threshold: number; atThreshold: number } {
+  const counts = new Map<number, number>()
+  let previousDownloadEnd: number | undefined
+  let downloadBytes = 0
+  for (const operation of operations) {
+    if (operation.kind === OperationKind.DOWNLOAD) {
+      downloadBytes += operation.end - operation.start
+      if (previousDownloadEnd !== undefined) {
+        // DOWNLOAD offsets are in the new file, even when the intervening COPY offsets are not contiguous in the old file.
+        const size = operation.start - previousDownloadEnd
+        if (size >= DOWNLOAD_GAP_COALESCE_THRESHOLD && size <= BUDGETED_DOWNLOAD_GAP_MAX) {
+          counts.set(size, (counts.get(size) ?? 0) + 1)
+        }
+      }
+      previousDownloadEnd = operation.end
+    }
+  }
+  let budget = Math.floor(downloadBytes / DOWNLOAD_GAP_BUDGET_DIVISOR)
+  for (const [size, count] of Array.from(counts).sort(([a], [b]) => a - b)) {
+    const cost = size * count
+    if (cost > budget) {
+      return { threshold: size, atThreshold: Math.floor(budget / size) }
+    }
+    budget -= cost
+  }
+  return { threshold: BUDGETED_DOWNLOAD_GAP_MAX + 1, atThreshold: 0 }
 }
 
 /**
@@ -118,9 +166,14 @@ export function downloadGapCoalesceThreshold(isUseMultipleRangeRequest: boolean 
  * the merged DOWNLOAD `[first.start, last.end)` has exactly the length of the operations it replaces and
  * the total-size invariant checked by `DifferentialDownloader` is preserved. COPY-only plans and gaps of
  * `maxGap` bytes or more are returned unchanged (the same objects, not copies).
+ *
+ * `"budgeted"` (single-range hosts) merges every gap under {@link DOWNLOAD_GAP_COALESCE_THRESHOLD}, then gaps of up to
+ * {@link BUDGETED_DOWNLOAD_GAP_MAX} bytes, smallest first, within the byte budget; gaps of equal size are taken in file order.
  */
-export function coalesceDownloadGaps(operations: Array<Operation>, maxGap: number = DOWNLOAD_GAP_COALESCE_THRESHOLD): Array<Operation> {
-  if (maxGap <= 0) {
+export function coalesceDownloadGaps(operations: Array<Operation>, maxGap: number | "budgeted" = DOWNLOAD_GAP_COALESCE_THRESHOLD): Array<Operation> {
+  const { threshold, atThreshold } = maxGap === "budgeted" ? budgetedGapLimit(operations) : { threshold: maxGap, atThreshold: 0 }
+  let remainingAtThreshold = atThreshold
+  if (threshold <= 0) {
     return operations
   }
   const result: Array<Operation> = []
@@ -140,7 +193,11 @@ export function coalesceDownloadGaps(operations: Array<Operation>, maxGap: numbe
     const lastDownload = lastDownloadIndex >= 0 ? result[lastDownloadIndex] : null
     // the gap must be small AND the operations must really be contiguous in the new file (defensive: a
     // plan that is not in new-file order would otherwise be silently corrupted)
-    if (lastDownload != null && gapSinceLastDownload < maxGap && lastDownload.end + gapSinceLastDownload === operation.start) {
+    const withinBudget = gapSinceLastDownload < threshold || (gapSinceLastDownload === threshold && remainingAtThreshold > 0)
+    if (lastDownload != null && withinBudget && lastDownload.end + gapSinceLastDownload === operation.start) {
+      if (gapSinceLastDownload === threshold) {
+        remainingAtThreshold--
+      }
       result.length = lastDownloadIndex + 1
       result[lastDownloadIndex] = { kind: OperationKind.DOWNLOAD, start: lastDownload.start, end: operation.end }
     } else {

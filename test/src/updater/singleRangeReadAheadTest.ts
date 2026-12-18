@@ -1,5 +1,6 @@
 import { CancellationToken, HttpExecutor, ProgressInfo } from "builder-util-runtime"
 import { GenericDifferentialDownloader } from "electron-updater/src/differentialDownloader/GenericDifferentialDownloader"
+import { BUDGETED_DOWNLOAD_GAP_MAX } from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
 import { READ_AHEAD_MAX_BYTES, READ_AHEAD_MAX_RANGE_BYTES, SINGLE_RANGE_CONCURRENCY } from "electron-updater/src/differentialDownloader/singleRangeReadAhead"
 import { createHash } from "crypto"
 import { existsSync, readFileSync, writeFileSync } from "fs"
@@ -37,10 +38,10 @@ interface Layout {
   sizes: Array<number>
 }
 
-/**
- * `changes` changed blocks of the given sizes, each followed by three unchanged 4 KiB blocks (a 12 KiB COPY: more than the
- * 8 KiB the plan downloads through), so the plan has one DOWNLOAD range per change.
- */
+/** Unchanged 4 KiB blocks after each change: a COPY longer than any gap a single-range plan downloads through. */
+const SHARED_BLOCKS = BUDGETED_DOWNLOAD_GAP_MAX / BLOCK + 1
+
+/** `changes` changed blocks of the given sizes, each followed by SHARED_BLOCKS unchanged blocks, so the plan has one DOWNLOAD range per change. */
 function layout(changeSizes: Array<number>): Layout {
   const result: Layout = { oldContent: Buffer.alloc(0), newContent: Buffer.alloc(0), oldNames: [], newNames: [], sizes: [] }
   const oldParts: Array<Buffer> = []
@@ -51,8 +52,8 @@ function layout(changeSizes: Array<number>): Layout {
     result.oldNames.push(`old-${i}`)
     result.newNames.push(`new-${i}`)
     result.sizes.push(size)
-    for (let k = 0; k < 3; k++) {
-      const shared = bytes(BLOCK, 3000 + i * 3 + k)
+    for (let k = 0; k < SHARED_BLOCKS; k++) {
+      const shared = bytes(BLOCK, 3000 + i * SHARED_BLOCKS + k)
       oldParts.push(shared)
       newParts.push(shared)
       result.oldNames.push(`shared-${i}-${k}`)
@@ -162,7 +163,8 @@ describe("single-range host: DOWNLOAD ranges are read ahead", { concurrent: fals
     expect(exchanges).toHaveLength(6)
     expect(maxInFlight).toBeLessThanOrEqual(SINGLE_RANGE_CONCURRENCY)
     const long = exchanges[1]
-    expect(long.range).toBe(`bytes=${4 * BLOCK}-${5 * BLOCK + READ_AHEAD_MAX_RANGE_BYTES - 1}`)
+    const longStart = (1 + SHARED_BLOCKS) * BLOCK
+    expect(long.range).toBe(`bytes=${longStart}-${longStart + BLOCK + READ_AHEAD_MAX_RANGE_BYTES - 1}`)
     // the next ranges, one slot fewer than SINGLE_RANGE_CONCURRENCY (the long range takes one), were requested before it was answered
     const ahead = exchanges.slice(2, 2 + SINGLE_RANGE_CONCURRENCY - 1)
     expect(ahead).toHaveLength(SINGLE_RANGE_CONCURRENCY - 1)
