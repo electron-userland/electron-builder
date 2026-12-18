@@ -688,6 +688,12 @@ jobs:
             test_files: blackboxUpdateAppImageRules
             env:
               RUN_APP_IMAGE_TEST: true
+          # three builds and three update hops: its own job as well
+          - id: appimage-update-downgrade
+            stem: appimage
+            test_files: blackboxUpdateAppImageDowngrade
+            env:
+              RUN_APP_IMAGE_TEST: true
     steps:
       - name: Checkout code repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

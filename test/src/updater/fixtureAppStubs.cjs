@@ -7,6 +7,11 @@ const Module = require("module")
 
 const listeners = new Map()
 const autoUpdater = {
+  // as in AppUpdater: setting a channel turns allowDowngrade on
+  set channel(value) {
+    autoUpdater.assignedChannel = value
+    autoUpdater.allowDowngrade = true
+  },
   checkedForUpdates: false,
   quitAndInstallOptions: null,
   on(event, listener) {
@@ -35,6 +40,8 @@ async function printUpdater() {
     allowInsecureFeed: autoUpdater.allowInsecureFeed ?? null,
     publisherName: autoUpdater.publisherName ?? null,
     autoInstallEvent: autoUpdater.autoInstallEvent ?? null,
+    channel: autoUpdater.assignedChannel ?? null,
+    allowDowngrade: autoUpdater.allowDowngrade ?? null,
     authenticodeStub: typeof verify === "function" ? await verify(["CN=Stub"], "TestApp Setup.exe") : null,
     checkedForUpdates: autoUpdater.checkedForUpdates,
     waitUntilNextLaunch: autoUpdater.quitAndInstallOptions?.waitUntilNextLaunch ?? null,
