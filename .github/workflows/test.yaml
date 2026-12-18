@@ -688,6 +688,12 @@ jobs:
             test_files: blackboxUpdateAppImageRules
             env:
               RUN_APP_IMAGE_TEST: true
+          # the tar.gz update (TarGzUpdater), in the AppImage image, which has the libraries Electron needs
+          - id: targz-update
+            stem: appimage
+            test_files: blackboxUpdateTarGz
+            env:
+              RUN_TAR_GZ_UPDATE_TEST: true
     steps:
       - name: Checkout code repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -716,6 +722,7 @@ jobs:
           ADDITIONAL_DOCKER_ARGS: >-
             -e PACKAGE_MANAGER_TO_TEST=${{ matrix.test_config.env.PACKAGE_MANAGER_TO_TEST || '' }}
             -e RUN_APP_IMAGE_TEST=${{ matrix.test_config.env.RUN_APP_IMAGE_TEST || false }}
+            -e RUN_TAR_GZ_UPDATE_TEST=${{ matrix.test_config.env.RUN_TAR_GZ_UPDATE_TEST || false }}
             -e VITEST_SMART_CACHE_FILE=./test/vitest-scripts/vitest-config/_vitest-smart-cache.json
             -e RESET_VITEST_SHARD_CACHE=${{ inputs.reset-vitest-smart-cache }} -e VITEST_COVERAGE=${{ inputs.collect-coverage }}
 

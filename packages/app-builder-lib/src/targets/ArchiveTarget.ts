@@ -3,9 +3,12 @@ import * as path from "path"
 import { Platform, Target, TargetSpecificOptions } from "../core.js"
 import { copyFiles, getFileMatchers } from "../fileMatcher.js"
 import { PlatformPackager, trackPackWork } from "../platformPackager.js"
-import { archive, shouldPreserveSymlinks, tar } from "./archive.js"
+import { archive, ReplacedTarEntries, shouldPreserveSymlinks, tar } from "./archive.js"
 import { appendBlockmap, createBlockmap } from "./differentialUpdateInfoBuilder.js"
 import { getTrustedSourceRoots } from "../util/trustedSourceRoots.js"
+import { getPackAppUpdatePublishConfiguration, writeAppUpdateYaml } from "../publish/PublishManager.js"
+import _fsExtra from "fs-extra"
+const { mkdir, outputFile } = _fsExtra
 
 export class ArchiveTarget extends Target {
   readonly options: TargetSpecificOptions
@@ -50,7 +53,9 @@ export class ArchiveTarget extends Target {
       })
       let updateInfo: any = null
       if (format.startsWith("tar.")) {
+        const replacedEntries = this.isWriteUpdateInfo && packager.platform === Platform.LINUX && format === "tar.gz" ? await this.tarGzUpdateResources(appOutDir, arch) : null
         await tar({
+          replacedEntries,
           compression: packager.compression,
           format,
           outFile: artifactPath,
@@ -117,5 +122,27 @@ export class ArchiveTarget extends Target {
     // a target writing into appOutDir (Squirrel.Windows) waits for the archive
     trackPackWork(packager, appOutDir, work)
     return Promise.resolve()
+  }
+
+  /**
+   * The files that make an app installed from this tar.gz archive updatable by electron-updater's `TarGzUpdater` (`linux.tarGzAutoUpdate`):
+   * `resources/app-update.yml` and `resources/package-type` = `tar.gz`, or `null` without `publish`. They are written into a directory of
+   * their own and put into the archive in place of the app dir's files of the same paths: the app dir is shared with the other targets of
+   * the pack, which may be archiving or packaging it at the same time (an AppImage would otherwise ship this package type).
+   */
+  private async tarGzUpdateResources(appOutDir: string, arch: Arch): Promise<ReplacedTarEntries | null> {
+    const packager = this.packager
+    const publishConfig = await getPackAppUpdatePublishConfiguration(packager, packager.getPackTargets(appOutDir, arch) ?? [this], arch, false)
+    if (publishConfig == null) {
+      return null
+    }
+    const dir = await packager.tempDirManager.getTempDir({ prefix: "tar-gz-update" })
+    const resourcesPath = path.relative(appOutDir, packager.getResourcesDir(appOutDir))
+    const resourcesDir = path.join(dir, resourcesPath)
+    await mkdir(resourcesDir, { recursive: true })
+    await writeAppUpdateYaml(resourcesDir, publishConfig)
+    await outputFile(path.join(resourcesDir, "package-type"), "tar.gz")
+    const toEntry = (name: string) => path.join(resourcesPath, name).split(path.sep).join("/")
+    return { cwd: dir, paths: [toEntry("app-update.yml"), toEntry("package-type")] }
   }
 }

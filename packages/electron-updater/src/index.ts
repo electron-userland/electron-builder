@@ -7,6 +7,7 @@ import { MacUpdater } from "./MacUpdater.js"
 import { NsisUpdater } from "./NsisUpdater.js"
 import { PacmanUpdater } from "./PacmanUpdater.js"
 import { RpmUpdater } from "./RpmUpdater.js"
+import { TarGzUpdater } from "./TarGzUpdater.js"
 
 import type { UpdateInfo } from "builder-util-runtime"
 
@@ -17,7 +18,7 @@ export { GitLabProvider } from "./providers/GitLabProvider.js"
 export { KeygenProvider } from "./providers/KeygenProvider.js"
 export { PrivateGitHubProvider } from "./providers/PrivateGitHubProvider.js"
 export { ProviderRuntimeOptions } from "./providers/Provider.js"
-export { AppImageUpdater, AppUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater }
+export { AppImageUpdater, AppUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, TarGzUpdater }
 export { NoOpLogger } from "./util.js"
 
 export { Provider } from "./providers/Provider.js"
@@ -48,12 +49,16 @@ function doLoadAutoUpdater(): AppUpdater {
         case "pacman":
           updater = new PacmanUpdater()
           break
+        // written by the tar.gz target with linux.tarGzAutoUpdate
+        case "tar.gz":
+          updater = new TarGzUpdater()
+          break
         default:
           break
       }
     } catch (error: any) {
       updater.logger.warn(
-        `Unable to detect 'package-type' for autoUpdater (rpm/deb/pacman support). If you'd like to expand support, please consider contributing to electron-builder: ${error.message}`
+        `Unable to detect 'package-type' for autoUpdater (rpm/deb/pacman/tar.gz support). If you'd like to expand support, please consider contributing to electron-builder: ${error.message}`
       )
     }
   }

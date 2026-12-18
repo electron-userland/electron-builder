@@ -39,6 +39,21 @@ export function mayRequireCrossOriginHeaders(updater: Pick<AppElectronUpdater, "
 export const ALLOW_UNVERIFIED_LINUX_PACKAGES_MIN_UPDATER_RELEASE = "7.0.0-alpha.5"
 
 /**
+ * The first electron-updater release with the `TarGzUpdater`: an earlier one picks the `AppImageUpdater` for an app installed from a
+ * `tar.gz` archive that names its package type, and fails.
+ */
+export const TAR_GZ_UPDATER_MIN_UPDATER_RELEASE = "7.0.0-alpha.17"
+
+/**
+ * Whether the `electronUpdaterCompatibility` range includes only electron-updater versions with the `TarGzUpdater`. With prereleases, unlike
+ * the binary block map: the 7.0.0 prereleases before {@link TAR_GZ_UPDATER_MIN_UPDATER_RELEASE} are published and have no `TarGzUpdater`,
+ * so `">=7"` (the default) does not qualify, `">=7.0.0"` and `">=7.0.0-alpha.17"` do.
+ */
+export function isTarGzUpdaterSupported(range: string): boolean {
+  return !semver.intersects(range, `<${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}`, { includePrerelease: true })
+}
+
+/**
  * Whether the app's electron-updater (an installed version or a declared range) may honor `autoUpdater.allowUnverifiedLinuxPackages`:
  * one whose version cannot be read (`catalog:`, a dist-tag) may.
  */

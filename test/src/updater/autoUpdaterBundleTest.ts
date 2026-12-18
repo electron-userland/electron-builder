@@ -50,7 +50,7 @@ const bundles = [
   { name: "CommonJS bundle without import.meta.url", format: "cjs", file: "main.cjs", plugins: [emptyImportMeta] },
 ] as const
 
-// the package type is written to resources/package-type for the deb, rpm and pacman targets; an AppImage has none
+// the package type is written to resources/package-type for the deb, rpm and pacman targets (and tar.gz with linux.tarGzAutoUpdate); an AppImage has none
 const expectedUpdaters = [
   ["win32", null, "NsisUpdater"],
   ["darwin", null, "MacUpdater"],
@@ -58,6 +58,8 @@ const expectedUpdaters = [
   ["linux", "deb", "DebUpdater"],
   ["linux", "rpm", "RpmUpdater"],
   ["linux", "pacman", "PacmanUpdater"],
+  // the tar.gz target with linux.tarGzAutoUpdate
+  ["linux", "tar.gz", "TarGzUpdater"],
 ] as const
 
 describe("autoUpdater inlined into a bundled main process", () => {

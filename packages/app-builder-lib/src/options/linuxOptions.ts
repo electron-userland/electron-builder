@@ -61,6 +61,21 @@ export interface LinuxConfiguration extends CommonLinuxOptions, PlatformSpecific
   readonly icon?: string
 
   /**
+   * Whether the `tar.gz` target is an auto-update target: with `publish` configured, its archive ships `resources/app-update.yml` and
+   * `resources/package-type` (`tar.gz`), so that electron-updater updates an app installed from it with its `TarGzUpdater`, and the
+   * archive is added to `latest-linux*.yml` (next to the AppImage or the packages of the same build).
+   *
+   * Only when `electronUpdaterCompatibility` excludes the electron-updater versions without the `TarGzUpdater` (before 7.0.0-alpha.17,
+   * prereleases included, so the default `">=7"` does not; `">=7.0.0-alpha.17"` does): those would pick the `AppImageUpdater` for the
+   * install and fail. Otherwise the build warns and the target is built as without it.
+   *
+   * The app must be installed into a folder the user can write to (e.g. `~/Applications`): the update is extracted next to it and
+   * swapped in. See [Linux tar.gz](https://www.electron.build/docs/features/auto-update#linux-targz).
+   * @default false
+   */
+  readonly tarGzAutoUpdate?: boolean | null
+
+  /**
    * @private
    * @internal Allows specifying an FPM-only package category for all FPM targets in one place.
    * For user-facing category configuration use the target-specific options (e.g. {@link DebOptions}).
