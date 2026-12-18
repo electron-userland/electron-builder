@@ -1,0 +1,143 @@
+name: 'MDM readiness check'
+description: "One check of the reusable MDM test workflow (.github/workflows/mdm-test.yml): verify --mdm, or installs of the installers the way an MDM runs them"
+
+# Used by .github/workflows/mdm-test.yml only, through $/ so that a caller in another repository gets the scripts of the same
+# commit as the workflow it pinned. Every input reaches the scripts in environment variables, never inside a run: line.
+inputs:
+  check:
+    description: "verify-linux, verify-macos, verify-windows, install-pkg, install-msi, install-nsis or e2e-jamf"
+    required: true
+  installers:
+    description: 'The directory with the installers (the downloaded artifact), absolute'
+    required: true
+  electron-builder-version:
+    description: "verify-*: the electron-builder version to run (from npm), or 'workspace' when the checked-out caller repository is electron-builder itself"
+    required: false
+    default: ''
+  project-dir:
+    description: 'verify-*: the project directory (with the electron-builder configuration), absolute'
+    required: false
+    default: ''
+  config:
+    description: 'verify-*: a configuration file, relative to project-dir; empty for the configuration of the project'
+    required: false
+    default: ''
+  allow-unverified:
+    description: "verify-*: 'true' to only warn about checks that cannot run on this host"
+    required: false
+    default: 'false'
+  report-only:
+    description: "'true' to report failed checks without failing the job"
+    required: false
+    default: 'false'
+  jamf-url:
+    description: 'e2e-jamf: the https URL of the Jamf Pro test instance'
+    required: false
+    default: ''
+  jamf-package-id:
+    description: 'e2e-jamf: the ID of the package record whose file is replaced by the pkg'
+    required: false
+    default: ''
+  jamf-policy-trigger:
+    description: 'e2e-jamf: the custom event of the policy that installs that package on this machine'
+    required: false
+    default: ''
+  jamf-client-id:
+    description: 'e2e-jamf: the API client ID'
+    required: false
+    default: ''
+  jamf-client-secret:
+    description: 'e2e-jamf: the API client secret'
+    required: false
+    default: ''
+
+outputs:
+  results:
+    description: "One line per result: '<verified|failed>: <check>: <file>: <message>'"
+    value: ${{ steps.report.outputs.results }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Check the runner
+      shell: bash
+      env:
+        CHECK: ${{ inputs.check }}
+      run: bash "$GITHUB_ACTION_PATH/check-runner.sh"
+
+    # verify-*: electron-builder from npm, or built from the checked-out electron-builder repository
+    - name: Setup node
+      if: startsWith(inputs.check, 'verify-') && inputs.electron-builder-version != 'workspace'
+      uses: $/.github/actions/setup-node
+
+    - name: Setup pnpm and install dependencies
+      if: startsWith(inputs.check, 'verify-') && inputs.electron-builder-version == 'workspace'
+      uses: $/.github/actions/pnpm
+
+    - name: Compile electron-builder
+      if: startsWith(inputs.check, 'verify-') && inputs.electron-builder-version == 'workspace'
+      shell: bash
+      run: pnpm compile
+
+    - name: electron-builder verify --mdm
+      if: startsWith(inputs.check, 'verify-')
+      shell: bash
+      env:
+        CHECK: ${{ inputs.check }}
+        INSTALLERS: ${{ inputs.installers }}
+        RESULTS: ${{ runner.temp }}/mdm-test-results.tsv
+        EB_VERSION: ${{ inputs.electron-builder-version }}
+        PROJECT_DIR: ${{ inputs.project-dir }}
+        CONFIG: ${{ inputs.config }}
+        ALLOW_UNVERIFIED: ${{ inputs.allow-unverified }}
+      run: bash "$GITHUB_ACTION_PATH/verify.sh"
+
+    - name: Install each pkg as root
+      if: inputs.check == 'install-pkg'
+      shell: bash
+      env:
+        INSTALLERS: ${{ inputs.installers }}
+        RESULTS: ${{ runner.temp }}/mdm-test-results.tsv
+      run: bash "$GITHUB_ACTION_PATH/install-pkg.sh" install
+
+    - name: Install each MSI or NSIS installer as SYSTEM
+      if: inputs.check == 'install-msi' || inputs.check == 'install-nsis'
+      shell: pwsh
+      env:
+        CHECK: ${{ inputs.check }}
+        INSTALLERS: ${{ inputs.installers }}
+        RESULTS: ${{ runner.temp }}/mdm-test-results.tsv
+      run: '& (Join-Path $env:GITHUB_ACTION_PATH "install-windows.ps1")'
+
+    # e2e-jamf (experimental): replaces the file of the caller's test package record, then has the agent of this enrolled machine
+    # run the caller's policy and checks what it installed, as install-pkg does
+    - name: Upload the pkg to Jamf Pro
+      if: inputs.check == 'e2e-jamf'
+      shell: bash
+      env:
+        INSTALLERS: ${{ inputs.installers }}
+        JAMF_URL: ${{ inputs.jamf-url }}
+        JAMF_PACKAGE_ID: ${{ inputs.jamf-package-id }}
+        JAMF_CLIENT_ID: ${{ inputs.jamf-client-id }}
+        JAMF_CLIENT_SECRET: ${{ inputs.jamf-client-secret }}
+      run: bash "$GITHUB_ACTION_PATH/jamf-upload.sh"
+
+    - name: Deploy the pkg through the Jamf policy
+      if: inputs.check == 'e2e-jamf'
+      shell: bash
+      env:
+        INSTALLERS: ${{ inputs.installers }}
+        RESULTS: ${{ runner.temp }}/mdm-test-results.tsv
+        JAMF_POLICY_TRIGGER: ${{ inputs.jamf-policy-trigger }}
+      run: bash "$GITHUB_ACTION_PATH/install-pkg.sh" jamf
+
+    # also after a script failed: what it recorded is reported, and the job fails
+    - name: Report
+      id: report
+      if: always()
+      shell: bash
+      env:
+        CHECK: ${{ inputs.check }}
+        RESULTS: ${{ runner.temp }}/mdm-test-results.tsv
+        REPORT_ONLY: ${{ inputs.report-only }}
+      run: bash "$GITHUB_ACTION_PATH/report.sh"

@@ -91,6 +91,7 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "features/icons-and-images", label: "Icons & Images" },
         { type: "doc", id: "features/multi-platform-build", label: "Multi Platform Build" },
         { type: "doc", id: "features/github-actions", label: "GitHub Actions" },
+        { type: "doc", id: "features/mdm-test-workflow", label: "MDM Test Workflow" },
         { type: "doc", id: "features/electron-forge", label: "Electron Forge" },
       ],
     },

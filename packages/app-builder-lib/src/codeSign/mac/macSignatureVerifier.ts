@@ -1,4 +1,5 @@
-import { exec, Executables, InvalidConfigurationError } from "builder-util"
+import { exec, Executables, InvalidConfigurationError, stripSensitiveEnvVars } from "builder-util"
+import { execFile } from "child_process"
 import { stripVTControlCharacters } from "util"
 
 /**
@@ -87,6 +88,73 @@ export function pkgutilSignatureProblem(output: string): string | null {
     return `pkgutil --check-signature: ${status}`
   }
   return null
+}
+
+/**
+ * Whether the code signature of an app bundle carries a trusted (secure) timestamp, read from
+ * `codesign --display --verbose=2`. Returns `null` when it does, or why not (unsigned, ad-hoc signed, or signed without
+ * `--timestamp`). A signature without a trusted timestamp stops being valid when its certificate expires.
+ */
+export async function checkCodeSignatureTimestamp(file: string): Promise<string | null> {
+  // codesign --display prints to stderr, also when it exits non-zero for an unsigned file
+  return codesignTimestampProblem(await toolOutput(Executables.resolve("codesign"), ["--display", "--verbose=2", file]))
+}
+
+/** The timestamp problem reported by `codesign --display --verbose=2` output, or `null` for a signature with a trusted timestamp. */
+export function codesignTimestampProblem(output: string): string | null {
+  if (/^Timestamp=/m.test(output)) {
+    return null
+  }
+  if (/not signed at all/.test(output)) {
+    return "not signed"
+  }
+  if (/^Signature=adhoc/m.test(output)) {
+    return "ad-hoc signed: no Developer ID signature and no trusted timestamp"
+  }
+  if (/^Signed Time=/m.test(output)) {
+    return "signed without a trusted timestamp (Signed Time is only the signing machine's clock): sign with a secure timestamp (codesign --timestamp)"
+  }
+  return `codesign --display reported no trusted timestamp: ${output.trim()}`
+}
+
+/**
+ * Whether an installer package is signed with a trusted timestamp, read from `pkgutil --check-signature`. Returns `null` when
+ * it is, or why not: unsigned, an invalid or revoked signature (see {@link pkgutilSignatureProblem}), or no trusted timestamp.
+ */
+export async function checkInstallerPackageTimestamp(pkg: string): Promise<string | null> {
+  return pkgutilTimestampProblem(await toolOutput(Executables.resolve("pkgutil"), ["--check-signature", pkg]))
+}
+
+/** The timestamp problem reported by `pkgutil --check-signature` output, or `null` for a valid signature with a trusted timestamp. */
+export function pkgutilTimestampProblem(output: string): string | null {
+  const signatureProblem = pkgutilSignatureProblem(output)
+  if (signatureProblem != null) {
+    return signatureProblem
+  }
+  if (/Signed with a trusted timestamp/i.test(output)) {
+    return null
+  }
+  if (/untrusted timestamp/i.test(output)) {
+    return "signed with an untrusted timestamp"
+  }
+  return "signed without a trusted timestamp"
+}
+
+/**
+ * The combined stdout and stderr of a tool, whatever its exit code; a tool that cannot be started is an error. Started without the
+ * credential variables of the environment, as `exec` starts tools: reading a signature needs none of them.
+ */
+function toolOutput(file: string, args: Array<string>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(file, args, { maxBuffer: 16 * 1024 * 1024, env: stripSensitiveEnvVars(process.env) }, (error, stdout, stderr) => {
+      // a numeric code is the tool's exit code; anything else (ENOENT, EACCES) means it did not run
+      if (error != null && typeof error.code !== "number") {
+        reject(error)
+        return
+      }
+      resolve(stripVTControlCharacters(`${stdout}\n${stderr}`))
+    })
+  })
 }
 
 async function toolProblem(file: string, args: Array<string>): Promise<string | null> {
