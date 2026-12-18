@@ -8,6 +8,7 @@ exports[`msiWrapped > msiWrapped allows capitalized nsis target 1`] = `
       "file": "Test MSI Setup 1.1.0.exe",
       "safeArtifactName": "Test-MSI-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -38,6 +39,7 @@ exports[`msiWrapped > msiWrapped impersonate no if not provided 1`] = `
       "file": "MSIWrappingEXE Setup 1.1.0.exe",
       "safeArtifactName": "MSIWrappingEXE-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -68,6 +70,7 @@ exports[`msiWrapped > msiWrapped impersonate yes if true 1`] = `
       "file": "MSIWrappingEXE Setup 1.1.0.exe",
       "safeArtifactName": "MSIWrappingEXE-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -98,6 +101,7 @@ exports[`msiWrapped > msiWrapped includes packaged exe 1`] = `
       "file": "MSIWrappingEXE Setup 1.1.0.exe",
       "safeArtifactName": "MSIWrappingEXE-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -128,6 +132,7 @@ exports[`msiWrapped > msiWrapped wrappedInstallerArgs provided 1`] = `
       "file": "MSIWrappingEXE Setup 1.1.0.exe",
       "safeArtifactName": "MSIWrappingEXE-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },

@@ -7,6 +7,7 @@ exports[`dmg > app is copyable from mounted dmg and bundle structure is intact 1
       "arch": "x64",
       "file": "DmgCopyTest-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -163,6 +164,7 @@ exports[`dmg > bundleShortVersion 1`] = `
       "arch": "x64",
       "file": "Bundle-ShortVersion-2017.1-alpha5.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -235,6 +237,7 @@ exports[`dmg > custom background - new way 1`] = `
       "arch": "x64",
       "file": "CustomBackground-1.1.0-mac.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -308,6 +311,7 @@ exports[`dmg > disable dmg icon (light), bundleVersion 1`] = `
       "arch": "x64",
       "file": "Disable-Icon-1.1.0-mac.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -381,6 +385,7 @@ exports[`dmg > dmg 1`] = `
       "arch": "x64",
       "file": "Default-Dmg-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -619,6 +624,7 @@ exports[`dmg > license buttons config 2`] = `
       "arch": "x64",
       "file": "Foo-5-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -691,6 +697,7 @@ exports[`dmg > license en 1`] = `
       "arch": "x64",
       "file": "Foo-3-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -763,6 +770,7 @@ exports[`dmg > license ja 1`] = `
       "arch": "x64",
       "file": "Foo-2-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -835,6 +843,7 @@ exports[`dmg > license rtf 1`] = `
       "arch": "x64",
       "file": "Foo-4-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -907,6 +916,7 @@ exports[`dmg > multi language license 1`] = `
       "arch": "x64",
       "file": "Foo-1-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -979,6 +989,7 @@ exports[`dmg > no background 1`] = `
       "arch": "x64",
       "file": "No-Background-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -1069,6 +1080,7 @@ exports[`dmg > no build directory 2`] = `
       "arch": "x64",
       "file": "NoBuildDirectory-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -1141,6 +1153,7 @@ exports[`dmg > retina background as 2 png 1`] = `
       "arch": "x64",
       "file": "RetinaBackground-1.1.0-mac.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -1214,6 +1227,7 @@ exports[`dmg > unset dmg icon 1`] = `
       "arch": "x64",
       "file": "No_Volume_Icon-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -1286,6 +1300,7 @@ exports[`dmg > window overrides background size 1`] = `
       "arch": "x64",
       "file": "Window-Size-1.1.0.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },

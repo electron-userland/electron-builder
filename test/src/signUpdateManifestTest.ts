@@ -760,26 +760,58 @@ test("re-signing refuses a manifest that does not describe a listed file next to
   ])
 })
 
-test("re-signing, also with --rehash, keeps a blockMapSha512 as it is and signs the payload released verifiers check, which leaves it out", async ({ expect, tmpDir }) => {
+test("re-signing keeps a blockMapSha512 as it is, --rehash takes it from the .blockmap next to the file, and both sign the payload released verifiers check, which leaves it out", async ({
+  expect,
+  tmpDir,
+}) => {
   const { dir, installer, file } = await createReleaseOutput(tmpDir)
   const signedAsBuilt = await readManifest(file)
-  const blockMapSha512 = "bWFwIG9mIHRoZSBpbnN0YWxsZXI="
+  const blockMap = `${installer}.blockmap`
+  const asBuilt = "bWFwIG9mIHRoZSBpbnN0YWxsZXI="
   // not signed: adding it keeps the signatures valid, and re-signing writes the same ones
-  await editManifest(file, it => (it.files[0].blockMapSha512 = blockMapSha512))
+  await editManifest(file, it => (it.files[0].blockMapSha512 = asBuilt))
   expect(verifyManifestSignatures(await readManifest(file), [current.publicKeyPem]).ok).toBe(true)
   await run(dir, [file])
   expect((await readManifest(file)).signatures).toEqual(signedAsBuilt.signatures)
+  // --rehash of an unchanged file without a block map next to it (a manifest signed away from the build output) keeps it too
+  expect(await run(dir, [file, "--rehash"])).toMatchObject([{ rehashed: [] }])
+  expect((await readManifest(file)).files[0].blockMapSha512).toBe(asBuilt)
 
-  // a release step signs the installer again: --rehash takes its sha512 and size from the file and keeps the field
+  // a release step signs the installer again: --rehash takes its sha512 and size from the file, and the field from the block map
+  // that is there, the one written for the installer as built
+  await fsp.writeFile(blockMap, "map of the installer as built")
   await fsp.writeFile(installer, "installer as built, signed again after the build")
   expect(await run(dir, [file, "--rehash"])).toMatchObject([{ rehashed: ["App-Setup-1.0.0.exe"] }])
-  const resigned = await readManifest(file)
+  let resigned = await readManifest(file)
   const sha512 = await hashFile(installer)
   const { size } = await fsp.stat(installer)
-  expect(resigned.files).toEqual([{ url: "App-Setup-1.0.0.exe", sha512, size, blockMapSha512 }])
+  expect(resigned.files).toEqual([{ url: "App-Setup-1.0.0.exe", sha512, size, blockMapSha512: await hashFile(blockMap) }])
   const releasedPayload = ["EBUM1", 'version:"1.0.0"', "staging:", "minimumSystemVersion:", `file:"App-Setup-1.0.0.exe"\t${JSON.stringify(sha512)}\t${size}`].join("\n")
   expect(cryptoVerify(null, Buffer.from(releasedPayload, "utf8"), createPublicKey(current.publicKeyPem), Buffer.from(String(resigned.signature), "base64"))).toBe(true)
   expect(verifyManifestSignatures(resigned, [current.publicKeyPem])).toEqual({ ok: true, keyId: currentId })
+
+  // the block map is then generated from the changed installer: the next --rehash finds the installer unchanged and follows the new map
+  const signatures = resigned.signatures
+  await fsp.writeFile(blockMap, "map of the installer signed again")
+  expect(await run(dir, [file, "--rehash"])).toMatchObject([{ rehashed: [] }])
+  resigned = await readManifest(file)
+  expect(resigned.files).toEqual([{ url: "App-Setup-1.0.0.exe", sha512, size, blockMapSha512: await hashFile(blockMap) }])
+  expect(resigned.signatures).toEqual(signatures)
+
+  // a changed installer without a block map: the field named a map of other bytes and is removed
+  await fsp.rm(blockMap)
+  await fsp.writeFile(installer, "installer as built, signed a third time")
+  expect(await run(dir, [file, "--rehash"])).toMatchObject([{ rehashed: ["App-Setup-1.0.0.exe"] }])
+  const withoutMap = [{ url: "App-Setup-1.0.0.exe", sha512: await hashFile(installer), size: (await fsp.stat(installer)).size }]
+  expect((await readManifest(file)).files).toEqual(withoutMap)
+
+  // an entry without the field does not gain one from a block map next to its file
+  await fsp.writeFile(blockMap, "map of the installer signed a third time")
+  expect(await run(dir, [file, "--rehash"])).toMatchObject([{ rehashed: [] }])
+  expect((await readManifest(file)).files).toEqual(withoutMap)
+  await fsp.writeFile(installer, "installer as built, signed a fourth time")
+  expect(await run(dir, [file, "--rehash"])).toMatchObject([{ rehashed: ["App-Setup-1.0.0.exe"] }])
+  expect((await readManifest(file)).files[0]).not.toHaveProperty("blockMapSha512")
 })
 
 /**

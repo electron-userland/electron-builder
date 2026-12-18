@@ -239,7 +239,7 @@ npx electron-builder sign-update-manifest dist/latest-linux.yml --rehash
 npx electron-builder verify dist
 ```
 
-`--rehash` also updates the deprecated top-level `sha512` (and Windows `sha2`) that the build writes for old electron-updater versions. It does not write block maps: a file with a `.blockmap` next to it is downloaded in full by installs updating to this release until the block map is generated from the changed file (a warning names it). An nsis-web `packages` entry declares the size of the block map embedded in its package, which is not recomputed, so a package that changed after the build has to be rebuilt.
+`--rehash` also updates the deprecated top-level `sha512` (and Windows `sha2`) that the build writes for old electron-updater versions. It does not write block maps: a file with a `.blockmap` next to it is downloaded in full by installs updating to this release until the block map is generated from the changed file (a warning names it). Generate the block map before running `--rehash`, or run `--rehash` again afterwards: a `files[].blockMapSha512` in the manifest, which electron-builder writes for every `.blockmap` it publishes, is taken from the `.blockmap` next to the listed file, also for a file that already matches its entry, and is removed from the entry of a changed file that has no `.blockmap` next to it. electron-updater 7.0.0-alpha.15 and later download the update in full when the block map they get does not match that value. An entry without `blockMapSha512` does not gain one. An nsis-web `packages` entry declares the size of the block map embedded in its package, which is not recomputed, so a package that changed after the build has to be rebuilt.
 
 ### Without electron-builder {#re-signing-without-electron-builder}
 
@@ -280,6 +280,15 @@ for (const entry of info.files ?? []) {
   }
   entry.sha512 = await digest(local, "sha512", "base64")
   entry.size = stats.size
+  // not signed: the block map electron-updater checks, from the .blockmap next to the file, or no check when there is none
+  if (entry.blockMapSha512 != null) {
+    const blockMap = lstatSync(`${local}.blockmap`, { throwIfNoEntry: false })
+    if (blockMap?.isFile()) {
+      entry.blockMapSha512 = await digest(`${local}.blockmap`, "sha512", "base64")
+    } else {
+      delete entry.blockMapSha512
+    }
+  }
   // the deprecated top-level descriptor, when the build wrote one for this file
   if (info.path === entry.url && info.sha512 != null) {
     info.sha512 = entry.sha512
@@ -301,7 +310,7 @@ info.signatures = signatures
 writeFileSync(file, dump(info, { lineWidth: -1, noRefs: true }))
 ```
 
-Before uploading, run [`electron-builder verify`](../cli.md#verify) on the output from the project directory (`npx electron-builder verify dist`): it checks the new signature against the trust list and the `sha512` and `size` of every listed file against the artifacts. The script leaves nsis-web `packages` entries and block maps as they are, as `--rehash` does.
+Before uploading, run [`electron-builder verify`](../cli.md#verify) on the output from the project directory (`npx electron-builder verify dist`): it checks the new signature against the trust list and the `sha512` and `size` of every listed file against the artifacts. The script leaves nsis-web `packages` entries and block maps as they are, as `--rehash` does, and sets `files[].blockMapSha512` the way `--rehash` does, except that it rehashes every listed file: an entry loses a `blockMapSha512` whenever there is no `.blockmap` next to its file, so generate the block maps from the changed files first.
 
 ## Verification behavior in electron-updater
 
@@ -317,7 +326,7 @@ Both errors are emitted through the updater's regular `error` event and abort th
 
 The trusted keys are those of `autoUpdater.updateManifestPublicKey` when it holds a key, otherwise the `updateManifestPublicKey` of `app-update.yml`. Every entry of that trust list must be an Ed25519 public key (blank strings are skipped): an entry that is not one, such as a malformed key or a private key, fails the update check with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY` whether or not the manifest is signed, even when another entry would verify the manifest. An install has no key, and skips verification with a warning, only when `autoUpdater.updateManifestPublicKey` is `null` or `undefined`, an empty or blank string, or a list of such strings, and `app-update.yml` does not exist (reading it fails with `ENOENT`) or is a mapping without `updateManifestPublicKey` (or with `null`). Every other case without a usable key fails the update check: an `autoUpdater.updateManifestPublicKey` that is not a string or a list of strings (such as a `Buffer` or a `KeyObject`) and an `updateManifestPublicKey` in `app-update.yml` that holds no key (an empty string or list, or a value that is not a string or a list of strings) fail it with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`, and an `app-update.yml` that cannot be read for any other reason, or that does not parse to a mapping (an empty file, a scalar, a list), fails it with `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE` (see [An update manifest key that cannot be read fails the update check](../migration/v27-runtime-changes.md#unreadable-update-manifest-key)).
 
-Some settings take effect only in a manifest that was verified this way. `allowCatalogSignature: true` (written for [`win.allowCatalogSignature`](../win.md)) lets the NSIS updater accept an installer whose signature Windows reports from a security catalog, when the catalog signer matches `publisherName`; without a trusted key, or for a manifest that was not verified, it is ignored with a warning. Since it is signed, changing it later means re-signing or republishing `latest.yml`. `files[].blockMapSha512` is not signed: the signature (the `EBUM1` signing format) does not cover it, so a signed manifest verifies the same with or without it, and it can be added or changed without re-signing. electron-updater checks the new block map against it when it is present and downloads the update in full on a mismatch. Because it is not signed, that check only catches a block map that changed while `latest*.yml` did not (for example on a separate block map host); whichever block map is used, an update is installed only when it matches the signed `sha512`.
+Some settings take effect only in a manifest that was verified this way. `allowCatalogSignature: true` (written for [`win.allowCatalogSignature`](../win.md)) lets the NSIS updater accept an installer whose signature Windows reports from a security catalog, when the catalog signer matches `publisherName`; without a trusted key, or for a manifest that was not verified, it is ignored with a warning. Since it is signed, changing it later means re-signing or republishing `latest.yml`. `files[].blockMapSha512`, which electron-builder writes for every `.blockmap` it publishes, is not signed: the signature (the `EBUM1` signing format) does not cover it, so a signed manifest verifies the same with or without it, and it can be added or changed without re-signing. electron-updater checks the new block map against it when it is present and downloads the update in full on a mismatch. Because it is not signed, that check only catches a block map that changed while `latest*.yml` did not (for example on a separate block map host); whichever block map is used, an update is installed only when it matches the signed `sha512`.
 
 :::warning[The hazard is turning it off, not turning it on]
 Verification is enforced by the *installed* app, and since signing is on by default there is nothing to roll out — your first build already embeds the public key and signs its manifests. Older installs without the key simply skip verification. What matters from then on is that every future manifest is signed: publishing an unsigned one makes every install that carries the key refuse the update.

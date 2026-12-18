@@ -1,5 +1,5 @@
-import { Arch, createUpdateManifestSignatures, derivePublicKeyPem, log, mapConcurrently, safeStringifyJson, serializeToYaml } from "builder-util"
-import { computeUpdateManifestKeyId, deepAssign, GenericServerOptions, PublishConfiguration, UpdateInfo, WindowsUpdateInfo } from "builder-util-runtime"
+import { Arch, createUpdateManifestSignatures, derivePublicKeyPem, exists, log, mapConcurrently, safeStringifyJson, serializeToYaml } from "builder-util"
+import { computeUpdateManifestKeyId, deepAssign, GenericServerOptions, PublishConfiguration, UpdateFileInfo, UpdateInfo, WindowsUpdateInfo } from "builder-util-runtime"
 import type { KeyObject } from "crypto"
 import fsExtra from "fs-extra"
 import { Lazy } from "lazy-val"
@@ -10,6 +10,7 @@ import { ReleaseInfo } from "../options/PlatformSpecificBuildOptions.js"
 import { Packager } from "../packager.js"
 import { ArtifactCreated } from "../packagerApi.js"
 import { PlatformPackager } from "../platformPackager.js"
+import { BLOCK_MAP_FILE_SUFFIX } from "../targets/differentialUpdateInfoBuilder.js"
 import { DEFAULT_ELECTRON_UPDATER_COMPATIBILITY, resolveElectronUpdaterCompatibility } from "../util/electronUpdaterCompatibility.js"
 import { hashFile } from "../util/hash.js"
 import { computeDownloadUrl, getPublishConfigsForUpdateInfo } from "./PublishManager.js"
@@ -211,6 +212,17 @@ async function createUpdateInfo(version: string, event: ArtifactCreated, release
     // file info or nsis web installer packages info
     if ("sha512" in customUpdateInfo) {
       deepAssign(files[0], customUpdateInfo)
+      if (customUpdateInfo.blockMapSha512 != null) {
+        // createBlockmap hashed the map before the artifact's own artifactBuildCompleted hooks, which may have rewritten the artifact
+        // and its block map since: files[].blockMapSha512 names the map as it is published, or is left out when the map is gone
+        const blockMapFile = `${event.file}${BLOCK_MAP_FILE_SUFFIX}`
+        const fileInfo: UpdateFileInfo = files[0]
+        if (await exists(blockMapFile)) {
+          fileInfo.blockMapSha512 = await hashFile(blockMapFile)
+        } else {
+          delete fileInfo.blockMapSha512
+        }
+      }
     } else {
       const { isAdminRightsRequired, ...packagesInfo } = customUpdateInfo
       deepAssign(result, packagesInfo)
