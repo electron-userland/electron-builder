@@ -29,9 +29,11 @@ interface ProjectOptions {
   readonly files?: Array<string>
   // runs as the msiProjectCreated hook, with the project file
   readonly msiProjectCreated?: (projectFile: string) => Promise<void>
+  readonly toolsets?: Configuration["toolsets"]
+  readonly win?: Configuration["win"]
 }
 
-async function createTarget(tmpDir: TmpDir, { schema, msi, msiWrapped, fileAssociations, files, msiProjectCreated }: ProjectOptions) {
+async function createTarget(tmpDir: TmpDir, { schema, msi, msiWrapped, fileAssociations, files, msiProjectCreated, toolsets, win }: ProjectOptions) {
   const projectDir = await tmpDir.getTempDir({ prefix: "eb-msi-project-test" })
   const buildResourcesDir = path.join(projectDir, "build")
   await mkdir(buildResourcesDir, { recursive: true })
@@ -42,7 +44,7 @@ async function createTarget(tmpDir: TmpDir, { schema, msi, msiWrapped, fileAssoc
     await writeFile(filePath, file)
   }
 
-  const config: Configuration = { appId: "org.electron-builder.testMsi", productName: PRODUCT_NAME, msi, msiWrapped, fileAssociations }
+  const config: Configuration = { appId: "org.electron-builder.testMsi", productName: PRODUCT_NAME, msi, msiWrapped, fileAssociations, toolsets, win }
   const fakePackagerInfo = {
     config,
     metadata: { name: "TestApp", version: "1.1.0", description: "Test Application", author: { name: "Foo Bar", email: "foo@example.com" } },
@@ -55,7 +57,7 @@ async function createTarget(tmpDir: TmpDir, { schema, msi, msiWrapped, fileAssoc
     tempDirManager: tmpDir,
     framework: { defaultAppIdPrefix: "com.electron." },
     stageDirPathCustomizer: () => path.join(projectDir, "stage"),
-    emitArtifactBuildStarted: async () => {},
+    emitArtifactBuildStarted: vi.fn().mockResolvedValue(undefined),
     emitMsiProjectCreated: async (projectFile: string) => await msiProjectCreated?.(projectFile),
   }
   const packager = new WinPackager(fakePackagerInfo as any)
@@ -65,7 +67,7 @@ async function createTarget(tmpDir: TmpDir, { schema, msi, msiWrapped, fileAssoc
   const target = msiWrapped == null ? new MsiTarget(packager, outDir) : new MsiWrappedTarget(packager, outDir)
   // `toolsets.wix` only picks the bundle; resolving it would download it
   ;(target as any).wixToolset = { value: Promise.resolve({ path: path.join(projectDir, "wix"), schema }) }
-  return { target, packager, appOutDir }
+  return { target, packager, appOutDir, fakePackagerInfo }
 }
 
 async function renderProject(tmpDir: TmpDir, options: ProjectOptions): Promise<string> {
@@ -414,5 +416,54 @@ describe("MSI project (.wxs)", () => {
       const calls = await buildUntilCandle(tmpDir, { schema: "v4-preview", msiProjectCreated: insertCloseApplication("http://wixtoolset.org/schemas/v4/wxs/util") })
       expect(calls.map(([file]) => path.basename(file))).toEqual(["candle.exe"])
     })
+  })
+})
+
+describe("arm64 with the legacy WiX bundle", () => {
+  test("fails before the bundle is resolved or anything runs, instead of building an x64 MSI", async ({ expect, tmpDir }) => {
+    const { target, appOutDir, fakePackagerInfo } = await createTarget(tmpDir, { schema: "v4-preview", toolsets: { wix: "0.0.0" } })
+    const vm = { toVmFile: (file: string) => file, exec: vi.fn().mockResolvedValue("") }
+    ;(target as any).vm = vm
+    const wixToolset = vi.fn()
+    ;(target as any).wixToolset = {
+      get value() {
+        return wixToolset()
+      },
+    }
+    await expect(target.build(appOutDir, Arch.arm64)).rejects.toThrow(InvalidConfigurationError)
+    expect(wixToolset).not.toHaveBeenCalled()
+    expect(fakePackagerInfo.emitArtifactBuildStarted).not.toHaveBeenCalled()
+    expect(vm.exec).not.toHaveBeenCalled()
+  })
+
+  test("msiWrapped fails for the arm64 it wraps, after nsis, without running candle", async ({ expect, tmpDir }) => {
+    const { target, packager, appOutDir, fakePackagerInfo } = await createTarget(tmpDir, {
+      schema: "v4-preview",
+      msiWrapped: {},
+      toolsets: { wix: "0.0.0" },
+      win: { target: ["nsis", "msiWrapped"] },
+    })
+    const vm = { toVmFile: (file: string) => file, exec: vi.fn().mockResolvedValue("") }
+    ;(target as any).vm = vm
+    // the nsis installer that msiWrapped wraps
+    const exe = path.join(target.outDir, packager.expandArtifactNamePattern(target.options, "exe", Arch.arm64, "${productName} Setup ${version}.${ext}", false))
+    await writeFile(exe, "nsis")
+    await target.build(appOutDir, Arch.arm64)
+    await expect(target.finishBuild()).rejects.toThrow(InvalidConfigurationError)
+    expect(fakePackagerInfo.emitArtifactBuildStarted).not.toHaveBeenCalled()
+    expect(vm.exec).not.toHaveBeenCalled()
+  })
+
+  test("x64 still builds with the legacy bundle", async ({ expect, tmpDir }) => {
+    const calls = await buildUntilCandle(tmpDir, { schema: "v4-preview", toolsets: { wix: "0.0.0" } })
+    expect(calls.map(([file, args]) => [path.basename(file), args.slice(0, 2)])).toEqual([["candle.exe", ["-arch", "x64"]]])
+  })
+
+  test("arm64 builds a native arm64 MSI with the default bundle", async ({ expect, tmpDir }) => {
+    const { target, appOutDir } = await createTarget(tmpDir, { schema: "v3" })
+    const vm = { toVmFile: (file: string) => file, exec: vi.fn().mockRejectedValue(new Error("stop after candle")) }
+    ;(target as any).vm = vm
+    await expect(target.build(appOutDir, Arch.arm64)).rejects.toThrow("stop after candle")
+    expect(vm.exec.mock.calls.map(([file, args]) => [path.basename(file), args.slice(0, 2)])).toEqual([["candle.exe", ["-arch", "arm64"]]])
   })
 })
