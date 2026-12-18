@@ -77,7 +77,10 @@ export async function seedMacUpdateZip(outFile: string, archiveRoot: string, asa
     return null
   }
 
-  const member: ZipInputFile = { filename: relative.split(path.sep).join("/"), compression: 8, os: 3, attrs: stat.mode << 16, mtime: stat.mtime, size: 0, crc: 0 }
+  // A Unix mode, as 7-Zip writes on macOS and Linux. Windows reports 0o666 for any writable file: the ZIP is for macOS, where
+  // that would make app.asar world-writable, so it gets the usual 0o644 there.
+  const mode = process.platform === "win32" ? 0o100644 : stat.mode
+  const member: ZipInputFile = { filename: relative.split(path.sep).join("/"), compression: 8, os: 3, attrs: mode << 16, mtime: stat.mtime, size: 0, crc: 0 }
   async function* records() {
     const chunks: Array<Uint8Array> = []
     const zip = new Zip((error, chunk) => {

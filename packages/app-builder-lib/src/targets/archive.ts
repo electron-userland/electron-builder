@@ -262,6 +262,9 @@ export function compute7zCompressArgs(format: string, options: ArchiveOptions = 
 /** @internal */
 export async function archive(format: string, outFile: string, dirToArchive: string, options: ArchiveOptions = {}): Promise<string> {
   if (format === "zip" && options.differentialAsarPath) {
+    // 7-Zip runs in another working directory: the seed it appends to, and the published path, must not depend on this one
+    outFile = path.resolve(outFile)
+    dirToArchive = path.resolve(dirToArchive)
     // A temporary archive inside the input directory would itself become an extra distribution file.
     const relativeOutput = path.relative(dirToArchive, outFile)
     if (!relativeOutput.startsWith(".." + path.sep) && !path.isAbsolute(relativeOutput)) {

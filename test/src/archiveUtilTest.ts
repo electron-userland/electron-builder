@@ -688,11 +688,17 @@ describe("archive() LZMA2 block size", () => {
 })
 
 describe("Mac differential ASAR compression", () => {
-  test("leaves opaque ASARs and ZIP64-sized members to the regular archiver", async ({ expect, tmpDir }) => {
+  test("leaves opaque ASARs to the regular archiver", async ({ expect, tmpDir }) => {
     const root = await tmpDir.createTempDir()
     const member = path.join(root, "app.asar")
     const output = path.join(root, "seed.zip")
     await fs.writeFile(member, Buffer.alloc(1024 * 1024, 255))
+    expect(await seedMacUpdateZip(output, root, member)).toBeNull()
+    // ASAR framing whose header size passes the end of the file
+    const overlong = Buffer.alloc(1024 * 1024)
+    overlong.writeUInt32LE(4, 0)
+    overlong.writeUInt32LE(2 * 1024 * 1024, 4)
+    await fs.writeFile(member, overlong)
     expect(await seedMacUpdateZip(output, root, member)).toBeNull()
     // A prepackaged app can retain the ASAR Pickle framing around a custom header.
     const opaque = Buffer.alloc(1024 * 1024)
@@ -706,17 +712,17 @@ describe("Mac differential ASAR compression", () => {
     const fallback = path.join(await tmpDir.createTempDir(), "mac", "update.zip")
     await archive("zip", fallback, root, { withoutDir: true, differentialAsarPath: member })
     expect(new AdmZip(fallback).readFile("app.asar")).toEqual(opaque)
-    await fs.truncate(member, 4_000_000_000)
-    expect(await seedMacUpdateZip(output, root, member)).toBeNull()
     await expect(fs.stat(output)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
-  // An app.asar with one packed file of at least 1 MiB: the writer isolates it.
+  // An app.asar with one packed file of at least 1 MiB, followed by a small one: the writer isolates the large file, so its
+  // compressed bytes are those of a stream that starts and ends with it (returned).
   async function createLargeMemberAsar(root: string, asarPath: string): Promise<Buffer> {
     const inputs = path.join(root, "asar-inputs")
     const large = Buffer.alloc(1024 * 1024, "unchanged large member")
     await fs.mkdir(inputs, { recursive: true })
     await fs.writeFile(path.join(inputs, "large"), large)
+    await fs.writeFile(path.join(inputs, "tail"), "tail")
     await fs.mkdir(path.dirname(asarPath), { recursive: true })
     const asar = await dynamicImport<{ createPackage(src: string, dest: string): Promise<void> }>("@electron/asar")
     await asar.createPackage(inputs, asarPath)
@@ -763,22 +769,47 @@ describe("Mac differential ASAR compression", () => {
     expect(await seedMacUpdateZip(output, archiveRoot, inside)).toBe("app.asar")
   })
 
+  test("declines a missing ASAR or a directory, and leaves an ASAR of 4 GB or more (a ZIP64 member) to the regular archiver", async ({ expect, tmpDir }) => {
+    const root = await tmpDir.createTempDir()
+    const output = path.join(root, "seed.zip")
+    const asarPath = path.join(root, "app.asar")
+    expect(await seedMacUpdateZip(output, root, asarPath)).toBeNull()
+    // a directory named like the ASAR (an unpacked app) is not read as one
+    await fs.mkdir(asarPath)
+    expect(await seedMacUpdateZip(output, root, asarPath)).toBeNull()
+    await fs.rmdir(asarPath)
+    if (process.platform !== "win32") {
+      // a qualifying ASAR, extended (sparse) past the classic ZIP limit of the seed
+      await createLargeMemberAsar(root, asarPath)
+      await fs.truncate(asarPath, 4_000_000_000)
+      expect(await seedMacUpdateZip(output, root, asarPath)).toBeNull()
+    }
+    await expect(fs.stat(output)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   test("declines member names 7-Zip would expand or renormalize, and packed files past the end of the ASAR", async ({ expect, tmpDir }) => {
     const root = await tmpDir.createTempDir()
     const output = path.join(root, "seed.zip")
-    // the member is excluded from the 7-Zip run by name, so a wildcard or a name 7-Zip rewrites would exclude the wrong files
+    // the member is excluded from the 7-Zip run by name, so a wildcard or a name 7-Zip rewrites would exclude the wrong files.
+    // Windows cannot create a file named with * or ?: the name is rejected before the file is read, so it need not exist there.
     for (const name of ["app*.asar", "app?.asar", "Re\u0301sumé.asar"]) {
       const asarPath = path.join(root, "archive", name)
-      await createLargeMemberAsar(root, asarPath)
+      const isOnDisk = process.platform !== "win32" || !/[?*]/.test(name)
+      if (isOnDisk) {
+        await createLargeMemberAsar(root, asarPath)
+      }
       expect(await seedMacUpdateZip(output, path.join(root, "archive"), asarPath)).toBeNull()
-      await fs.rm(asarPath)
+      if (isOnDisk) {
+        await fs.rm(asarPath)
+      }
     }
     // a header naming a large packed file beyond the end of a truncated ASAR
     const truncated = path.join(root, "archive", "app.asar")
     await createLargeMemberAsar(root, truncated)
     expect(await seedMacUpdateZip(output, path.join(root, "archive"), truncated)).toBe("app.asar")
     await fs.rm(output)
-    await fs.truncate(truncated, (await fs.stat(truncated)).size - 1)
+    // drops the small file after it and the last byte of the large one
+    await fs.truncate(truncated, (await fs.stat(truncated)).size - "tail".length - 1)
     expect(await seedMacUpdateZip(output, path.join(root, "archive"), truncated)).toBeNull()
     await expect(fs.stat(output)).rejects.toMatchObject({ code: "ENOENT" })
   })
@@ -850,11 +881,77 @@ describe("Mac differential ASAR compression", () => {
       expect(packed.header.method).toBe(8)
       for (const entry of normal.getEntries()) {
         const copy = updated.getEntry(entry.entryName)!
-        expect(copy.header.attr >>> 16).toBe(entry.header.attr >>> 16)
+        // 7-Zip writes the Unix mode on macOS and Linux and DOS attributes on Windows, where the seed writes 0o644
+        expect(copy.header.attr >>> 16).toBe(entry.entryName === name && process.platform === "win32" ? 0o100644 : entry.header.attr >>> 16)
         if (entry.entryName !== name) {
           expect(copy.getCompressedData().equals(entry.getCompressedData())).toBe(true)
         }
       }
     }
+  })
+
+  test("keeps the Unix mode of the ASAR, and writes 0o644 on a Windows host instead of the 0o666 Windows reports", async ({ expect, tmpDir }) => {
+    const root = await tmpDir.createTempDir()
+    const asarPath = path.join(root, "app.asar")
+    await createLargeMemberAsar(root, asarPath)
+    await fs.chmod(asarPath, 0o666)
+    const mode = (await fs.stat(asarPath)).mode
+    const seeded = path.join(root, "seed.zip")
+    expect(await seedMacUpdateZip(seeded, root, asarPath)).toBe("app.asar")
+    expect(new AdmZip(seeded).getEntry("app.asar")!.header.attr >>> 16).toBe(process.platform === "win32" ? 0o100644 : mode)
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true })
+    const fromWindows = path.join(root, "seed-windows.zip")
+    try {
+      expect(await seedMacUpdateZip(fromWindows, root, asarPath)).toBe("app.asar")
+    } finally {
+      Object.defineProperty(process, "platform", platform)
+    }
+    expect(new AdmZip(fromWindows).getEntry("app.asar")!.header.attr >>> 16).toBe(0o100644)
+  })
+
+  test("seeds the ASAR of an archive that keeps its top directory (withoutDir: false), the default for a Mac app", async ({ expect, tmpDir }) => {
+    const root = await tmpDir.createTempDir()
+    const appDir = path.join(root, "release", "Example.app")
+    const name = "Example.app/Contents/Resources/app.asar"
+    const asarPath = path.join(root, "release", name)
+    const stableRegion = await createLargeMemberAsar(root, asarPath)
+    await fs.writeFile(path.join(appDir, "Contents", "Info.plist"), "<plist/>")
+    const normalZip = path.join(root, "plain.zip")
+    const updatedZip = path.join(root, "artifacts", "update.zip")
+    await archive("zip", normalZip, appDir)
+    await archive("zip", updatedZip, appDir, { differentialAsarPath: asarPath })
+    const names = (z: AdmZip) =>
+      z
+        .getEntries()
+        .map(entry => entry.entryName)
+        .sort()
+    const updated = new AdmZip(updatedZip)
+    expect(names(updated)).toEqual(names(new AdmZip(normalZip)))
+    expect(names(updated)).toContain("Example.app/Contents/Info.plist")
+    const packed = updated.getEntry(name)!
+    expect(packed.getData().equals(await fs.readFile(asarPath))).toBe(true)
+    expect(packed.getCompressedData().includes(stableRegion)).toBe(true)
+  })
+
+  test("publishes the whole archive for an output path relative to the working directory", async ({ expect, tmpDir }) => {
+    const root = await tmpDir.createTempDir()
+    const dir = path.join(root, "release")
+    const name = "Example.app/Contents/Resources/app.asar"
+    const asarPath = path.join(dir, name)
+    const stableRegion = await createLargeMemberAsar(root, asarPath)
+    await fs.writeFile(path.join(dir, "Example.app", "Contents", "Info.plist"), "<plist/>")
+    // 7-Zip runs in the archived directory: a relative path must still name the ZIP the seed was written to
+    const output = path.relative(process.cwd(), path.join(root, "artifacts", "update.zip"))
+    expect(path.isAbsolute(output)).toBe(false)
+    await archive("zip", output, path.relative(process.cwd(), dir), { withoutDir: true, differentialAsarPath: asarPath })
+    const zip = new AdmZip(path.resolve(output))
+    expect(
+      zip
+        .getEntries()
+        .map(entry => entry.entryName)
+        .sort()
+    ).toEqual(["Example.app/", "Example.app/Contents/", "Example.app/Contents/Info.plist", "Example.app/Contents/Resources/", name])
+    expect(zip.getEntry(name)!.getCompressedData().includes(stableRegion)).toBe(true)
   })
 })
