@@ -575,7 +575,7 @@ How this compares with per-version delta packages (Squirrel, Velopack): those fr
 
 ![Per-version delta packages versus block maps: what is published, what a client downloads, measured bytes for the same edits](/img/blockmap-v3-vs-delta.svg)
 
-electron-updater also downloads through small gaps between changed ranges (copy gaps below 8 KiB are fetched rather than copied, saving one request per gap on hosts such as GitHub or S3 that serve a single range per request) and never puts more than 200 ranges into one `multipart/byteranges` request (Apache's default `MaxRanges`).
+electron-updater also downloads through small gaps between changed ranges (copy gaps below 8 KiB are fetched rather than copied, saving one request per gap on hosts such as GitHub or S3 that serve a single range per request) and never puts more than 200 ranges into one `multipart/byteranges` request (Apache's default `MaxRanges`). On a single-range host it also downloads through larger gaps of up to 128 KiB, smallest first, as long as those extra bytes stay within 2% of the differential download: an update with scattered changes then needs far fewer requests, which saves seconds on a high-latency connection and costs at most 2% more transfer time on a slow one. A server that rejects a multi-range request gets the single-range plan on the retry.
 
 A block map may be at most 1/16 of the update's size, no less than 8 MiB and no more than 64 MiB (64 MiB when the update's size is not known); a `"v2"` map, or one embedded in an artifact, is measured unzipped, and a block map's download stops as soon as it passes the limit. With a larger map, or a `"v3"` map that describes a file of another size than the update, the update is downloaded in full.
 

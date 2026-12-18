@@ -158,9 +158,10 @@ export abstract class DifferentialDownloader {
       throw new Error(`version is different (${oldBlockMap.version} - ${newBlockMap.version}), full download is required`)
     }
 
-    // download through small COPY gaps: fewer ranges = fewer sequential requests on single-range hosts,
-    // while a multipart host only charges a few bytes of framing per range
-    const operations = coalesceDownloadGaps(computeOperations(oldBlockMap, newBlockMap, this.logger), downloadGapCoalesceThreshold(this.options.isUseMultipleRangeRequest))
+    // download through small COPY gaps: fewer ranges = fewer requests on single-range hosts, while a multipart host
+    // only charges a few bytes of framing per range. Planned for the current host mode, which a rejected multipart
+    // request turns to single-range before this runs again.
+    const operations = coalesceDownloadGaps(computeOperations(oldBlockMap, newBlockMap, this.logger), downloadGapCoalesceThreshold(this.isUseMultipleRangeRequest))
     // a plan can hold an operation per block: it is serialized only for a logger that receives debug messages
     if (isDebugLogged(this.logger)) {
       this.logger.debug(JSON.stringify(operations, null, 2))
@@ -204,7 +205,8 @@ export abstract class DifferentialDownloader {
       // fails on its first request instead of streaming the whole file per range.
       this.logger.warn(`${e.message}: retrying with one range per request`)
       this.isUseMultipleRangeRequest = false
-      return this.downloadFile(operations, newSize)
+      // planned again: the gaps a single-range host downloads through are larger than a multipart host's
+      return this.doDownload(oldBlockMap, newBlockMap)
     })
   }
 

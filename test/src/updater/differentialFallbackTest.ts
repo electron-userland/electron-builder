@@ -12,6 +12,7 @@ import * as path from "path"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { gzipSync } from "zlib"
 import { TestAppAdapter } from "../helpers/TestAppAdapter.js"
+import { gzippedBlockMapOf } from "../helpers/updaterTestUtil.js"
 
 // Every way the differential download can fail must end in a full download whose sha512 is verified — never in a failed
 // update, a hang, or an unverified file. Two things are not failures and must not fall back: a cancel ends the download
@@ -107,7 +108,7 @@ describe("differential download failures fall back to a verified full download, 
     }
   })
 
-  async function startServer(override: Override = () => false, fullBody: Buffer = NEW): Promise<string> {
+  async function startServer(override: Override = () => false, fullBody: Buffer = NEW, fixture = { data: NEW, oldMap: OLD_BLOCKMAP, newMap: NEW_BLOCKMAP }): Promise<string> {
     requests = []
     server = createServer((req, res) => {
       const pathname = new URL(req.url!, "http://localhost").pathname
@@ -118,22 +119,28 @@ describe("differential download failures fall back to a verified full download, 
       }
       // the provider asks for the channel file of the host platform (latest.yml, latest-mac.yml or latest-linux.yml)
       if (UPDATE_INFO_PATHS.has(pathname)) {
-        res.end(serializeToYaml({ version: NEW_VERSION, files: [{ url: INSTALLER.slice(1), sha512: sha512(NEW), size: NEW.length }], releaseDate: "2024-01-01T00:00:00.000Z" }))
+        res.end(
+          serializeToYaml({
+            version: NEW_VERSION,
+            files: [{ url: INSTALLER.slice(1), sha512: sha512(fixture.data), size: fixture.data.length }],
+            releaseDate: "2024-01-01T00:00:00.000Z",
+          })
+        )
       } else if (pathname === NEW_BLOCKMAP_PATH) {
-        res.end(NEW_BLOCKMAP)
+        res.end(fixture.newMap)
       } else if (pathname === OLD_BLOCKMAP_PATH) {
-        res.end(OLD_BLOCKMAP)
+        res.end(fixture.oldMap)
       } else if (pathname === INSTALLER) {
         if (ranges == null) {
           res.writeHead(200, { "Content-Length": fullBody.length })
           res.end(fullBody)
         } else if (ranges.length > 1) {
           res.writeHead(206, { "Content-Type": "multipart/byteranges; boundary=test-boundary" })
-          res.end(multipart(ranges))
+          res.end(multipart(ranges, undefined, undefined, fixture.data))
         } else {
           const [start, end] = ranges[0]
-          res.writeHead(206, { "Content-Range": `bytes ${start}-${end}/${NEW.length}`, "Content-Length": end - start + 1 })
-          res.end(NEW.subarray(start, end + 1))
+          res.writeHead(206, { "Content-Range": `bytes ${start}-${end}/${fixture.data.length}`, "Content-Length": end - start + 1 })
+          res.end(fixture.data.subarray(start, end + 1))
         }
       } else {
         res.writeHead(404)
@@ -236,6 +243,48 @@ describe("differential download failures fall back to a verified full download, 
       server = null
     }
   })
+
+  // an 8 KiB gap between two changed runs of 25 × 8 KiB: within the 2 % budget of a single-range host, kept on a multipart one
+  for (const mode of ["single", "multipart", "retry"] as const) {
+    test(`a single-range host downloads through gaps within the byte budget (${mode})`, async ({ tmpDir }) => {
+      const gap = Buffer.alloc(8192, "g")
+      const changed = Buffer.alloc(25 * gap.length, "x")
+      const old = Buffer.concat([Buffer.alloc(gap.length, "z"), gap])
+      const data = Buffer.concat([changed, gap, changed])
+      const url = await startServer(
+        (_req, res, ranges) => {
+          if (mode === "retry" && ranges != null && ranges.length > 1) {
+            res.writeHead(501).end()
+            return true
+          }
+          return false
+        },
+        data,
+        { data, oldMap: gzippedBlockMapOf(old, gap.length), newMap: gzippedBlockMapOf(data, gap.length) }
+      )
+      const { updater } = await createUpdater(tmpDir, url, { multiRange: mode === "multipart" || mode === "retry", cacheOldInstaller: old })
+      const totals: number[] = []
+      updater.on("download-progress", info => totals.push(info.total))
+      await updater.checkForUpdates()
+      const { updateFile } = await updater.downloadUpdate()
+      expect((await fsExtra.readFile(updateFile)).equals(data)).toBe(true)
+      expect(fullDownloads()).toHaveLength(0)
+
+      const first = `0-${changed.length - 1}`
+      const last = `${changed.length + gap.length}-${data.length - 1}`
+      const multi = `bytes=${first}, ${last}`
+      const merged = `bytes=0-${data.length - 1}`
+      // the retry after a rejected multi-range request is planned for a single-range host
+      const expected = { single: [merged], multipart: [multi], retry: [multi, merged] }
+      expect(rangeRequests().map(req => req.range)).toEqual(expected[mode])
+      // A multipart response that finishes in the first clock tick need not report progress.
+      if (mode === "multipart") {
+        expect(totals.every(total => total === changed.length * 2)).toBe(true)
+      } else {
+        expect(totals.at(-1)).toBe(data.length)
+      }
+    })
+  }
 
   test("control: a full download that does not match the sha512 fails the update (never installs a bad file)", async ({ tmpDir }) => {
     const bad = Buffer.from(NEW)
