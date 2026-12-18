@@ -1,5 +1,5 @@
 import { TmpDir } from "builder-util/out/util"
-import { BlockMap, BlockMapDataHolder, CancellationToken } from "builder-util-runtime"
+import { BlockMap, BlockMapDataHolder, CancellationError, CancellationToken } from "builder-util-runtime"
 import { DifferentialDownloader } from "electron-updater/src/differentialDownloader/DifferentialDownloader"
 import { GenericDifferentialDownloader } from "electron-updater/src/differentialDownloader/GenericDifferentialDownloader"
 import { ElectronHttpExecutor } from "electron-updater/src/electronHttpExecutor"
@@ -210,6 +210,7 @@ interface DownloadCase {
   readonly blockSize?: number
   readonly requestHeaders?: OutgoingHttpHeaders
   readonly logInfo?: (message: string) => void
+  readonly cancellationToken?: CancellationToken
 }
 
 function createExecutor(c: DownloadCase, content: Buffer): FakeElectronHttpExecutor {
@@ -289,7 +290,7 @@ describe("differential download redirects", () => {
       logger: createLogger(infos, c.logInfo),
       requestHeaders: c.requestHeaders ?? REQUEST_HEADERS,
       isUseMultipleRangeRequest: c.isUseMultipleRangeRequest === true,
-      cancellationToken: new CancellationToken(),
+      cancellationToken: c.cancellationToken ?? new CancellationToken(),
     })
     await downloader.download(blockMapOf(old, blockSize), blockMapOf(content, blockSize))
     return { requests: executor.requests, downloaded: await fsExtra.readFile(newFile), infos }
@@ -533,6 +534,52 @@ describe("differential download redirects", () => {
     },
     GUARD_TIMEOUT
   )
+
+  // A cancel is only noticed by the progress transform, which a differential download without a `download-progress` listener
+  // has none of: without a check of its own, the download runs to the end and resolves instead of settling as cancelled.
+  test("a cancel while a multi-range request is answered rejects with a CancellationError", async () => {
+    const cancellationToken = new CancellationToken()
+    const c: DownloadCase = { redirects: {}, isUseMultipleRangeRequest: true, cancellationToken }
+    // the cancel comes while the multi-range request is answered, so its answer is still reported
+    const host = new FakeElectronHttpExecutor((_url, headers) => {
+      cancellationToken.cancel()
+      return serveRanges(NEW, headers)
+    })
+
+    await expect(download(c, host)).rejects.toBeInstanceOf(CancellationError)
+    expect(urlsAndRanges(host.requests)).toEqual([[FILE_URL, "bytes=0-15, 32-47"]])
+  })
+
+  test("a cancel during a single-range download without a progress listener requests no further range", async () => {
+    const cancellationToken = new CancellationToken()
+    const c: DownloadCase = { redirects: {}, cancellationToken }
+    const host = new FakeElectronHttpExecutor((_url, headers) => {
+      if (headers.range === "bytes=0-15") {
+        cancellationToken.cancel()
+      }
+      return serveRanges(NEW, headers)
+    })
+
+    await expect(download(c, host)).rejects.toBeInstanceOf(CancellationError)
+    // the range after the cancelled one is never requested
+    expect(urlsAndRanges(host.requests)).toEqual([[FILE_URL, "bytes=0-15"]])
+  })
+
+  test("a redirect reported after a cancel is a cancellation, and the range is not requested again", async () => {
+    const cancellationToken = new CancellationToken()
+    const c: DownloadCase = { redirects: { [FILE_URL]: PRE_SIGNED_URL }, cancellationToken }
+    // the cancel comes while the redirect is answered, so the redirect event is reported after it
+    const host = new FakeElectronHttpExecutor((url, headers) => {
+      if (url === FILE_URL) {
+        cancellationToken.cancel()
+        return { location: PRE_SIGNED_URL }
+      }
+      return serveRanges(NEW, headers)
+    })
+
+    await expect(download(c, host)).rejects.toBeInstanceOf(CancellationError)
+    expect(urlsAndRanges(host.requests)).toEqual([[FILE_URL, "bytes=0-15"]])
+  })
 })
 
 // FileWithEmbeddedBlockMapDifferentialDownloader reads the block map at the end of the new file with readRemoteBytes
