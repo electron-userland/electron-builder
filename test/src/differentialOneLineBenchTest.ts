@@ -10,8 +10,12 @@
 //
 //   BENCH=1 TEST_FILES=differentialOneLineBenchTest pnpm ci:test
 //
+// With BENCH set, a second test measures the same edits for every configuration a build can produce (the `blockmap`
+// format, a compressed or a stored asar, the asar layouts), each packaged as that build packages it: the tables of
+// "Measured download sizes" in website/docs/features/auto-update.md. It is skipped without BENCH.
+//
 // Env knobs (all optional):
-//   BENCH                 1 = full size defaults below and verbose output
+//   BENCH                 1 = full size defaults below and verbose output; any other value = smoke size, with the matrix test
 //   BENCH_VERBOSE         1 = verbose output at the smoke size too
 //   BENCH_ASAR_MB         target asar size in MiB                       (default 32 full, 2 smoke)
 //   BENCH_FILES           number of files in the synthetic app          (default 3000 full, 200 smoke)
@@ -59,21 +63,35 @@
 // The region sweep targets `buildBlockMap(..., { regions })` (BuildBlockMapOptions).
 
 import { alignAsarContent } from "app-builder-lib/src/asar/asarAlign"
+import { applyStableAsarLayout, STABLE_LAYOUT_MAX_FREE_RATIO } from "app-builder-lib/src/asar/asarStableLayout"
 import { archive, ArchiveOptions } from "app-builder-lib/src/targets/archive"
 import { BlockMapRegion, buildBlockMap, BuildBlockMapOptions, ChunkerParams } from "app-builder-lib/src/targets/blockmap/blockmap"
 import { buildBlockMapV3 } from "app-builder-lib/src/targets/blockmap/blockmapV3"
-import { asarContentBoundaries, configureDifferentialAwareArchiveOptions, locateArchiveHeaderRegions } from "app-builder-lib/src/targets/differentialUpdateInfoBuilder"
+import {
+  asarContentBoundaries,
+  configureDifferentialAwareArchiveOptions,
+  locateArchiveHeaderRegions,
+  STORED_MEMBER_CHUNKER,
+  STORED_MEMBER_CHUNKER_V3,
+} from "app-builder-lib/src/targets/differentialUpdateInfoBuilder"
 import { createAppPackageArchiveOptions, STORED_ASAR_PATH } from "app-builder-lib/src/targets/win/nsis/NsisTarget"
 import { dynamicImport } from "app-builder-lib/src/util/dynamicImport"
 import { BlockMap } from "builder-util-runtime"
 import { decodeBlockMapV3, toBlockMap } from "builder-util-runtime/internal"
 import { coalesce, firstRangeSize, planRecordStage, planSuperStage } from "electron-updater/src/differentialDownloader/blockMapV3Fetcher"
-import { coalesceDownloadGaps, computeOperations, downloadGapCoalesceThreshold, Operation, OperationKind } from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
+import {
+  coalesceDownloadGaps,
+  computeOperations,
+  DOWNLOAD_GAP_COALESCE_THRESHOLD,
+  downloadGapCoalesceThreshold,
+  Operation,
+  OperationKind,
+} from "electron-updater/src/differentialDownloader/downloadPlanBuilder"
 import { Logger } from "electron-updater/src/types"
 import * as fs from "fs/promises"
 import * as path from "path"
 import * as zlib from "zlib"
-import { describe, it } from "vitest"
+import { describe, ExpectStatic, it } from "vitest"
 
 // ─── parameters ───────────────────────────────────────────────────────────────
 
@@ -472,14 +490,15 @@ function countBlocksInRange(map: BlockMap, start: number, end: number): number {
 
 /**
  * electron-updater's plan for a v2-shaped map pair: computeOperations followed by the updater's gap
- * coalescing for a multipart host (the cost model charges RANGE_OVERHEAD per range, not a round trip).
+ * coalescing for a multipart host (the cost model charges RANGE_OVERHEAD per range, not a round trip),
+ * or with `multiRange` false for a host that serves one range per request.
  */
-function planOperations(oldMap: BlockMap, newMap: BlockMap): Array<Operation> {
-  return coalesceDownloadGaps(computeOperations(oldMap, newMap, quietLogger), downloadGapCoalesceThreshold(true))
+function planOperations(oldMap: BlockMap, newMap: BlockMap, multiRange = true): Array<Operation> {
+  return coalesceDownloadGaps(computeOperations(oldMap, newMap, quietLogger), downloadGapCoalesceThreshold(multiRange))
 }
 
-function measure(config: string, oldMap: BlockMap, newMap: BlockMap, newPkg: PackageInfo, newMapGzBytes: number): Row {
-  const ops = planOperations(oldMap, newMap)
+function measure(config: string, oldMap: BlockMap, newMap: BlockMap, newPkg: PackageInfo, newMapGzBytes: number, multiRange = true): Row {
+  const ops = planOperations(oldMap, newMap, multiRange)
   const headerStart = newPkg.asarOffset
   const headerEnd = headerStart + newPkg.asarHeaderBytes
   const asarEnd = headerStart + newPkg.asarSize
@@ -546,23 +565,25 @@ interface V3Row {
   deltaVsV2Default: number
 }
 
-function measureV3(config: string, oldV3: Buffer, newV3: Buffer): V3Row {
+function measureV3(config: string, oldV3: Buffer, newV3: Buffer, multiRange = true): V3Row {
   const oldMap = decodeBlockMapV3(oldV3)
   const newMap = decodeBlockMapV3(newV3)
   // exactly the updater's plan (blockMapV3Fetcher): first request sized from the old map, then the group entries of
   // unmatched super-groups, then the records of unmatched groups, each stage coalesced like the fetcher does
   const firstRequestBytes = Math.min(firstRangeSize(oldMap.header), newV3.length)
   const superStage = planSuperStage(oldMap, newMap.header, newMap.supers, firstRequestBytes)
-  const groupEntryRangesToFetch = coalesce(superStage.fetch)
+  // BlockMapV3Fetcher.fetch: on a host that serves one range per request, map ranges up to 8 KiB apart are fetched as one
+  const maxGap = multiRange ? undefined : DOWNLOAD_GAP_COALESCE_THRESHOLD
+  const groupEntryRangesToFetch = coalesce(superStage.fetch, maxGap)
   const recordStage = planRecordStage(oldMap, newMap.header, newMap.supers, newMap.groups, superStage.superMatch, firstRequestBytes)
-  const recordRangesToFetch = coalesce(recordStage.fetch)
+  const recordRangesToFetch = coalesce(recordStage.fetch, maxGap)
   const groupEntryBytes = groupEntryRangesToFetch.reduce((sum, it) => sum + it.end - it.start, 0)
   const recordsBytes = recordRangesToFetch.reduce((sum, it) => sum + it.end - it.start, 0)
   const mapRanges = 1 + groupEntryRangesToFetch.length + recordRangesToFetch.length
   const supersFetched = newMap.supers.length - superStage.matchedSupers
   const groupsFetched = newMap.groups.length - recordStage.matchedGroups
 
-  const ops = planOperations(toBlockMap(oldMap), toBlockMap(newMap))
+  const ops = planOperations(toBlockMap(oldMap), toBlockMap(newMap), multiRange)
   let downloadBytes = 0
   let ranges = 0
   for (const op of ops) {
@@ -669,134 +690,209 @@ function conclusions(result: VariantResult): Array<string> {
 
 // ─── the benchmark ────────────────────────────────────────────────────────────
 
+// ─── the build matrix ─────────────────────────────────────────────────────────
+
+/** The matrix test runs only on request: it packages every configuration, so it is not part of the smoke. */
+const MATRIX_ENABLED = process.env.BENCH != null && process.env.BENCH.length > 0
+
+type MatrixLayout = "default" | "contentAlignment 512" | "stableLayout + contentAlignment 512"
+
+interface MatrixConfig {
+  name: string
+  /** the `blockmap` format of the build */
+  format: "v2" | "v3"
+  /** `nsis.differentialPackage: "store-asar"`; else the asar is compressed with the rest */
+  stored: boolean
+  layout: MatrixLayout
+}
+
+const MATRIX: Array<MatrixConfig> = (
+  [
+    [false, "default"],
+    [true, "default"],
+    [true, "contentAlignment 512"],
+    [true, "stableLayout + contentAlignment 512"],
+  ] as const
+).flatMap(([stored, layout]) => (["v2", "v3"] as const).map(format => ({ name: `${format}, ${stored ? "store-asar" : "compressed"}, ${layout}`, format, stored, layout })))
+
+interface MatrixRow {
+  config: string
+  variant: string
+  packageBytes: number
+  /** the published `.blockmap`: gzipped for v2 */
+  mapFileBytes: number
+  blocks: number
+  dataBytes: number
+  dataRanges: number
+  /** the whole map for v2, what the fetcher requests for v3 */
+  mapBytes: number
+  mapRanges: number
+  /** dataBytes + mapBytes */
+  totalBytes: number
+  /** the same on a host that serves one range per request: gaps up to 8 KiB are downloaded through, in the data and in a v3 map */
+  singleRangeBytes: number
+  /** every data and map range is its own request there */
+  singleRangeRequests: number
+}
+
+// ─── shared inputs ────────────────────────────────────────────────────────────
+
+interface BenchVariant {
+  id: string
+  description: string
+  /** the asar as @electron/asar packs it */
+  asar: string
+  /** the asar the stored rows of the sweep use: `asar`, or its aligned copy with BENCH_ASAR_ALIGN */
+  storedAsar: string
+}
+
+interface BenchInputs {
+  app: SyntheticApp
+  target: string
+  v1Asar: string
+  v1AsarBytes: Buffer
+  v1StoredAsar: string
+  alignedAsars: Map<string, AlignedAsar>
+  variants: Array<BenchVariant>
+  /** the directory a package is built from; `resources/app.asar` is put there per package */
+  pkgSrc: string
+  elapsed: () => string
+}
+
+/** The synthetic app, its v1 asar, the v2 asar of every edit and the non-asar payload of the package: steps 1 to 3 of both tests. */
+async function prepareInputs(work: string, expect: ExpectStatic): Promise<BenchInputs> {
+  const asar = await dynamicImport<AsarApi>("@electron/asar")
+  const t0 = Date.now()
+  const elapsed = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`
+
+  // 1. synthetic app + v1 asar
+  const app = generateApp(20260912, FILE_COUNT, ASAR_MB * 1024 * 1024)
+  const srcDir = path.join(work, "app-src")
+  await writeTree(srcDir, app.files)
+  const asarDir = path.join(work, "asars")
+  await fs.mkdir(asarDir, { recursive: true })
+  const v1Asar = path.join(asarDir, "v1.asar")
+  await asar.createPackage(srcDir, v1Asar)
+  const v1AsarBytes = await fs.readFile(v1Asar)
+  const target = pickTargetFile(app)
+  const targetContent = app.files.get(target)!
+  const asarOrderIndex = [...app.files.keys()].indexOf(target)
+  say(
+    `[bench] app: ${app.files.size} files, ${fmt(app.totalBytes)} B of source → v1 asar ${fmt(v1AsarBytes.length)} B ` +
+      `(header ${fmt(readAsarHeaderBytes(v1AsarBytes))} B); change target "${target}" (${fmt(targetContent.length)} B, ` +
+      `file ${asarOrderIndex + 1}/${app.files.size} in asar order) [${elapsed()}]`
+  )
+
+  // 1b. optional alignment post-pass: the stored rows use `<name>.aligned.asar`. Every aligned asar
+  //     is read back through @electron/asar (extractFile) and compared byte-for-byte to the source
+  //     tree it was packed from — this also shows a spec-conforming reader tolerates the gaps.
+  const alignedAsars = new Map<string, AlignedAsar>()
+  const alignAndVerify = async (file: string, expected: Map<string, string>): Promise<string> => {
+    if (!(ASAR_ALIGN > 0)) {
+      return file
+    }
+    const out = file.replace(/\.asar$/, ".aligned.asar")
+    const info = await alignAsar(file, out, ASAR_ALIGN)
+    alignedAsars.set(file, info)
+    for (const [rel, content] of expected) {
+      expect(asar.extractFile(out, rel).equals(Buffer.from(content)), `aligned ${path.basename(out)}: extractFile("${rel}") must match the source`).toBe(true)
+    }
+    say(
+      `[bench] aligned ${path.basename(file)} to ${ASAR_ALIGN} B: ${fmt(info.originalBytes)} → ${fmt(info.alignedBytes)} B ` +
+        `(+${fmt(info.paddingBytes)} B padding, ${pct(info.paddingBytes, info.originalBytes)}; header ${fmt(info.headerBytesBefore)} → ${fmt(info.headerBytesAfter)} B); ` +
+        `extractFile verified ${expected.size} files [${elapsed()}]`
+    )
+    return out
+  }
+  // v1: every file; v2 variants: a sample around the change (the target itself is compared to its mutated content)
+  const v1StoredAsar = await alignAndVerify(v1Asar, app.files)
+  const sampleFiles = (mutated: Map<string, string>): Map<string, string> => {
+    const paths = [...mutated.keys()]
+    const picks = new Set([0, Math.max(0, asarOrderIndex - 1), asarOrderIndex, Math.min(paths.length - 1, asarOrderIndex + 1), paths.length - 1])
+    const out = new Map<string, string>([["package.json", mutated.get("package.json")!]])
+    for (const i of picks) {
+      out.set(paths[i], mutated.get(paths[i])!)
+    }
+    for (const [rel, content] of mutated) {
+      if (app.files.get(rel) !== content) {
+        out.set(rel, content)
+      }
+    }
+    return out
+  }
+
+  // 2. v2 variants (pack from the same tree, mutating then restoring the one file)
+  const variants: Array<BenchVariant> = []
+  const packVariant = async (id: string, description: string, mutated: Map<string, string>, mutate: () => Promise<void>, restore: () => Promise<void>) => {
+    await mutate()
+    const out = path.join(asarDir, `v2-${id}.asar`)
+    await asar.createPackage(srcDir, out)
+    await restore()
+    const storedAsar = await alignAndVerify(out, sampleFiles(mutated))
+    variants.push({ id, description, asar: out, storedAsar })
+  }
+  const withTarget = (content: string): Map<string, string> => new Map([...app.files, [target, content]])
+  const targetAbs = path.join(srcDir, target)
+  const sameLength = changeMiddleLine(targetContent, editLineSameLength)
+  await packVariant(
+    "same-length",
+    "one line changed in a mid-sized file, same length",
+    withTarget(sameLength),
+    () => fs.writeFile(targetAbs, sameLength),
+    () => fs.writeFile(targetAbs, targetContent)
+  )
+  const plus7 = changeMiddleLine(targetContent, line => line + " // fix")
+  await packVariant(
+    "plus-7-bytes",
+    "one line changed with +7 bytes (shifts every later offset in header and content)",
+    withTarget(plus7),
+    () => fs.writeFile(targetAbs, plus7),
+    () => fs.writeFile(targetAbs, targetContent)
+  )
+  // +600 B on one line: larger than a 512 B alignment slot, so with BENCH_ASAR_ALIGN=512 the file is
+  // guaranteed to spill into the next slot and every later offset shifts again (the failure mode).
+  const plus600 = changeMiddleLine(targetContent, line => line + " // " + "fix ".repeat(149))
+  await packVariant(
+    "plus-600-bytes",
+    "one line changed with +600 bytes (crosses a 512 B alignment boundary)",
+    withTarget(plus600),
+    () => fs.writeFile(targetAbs, plus600),
+    () => fs.writeFile(targetAbs, targetContent)
+  )
+  const addedRel = path.posix.join(path.posix.dirname(target), "added-feature.js")
+  const addedAbs = path.join(srcDir, addedRel)
+  const addedContent = makeJsFile(mulberry32(7), makeIdentifiers(mulberry32(8), 50), 2 * KiB)
+  await packVariant(
+    "new-small-file",
+    `new ${fmt(addedContent.length)} B file added next to the target file`,
+    new Map([...app.files, [addedRel, addedContent]]),
+    () => fs.writeFile(addedAbs, addedContent),
+    () => fs.rm(addedAbs)
+  )
+  say(`[bench] packed ${variants.length} v2 asars [${elapsed()}]`)
+
+  // 3. 7z packages exactly as NsisTarget builds them (stored asar) + control (compressed asar).
+  //    The non-asar payload is identical between versions, like an app whose only change is in
+  //    the asar (a real build would also touch the exe's version resource — out of scope here).
+  const pkgSrc = path.join(work, "pkg-src")
+  await fs.mkdir(path.join(pkgSrc, "resources"), { recursive: true })
+  await fs.mkdir(path.join(pkgSrc, "locales"), { recursive: true })
+  const outsideRand = mulberry32(99)
+  const exe = Buffer.alloc(1536 * KiB)
+  for (let i = 0; i < exe.length; i++) {
+    exe[i] = Math.floor(outsideRand() * 256)
+  }
+  await fs.writeFile(path.join(pkgSrc, "bench-app.exe"), exe)
+  await fs.writeFile(path.join(pkgSrc, "locales", "en-US.pak"), makeJsFile(mulberry32(5), makeIdentifiers(mulberry32(6), 300), 400 * KiB))
+  await fs.writeFile(path.join(pkgSrc, "LICENSE.electron.txt"), makeJsFile(mulberry32(3), makeIdentifiers(mulberry32(4), 100), 64 * KiB))
+  await fs.writeFile(path.join(pkgSrc, "resources", "app-update.yml"), "provider: generic\nurl: https://example.invalid/updates\n")
+  return { app, target, v1Asar, v1AsarBytes, v1StoredAsar, alignedAsars, variants, pkgSrc, elapsed }
+}
+
 describe("differential one-line-change benchmark", () => {
   it("sweeps asar chunk sizes and reports the wire cost of a one-line change", { timeout: 60 * 60 * 1000 }, async ({ expect, tmpDir }) => {
     const work = await tmpDir.getTempDir({ prefix: "one-line-bench" })
-    const asar = await dynamicImport<AsarApi>("@electron/asar")
-    const t0 = Date.now()
-    const elapsed = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`
-
-    // 1. synthetic app + v1 asar
-    const app = generateApp(20260912, FILE_COUNT, ASAR_MB * 1024 * 1024)
-    const srcDir = path.join(work, "app-src")
-    await writeTree(srcDir, app.files)
-    const asarDir = path.join(work, "asars")
-    await fs.mkdir(asarDir, { recursive: true })
-    const v1Asar = path.join(asarDir, "v1.asar")
-    await asar.createPackage(srcDir, v1Asar)
-    const v1AsarBytes = await fs.readFile(v1Asar)
-    const target = pickTargetFile(app)
-    const targetContent = app.files.get(target)!
-    const asarOrderIndex = [...app.files.keys()].indexOf(target)
-    say(
-      `[bench] app: ${app.files.size} files, ${fmt(app.totalBytes)} B of source → v1 asar ${fmt(v1AsarBytes.length)} B ` +
-        `(header ${fmt(readAsarHeaderBytes(v1AsarBytes))} B); change target "${target}" (${fmt(targetContent.length)} B, ` +
-        `file ${asarOrderIndex + 1}/${app.files.size} in asar order) [${elapsed()}]`
-    )
-
-    // 1b. optional alignment post-pass: the stored rows use `<name>.aligned.asar`. Every aligned asar
-    //     is read back through @electron/asar (extractFile) and compared byte-for-byte to the source
-    //     tree it was packed from — this also shows a spec-conforming reader tolerates the gaps.
-    const alignedAsars = new Map<string, AlignedAsar>()
-    const alignAndVerify = async (file: string, expected: Map<string, string>): Promise<string> => {
-      if (!(ASAR_ALIGN > 0)) {
-        return file
-      }
-      const out = file.replace(/\.asar$/, ".aligned.asar")
-      const info = await alignAsar(file, out, ASAR_ALIGN)
-      alignedAsars.set(file, info)
-      for (const [rel, content] of expected) {
-        expect(asar.extractFile(out, rel).equals(Buffer.from(content)), `aligned ${path.basename(out)}: extractFile("${rel}") must match the source`).toBe(true)
-      }
-      say(
-        `[bench] aligned ${path.basename(file)} to ${ASAR_ALIGN} B: ${fmt(info.originalBytes)} → ${fmt(info.alignedBytes)} B ` +
-          `(+${fmt(info.paddingBytes)} B padding, ${pct(info.paddingBytes, info.originalBytes)}; header ${fmt(info.headerBytesBefore)} → ${fmt(info.headerBytesAfter)} B); ` +
-          `extractFile verified ${expected.size} files [${elapsed()}]`
-      )
-      return out
-    }
-    // v1: every file; v2 variants: a sample around the change (the target itself is compared to its mutated content)
-    const v1StoredAsar = await alignAndVerify(v1Asar, app.files)
-    const sampleFiles = (mutated: Map<string, string>): Map<string, string> => {
-      const paths = [...mutated.keys()]
-      const picks = new Set([0, Math.max(0, asarOrderIndex - 1), asarOrderIndex, Math.min(paths.length - 1, asarOrderIndex + 1), paths.length - 1])
-      const out = new Map<string, string>([["package.json", mutated.get("package.json")!]])
-      for (const i of picks) {
-        out.set(paths[i], mutated.get(paths[i])!)
-      }
-      for (const [rel, content] of mutated) {
-        if (app.files.get(rel) !== content) {
-          out.set(rel, content)
-        }
-      }
-      return out
-    }
-
-    // 2. v2 variants (pack from the same tree, mutating then restoring the one file)
-    const variants: Array<{ id: string; description: string; asar: string; storedAsar: string }> = []
-    const packVariant = async (id: string, description: string, mutated: Map<string, string>, mutate: () => Promise<void>, restore: () => Promise<void>) => {
-      await mutate()
-      const out = path.join(asarDir, `v2-${id}.asar`)
-      await asar.createPackage(srcDir, out)
-      await restore()
-      const storedAsar = await alignAndVerify(out, sampleFiles(mutated))
-      variants.push({ id, description, asar: out, storedAsar })
-    }
-    const withTarget = (content: string): Map<string, string> => new Map([...app.files, [target, content]])
-    const targetAbs = path.join(srcDir, target)
-    const sameLength = changeMiddleLine(targetContent, editLineSameLength)
-    await packVariant(
-      "same-length",
-      "one line changed in a mid-sized file, same length",
-      withTarget(sameLength),
-      () => fs.writeFile(targetAbs, sameLength),
-      () => fs.writeFile(targetAbs, targetContent)
-    )
-    const plus7 = changeMiddleLine(targetContent, line => line + " // fix")
-    await packVariant(
-      "plus-7-bytes",
-      "one line changed with +7 bytes (shifts every later offset in header and content)",
-      withTarget(plus7),
-      () => fs.writeFile(targetAbs, plus7),
-      () => fs.writeFile(targetAbs, targetContent)
-    )
-    // +600 B on one line: larger than a 512 B alignment slot, so with BENCH_ASAR_ALIGN=512 the file is
-    // guaranteed to spill into the next slot and every later offset shifts again (the failure mode).
-    const plus600 = changeMiddleLine(targetContent, line => line + " // " + "fix ".repeat(149))
-    await packVariant(
-      "plus-600-bytes",
-      "one line changed with +600 bytes (crosses a 512 B alignment boundary)",
-      withTarget(plus600),
-      () => fs.writeFile(targetAbs, plus600),
-      () => fs.writeFile(targetAbs, targetContent)
-    )
-    const addedRel = path.posix.join(path.posix.dirname(target), "added-feature.js")
-    const addedAbs = path.join(srcDir, addedRel)
-    const addedContent = makeJsFile(mulberry32(7), makeIdentifiers(mulberry32(8), 50), 2 * KiB)
-    await packVariant(
-      "new-small-file",
-      `new ${fmt(addedContent.length)} B file added next to the target file`,
-      new Map([...app.files, [addedRel, addedContent]]),
-      () => fs.writeFile(addedAbs, addedContent),
-      () => fs.rm(addedAbs)
-    )
-    say(`[bench] packed ${variants.length} v2 asars [${elapsed()}]`)
-
-    // 3. 7z packages exactly as NsisTarget builds them (stored asar) + control (compressed asar).
-    //    The non-asar payload is identical between versions, like an app whose only change is in
-    //    the asar (a real build would also touch the exe's version resource — out of scope here).
-    const pkgSrc = path.join(work, "pkg-src")
-    await fs.mkdir(path.join(pkgSrc, "resources"), { recursive: true })
-    await fs.mkdir(path.join(pkgSrc, "locales"), { recursive: true })
-    const outsideRand = mulberry32(99)
-    const exe = Buffer.alloc(1536 * KiB)
-    for (let i = 0; i < exe.length; i++) {
-      exe[i] = Math.floor(outsideRand() * 256)
-    }
-    await fs.writeFile(path.join(pkgSrc, "bench-app.exe"), exe)
-    await fs.writeFile(path.join(pkgSrc, "locales", "en-US.pak"), makeJsFile(mulberry32(5), makeIdentifiers(mulberry32(6), 300), 400 * KiB))
-    await fs.writeFile(path.join(pkgSrc, "LICENSE.electron.txt"), makeJsFile(mulberry32(3), makeIdentifiers(mulberry32(4), 100), 64 * KiB))
-    await fs.writeFile(path.join(pkgSrc, "resources", "app-update.yml"), "provider: generic\nurl: https://example.invalid/updates\n")
+    const { app, target, v1Asar, v1AsarBytes, v1StoredAsar, alignedAsars, variants, pkgSrc, elapsed } = await prepareInputs(work, expect)
 
     const pkgDir = path.join(work, "packages")
     await fs.mkdir(pkgDir, { recursive: true })
@@ -1015,6 +1111,193 @@ describe("differential one-line-change benchmark", () => {
         }
         expect(v3Row.mapBytes, v3Row.config).toBeLessThanOrEqual(v3Row.mapFileBytes)
         expect(v3Row.groupsFetched, v3Row.config).toBeGreaterThan(0)
+      }
+    }
+  })
+
+  // The configurations a build can produce, each packaged and mapped as that build does it — unlike the sweep above, whose
+  // v2 rows keep the stored 7z header of a v3 build so that only the chunker differs. These are the rows of "Measured
+  // download sizes" in website/docs/features/auto-update.md:
+  //
+  //   BENCH=1 TEST_FILES=differentialOneLineBenchTest pnpm ci:test
+  //
+  // Skipped unless BENCH is set (any other value than 1 runs it at the smoke size). BENCH_ASAR_ALIGN does not apply:
+  // the asar layouts are rows of the matrix.
+  it.skipIf(!MATRIX_ENABLED)("measures every block map format, package and asar layout a build can produce", { timeout: 60 * 60 * 1000 }, async ({ expect, tmpDir }) => {
+    const work = await tmpDir.getTempDir({ prefix: "one-line-matrix" })
+    const { app, target, v1Asar, v1AsarBytes, variants, pkgSrc, elapsed } = await prepareInputs(work, expect)
+
+    const layoutAsar = async (src: string, layout: MatrixLayout, previous: string | null): Promise<string> => {
+      if (layout === "default") {
+        return src
+      }
+      const out = src.replace(/\.asar$/, `.${layout === "contentAlignment 512" ? "aligned" : "stable"}.asar`)
+      await fs.copyFile(src, out)
+      if (layout === "contentAlignment 512") {
+        await alignAsarContent(out, 512)
+      } else {
+        await applyStableAsarLayout(out, previous, { alignment: 512, growthMargin: 0, maxFreeRatio: STABLE_LAYOUT_MAX_FREE_RATIO })
+      }
+      return out
+    }
+
+    const pkgDir = path.join(work, "packages")
+    await fs.mkdir(pkgDir, { recursive: true })
+    let pkgCounter = 0
+    // NsisTarget.buildAppPackage: the 7z header is stored as is only in a build that writes the binary map
+    const buildPackage = async (asarFile: string, config: MatrixConfig): Promise<PackageInfo> => {
+      const storeHeader = config.format === "v3"
+      await fs.copyFile(asarFile, path.join(pkgSrc, "resources", "app.asar"))
+      const file = path.join(pkgDir, `p${pkgCounter++}.7z`)
+      await archive(
+        "7z",
+        file,
+        pkgSrc,
+        configureDifferentialAwareArchiveOptions(createAppPackageArchiveOptions("normal", null, config.stored ? [STORED_ASAR_PATH] : null), storeHeader)
+      )
+      const pkg = await fs.readFile(file)
+      const asarBytes = await fs.readFile(asarFile)
+      const asarOffset = locateAsar(pkg, asarBytes)
+      expect(asarOffset >= 0, `${config.name}: the asar is verbatim in the package only when stored`).toBe(config.stored)
+      const headerRegion = storeHeader ? ((await locateArchiveHeaderRegions(file, [file]))[0] ?? null) : null
+      expect(headerRegion != null, `${config.name}: a stored 7z header is located`).toBe(storeHeader)
+      return { file, size: pkg.length, asarFile, asarOffset, asarSize: asarBytes.length, asarHeaderBytes: readAsarHeaderBytes(asarBytes), headerRegion }
+    }
+
+    // createBlockmap: a v2 map cuts a stored member with STORED_MEMBER_CHUNKER and has no header region; a v3 map cuts it
+    // with STORED_MEMBER_CHUNKER_V3 and a boundary at every packed file, and chunks the stored 7z header on its own
+    const buildMap = async (pkg: PackageInfo, config: MatrixConfig): Promise<{ v2: BlockMap | null; v3: Buffer | null; fileBytes: number }> => {
+      const out = `${pkg.file}.blockmap`
+      const asarRegion = (chunker: ChunkerParams): Array<BlockMapRegion> => (config.stored ? [{ offset: pkg.asarOffset, size: pkg.asarSize, chunker }] : [])
+      if (config.format === "v2") {
+        const regions = asarRegion(STORED_MEMBER_CHUNKER)
+        await buildBlockMap(pkg.file, "gzip", out, regions.length === 0 ? undefined : { regions })
+        return { v2: await readBlockMap(out), v3: null, fileBytes: (await fs.stat(out)).size }
+      }
+      const regions = asarRegion(STORED_MEMBER_CHUNKER_V3)
+      const boundaries = regions.length === 0 ? null : await asarContentBoundaries([{ file: pkg.asarFile, region: regions[0] }])
+      if (pkg.headerRegion != null) {
+        regions.push(pkg.headerRegion)
+      }
+      await buildBlockMapV3(pkg.file, out, { regions, boundaries })
+      const v3 = await fs.readFile(out)
+      return { v2: null, v3, fileBytes: v3.length }
+    }
+
+    const rows: Array<MatrixRow> = []
+    for (const config of MATRIX) {
+      const v1Layout = await layoutAsar(v1Asar, config.layout, null)
+      const v1Pkg = await buildPackage(v1Layout, config)
+      const v1Map = await buildMap(v1Pkg, config)
+      for (const v of variants) {
+        const v2Pkg = await buildPackage(await layoutAsar(v.asar, config.layout, v1Layout), config)
+        const v2Map = await buildMap(v2Pkg, config)
+        let cost: Pick<MatrixRow, "blocks" | "dataBytes" | "dataRanges" | "mapBytes" | "mapRanges" | "singleRangeBytes" | "singleRangeRequests">
+        if (v1Map.v3 != null && v2Map.v3 != null) {
+          const m = measureV3(config.name, v1Map.v3, v2Map.v3)
+          const single = measureV3(config.name, v1Map.v3, v2Map.v3, false)
+          cost = {
+            blocks: m.blocksTotal,
+            dataBytes: m.downloadBytes,
+            dataRanges: m.ranges,
+            mapBytes: m.mapBytes,
+            mapRanges: m.mapRanges,
+            singleRangeBytes: single.downloadBytes + single.mapBytes,
+            singleRangeRequests: single.ranges + single.mapRanges,
+          }
+        } else if (v1Map.v2 != null && v2Map.v2 != null) {
+          // the whole gzipped map, in one request
+          const m = measure(config.name, v1Map.v2, v2Map.v2, v2Pkg, v2Map.fileBytes)
+          const single = measure(config.name, v1Map.v2, v2Map.v2, v2Pkg, v2Map.fileBytes, false)
+          cost = {
+            blocks: m.blocksTotal,
+            dataBytes: m.downloadBytes,
+            dataRanges: m.ranges,
+            mapBytes: m.blockMapGzBytes,
+            mapRanges: 1,
+            singleRangeBytes: single.downloadBytes + single.blockMapGzBytes,
+            singleRangeRequests: single.ranges + 1,
+          }
+        } else {
+          throw new Error(`${config.name}: the two maps are not of one format`)
+        }
+        rows.push({ config: config.name, variant: v.id, packageBytes: v2Pkg.size, mapFileBytes: v2Map.fileBytes, ...cost, totalBytes: cost.dataBytes + cost.mapBytes })
+        await fs.rm(v2Pkg.file)
+      }
+      await fs.rm(v1Pkg.file)
+      say(`[bench] matrix: measured "${config.name}" [${elapsed()}]`)
+    }
+
+    // report: the two tables of the docs
+    const rowOf = (config: MatrixConfig, variant: string): MatrixRow => {
+      const row = rows.find(it => it.config === config.name && it.variant === variant)
+      if (row == null) {
+        throw new Error(`no row for ${config.name} / ${variant}`)
+      }
+      return row
+    }
+    const md: Array<string> = []
+    md.push("# Differential download per block map format, package and asar layout", "")
+    md.push(`Synthetic app: ${fmt(app.files.size)} files, asar ${fmt(v1AsarBytes.length)} B (header ${fmt(readAsarHeaderBytes(v1AsarBytes))} B); change target "${target}".`, "")
+    md.push("Bytes = data ranges + block map bytes fetched (the whole gzipped map for v2, the planned parts for v3), without per-range overhead.", "")
+    md.push(`| blockmap | package | asar layout | ${variants.map(it => it.id).join(" | ")} |`, `|---|---|---|${variants.map(() => "---:").join("|")}|`)
+    for (const config of MATRIX) {
+      md.push(`| ${config.format} | ${config.stored ? "store-asar" : "compressed"} | ${config.layout} | ${variants.map(v => fmt(rowOf(config, v.id).totalBytes)).join(" | ")} |`)
+    }
+    md.push("", "Block map and package of the first edit's release; map bytes fetched and ranges over all edits.", "")
+    md.push(
+      "| blockmap | package | asar layout | package bytes | blocks | map file bytes | map bytes fetched | data ranges | map ranges |",
+      "|---|---|---|---:|---:|---:|---:|---:|---:|"
+    )
+    for (const config of MATRIX) {
+      const all = variants.map(v => rowOf(config, v.id))
+      const span = (pick: (row: MatrixRow) => number): string => {
+        const values = all.map(pick)
+        const min = Math.min(...values)
+        const max = Math.max(...values)
+        return min === max ? fmt(min) : `${fmt(min)} to ${fmt(max)}`
+      }
+      md.push(
+        `| ${config.format} | ${config.stored ? "store-asar" : "compressed"} | ${config.layout} | ${fmt(all[0].packageBytes)} | ${fmt(all[0].blocks)} | ${fmt(all[0].mapFileBytes)} | ` +
+          `${span(it => it.mapBytes)} | ${span(it => it.dataRanges)} | ${span(it => it.mapRanges)} |`
+      )
+    }
+    md.push(
+      "",
+      "The first table for a host that serves one range per request (GitHub, S3): gaps up to 8 KiB are downloaded through, and every data and map range is one request. Bytes (requests).",
+      ""
+    )
+    md.push(`| blockmap | package | asar layout | ${variants.map(it => it.id).join(" | ")} |`, `|---|---|---|${variants.map(() => "---:").join("|")}|`)
+    for (const config of MATRIX) {
+      const cells = variants.map(v => rowOf(config, v.id)).map(row => `${fmt(row.singleRangeBytes)} (${row.singleRangeRequests})`)
+      md.push(`| ${config.format} | ${config.stored ? "store-asar" : "compressed"} | ${config.layout} | ${cells.join(" | ")} |`)
+    }
+    const report = md.join("\n")
+    say(`\n${report}\n\n[bench] matrix done in ${elapsed()}`)
+    if (BENCH_OUT) {
+      await fs.mkdir(BENCH_OUT, { recursive: true })
+      await fs.writeFile(path.join(BENCH_OUT, "matrix.md"), report + "\n")
+      await fs.writeFile(
+        path.join(BENCH_OUT, "matrix.json"),
+        JSON.stringify({ params: { asarMb: ASAR_MB, fileCount: FILE_COUNT }, app: { files: app.files.size, asarBytes: v1AsarBytes.length, target }, rows }, null, 2)
+      )
+    }
+
+    // sanity, at every size: storing the asar beats compressing it, in both formats and for every edit; a v3 update never
+    // fetches more than the map file, and a stored asar is cut finer by the v3 map than by the v2 one
+    for (const config of MATRIX.filter(it => it.stored)) {
+      const compressed = MATRIX.find(it => !it.stored && it.format === config.format)
+      const v2Twin = MATRIX.find(it => it.stored && it.format === "v2" && it.layout === config.layout)
+      if (compressed == null || v2Twin == null) {
+        throw new Error(`no counterpart for ${config.name}`)
+      }
+      for (const v of variants) {
+        const row = rowOf(config, v.id)
+        expect(row.totalBytes, `${config.name} / ${v.id}`).toBeLessThan(rowOf(compressed, v.id).totalBytes)
+        expect(row.mapBytes, `${config.name} / ${v.id}`).toBeLessThanOrEqual(row.mapFileBytes)
+        if (config.format === "v3") {
+          expect(row.blocks, `${config.name} / ${v.id}`).toBeGreaterThan(rowOf(v2Twin, v.id).blocks)
+        }
       }
     }
   })
