@@ -124,6 +124,7 @@ New in v27. Checks the signatures of a build's output and exits with code 1 when
 electron-builder verify                    # the output directory (directories.output) of the project configuration
 electron-builder verify path/to/dist       # another directory, e.g. downloaded build artifacts
 electron-builder verify --allow-unverified # only warn about checks that cannot run on this host
+electron-builder verify --mdm              # also check what MDM tools rely on, see below
 ```
 
 What it checks:
@@ -137,6 +138,26 @@ The options of the project configuration are honored: `updateManifest: false`, `
 `codesign`, `stapler`, `pkgutil` and Windows PowerShell are started by absolute path, from [`toolsets.executables`](./toolsets.md#executables) of the configuration or their default locations, never from `PATH`.
 
 A check that cannot run on this host fails, unless `--allow-unverified` is passed: macOS checks need macOS, the signature hash of a Windows file can only be validated on Windows (elsewhere only its signer is read), and an update manifest needs a trust list to be verified against. Store-only AppX/MSIX packages are unsigned by design: exclude them with `win.signExts: ["!.appx"]`.
+
+### MDM readiness: `--mdm`
+
+```bash
+electron-builder verify --mdm              # also check what MDM tools rely on
+```
+
+`--mdm` adds static checks of what an MDM relies on when it deploys the installers of the output (the `.pkg`, `.msi` and `.exe` files directly in the output directory, and the `.app` of the mac targets). It installs nothing:
+
+| Check | What fails | Runs on |
+| --- | --- | --- |
+| `MDM signature timestamp` | an `.app` or `.pkg` without a Developer ID signature with a trusted timestamp (unsigned, ad-hoc signed, or signed without `--timestamp`; `codesign --display`, `pkgutil --check-signature`); an `.msi` or `.exe` installer that is unsigned, signed without a timestamp, or timestamped but with a signature Windows does not report `Valid` (`Get-AuthenticodeSignature`). A signature without a timestamp stops being valid when its certificate expires. | macOS for `.app` / `.pkg`, Windows for `.msi` / `.exe` |
+| `MDM notarization` | an `.app` or `.pkg` without a stapled notarization ticket (`stapler validate`) | macOS |
+| `MDM Info.plist` | an `.app` whose `CFBundleIdentifier` is not a bundle ID, or whose `CFBundleShortVersionString` or `CFBundleVersion` is not one to three dot-separated integers. electron-builder copies the `package.json` version, so a prerelease such as `1.2.0-beta.1` fails: set `mac.bundleShortVersion` and `mac.bundleVersion` (or `buildVersion`) for such builds. | any host |
+| `MDM install scope` | a relocatable `.pkg`, pkgbuild's default, which Installer may install over a stray copy of the app anywhere on the Mac instead of the install location: set [`pkg.isRelocatable: false`](./pkg.md#installation-behavior-options). An `.msi` that installs per user, as the MSI target does by default (`ALLUSERS=2` with `MSIINSTALLPERUSER=1`): run as SYSTEM, as an MDM runs a device-context install, it installs into the profile of SYSTEM. Set [`msi.perMachine: true`](./msi.md#per-machine-vs-per-user-installation), or deploy it in user context. The scope of an `msiWrapped` MSI is skipped: the NSIS installer it runs decides where the app goes, so set `nsis.perMachine` instead. | any host for `.pkg` (read from its `PackageInfo`), Windows for `.msi` (read from its Property table) |
+| `MDM upgrade code` | an `.msi` without a valid `UpgradeCode` in its Property table, so a new version installs next to the old one | Windows |
+
+A check that needs a tool this host does not have is reported as skipped, so `verify --mdm` on Linux runs the `Info.plist` and pkg install scope checks and skips the rest; run it on macOS for the pkg and on Windows for the MSI to run them all. The MDM checks do not honor the opt-outs of the configuration (`mac.notarize: false`, `win.sign: false`): they report what the MDM gets. Without `--mdm`, `verify` checks what it checked before.
+
+The defaults stay as they are: a default pkg (relocatable) and a default MSI (per user) fail `--mdm`, and so does a prerelease version.
 
 In CI, verify before you publish, for example on macOS:
 
