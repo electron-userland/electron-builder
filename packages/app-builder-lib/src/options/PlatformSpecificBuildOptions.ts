@@ -379,7 +379,8 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
   readonly protocols?: Array<Protocol> | Protocol
 
   /**
-   * The electron locales to keep. By default, all Electron locales used as-is.
+   * The Electron locales to keep, e.g. `["en-US", "de"]`: the others (`locales/*.pak`, or `*.lproj` on macOS) are left out, which makes
+   * the installer and every update smaller. By default, all Electron locales are kept.
    */
   readonly electronLanguages?: Array<string> | string
 

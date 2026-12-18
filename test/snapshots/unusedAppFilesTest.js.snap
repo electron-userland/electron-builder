@@ -1,0 +1,13 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a pack reports the other-platform binaries it ships 1`] = `
+{
+  "linux": [],
+}
+`;
+
+exports[`a universal pack reports another platform's binaries once, and neither macOS arch's 1`] = `
+{
+  "mac": [],
+}
+`;
