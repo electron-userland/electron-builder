@@ -322,6 +322,49 @@ describe("MSI project (.wxs)", () => {
     }
   })
 
+  describe("remembered install directory", () => {
+    for (const schema of ["v3", "v4-preview"] as const) {
+      for (const msi of [{ oneClick: true }, { oneClick: false }, { oneClick: true, perMachine: true }, { oneClick: false, perMachine: true }]) {
+        test(`the install directory is written to the registry and read back on an upgrade (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
+          const project = await renderProject(tmpDir, { schema, msi })
+          expect(XMLValidator.validate(project)).toBe(true)
+          const all = lines(project)
+          const key = all
+            .map(it => /^<RegistryValue Root="HKMU" Key="([^"]+)" Name="InstallLocation" Type="string" Value="\[APPLICATIONFOLDER\]" KeyPath="yes"\/>$/.exec(it)?.[1])
+            .find(it => it != null)
+          // keyed by the upgrade code, the one id every version shares, so the next version finds what this one wrote
+          expect(key).toMatch(/^Software\\[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/)
+          // read from both hives, whatever the configured scope: ALLUSERS at install time decides which one HKMU wrote to
+          expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          // a directory on the command line wins over the remembered one, and HKLM over HKCU (the user one only applies while APPLICATIONFOLDER is unset);
+          // only an upgrade reads it, so a fresh per-user installation does not go into the directory of a per-machine one
+          const machine = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderMachine"`))
+          const user = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderUser"`))
+          expect(machine).toBeGreaterThan(-1)
+          expect(user).toBeGreaterThan(machine)
+          expect(all).toContain(
+            `<SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+          )
+          expect(all).toContain(
+            `<SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+          )
+          // MajorUpgrade sets WIX_UPGRADE_DETECTED
+          expect(all.some(it => it.startsWith("<MajorUpgrade "))).toBe(true)
+          // a component with a registry key path has no generated GUID
+          expect(all.some(it => /^<Component Id="RememberInstallLocation" Guid="[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}" Directory="APPLICATIONFOLDER">$/.test(it))).toBe(true)
+        })
+      }
+    }
+
+    test("two builds of a product share the registry key and the component GUID", async ({ expect, tmpDir }) => {
+      const pick = (project: string) => lines(project).filter(it => it.startsWith(`<Component Id="RememberInstallLocation"`) || it.startsWith(`<RegistrySearch`))
+      const first = pick(await renderProject(tmpDir, { schema: "v3", msi: {} }))
+      expect(first).toHaveLength(3)
+      expect(pick(await renderProject(tmpDir, { schema: "v3", msi: {} }))).toEqual(first)
+    })
+  })
+
   describe("file ids", () => {
     // what WiX 3 candle accepts as a File/@Id: CNDL0014 for other characters, CNDL1026 (an error with -wx) over 72 characters
     const wix3Identifier = /^[A-Za-z_][A-Za-z0-9_.]{0,71}$/

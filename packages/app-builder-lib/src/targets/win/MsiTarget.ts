@@ -214,6 +214,9 @@ export default class MsiTarget extends Target {
       version: appInfo.getVersionInWeirdWindowsForm(),
       productName: appInfo.productName,
       upgradeCode: this.upgradeCode,
+      // where the install directory is remembered for upgrades: keyed by the upgrade code, which every version of the product shares
+      installLocationRegistryKey: `Software\\${this.upgradeCode.replace(/[{}]/g, "")}`,
+      installLocationComponentGuid: UUID.v5(`${this.upgradeCode}:install-location`, ELECTRON_BUILDER_UPGRADE_CODE_NS_UUID).toUpperCase(),
       manufacturer: companyName || appInfo.productName,
       appDescription: appInfo.description,
     }
