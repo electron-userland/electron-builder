@@ -302,7 +302,8 @@ The generated `latest*.yml` uses the `files[]` metadata format. The legacy top-l
 The `electronUpdaterCompatibility` option sets the electron-updater compatibility semver range: the electron-updater versions your installed apps ship, which have to read the update files a build publishes (e.g. `>=7`, `>=6`, `>=1.0.0`). Can be specified per platform (e.g. `win.electronUpdaterCompatibility`). Defaults to `>=7`. The range decides:
 
 * the [`.blockmap` format](#differential-updates-blockmap): the binary map for a range that includes only electron-updater 7 and later, the JSON map (with a build warning) for a range that includes earlier versions;
-* the legacy fields emitted in addition to `files[]`: the top-level `path`/`sha512` and the Windows `sha2` checksum for ranges intersecting `<2.16.0`, and the old `latest-mac.json` for ranges intersecting `<2.0.0`.
+* the legacy fields emitted in addition to `files[]`: the top-level `path`/`sha512` and the Windows `sha2` checksum for ranges intersecting `<2.16.0`, and the old `latest-mac.json` for ranges intersecting `<2.0.0`;
+* whether [`mac.differentialPackage: "store-asar"`](#differential-updates-blockmap) is allowed: the build fails for a range that includes electron-updater before 6.3.0 (use `>=6.3.0` rather than `>=6`).
 
 The build fails when the app's own electron-updater is outside the range of a platform it builds (for example electron-updater 6 with the default `>=7`): upgrade it, or declare a range that includes it. The app's electron-updater is the one in `dependencies`, else in `devDependencies` (bundled by webpack, vite and the like), else, with two package.json files, in the development package.json. Where the build writes binary `.blockmap` files (an NSIS installer, a macOS zip), electron-updater 7.0.0-alpha.0 to 7.0.0-alpha.12, which cannot read it, fail the build as well: upgrade to 7.0.0-alpha.13 or later, or set `blockmap` to `"v2"`.
 
@@ -568,6 +569,29 @@ The `"v3"` format pays off most for app-code changes when the asar is stored unc
 ```
 
 `nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about ten kilobytes on the wire.
+
+On macOS the file electron-updater downloads is the zip, and `mac.differentialPackage: "store-asar"` lays it out the same way:
+
+```json
+{
+  "mac": { "differentialPackage": "store-asar" },
+  "asar": { "contentAlignment": 512 }
+}
+```
+
+`Contents/Resources/app.asar` is stored uncompressed in the zip, the other files stay deflated, and the block map cuts the stored asar like the one of an NSIS package. No entry carries a modification time either: a zip entry's time sits in front of its data, so each directory and file that a build dates anew would start with a changed block. Measured on an arm64 app with a 28.7 MB asar of 1,500 source files (Electron 42, unsigned, built on Linux), for a release that changes one line and the version: the default zip (120.1 MB) downloads 2.31 MB, the `"store-asar"` zip (144.8 MB) 0.59 MB, and 0.26 MB with `asar.contentAlignment: 512`, of which 4.5 KB are blocks of the asar and the rest the default-sized blocks around the version in each `Info.plist`, the bundle's date and the zip's central directory. Signing adds the signatures that change with a release to each: the same three builds made and ad-hoc signed on macOS download 2.97 MB, 1.37 MB and 0.93 MB.
+
+What it costs, and why it is opt-in:
+
+- The zip grows by what deflating `app.asar` saved (24.7 MB, or 21 %, in the measurement above), and so does every full download. On macOS that includes the first update after an install: electron-updater downloads differentially against the zip of the previous update that it keeps in its cache (`update.zip`), and an app installed from a dmg has none yet. The update is also downloaded in full when the block map of the installed version is neither in the updater's cache nor at the URL the updater derives from the new one by replacing the version: the artifact name must include `${version}`, as the default does.
+- Squirrel.Mac unpacks the zip with `ditto`, which dates every file and directory of the installed app 1980-01-01, the date 7-Zip writes for an entry without a time. Only the app bundle keeps the date of the build: LaunchServices reads the `Info.plist` of an app again (its version, document types, URL schemes) only when the date of the bundle changed. The code signature, a stapled notarization ticket and Gatekeeper's assessment do not cover file times or how a zip compresses. Anything that compares the modification times of files inside the app sees the same date in every release: code of your own, and tools that detect changes by size and modification time (`rsync` without `--checksum`, incremental backup or clone tools), which can miss a changed file whose size did not change (an `Info.plist` after a version bump of the same length, an aligned `app.asar` after a small edit).
+- The first update from a `"compressed"` zip to a `"store-asar"` one downloads the stored asar whole. So does the first update after the block map format changes (e.g. raising `electronUpdaterCompatibility` from `>=6.3.0` to `>=7` switches from `"v2"` to `"v3"`, which cuts a stored asar into finer blocks).
+- Only electron-updater downloads differentially. An app that updates through Electron's built-in `autoUpdater` (Squirrel.Mac directly) downloads the zip in full every time, so for it the option only makes each download larger, and `electronUpdaterCompatibility` cannot tell: leave it off there.
+- The build fails when `electronUpdaterCompatibility` (of `mac`, else the root one) includes electron-updater versions before 6.3.0: they download a macOS zip in full, so the larger zip would only cost their users more. It also fails on a macOS build host when the path of the zipped app (the project directory, `directories.output` or any other directory above the `.app`, or the product name) is not NFC-normalized, since such a zip is written by `/usr/bin/zip` instead of 7-Zip.
+
+Universal apps: with `mac.universal.mergeASARs` (the default) the merged `app.asar` is stored, but `@electron/universal` re-packs it, so `asar.contentAlignment` does not apply to it. With `mergeASARs: false` and slices whose asars differ, the app code is in `app-x64.asar` and `app-arm64.asar`, which are stored (and keep their alignment) together with the small `app.asar` that picks one of them.
+
+Without an `app.asar` (`asar: false`) the option only removes the times. It applies to the `zip` target of `mac`; the dmg is not an update file.
 
 ![What electron-updater fetches for a "v3" block map: header and super-group table, the entries and records of what changed, then the changed data ranges; any failure falls back to a full download](/img/blockmap-v3-update-flow.svg)
 

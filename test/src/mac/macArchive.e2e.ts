@@ -8,6 +8,7 @@ import * as path from "path"
 import pathSorter from "path-sort"
 import type { ExpectStatic } from "vitest"
 import { assertThat } from "../helpers/fileAssert.js"
+import { readZipEntries } from "../helpers/archiveHelper.js"
 import { app, copyTestAsset, createMacTargetTest, getFixtureDir, parseFileList } from "../helpers/packTester.js"
 
 test.ifMac("invalid target", ({ expect }) => expect(createMacTargetTest(expect, ["ttt" as any])).rejects.toThrow())
@@ -98,6 +99,53 @@ test.ifMac("extraDistFiles", ({ expect }) =>
       signedMac: false,
       projectDirCreated: projectDir => {
         return Promise.all([fsExtra.outputFile(path.join(projectDir, "extra.txt"), "test")])
+      },
+    }
+  )
+)
+
+// mac.differentialPackage "store-asar" on a built (on macOS: signed) app, with extraDistFiles: the app is then archived from its
+// parent directory, so the stored member and the dated bundle entry are named from there. On macOS the zip is unpacked like
+// Squirrel.Mac unpacks an update (ditto) and the signature verified: it covers neither file times nor how the zip compresses.
+test.ifNotWindows("zip with app.asar stored and fixed entry times", ({ expect }) =>
+  app(
+    expect,
+    {
+      targets: Platform.MAC.createTarget("zip", Arch.x64),
+      config: {
+        mac: {
+          differentialPackage: "store-asar",
+          extraDistFiles: "extra.txt",
+        },
+        // the tests store by default, which would store every entry
+        compression: "normal",
+        publish: null,
+      },
+    },
+    {
+      signedMac: true,
+      projectDirCreated: projectDir => fsExtra.outputFile(path.join(projectDir, "extra.txt"), "test"),
+      packed: async context => {
+        const bundle = `${context.packager.appInfo.productFilename}.app`
+        const zipFile = path.join(context.outDir, "Test App ßW-1.1.0-mac.zip")
+        const entries = await readZipEntries(zipFile)
+        const byName = new Map(entries.map(it => [it.name, it]))
+        expect(byName.get(`${bundle}/Contents/Resources/app.asar`)?.method).toBe(0)
+        expect(byName.get(`${bundle}/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework`)?.method).toBe(8)
+        expect(byName.has("extra.txt")).toBe(true)
+        // only the bundle directory carries a time: every other entry has 7-Zip's "none" (time 0 on 1980-01-01)
+        expect(entries.filter(it => it.times[1] !== 0x21 || it.times[3] !== 0x21).map(it => it.name)).toEqual([`${bundle}/`])
+
+        if (process.platform !== "darwin") {
+          return
+        }
+        const extractDir = await context.tmpDir.createTempDir({ prefix: "mac-zip-store-asar" })
+        await exec("ditto", ["-x", "-k", zipFile, extractDir])
+        const extractedApp = path.join(extractDir, bundle)
+        await exec("codesign", ["--verify", "--deep", "--strict", extractedApp])
+        expect((await fs.stat(path.join(extractedApp, "Contents", "Resources", "app.asar"))).mtime.getFullYear()).toBeLessThanOrEqual(1980)
+        // LaunchServices only reads the Info.plist of an updated app again when the bundle's date changed
+        expect((await fs.stat(extractedApp)).mtime.getFullYear()).toBeGreaterThan(2000)
       },
     }
   )

@@ -418,7 +418,7 @@
       "properties": {
         "contentAlignment": {
           "default": 0,
-          "description": "Align the start of every packed file's content inside `app.asar` to a multiple of this many bytes\n(zero padding between files). Off when unset or `0`.\n\nMeant for differential updates with `nsis.differentialPackage: \"store-asar\"`: the asar header stores\nevery file's absolute content offset, so without alignment a change that grows a file by a single byte\nshifts the offset of every later file and most of the header has to be re-downloaded. With alignment\na file can grow within its slot and no other offset moves. Measured on a 32 MB asar with 3,000 files:\n`512` cut a small length-changing edit from 414 KB to 139 KB of differential download for 2.2 % more\nasar size. Padding does not help when a file is added or removed (a new header entry shifts all later\noffsets) or when growth crosses the slot. File order, sizes and per-file integrity are unchanged;\nElectron and `@electron/asar` read files by offset + size and ignore the gaps.\n\nMust be a positive integer; values above 64 KiB log a warning because every file is padded up to the\nboundary. The alignment is applied when electron-builder packs `app.asar`, so it is lost when the\narchive is rebuilt afterwards: macOS universal builds with `mac.universal.mergeASARs` (the default)\nrepack the merged asar, and `--prepackaged` skips packing entirely.",
+          "description": "Align the start of every packed file's content inside `app.asar` to a multiple of this many bytes\n(zero padding between files). Off when unset or `0`.\n\nMeant for differential updates with `nsis.differentialPackage: \"store-asar\"` or `mac.differentialPackage: \"store-asar\"`: the asar header stores\nevery file's absolute content offset, so without alignment a change that grows a file by a single byte\nshifts the offset of every later file and most of the header has to be re-downloaded. With alignment\na file can grow within its slot and no other offset moves. Measured on a 32 MB asar with 3,000 files:\n`512` cut a small length-changing edit from 414 KB to 139 KB of differential download for 2.2 % more\nasar size. Padding does not help when a file is added or removed (a new header entry shifts all later\noffsets) or when growth crosses the slot. File order, sizes and per-file integrity are unchanged;\nElectron and `@electron/asar` read files by offset + size and ignore the gaps.\n\nMust be a positive integer; values above 64 KiB log a warning because every file is padded up to the\nboundary. The alignment is applied when electron-builder packs `app.asar`, so it is lost when the\narchive is rebuilt afterwards: macOS universal builds with `mac.universal.mergeASARs` (the default)\nrepack the merged asar, and `--prepackaged` skips packing entirely.",
           "type": [
             "null",
             "number"
@@ -2969,7 +2969,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and whether `mac.differentialPackage: \"store-asar\"` is allowed (not for a range that includes\nversions before 6.3.0), and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -3547,6 +3547,22 @@
           "description": "Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.\nThis does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).",
           "type": "boolean"
         },
+        "differentialPackage": {
+          "anyOf": [
+            {
+              "enum": [
+                "compressed",
+                "store-asar"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "compressed",
+          "description": "How the `zip` target, the file electron-updater downloads on macOS, is laid out for differential updates.\n\n- `\"compressed\"` (the default) — every file deflated, every entry dated when it was built.\n- `\"store-asar\"` — `Contents/Resources/app.asar` is stored uncompressed and no entry but the app bundle's own carries a\n  modification time. A deflated `app.asar` usually changes from the first changed byte to its end, so an app-code\n  change downloads most of it again; stored, only its changed blocks are downloaded, and the block map cuts its bytes\n  finer (what `nsis.differentialPackage: \"store-asar\"` does for the NSIS package). A zip entry's time sits in front of\n  the entry's data, so every directory and file that a build dates anew starts with a changed block; without the\n  times, what did not change is byte-identical in two releases. Pair it with `asar.contentAlignment` (e.g. `512`).\n\nUniversal apps: with `mac.universal.mergeASARs` (the default) the merged `app.asar` is stored, but the merge re-packs it, so\n`asar.contentAlignment` does not apply to it. With `mergeASARs: false` and slices whose asars differ, `app-x64.asar` and\n`app-arm64.asar` (the app code, aligned as packed) are stored as well as the small `app.asar` that picks one of them.\n\nTrade-offs of `\"store-asar\"`: the zip grows by what deflating `app.asar` saved, and so does every full download (the\nfirst update after an install, or one without the previous zip in the updater's cache); the files of the unpacked app\nare dated 1980-01-01, only the app bundle keeps its date; the first update from a `\"compressed\"` zip downloads the\nstored asar whole, and so does the first update after the block map format changes (see `blockmap`); tools that detect\nchanges by size and modification time (rsync without `--checksum`, some backup tools) can miss a changed file of the\ninstalled app. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or\nhow a zip compresses. Without an `app.asar` (`asar: false`) only the times change.\n\nNeeds electron-updater 6.3.0 or later in the installed apps (earlier versions download the zip in full, so a larger\nzip only costs them more): the build fails when `electronUpdaterCompatibility` includes earlier versions. The build also\nfails on a macOS build host when the path of the zipped app (the project directory, `directories.output` or any other\ndirectory above the `.app`, or the product name) is not NFC-normalized (such a zip is not written by 7-Zip).\nApplies to the `zip` target of `mac` only."
+        },
         "electronLanguages": {
           "anyOf": [
             {
@@ -3563,7 +3579,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and whether `mac.differentialPackage: \"store-asar\"` is allowed (not for a range that includes\nversions before 6.3.0), and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -3978,6 +3994,22 @@
           "description": "Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.\nThis does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).",
           "type": "boolean"
         },
+        "differentialPackage": {
+          "anyOf": [
+            {
+              "enum": [
+                "compressed",
+                "store-asar"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "compressed",
+          "description": "How the `zip` target, the file electron-updater downloads on macOS, is laid out for differential updates.\n\n- `\"compressed\"` (the default) — every file deflated, every entry dated when it was built.\n- `\"store-asar\"` — `Contents/Resources/app.asar` is stored uncompressed and no entry but the app bundle's own carries a\n  modification time. A deflated `app.asar` usually changes from the first changed byte to its end, so an app-code\n  change downloads most of it again; stored, only its changed blocks are downloaded, and the block map cuts its bytes\n  finer (what `nsis.differentialPackage: \"store-asar\"` does for the NSIS package). A zip entry's time sits in front of\n  the entry's data, so every directory and file that a build dates anew starts with a changed block; without the\n  times, what did not change is byte-identical in two releases. Pair it with `asar.contentAlignment` (e.g. `512`).\n\nUniversal apps: with `mac.universal.mergeASARs` (the default) the merged `app.asar` is stored, but the merge re-packs it, so\n`asar.contentAlignment` does not apply to it. With `mergeASARs: false` and slices whose asars differ, `app-x64.asar` and\n`app-arm64.asar` (the app code, aligned as packed) are stored as well as the small `app.asar` that picks one of them.\n\nTrade-offs of `\"store-asar\"`: the zip grows by what deflating `app.asar` saved, and so does every full download (the\nfirst update after an install, or one without the previous zip in the updater's cache); the files of the unpacked app\nare dated 1980-01-01, only the app bundle keeps its date; the first update from a `\"compressed\"` zip downloads the\nstored asar whole, and so does the first update after the block map format changes (see `blockmap`); tools that detect\nchanges by size and modification time (rsync without `--checksum`, some backup tools) can miss a changed file of the\ninstalled app. The code signature, the notarization ticket and Gatekeeper's assessment do not cover file times or\nhow a zip compresses. Without an `app.asar` (`asar: false`) only the times change.\n\nNeeds electron-updater 6.3.0 or later in the installed apps (earlier versions download the zip in full, so a larger\nzip only costs them more): the build fails when `electronUpdaterCompatibility` includes earlier versions. The build also\nfails on a macOS build host when the path of the zipped app (the project directory, `directories.output` or any other\ndirectory above the `.app`, or the product name) is not NFC-normalized (such a zip is not written by 7-Zip).\nApplies to the `zip` target of `mac` only."
+        },
         "electronLanguages": {
           "anyOf": [
             {
@@ -3994,7 +4026,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and whether `mac.differentialPackage: \"store-asar\"` is allowed (not for a range that includes\nversions before 6.3.0), and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -9452,7 +9484,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and whether `mac.differentialPackage: \"store-asar\"` is allowed (not for a range that includes\nversions before 6.3.0), and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -10249,7 +10281,7 @@
           "type": "null"
         }
       ],
-      "description": "Format of the `<artifact>.blockmap` file published next to installers and update archives, which electron-updater reads for\ndifferential downloads. The map is read by the updater already installed in your users' apps, so the format follows\n`electronUpdaterCompatibility` (default `\">=7\"`):\n\n- unset: `\"v3\"` when `electronUpdaterCompatibility` includes only electron-updater 7 and later, else `\"v2\"`, with a build\n  warning.\n- `\"v3\"`: a binary block map that electron-updater fetches in parts with HTTP `Range` requests (only the parts that changed\n  since the installed version), with finer blocks for stored members such as an uncompressed `app.asar`. Needs electron-updater\n  7 or later: with an `electronUpdaterCompatibility` that includes earlier versions, the build fails.\n- `\"v2\"`: the gzipped JSON block map every electron-updater version reads, downloaded in full on every update; the package and\n  block map are the same as electron-builder 26 wrote.\n- `\"latest\"`: the newest format the `electronUpdaterCompatibility` range supports (currently the same as unset). A future\n  format may then cost one full download per user, as below.\n\nApps whose electron-updater cannot read a release's format download that update in full once; the next one is differential\nagain, or with an artifact name without `${version}` the one after it. Switching between `\"v2\"` and `\"v3\"` does not cost a\nfull download with electron-updater 7.0.0-alpha.14 and later: both formats cut the same blocks and hash them alike, so the\ncached map of one format is compared with the new map of the other. Only the bytes of a stored member (`nsis.differentialPackage: \"store-asar\"`),\nwhich `\"v3\"` cuts into finer blocks, are downloaded whole by that first update.\n\nCompressed bytes (a compressed app package, a zip) are cut into the same 8/16/32 KiB blocks in both formats, so `\"v3\"`\ndownloads the same data for them as `\"v2\"` (compressed data changes from a change up to the end of its compressed stream,\nwhatever the format); it only makes the map smaller (about 10 instead of 22 bytes per block) and fetched in parts.\n\nBlock maps embedded in an artifact (AppImage, the NSIS web installer's app package) are always `\"v2\"`.\nSee [the v27 notes](https://www.electron.build/docs/migration/v27-build-changes#block-map-format-follows-electronupdatercompatibility)."
+      "description": "Format of the `<artifact>.blockmap` file published next to installers and update archives, which electron-updater reads for\ndifferential downloads. The map is read by the updater already installed in your users' apps, so the format follows\n`electronUpdaterCompatibility` (default `\">=7\"`):\n\n- unset: `\"v3\"` when `electronUpdaterCompatibility` includes only electron-updater 7 and later, else `\"v2\"`, with a build\n  warning.\n- `\"v3\"`: a binary block map that electron-updater fetches in parts with HTTP `Range` requests (only the parts that changed\n  since the installed version), with finer blocks for stored members such as an uncompressed `app.asar`. Needs electron-updater\n  7 or later: with an `electronUpdaterCompatibility` that includes earlier versions, the build fails.\n- `\"v2\"`: the gzipped JSON block map every electron-updater version reads, downloaded in full on every update; the package and\n  block map are the same as electron-builder 26 wrote.\n- `\"latest\"`: the newest format the `electronUpdaterCompatibility` range supports (currently the same as unset). A future\n  format may then cost one full download per user, as below.\n\nApps whose electron-updater cannot read a release's format download that update in full once; the next one is differential\nagain, or with an artifact name without `${version}` the one after it. Switching between `\"v2\"` and `\"v3\"` does not cost a\nfull download with electron-updater 7.0.0-alpha.14 and later: both formats cut the same blocks and hash them alike, so the\ncached map of one format is compared with the new map of the other. Only the bytes of a stored member (`nsis.differentialPackage: \"store-asar\"`, `mac.differentialPackage: \"store-asar\"`),\nwhich `\"v3\"` cuts into finer blocks, are downloaded whole by that first update.\n\nCompressed bytes (a compressed app package, a zip) are cut into the same 8/16/32 KiB blocks in both formats, so `\"v3\"`\ndownloads the same data for them as `\"v2\"` (compressed data changes from a change up to the end of its compressed stream,\nwhatever the format); it only makes the map smaller (about 10 instead of 22 bytes per block) and fetched in parts.\n\nBlock maps embedded in an artifact (AppImage, the NSIS web installer's app package) are always `\"v2\"`.\nSee [the v27 notes](https://www.electron.build/docs/migration/v27-build-changes#block-map-format-follows-electronupdatercompatibility)."
     },
     "buildNumber": {
       "description": "The build number.\n\nMaps to the `--iteration` flag for FPM-based Linux targets and is appended to the version\nstring in `CFBundleVersion` (macOS) and `FileVersion` (Windows) when {@link buildVersion} is\nnot set explicitly.\n\nIf not set, falls back to the first defined environment variable among:\n`BUILD_NUMBER`, `TRAVIS_BUILD_NUMBER`, `APPVEYOR_BUILD_NUMBER`, `CIRCLE_BUILD_NUM`,\n`BUILD_BUILDNUMBER`, `CI_PIPELINE_IID`.",
@@ -10415,7 +10447,7 @@
     },
     "electronUpdaterCompatibility": {
       "default": ">=7",
-      "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+      "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and whether `mac.differentialPackage: \"store-asar\"` is allowed (not for a range that includes\nversions before 6.3.0), and the build fails when the app's electron-updater does not satisfy it.",
       "type": [
         "null",
         "string"

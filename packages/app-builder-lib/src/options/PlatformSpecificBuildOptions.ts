@@ -60,7 +60,7 @@ export interface AsarOptions {
    * Align the start of every packed file's content inside `app.asar` to a multiple of this many bytes
    * (zero padding between files). Off when unset or `0`.
    *
-   * Meant for differential updates with `nsis.differentialPackage: "store-asar"`: the asar header stores
+   * Meant for differential updates with `nsis.differentialPackage: "store-asar"` or `mac.differentialPackage: "store-asar"`: the asar header stores
    * every file's absolute content offset, so without alignment a change that grows a file by a single byte
    * shifts the offset of every later file and most of the header has to be re-downloaded. With alignment
    * a file can grow within its slot and no other offset moves. Measured on a 32 MB asar with 3,000 files:
@@ -394,7 +394,8 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
   /**
    * The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the
    * electron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the
-   * `.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.
+   * `.blockmap` format (see `blockmap`) and whether `mac.differentialPackage: "store-asar"` is allowed (not for a range that includes
+   * versions before 6.3.0), and the build fails when the app's electron-updater does not satisfy it.
    * @default >=7
    */
   readonly electronUpdaterCompatibility?: string | null
