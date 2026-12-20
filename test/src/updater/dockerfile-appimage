@@ -58,10 +58,13 @@ RUN echo "user_allow_other" >> /etc/fuse.conf
 # Allow AppImages to run without sudo (needed for fuse)
 RUN ln -s /usr/bin/fuse3 /usr/bin/fuse || true
 
-# Run the NodeSource setup from a file so its failure fails the build, and check that nodejs came from NodeSource (22), not the distro.
-# The setup script runs apt-get update itself and is safe to re-run, so retry it like the apt-get updates above.
+# Run the NodeSource setup from a file and retry it like the apt-get updates above (it is safe to re-run).
+# The script can exit 0 even when its own apt update fails, so only stop retrying once its keyring and sources file exist.
+# The node --version check below makes sure nodejs came from NodeSource (22), not the distro.
 RUN for i in 1 2 3; do \
-      curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_22.x && bash /tmp/nodesource_setup.sh && break; \
+      rm -f /usr/share/keyrings/nodesource.gpg /etc/apt/sources.list.d/nodesource.sources; \
+      curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_22.x && bash /tmp/nodesource_setup.sh && \
+        test -s /usr/share/keyrings/nodesource.gpg && test -f /etc/apt/sources.list.d/nodesource.sources && break; \
       [ "$i" = 3 ] && exit 1; sleep 15; \
     done && \
     rm /tmp/nodesource_setup.sh
