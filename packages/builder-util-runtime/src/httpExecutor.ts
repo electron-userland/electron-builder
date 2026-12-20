@@ -165,6 +165,9 @@ export interface DownloadOptions {
    */
   readonly maxSize?: number | null
 
+  /** @internal Append a validated suffix to a file containing the first offset bytes. */
+  readonly resume?: { readonly offset: number; readonly size: number }
+
   readonly cancellationToken: CancellationToken
 
   // noinspection JSUnusedLocalSymbols
@@ -532,6 +535,19 @@ Please double check that your authentication token is correct. Due to security r
         options.responseHandler(response, options.callback, () => request.abort())
         return
       }
+      const resume = options.options.resume
+      if (resume != null) {
+        const encoding = safeGetHeader(response, "content-encoding")
+        if (
+          code !== 206 ||
+          safeGetHeader(response, "content-range") !== `bytes ${resume.offset}-${resume.size - 1}/${resume.size}` ||
+          (encoding != null && String(encoding).toLowerCase() !== "identity")
+        ) {
+          options.callback(newError("The server did not return the requested update range", "ERR_UPDATER_INVALID_DOWNLOAD_RANGE"))
+          request.abort()
+          return
+        }
+      }
       reportFailure = configurePipes(options, response, () => request.abort())
     })
     this.addErrorAndTimeoutHandlers(request, error => reportFailure(error), requestOptions.timeout)
@@ -892,9 +908,10 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
   }
 
   const streams: Array<any> = []
-  const maxSize = options.options.maxSize
+  const resume = options.options.resume
+  const maxSize = resume?.size ?? options.options.maxSize
   if (typeof maxSize === "number" && maxSize >= 0) {
-    let receivedSize = 0
+    let receivedSize = resume?.offset ?? 0
     const sizeLimit = new Transform({
       transform(chunk: Buffer, _encoding, callback) {
         receivedSize += chunk.length
@@ -916,9 +933,19 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
     streams.push(sizeLimit)
   }
   if (options.options.onProgress != null) {
-    const contentLength = safeGetHeader(response, "content-length")
-    if (contentLength != null) {
-      streams.push(new ProgressCallbackTransform(parseInt(contentLength, 10), options.options.cancellationToken, options.options.onProgress))
+    const onProgress = options.options.onProgress
+    if (resume != null) {
+      streams.push(
+        new ProgressCallbackTransform(resume.size - resume.offset, options.options.cancellationToken, progress => {
+          const transferred = resume.offset + progress.transferred
+          onProgress({ ...progress, transferred, total: resume.size, percent: (transferred / resume.size) * 100 })
+        })
+      )
+    } else {
+      const contentLength = safeGetHeader(response, "content-length")
+      if (contentLength != null) {
+        streams.push(new ProgressCallbackTransform(parseInt(contentLength, 10), options.options.cancellationToken, onProgress))
+      }
     }
   }
 
@@ -929,7 +956,7 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
     streams.push(new DigestTransform(options.options.sha2, "sha256", "hex"))
   }
 
-  const fileOut = createWriteStream(destination)
+  const fileOut = createWriteStream(destination, resume == null ? undefined : { flags: "a" })
   streams.push(fileOut)
 
   // A failure is reported once the destination is closed. createWriteStream opens the file asynchronously: reported before, a caller

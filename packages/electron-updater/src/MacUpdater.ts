@@ -8,6 +8,7 @@ import fsExtra from "fs-extra"
 import { createReadStream } from "fs"
 import * as path from "path"
 import { createServer, IncomingMessage, Server, ServerResponse } from "http"
+import { downloadMacZip, getMacZipCheckpoint } from "./macZipDownload.js"
 import { AppAdapter } from "./AppAdapter.js"
 import { AppUpdater, DownloadUpdateOptions } from "./AppUpdater.js"
 import { QuitAndInstallOptions, ResolvedUpdateFileInfo, DownloadExecutorResult } from "./types.js"
@@ -111,7 +112,9 @@ export class MacUpdater extends AppUpdater {
       fileInfo: zipFileInfo,
       downloadUpdateOptions,
       task: async (destinationFile, downloadOptions) => {
-        const cachedUpdateFilePath = path.join((await this.getOrCreateDownloadHelper()).cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
+        const { cacheDir } = await this.getOrCreateDownloadHelper()
+        const checkpoint = await getMacZipCheckpoint(cacheDir, zipFileInfo.info, downloadOptions)
+        const cachedUpdateFilePath = path.join(cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
         const canDifferentialDownload = () => {
           if (!fsExtra.pathExistsSync(cachedUpdateFilePath)) {
             this.log.info("Unable to locate previous update.zip for differential download (is this first install?), falling back to full download")
@@ -120,14 +123,14 @@ export class MacUpdater extends AppUpdater {
           return !downloadUpdateOptions.disableDifferentialDownload
         }
         let differentialDownloadFailed = true
-        if (canDifferentialDownload()) {
+        if ((checkpoint == null || !(await fsExtra.pathExists(checkpoint))) && canDifferentialDownload()) {
           differentialDownloadFailed = await this.differentialDownloadInstaller(zipFileInfo, downloadUpdateOptions, destinationFile, provider, CURRENT_MAC_APP_ZIP_FILE_NAME)
           // only report a result when a differential download was actually attempted
           this.log.info(`Differential download ${differentialDownloadFailed ? "failed" : "succeeded"}`)
         }
 
         if (differentialDownloadFailed) {
-          await this.httpExecutor.download(zipFileInfo.url, destinationFile, downloadOptions)
+          await downloadMacZip(this.httpExecutor, zipFileInfo, destinationFile, downloadOptions, checkpoint)
         }
       },
       done: async event => {

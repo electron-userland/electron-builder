@@ -253,8 +253,8 @@ function addIdleTimeout(request: ClientRequest, reject: (error: Error) => void, 
     timer = setTimeout(() => {
       timer = null
       isDone = true
+      reject(newError("Request timed out", "ERR_UPDATER_REQUEST_TIMEOUT"))
       request.abort()
-      reject(new Error("Request timed out"))
     }, timeout)
   }
 
