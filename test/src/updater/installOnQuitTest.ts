@@ -4,6 +4,7 @@ import { createHash } from "crypto"
 import { EventEmitter } from "events"
 import { readFile } from "fs/promises"
 import { outputFile, pathExists } from "fs-extra"
+import Module from "module"
 import * as path from "path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { DebUpdater, NsisUpdater, PacmanUpdater, RpmUpdater } from "electron-updater"
@@ -1074,18 +1075,109 @@ describe("install on quit", { concurrent: false }, () => {
     })
   })
 
-  test("NSIS keeps installing in the quit handler, which never cancels the quit", async () => {
+  test.each([false, true])("NSIS installs on quit in the quit handler, which never cancels the quit (cancelQuitOnInstallFailure: %s)", async cancelQuitOnInstallFailure => {
     await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
     const app = makeStubApp()
     const updater = new NsisUpdater(null, app)
     updater.logger = log
+    updater.cancelQuitOnInstallFailure = cancelQuitOnInstallFailure
     ;(updater as any).downloadedUpdateHelper = helper
     const doInstall = vi.spyOn(updater as any, "doInstall").mockReturnValue(false)
     ;(updater as any).addQuitHandler()
+    // a will-quit listener of the app, registered after the updater's
+    const installCallsOnWillQuit: number[] = []
+    app.onWillQuit?.(() => installCallsOnWillQuit.push(doInstall.mock.calls.length))
 
-    expect(app.willQuitHandlerCount()).toBe(0)
     expect(app.quitApp()).toBe(true)
+    expect(installCallsOnWillQuit).toEqual([0])
     expect(doInstall).toHaveBeenCalledTimes(1)
+  })
+
+  describe("NSIS: a quit while quitAndInstall verifies the installer's signature", () => {
+    const nsisInstaller = () => path.join(helper.cacheDirForPendingUpdate, "TestApp-Setup-1.0.1.exe")
+
+    /**
+     * An NsisUpdater whose update finished downloading in this session. The installer start is stubbed, and the signature verification
+     * right before it, which can take up to a minute on Windows, settles with what the test passes to `finishVerification`.
+     */
+    function createVerifyingNsisUpdater(app: StubApp, options: { cancelQuitOnInstallFailure?: boolean } = {}) {
+      const updater = new NsisUpdater(null, app)
+      updater.logger = log
+      updater.cancelQuitOnInstallFailure = options.cancelQuitOnInstallFailure ?? false
+      ;(updater as any).downloadedUpdateHelper = helper
+      const errors: Error[] = []
+      updater.on("error", (error: Error) => errors.push(error))
+      const spawnLog = vi.spyOn(updater as any, "spawnLog").mockResolvedValue(true)
+      let settle: (result: VerifyUpdateFileResult) => void = () => {}
+      vi.spyOn(updater as unknown as { verifySignature: () => Promise<VerifyUpdateFileResult> }, "verifySignature").mockReturnValue(
+        new Promise<VerifyUpdateFileResult>(resolve => (settle = resolve))
+      )
+      // once the install succeeded, quitAndInstall emits before-quit-for-update on Electron's autoUpdater, then quits
+      const load = (Module as any)._load
+      vi.spyOn(Module as any, "_load").mockImplementation(function (this: unknown, request: unknown, ...rest: Array<unknown>) {
+        return request === "electron" ? { autoUpdater: new EventEmitter() } : load.call(this, request, ...rest)
+      })
+      ;(updater as any).addQuitHandler()
+      return { updater, errors, spawnLog, finishVerification: (result: VerifyUpdateFileResult) => settle(result) }
+    }
+
+    test("waits until the installer started, then the app quits once", async () => {
+      await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+      const app = makeStubApp()
+      const { updater, errors, spawnLog, finishVerification } = createVerifyingNsisUpdater(app)
+
+      updater.quitAndInstall({ isSilent: true })
+      // the app closes its last window, or calls app.quit(), while the signature is verified
+      expect(app.quitApp()).toBe(false)
+      expect(app.quitApp()).toBe(false)
+      expect(spawnLog).not.toHaveBeenCalled()
+
+      finishVerification({ response: "success" })
+      await flush()
+      await flush()
+
+      expect(spawnLog).toHaveBeenCalledTimes(1)
+      expect(spawnLog).toHaveBeenCalledWith(nsisInstaller(), ["--updated", "/S"])
+      expect(errors).toEqual([])
+      expect(app.quitCalls).toBe(1)
+      // the quit that app.quit() starts proceeds, and starts no other installer
+      expect(app.quitApp()).toBe(true)
+      expect(spawnLog).toHaveBeenCalledTimes(1)
+    })
+
+    test.each([false, true])(
+      "when the verification fails, starts no installer, emits error, and the quit that waited proceeds (cancelQuitOnInstallFailure: %s)",
+      async cancelQuitOnInstallFailure => {
+        await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+        const app = makeStubApp()
+        const { updater, errors, spawnLog, finishVerification } = createVerifyingNsisUpdater(app, { cancelQuitOnInstallFailure })
+
+        updater.quitAndInstall({ isSilent: true })
+        expect(app.quitApp()).toBe(false)
+
+        finishVerification({ response: "failure", message: "signed by someone else" })
+        await flush()
+        await flush()
+
+        expect(spawnLog).not.toHaveBeenCalled()
+        expect(errors.map(it => (it as any).code)).toEqual(["ERR_UPDATER_INVALID_SIGNATURE"])
+        expect(app.quitCalls).toBe(1)
+        expect(app.quitApp()).toBe(true)
+        expect(spawnLog).not.toHaveBeenCalled()
+      }
+    )
+
+    test("does not wait when the OS session ends", async () => {
+      await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+      const app = makeStubApp()
+      const { updater, spawnLog } = createVerifyingNsisUpdater(app)
+
+      updater.quitAndInstall({ isSilent: true })
+      app.emitSessionEnd()
+
+      expect(app.quitApp()).toBe(true)
+      expect(spawnLog).not.toHaveBeenCalled()
+    })
   })
 
   // the downloaded update sits in the pending directory, which the user can write to, until it is installed

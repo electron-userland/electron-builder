@@ -406,11 +406,12 @@ export abstract class BaseUpdater extends AppUpdater {
   }
 
   /**
-   * Whether a quit can be cancelled for this target (see {@link handleWillQuit}): a quit waits for an install that is
-   * running, and with {@link cancelQuitOnInstallFailure} the install on quit runs while the quit can still be cancelled,
-   * which a failed install then does. Only for targets whose {@link doInstall} has finished, and knows whether it
-   * succeeded, when it returns: the Linux package targets. The others always install in the quit itself, which cannot
-   * be cancelled; NSIS, for one, only starts an installer that runs once the app exited.
+   * Whether a failed install can cancel the quit for this target (see {@link handleWillQuit} and {@link endInstall}): with
+   * {@link cancelQuitOnInstallFailure} the install on quit runs while the quit can be cancelled, which a failed install
+   * then does, and a quit that waited for an install that failed stays cancelled. Only for targets whose {@link doInstall}
+   * has finished, and knows whether it succeeded, when it returns: the Linux package targets. The others always install
+   * in the quit itself, which cannot be cancelled; NSIS, for one, only starts an installer that runs once the app exited.
+   * On every target, a quit waits for an install that runs.
    */
   protected get isQuitCancellable(): boolean {
     return false
@@ -524,7 +525,7 @@ export abstract class BaseUpdater extends AppUpdater {
    * A quit that waited for the install (see {@link handleWillQuit}) happens now: once, with one `app.quit()`, which emits
    * `will-quit` again, so a `will-quit` listener that cancelled the deferred quit as well can cancel this one too. Not
    * when the install succeeded and its trigger quits by itself, nor when it failed and {@link cancelQuitOnInstallFailure}
-   * is set: the quit stays cancelled then.
+   * is set on a target where {@link isQuitCancellable}: the quit stays cancelled then.
    */
   private endInstall(install: Installing, isInstalled: boolean, trigger: InstallTrigger): void {
     if (this.installState === install) {
@@ -540,7 +541,7 @@ export abstract class BaseUpdater extends AppUpdater {
     }
     if (isInstalled) {
       this.log.info("The update install finished, quitting")
-    } else if (this.cancelQuitOnInstallFailure) {
+    } else if (this.cancelQuitOnInstallFailure && this.isQuitCancellable) {
       this.log.warn(
         'The update was not installed, so the quit that waited for the install stays cancelled (cancelQuitOnInstallFailure): the app keeps running (its windows are already closed) and an "error" event was emitted. The next quit is not cancelled and does not try to install this update again; call quitAndInstall() to retry.'
       )
@@ -797,7 +798,7 @@ export abstract class BaseUpdater extends AppUpdater {
 
   /**
    * Registers the handler of `hook` unless it is registered already. `register` returns whether it registered it: when
-   * it could not (the app adapter or the target does not support it), a later call tries again.
+   * it could not (the app adapter does not support it), a later call tries again.
    */
   private registerHookOnce(hook: LifecycleHook, register: () => boolean): void {
     if (this.registeredHooks.has(hook)) {
@@ -814,6 +815,13 @@ export abstract class BaseUpdater extends AppUpdater {
    * Checked before the exit code, see {@link handleQuit}.
    */
   private get installOnQuitUnavailableReason(): InstallOnQuitSkip | null {
+    if (this.installState.kind === "installing") {
+      return {
+        level: "info",
+        message:
+          "This quit cannot wait for the update install that runs (app.exit(), or the OS session ends): unless that install finishes, the update stays downloaded and is installed later",
+      }
+    }
     if (this.installState.kind !== "idle") {
       return { level: "info", message: "Update installer has already been triggered. Quitting application." }
     }
@@ -874,8 +882,8 @@ export abstract class BaseUpdater extends AppUpdater {
       return
     }
 
-    // with cancelQuitOnInstallFailure, will-quit installed already, unless the app adapter does not support it or the
-    // app called app.exit(), which skips will-quit
+    // with cancelQuitOnInstallFailure, on a target where isQuitCancellable, will-quit installed already, unless the app
+    // adapter does not support it or the app called app.exit(), which skips will-quit
     if (this.installOnQuit(logger) || !this.isQuitCancellable) {
       return
     }
@@ -907,9 +915,10 @@ export abstract class BaseUpdater extends AppUpdater {
     return isInstalled
   }
 
+  /** Registers, once, {@link handleWillQuit} when the app adapter supports `will-quit`: on every target, a quit waits for an install that runs. */
   private addWillQuitHandler(): void {
     this.registerHookOnce("willQuit", () => {
-      if (!this.isQuitCancellable || this.app.onWillQuit == null) {
+      if (this.app.onWillQuit == null) {
         return false
       }
       this.app.onWillQuit(event => this.handleWillQuit(event))
@@ -940,16 +949,16 @@ export abstract class BaseUpdater extends AppUpdater {
   }
 
   /**
-   * Runs on every quit that can still be cancelled (Electron's `will-quit`: after all windows closed, not for
-   * `app.exit()`), for targets where {@link isQuitCancellable}. It never throws.
+   * Runs on every quit that can be cancelled (Electron's `will-quit`: after all windows closed, not for `app.exit()`), on
+   * every target. It never throws.
    * - While an install runs (an explicit `quitAndInstall()`, the install on launch), the quit waits for it: when it is
-   *   cancelled, the update would be left half installed, and the app would not be relaunched. Once the install settled,
-   *   the quit happens (see {@link endInstall}).
-   * - With {@link cancelQuitOnInstallFailure}, the install on quit runs here rather than in the quit handler, which cannot
-   *   cancel the quit. When it fails (the user dismissed the authentication dialog, for example), an `error` event is
-   *   emitted and logged, and the quit is cancelled: the app keeps running, with its windows closed. No later quit in this
-   *   session tries to install that update again; an explicit `quitAndInstall()` still can, and a different update
-   *   downloaded later is installed on quit.
+   *   cancelled, the update would be left half installed, or its installer not started, and the app would not be
+   *   relaunched. Once the install settled, the quit happens (see {@link endInstall}).
+   * - With {@link cancelQuitOnInstallFailure}, on a target where {@link isQuitCancellable}, the install on quit runs here,
+   *   not in the quit handler, which cannot cancel the quit. When it fails (the user dismissed the authentication dialog,
+   *   for example), an `error` event is emitted and logged, and the quit is cancelled: the app keeps running, with its
+   *   windows closed. No later quit in this session tries to install that update again; an explicit `quitAndInstall()`
+   *   can, and a different update downloaded later is installed on quit.
    *
    * Without that option, the install on quit runs in the quit handler ({@link handleQuit}), as on the other targets:
    * `quit` is only emitted once every `will-quit` listener let the quit through, while here only the listeners that ran
@@ -968,7 +977,7 @@ export abstract class BaseUpdater extends AppUpdater {
 
     const installState = this.installState
     // isInstallOnQuitDue is false while an install runs
-    const isInstallOnQuitHere = this.cancelQuitOnInstallFailure && this.isInstallOnQuitDue
+    const isInstallOnQuitHere = this.cancelQuitOnInstallFailure && this.isQuitCancellable && this.isInstallOnQuitDue
     // a custom app adapter may not tell: then the quit is taken as not cancelled
     if (event.defaultPrevented === true) {
       if (installState.kind === "installing" || isInstallOnQuitHere) {
