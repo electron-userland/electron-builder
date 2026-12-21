@@ -13,21 +13,20 @@ Changes that only matter if you write code that plugs into electron-builder: bui
 
 | Change | Announced | Action required |
 |--------|---|----------------|
-| [All packages are native ESM](#native-esm-output) | — | None for named imports from the package root in the build tools; deep imports: see [below](#deep-imports); default imports: see [Native ESM output](#native-esm-output); electron-updater in the app: see [Runtime](./v27-runtime-changes.md#electron-updater-esm) |
+| [All packages are native ESM](#native-esm-output) | TS error (CommonJS with `node16`) | None for named imports from the package root in the build tools; TypeScript in a CommonJS project: `"module": "nodenext"` (TypeScript 5.8 or later) or `"commonjs"`; deep imports: see [below](#deep-imports); default imports: see [Native ESM output](#native-esm-output); electron-updater in the app: see [Runtime](./v27-runtime-changes.md#electron-updater-esm) |
 | [Only the package root is exported](#deep-imports) | Import error | Import from the package root instead of `<package>/out/…` |
 | [`electron-forge-maker-*` are now ESM](#electron-forge-maker-plugins) | — | None — same API, same export shape |
 | [`devMetadata` / `extraMetadata` in `PackagerOptions` removed](#devmetadata-extrametadata-programmatic-packageroptions) | Fails build | Use `config` / `config.extraMetadata` |
 | [`PlatformPackager.info` & `platformSpecificBuildOptions` now `protected`](#programmatic-plugin-author-api-changes) | TS error | Plugin authors: hard break — `.info` no longer compiles externally; use the new pass-through getters |
-| [ProtonFramework & LibUiFramework removed](#removed-exports) | Import / TS error | Migrate to an Electron-based build setup |
-| [Renamed type exports (`ElectronDownloadOptions`, `WindowsAzureSigningConfiguration`, …)](#removed-exports) | TS error | Import the new names — no compat aliases |
-| [`SnapOptions`, `ProtonFramework`, `LibUiFramework` exports removed](#removed-exports) | Import / TS error | Use the `snapcraft` config shape / Electron framework |
+| [Other `PlatformPackager` and `MacPackager` signatures](#other-platformpackager-and-macpackager-signatures) | TS error | Update code that calls or overrides `doSignAfterPack`, `applyCommonInfo`, `doSign` or `signMas`, or passes `normalizeNfd` to the `AppInfo` constructor |
+| [Renamed type exports (`ElectronDownloadOptions`, `WindowsAzureSigningConfiguration`, …)](#renamed-type-exports) | TS error | Import the new names — no compat aliases |
+| [`SnapOptions`, `CustomNsisBinary`, `getUserDefinedCacheDir` and `resolveEnvToolsetPath` exports removed](#removed-exports) | TS error, import error | Type the `snapcraft` config with `SnapcraftOptions` (app-builder-lib) or `Configuration["snapcraft"]`; use `ToolsetCustom` for `toolsets.nsis`; read `process.env.ELECTRON_BUILDER_CACHE` |
 | [builder-util-runtime: a cross-origin header policy per `HttpExecutor`](#builder-util-runtime-cross-origin-headers) | — | None: new, optional APIs. Pass a `CrossOriginHeaderPolicy` to an `HttpExecutor`'s constructor to choose the headers a redirect to another origin sends |
 | [builder-util-runtime: a redirect to another origin sends only the headers that carry no credential](#builder-util-runtime-default-cross-origin-headers) | Warns / silent | Custom publishers: if a server on another origin needs one of your headers after a redirect, send the request to it yourself, or pass a `CrossOriginHeaderPolicy` |
 | [Custom electron-updater providers return a URL from `feedBaseUrl`](#custom-provider-feed-base-url) | TS error, runtime error | Return the feed URL from `Provider.feedBaseUrl`; anything else, `null` included, fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` |
 | [Hooks reading `files` / `extraResources` / `extraFiles`](#hooks-reading-file-options) | Warns / fails | Read and write `fileOptions.files` / `.extraResources` / `.extraFiles` instead; assigning a flat key throws |
-| [`afterSign` runs only when something was signed](#aftersign-runs-only-when-signed) | Warns, TS error | Move steps that must run in unsigned builds to `afterPack`; a `signApp` override returns a `SigningResult` |
+| [`afterSign` runs only when something was signed](#aftersign-runs-only-when-signed) | Warns, TS error | Move steps that must run in unsigned builds to `afterPack`; a `signApp` override returns a `SigningResult`; test a `signIf` result with `isSignResultSigned()` |
 | [Programs started through builder-util or `packager.vm` get no credential variables](#child-processes-get-no-credential-variables) | Info log | Only for a hook or plugin that starts a program on Windows through builder-util's `exec` / `spawn` or `packager.vm` without an `env`, where the program reads a credential from the environment: pass `env: { ...process.env, … }` (builder-util's `exec` / `spawn`) or only the variables it needs (`packager.vm`'s `exec`) |
-| [NSIS `customInstallMode` macro guard casing corrected](#nsis-custominstallmode-macro-guard-casing-corrected) | Silent | Rename a `customInstallmode` (lowercase `m`) macro definition in custom NSIS scripts to the documented `customInstallMode` |
 | [Linux maintainer-script EJS syntax removed](#linux-maintainer-script-ejs-template-syntax) | Fails build | Use `${var}` instead of `<%= var %>` |
 
 ---
@@ -36,7 +35,7 @@ Changes that only matter if you write code that plugs into electron-builder: bui
 
 ### Native ESM output {#native-esm-output}
 
-**How you'll find out:** Nothing to announce: `require()` keeps working on Node.js 22.12+.
+**How you'll find out:** `require()` works on Node.js 22.12+; a CommonJS TypeScript project with `"module": "node16"` gets a TypeScript error (TS1479).
 
 electron-builder packages now ship as native ES modules. On **Node >=22.12.0** both styles continue to work:
 
@@ -50,7 +49,7 @@ import { build, Platform } from "electron-builder"
 
 If your project uses `"type": "module"` or ESM imports, no changes are needed. If it uses CJS on Node >=22.12, `require()` continues to work as before. The `build()` function signature is unchanged; a deep import of a file inside a package is not supported (see [Only the package root is exported](#deep-imports)). Default imports are the exception: electron-builder, app-builder-lib, builder-util, builder-util-runtime, dmg-builder and electron-publish have named exports only, so `import electronBuilder from "electron-builder"`, which worked with the CommonJS v26 packages, fails in an ES module; import the names (`import { build } from "electron-builder"`). This covers the build tools, which run on the build machine's Node.js; electron-updater runs in your app, on the Node.js of its Electron version: see [electron-updater 7 is an ES module](./v27-runtime-changes.md#electron-updater-esm) and [electron-updater has named exports only](./v27-runtime-changes.md#electron-updater-named-exports-only).
 
-**`moduleResolution`** — v27 packages include `exports` maps and full TypeScript declarations. `"node"` (legacy), `"node16"`/`"nodenext"`, and `"bundler"` (recommended) all work.
+**`moduleResolution`** — the packages are ES modules with `exports` maps and full TypeScript declarations. In an ES module project (`"type": "module"`, or `.mts` files), `"node16"`, `"nodenext"` and `"bundler"` (recommended) work. In a CommonJS project, TypeScript rejects an import of these packages with `"module": "node16"` (TS1479; TS1541 for `import type`), and with `"nodenext"` on TypeScript older than 5.8: use `"module": "nodenext"` with TypeScript 5.8 or later, `"module": "commonjs"` (`"node"` resolution), `"bundler"` where a bundler or a runner such as tsx compiles the code, or make the file an ES module.
 
 <details>
 <summary>Why native ESM?</summary>
@@ -73,13 +72,13 @@ Every package has an `exports` map, and its compiled files moved from `out/` to 
 
 The four Forge maker plugins (`electron-forge-maker-appimage`, `electron-forge-maker-nsis`, `electron-forge-maker-nsis-web`, `electron-forge-maker-snap`) are now native ES modules. Electron Forge loads them via dynamic `import()` internally, so no config changes are required.
 
-Their default export is now a maker class that Electron Forge 6 and later can load (`{ name: "electron-forge-maker-nsis", config }`) or that you can instantiate (`new MakerNsis(config)`, also a named export); the `config` is the target's options. Calling the default export as an Electron Forge 5 maker function still works. See [Electron Forge Integration](../features/electron-forge.md).
+Their default export is a maker class that Electron Forge 6 and later can load (`{ name: "electron-forge-maker-nsis", config }`) or that you can instantiate (`new MakerNsis(config)`, also a named export); the `config` is the target's options. Calling the default export as an Electron Forge 5 maker function works too. See [Electron Forge Integration](../features/electron-forge.md).
 
 ---
 
 ## Programmatic & plugin-author API changes {#programmatic-plugin-author-api-changes}
 
-> **The `info` and `platformSpecificBuildOptions` changes only affect you if you import from `app-builder-lib` and access the `packager` or `platformPackager` objects directly.** Standard project configurations are unaffected.
+> **The `info` and `platformSpecificBuildOptions` changes only affect TypeScript code (a plugin, a custom target or a hook) that reads them from a `packager` object.** Standard project configurations are unaffected.
 
 ### `devMetadata` / `extraMetadata` (programmatic `PackagerOptions`) {#devmetadata-extrametadata-programmatic-packageroptions}
 
@@ -94,13 +93,15 @@ await build({ targets: Platform.MAC.createTarget(), devMetadata: { … }, extraM
 await build({ targets: Platform.MAC.createTarget(), config: { extraMetadata: { … } } })
 ```
 
+A `devMetadata` key in the configuration fails the build too: move its options to the configuration root.
+
 ### `info: Packager` is now `protected`
 
 **How you'll find out:** **TypeScript error only.** Plain JavaScript keeps working.
 
 `PlatformPackager` exposed a **public** `info: Packager` field in v26. In v27 it is **`protected`** — a **hard compile break**, not a soft deprecation: external code that chains through `.info.` (a custom target, or a plugin importing `app-builder-lib`) no longer type-checks. All commonly-needed properties are now directly accessible on `PlatformPackager` — drop the `.info.` chain:
 
-| Before (deprecated) | After |
+| v26 | v27 |
 |---|---|
 | `packager.info.tempDirManager` | `packager.tempDirManager` |
 | `packager.info.metadata` | `packager.metadata` |
@@ -139,17 +140,23 @@ External consumers should use the two new public helpers instead:
 | `packager.platformSpecificBuildOptions` (direct read) | `packager.platformOptions` |
 | `deepAssign({}, packager.platformSpecificBuildOptions, config.X)` | `packager.getOptionsForTarget<T>("X")` |
 
-`platformOptions` is a typed getter returning the same platform-level config object. `getOptionsForTarget<T>(key)` performs the standard merge of platform options with the named per-target key (e.g. `"appx"`, `"msi"`) and returns the result as `T`. All built-in targets have been migrated; custom targets extending `PlatformPackager` must update any direct `.platformSpecificBuildOptions` access.
+`platformOptions` is a typed getter returning the same platform-level config object. `getOptionsForTarget<T>(key)` performs the standard merge of platform options with the named per-target key (e.g. `"appx"`, `"msi"`) and returns the result as `T`. Code outside a `PlatformPackager` subclass, such as a custom target or a hook, reads `packager.platformOptions`; a subclass keeps `this.platformSpecificBuildOptions`.
+
+### Other `PlatformPackager` and `MacPackager` signatures {#other-platformpackager-and-macpackager-signatures}
+
+**How you'll find out:** **TypeScript error**; in plain JavaScript the arguments of `doSignAfterPack` shift.
+
+`doSignAfterPack` takes `platformType` as its fourth parameter, before `arch`; `MacPackager.applyCommonInfo(appPlist, contentsPath, cascadedOptions)` takes the cascaded `mac`/`mas` options; `MacPackager.doSign(opts, signConfig, identity)` takes the `sign` value of that configuration; `MacPackager.signMas` is removed (override `sign(appPath, arch, targetPlatform)`); the `AppInfo` constructor takes no `normalizeNfd` argument.
 
 ---
 
 ## Removed exports {#removed-exports}
 
-**How you'll find out:** **TypeScript error** for a removed type. Importing a removed class (`ProtonFramework`, `LibUiFramework`) from ESM fails when the module loads; `require()` returns `undefined`.
+**How you'll find out:** **TypeScript error.** In plain JavaScript, an ES module import of a removed builder-util function fails when the module loads, and `require()` returns `undefined` for it.
 
-`ProtonFramework`, `LibUiFramework`, and `SnapOptions` are removed from the public exports of `app-builder-lib` and `electron-builder`. `CustomNsisBinary` is removed from the public exports of `app-builder-lib`, together with the [`customNsisBinary` option](./v27-config-changes.md#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis); use `ToolsetCustom` (for `toolsets.nsis`) instead. Use the Electron framework and the [`snapcraft`](./v27-config-changes.md#snap-snapcraft) config shape respectively. The removed framework support means `framework: "proton" | "libui"` no longer has any effect — see [`framework` removed](./v27-config-changes.md#framework-nodeversion-launchuiversion).
+`SnapOptions` is removed from the public exports of `app-builder-lib` and `electron-builder`: type the `snapcraft` configuration with `SnapcraftOptions` from `app-builder-lib`, or `Configuration["snapcraft"]` (see the [`snapcraft`](./v27-config-changes.md#snap-snapcraft) config shape). `CustomNsisBinary` is removed from the public exports of `app-builder-lib`, together with the [`customNsisBinary` option](./v27-config-changes.md#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis); use `ToolsetCustom` (for `toolsets.nsis`). The `ProtonFramework` and `LibUiFramework` classes, which a build script reached only through `app-builder-lib/out/…` (the package roots never exported them), are deleted with the Proton and LibUI framework support. A `framework` key fails the build, whatever its value; `electron-builder migrate-schema` removes it. electron-builder 27 builds only Electron apps: build a Proton or LibUI app with electron-builder 26 — see [`framework` removed](./v27-config-changes.md#framework-nodeversion-launchuiversion).
 
-builder-util-runtime does not export `HttpExecutor.sensitiveHeaderNames` or `HttpExecutor.removeCrossOriginSensitiveHeaders`, and electron-updater's `ProviderRuntimeOptions` takes no `onCrossOriginHeadersRemoved` callback: use [a cross-origin header policy](#builder-util-runtime-cross-origin-headers) and `HttpExecutor.crossOriginHeaders`.
+builder-util does not export `getUserDefinedCacheDir` or `resolveEnvToolsetPath`: read `process.env.ELECTRON_BUILDER_CACHE` for a cache directory the user set, and supply a custom toolset as a `toolsets.*` `{ url, checksum }` object (see [Toolset env-var overrides removed](./v27-build-changes.md#toolset-env-var-overrides-removed)).
 
 ### Renamed type exports {#renamed-type-exports}
 
@@ -243,11 +250,13 @@ class MyProvider extends Provider<UpdateInfo> {
 
 **How you'll find out:** **Warns during the build** when an `afterSign` hook is configured and nothing was signed, with a link here.
 
-`afterSign` runs after electron-builder or a custom sign hook signed at least one file. It does not run in an unsigned Windows or macOS build: without a certificate, with `win.sign: false`, or, for macOS, in a pull-request build or on a host other than macOS. v26 ran it for every Windows and macOS build.
+`afterSign` runs after electron-builder or a custom sign hook signed at least one file. It does not run in an unsigned Windows or macOS build: without a certificate, with `win.sign: false`, or, for macOS, in a pull-request build or on a host other than macOS. v26 ran it for every Windows and macOS build except a Windows build with `signAndEditExecutable: false`.
 
 A `PlatformPackager` subclass that overrides `signApp` returns a `SigningResult` instead of a boolean: `"signed"`, `"signed:custom"` or a `"skipped:…"` reason. `SigningResult` and `isSignResultSigned` are exported from `app-builder-lib`. In plain JavaScript, an override that returns `true` counts as not signed.
 
-**Action:** move steps that must also run in unsigned builds to `afterPack`. Return a `SigningResult` from a `signApp` override.
+`WinPackager.signIf(file)` resolves a `SigningResult`, and `signFile()` of `WindowsSignToolManager` (`SigntoolSignManager`) a `SignFileResult`, where electron-builder 26 resolved a boolean. Every result is a non-empty string, so a test such as `if (await packager.signIf(file))` is true for a skipped file too: test the result with `isSignResultSigned(result)`.
+
+**Action:** move steps that must also run in unsigned builds to `afterPack`. Return a `SigningResult` from a `signApp` override, and test a `signIf` or `signFile` result with `isSignResultSigned()`.
 
 ### Programs started through builder-util or `packager.vm` get no credential variables {#child-processes-get-no-credential-variables}
 
@@ -262,7 +271,7 @@ A program started through builder-util's `exec`, `spawn`, `doSpawn`, `spawnAndWr
 These are documented on other pages:
 
 - **`afterPack` hooks on macOS:** with Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`. If you sign the app in `afterPack`, or change `app.asar` / `Info.plist` after it, see [the ASAR integrity digest](./v27-runtime-changes.md#macos-asar-integrity-digest).
-- **Custom Windows signing hooks** move to `win.sign.sign` ([config change](./v27-config-changes.md#custom-windows-signing-hooks-move-to-winsignsign)) and now need `win.sign.publisherName` ([build check](./v27-build-changes.md#windows-publishername-is-validated-against-the-signing-certificate)).
+- **Custom Windows signing hooks** move to `win.sign.sign` ([config change](./v27-config-changes.md#custom-windows-signing-hooks-move-to-winsignsign)) and need `win.sign.publisherName` when the build writes `app-update.yml` and `win.verifyUpdateCodeSignature` is not `false` ([build check](./v27-build-changes.md#windows-publishername-is-validated-against-the-signing-certificate)).
 - **Custom macOS signing functions** (`mac.sign: "./customSign.js"`) can no longer sit next to sibling signing options: see [macOS signing → `mac.sign`](./v27-config-changes.md#macos-signing-macsign).
 
 ---
@@ -271,21 +280,11 @@ These are documented on other pages:
 
 A custom NSIS script that hard-codes a file-association ProgID is affected by the [NSIS ProgID format change](./v27-runtime-changes.md#nsis-file-association-progid-format-changed).
 
-### NSIS `customInstallMode` macro guard casing corrected {#nsis-custominstallmode-macro-guard-casing-corrected}
+### NSIS `customInstallMode` macro guard {#nsis-custominstallmode-macro-guard-casing-corrected}
 
-**How you'll find out:** **Silent.**
+**How you'll find out:** Nothing to announce: no action is needed.
 
-The guard around the `customInstallMode` macro in `multiUserUi.nsh` previously checked `!ifmacrodef customInstallmode` (lowercase `m`), while the [documentation](../nsis.md) and the adjacent `!insertmacro customInstallMode` call use `customInstallMode`. In v27 the guard checks the documented name, `customInstallMode`.
-
-**No action is required if** your custom NSIS script (`build/installer.nsh` or `nsis.include`) defines the macro with the documented casing — it is now reliably applied on the install-mode page of assisted multi-user installers (e.g. to set `$isForceMachineInstall`).
-
-**Action is required only if** you defined the macro under the exact lowercase name `customInstallmode`, which relied on the undocumented casing of the old guard — rename the definition to `customInstallMode`:
-
-```nsis
-!macro customInstallMode
-  # set $isForceCurrentInstall or $isForceMachineInstall here
-!macroend
-```
+The guard around the `customInstallMode` macro in `multiUserUi.nsh` uses the documented name, `customInstallMode`. NSIS compares macro names without regard to case, so electron-builder 26 and 27 both insert a `customInstallMode` macro of a custom NSIS script, whatever its casing, on the install-mode page of assisted multi-user installers.
 
 ### Linux maintainer-script EJS template syntax {#linux-maintainer-script-ejs-template-syntax}
 

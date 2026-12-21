@@ -58,7 +58,7 @@ The quickest way through an upgrade is:
 
 1. Run `migrate-schema`.
 2. Run a normal build.
-3. Run a **publishing** build: the signing-key, S3 and update-feed checks only run when publishing.
+3. Run a **publishing** build: the signing-key, S3 and update-feed checks fail the build only when publishing (the signing-key checks also under `forceCodeSigning`).
 4. Follow the links in any errors or warnings.
 5. Check the list below: those changes won't tell you.
 
@@ -83,22 +83,18 @@ The quickest way through an upgrade is:
 | [The `nsis-web` installer verifies its app package](./v27-runtime-changes.md#disablewebinstaller-defaults-to-true) | You run one web installer with a `--package-file` from another build, or start it with a `--package-file` that may not exist (it aborts with exit code `2`) | Runtime |
 | [`verifyUpdateCodeSignature` renamed (shim until v28)](./v27-runtime-changes.md#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Your app sets `verifyUpdateCodeSignature`, or a subclass redeclares `_verifyUpdateCodeSignature` | Runtime |
 | [Docker images moved to `ghcr.io/electron-userland/builder`](./v27-build-changes.md#docker-images-moved-to-ghcr) | You use the `electronuserland/builder` images in `docker run`, `FROM` lines or CI | Build |
-| [macOS names are no longer NFD-normalized](./v27-build-changes.md#macos-productname-and-executablename-are-validated-not-sanitized) | Your product name has accented characters and external tooling matches the bundle filename | Build |
 | [An empty GitHub `tagNamePrefix` is honored](./v27-config-changes.md#githuboptions-gitlaboptions-vprefixedtagname) | You set `tagNamePrefix: ""` (v26 still tagged `v1.2.3`) | Config |
-| [`npm run release` no longer publishes](./v27-build-changes.md#implicit-publish-on-npm-run-release-removed) | Your release script relied on its name to publish | Build |
-| [The embedded update feed follows target-level `publish`](./v27-build-changes.md#app-updateyml-feed-follows-the-update-writing-targets) | You set `publish` on a target (e.g. `nsis.publish`), or the first provider has `publishAutoUpdate: false` | Build |
 | [`latest*.yml` drops the top-level `path` / `sha512`](./v27-build-changes.md#latestyml-drops-legacy-top-level-pathsha512) | App code or tooling reads `info.path` / `info.sha512`, or you still ship electron-updater 2.15 or older | Build |
-| [NSIS `customInstallMode` macro guard casing](./v27-developer-changes.md#nsis-custominstallmode-macro-guard-casing-corrected) | Your custom NSIS script defines `customInstallmode` (lowercase `m`) | Developer |
 | [A builder-util-runtime redirect to another origin sends only the headers that carry no credential](./v27-developer-changes.md#builder-util-runtime-default-cross-origin-headers) | Your code subclasses builder-util-runtime's `HttpExecutor` without a cross-origin header policy, and a server on another origin it is redirected to needs one of your custom headers. builder-util's `NodeHttpExecutor` warns instead | Developer |
 
 ### Info log only {#info-log-only}
 
 | Change | Affects you if | Page |
 |---|---|---|
-| [Toolsets resolve to `"latest"`; Wine is the host install](./v27-build-changes.md#toolset-defaults-resolve-to-latest-newest-bundle) | You build Windows targets on macOS (install Wine), or need a legacy bundle | Build |
+| [Toolsets resolve to `"latest"`; Wine is the host install](./v27-build-changes.md#toolset-defaults-resolve-to-latest-newest-bundle) | On macOS, you build `msi`, `msiWrapped` or `squirrel` targets, sign with Azure Trusted Signing, or build AppX/MSIX or sign from the certificate store without a Parallels VM (install Wine); or you need a legacy bundle | Build |
 | [RPM builds use a bundled `rpmbuild`](./v27-build-changes.md#rpm-builds-use-a-bundled-rpmbuild) | Your `rpm` build relies on host rpm macros (`~/.rpmmacros`, `/etc/rpm`) | Build |
 | [Azure Trusted Signing uses `signtool /dlib`](./v27-build-changes.md#azure-trusted-signing-signtool-dlib-is-the-default) | You need the legacy PowerShell signing path | Build |
-| [`node_modules` are filtered by `cpu` / `os` on every build](./v27-build-changes.md#node_modules-are-now-archos-filtered-on-every-build) | You bundle a cross-arch or cross-OS optional binary on purpose | Build |
+| [`node_modules` are filtered by `cpu` / `os` (except macOS `universal`)](./v27-build-changes.md#node_modules-are-now-archos-filtered-on-every-build) | You bundle a cross-arch or cross-OS optional binary on purpose | Build |
 | [`electron` / `electron-builder` are excluded from the copied `node_modules`](./v27-build-changes.md#redundant-production-dependencies-are-excluded-not-rejected) | You need `electron-builder` inside the app | Build |
 | [Programs started through builder-util or `packager.vm` get no credential variables](./v27-developer-changes.md#child-processes-get-no-credential-variables) | A hook or plugin of yours starts a program on Windows through builder-util's `exec` / `spawn` or `packager.vm` without an `env`, and the program reads a credential such as an API key from the environment | Developer |
 
@@ -142,6 +138,7 @@ The other pages of this section compare electron-builder 27.0.0 and electron-upd
 | [Windows update verification](#prerelease-windows-update-verification) | Installs on electron-updater 7.0.0-alpha.0 to alpha.11 | Where PowerShell may be blocked, assign a native `verifyUpdateFileAuthenticodeSignature` |
 | [An update deferred with `waitUntilNextLaunch` installs at the next launch](#prerelease-wait-until-next-launch) | Apps written for electron-updater 7.0.0-alpha.5 to alpha.13 | Set `autoInstallEvent = "manual"` to install it at a moment the app controls |
 | [`verifyInstallerSignatureOnLaunch` returns a result object](#prerelease-verify-installer-signature-on-launch) | Updater subclasses written for electron-updater 7.0.0-alpha.5 to alpha.8 | Return `{ response: "success" }`, not `null` |
+| `HttpExecutor.sensitiveHeaderNames` and `HttpExecutor.removeCrossOriginSensitiveHeaders` removed | Custom publishers and providers written for builder-util-runtime 10.0.0-alpha.9 to alpha.13 (electron-builder 27.0.0-alpha.10 to alpha.14, electron-updater 7.0.0-alpha.9 to alpha.13) | Pass a `CrossOriginHeaderPolicy` to the `HttpExecutor` constructor, or call `HttpExecutor.crossOriginHeaders` ([cross-origin header policy](./v27-developer-changes.md#builder-util-runtime-cross-origin-headers)) |
 
 ### `toolsets.appimage` `"1.2.0"` withdrawn {#prerelease-appimage-1-2-0}
 

@@ -51,8 +51,8 @@ mac:
       arch: universal
 ```
 
-:::note[v27: arch: "all" now expands to x64 + arm64]
-On Windows and Linux, `arch: "all"` (and the default multi-arch build) expands to **x64 + arm64** in v27 — it no longer includes `ia32`. Request `ia32` (or `armv7l`) explicitly if you still build 32-bit. See [What's New in v27](./migration/whats-new-v27.md).
+:::note[v27: the "all" arch of createTargets() expands to x64 + arm64]
+On Windows and Linux, the `"all"` arch of `createTargets(platforms, type, "all")` expands to **x64 + arm64** in v27; electron-builder 26 expanded it to x64 + ia32. Request `ia32` (or `armv7l`) explicitly if you build 32-bit. See [What's New in v27](./migration/whats-new-v27.md).
 :::
 
 ## macOS: Universal Binaries

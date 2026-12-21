@@ -32,7 +32,7 @@ Each property of `toolsets` corresponds to one downloadable bundle, hosted at [e
 | `wix` | Building `msi` and `msiWrapped` installers (`candle.exe`, `light.exe`, WiX extensions) | `2.0.0` (WiX 3.14.1) |
 
 :::note[Platform notes]
-- **`wine`** is only needed to build **Windows targets on a non-Windows machine**. On Windows it has no effect. It defaults to the **host-installed `wine`** (`"system"`) on both macOS and Linux, so a macOS host that builds Windows targets needs Wine installed (`brew install --cask wine-stable`). See [Host Wine](#host-wine) for where it is looked for. `toolsets.wine: "1.0.1"` still downloads the Wine 11.0 bundle on macOS when pinned explicitly, but the published bundle ships no PE builtins, so it cannot run Windows tools on its own.
+- **`wine`** is only needed to build **Windows targets on a non-Windows machine**. On Windows it has no effect. It defaults to the **host-installed `wine`** (`"system"`) on both macOS and Linux, so a macOS build needs Wine installed (`brew install --cask wine-stable`) for the `msi`, `msiWrapped` and `squirrel` targets and Azure Trusted Signing; AppX/MSIX and certificate-store signing need a Parallels Windows VM, or PowerShell 7 and Wine. `nsis`, `portable` and the archive targets build without Wine unless the NSIS uninstaller has to be written by running the installer. See [Host Wine](#host-wine) for where it is looked for. `toolsets.wine: "1.0.1"` downloads the Wine 11.0 bundle on macOS when pinned explicitly, but the published bundle ships no PE builtins, so it cannot run Windows tools on its own.
 - **`winCodeSign`** is used on all platforms (`signtool.exe` on Windows, `osslsigncode` on macOS/Linux).
 - **`squirrel`** is only used by the `squirrelWindows` target. It runs natively on Windows; on macOS/Linux it needs a host-installed `mono` (see [`executables`](#executables)), and `rcedit` (from `winCodeSign`) runs under Wine.
 - **`archive`** ships for Linux x64, arm64 and ia32 and macOS arm64 and x64; its `bin/` goes first on fpm's `PATH`. The bundle needs glibc 2.28 or newer on Linux x64 and arm64, glibc 2.17 or newer on Linux ia32, and macOS 15 or newer, and does not run on musl (e.g. Alpine); on older or musl hosts, set `toolsets.archive: "system"`. Other hosts, and `toolsets.archive: "system"` on any host, use their own tools (`lzip` from [`executables`](#executables)). `rpm`/`rpmbuild` are bundled only on Linux x64 and arm64 and macOS arm64: on **Intel macOS** and **32-bit Linux**, building `rpm` uses the host `rpmbuild` on `PATH` (e.g. `brew install rpm`, `apt-get install rpm`). A custom `archive` bundle must have the same `bin/` layout.
@@ -346,16 +346,25 @@ v27 **removes** the toolset environment-variable overrides. Replace each with a 
 | Removed env var | Toolset it controlled | Replacement |
 |---|---|---|
 | `APPIMAGE_TOOLS_PATH` | AppImage build tools | `toolsets.appimage: { url }` |
+| `MKSQUASHFS_PATH` | `mksquashfs` for legacy (core18/20/22) snap builds | `toolsets.appimage: { url }` |
 | `LINUX_TOOLS_MAC_PATH` | linux-tools-mac bundle | `toolsets.archive: { url }` |
 | `CUSTOM_FPM_PATH` | FPM executable | `toolsets.fpm: { url }` |
 | `ELECTRON_BUILDER_NSIS_DIR` | NSIS compiler bundle | `toolsets.nsis: { url }` |
 | `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` | NSIS resources/plugins | `toolsets.nsis: { url }` |
 | `CUSTOM_NSIS_RESOURCES` | Alternate NSIS resources | `toolsets.nsis: { url }` |
 | `ELECTRON_BUILDER_WINE_TOOLSET_DIR` | Wine bundle | `toolsets.wine: { url }` |
+| `ELECTRON_BUILDER_7ZIP_PATH` | 7-Zip executable | `toolsets.sevenZip: { url }` |
+| `ELECTRON_BUILDER_ICONS_TOOLSET_DIR` | icon-conversion tools | `toolsets.icons: { url }` |
+| `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH` | `osslsigncode` | `toolsets.winCodeSign: { url }` |
+| `ELECTRON_BUILDER_RCEDIT_PATH` | `rcedit` | `toolsets.winCodeSign: { url }` |
+| `ELECTRON_BUILDER_WINDOWS_KITS_PATH` | Windows Kits / signtool | `toolsets.winCodeSign: { url }` |
+| `SIGNTOOL_PATH` | `signtool.exe` | `win.sign` + `toolsets.winCodeSign: { url }` |
 | `USE_SYSTEM_WINE` | Host Wine instead of the bundle | `toolsets.wine: "system"` |
 | `USE_SYSTEM_SIGNCODE` | Host `signtool`/`signcode` | Configure via [`win.sign`](./features/code-signing/code-signing-win.md) + `winCodeSign` |
 | `USE_SYSTEM_OSSLSIGNCODE` | Host `osslsigncode` | Configure via [`win.sign`](./features/code-signing/code-signing-win.md) + `winCodeSign` |
 | `USE_SYSTEM_FPM` | Host `fpm` instead of the bundle | `toolsets.fpm: { url }` |
+
+A build with one of them set fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH` and `ELECTRON_BUILDER_WINDOWS_KITS_PATH`, which have no effect and warn.
 
 ```json5
 { "build": { "toolsets": { "nsis": {
