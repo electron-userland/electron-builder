@@ -62,20 +62,53 @@ function doLoadAutoUpdater(): AppUpdater {
 
 let _autoUpdater: AppUpdater | undefined
 
-export const autoUpdater: AppUpdater = new Proxy({} as AppUpdater, {
-  get(_target, prop) {
-    if (_autoUpdater === undefined) {
-      _autoUpdater = doLoadAutoUpdater()
-    }
-    const value = Reflect.get(_autoUpdater, prop, _autoUpdater)
-    return typeof value === "function" ? value.bind(_autoUpdater) : value
-  },
-  set(_target, prop, value) {
-    if (_autoUpdater === undefined) {
-      _autoUpdater = doLoadAutoUpdater()
-    }
-    return Reflect.set(_autoUpdater, prop, value, _autoUpdater)
-  },
-})
+function loadAutoUpdater(): AppUpdater {
+  if (_autoUpdater === undefined) {
+    _autoUpdater = doLoadAutoUpdater()
+  }
+  return _autoUpdater
+}
+
+// The updater is created on the first operation on the export. The export forwards operations to the updater, apart from isExtensible and
+// preventExtensions (see below), so that it gives the results the updater gives. Methods are not bound: called on the export, `this` is the export.
+export const autoUpdater: AppUpdater = new Proxy(
+  // util.inspect formats a proxy with the custom inspect function of its target, which it reads without calling a trap
+  Object.assign({} as AppUpdater, { [Symbol.for("nodejs.util.inspect.custom")]: () => loadAutoUpdater() }),
+  {
+    get(_target, prop) {
+      return Reflect.get(loadAutoUpdater(), prop)
+    },
+    set(_target, prop, value) {
+      return Reflect.set(loadAutoUpdater(), prop, value)
+    },
+    has(_target, prop) {
+      return Reflect.has(loadAutoUpdater(), prop)
+    },
+    ownKeys() {
+      return Reflect.ownKeys(loadAutoUpdater())
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(loadAutoUpdater(), prop)
+      // a proxy may report a property as not configurable only when its target has that property, not configurable, and the target has none of the updater's properties
+      return descriptor === undefined ? undefined : { ...descriptor, configurable: true }
+    },
+    defineProperty(_target, prop, descriptor) {
+      return Reflect.defineProperty(loadAutoUpdater(), prop, descriptor)
+    },
+    deleteProperty(_target, prop) {
+      return Reflect.deleteProperty(loadAutoUpdater(), prop)
+    },
+    getPrototypeOf() {
+      return Reflect.getPrototypeOf(loadAutoUpdater())
+    },
+    setPrototypeOf(_target, prototype) {
+      return Reflect.setPrototypeOf(loadAutoUpdater(), prototype)
+    },
+    // the target stays extensible: a proxy of a target that is not extensible must report the prototype and the own properties of the target
+    preventExtensions() {
+      return false
+    },
+  }
+)
 
 export type VerifyUpdateSupport = (updateInfo: UpdateInfo) => boolean | Promise<boolean>
