@@ -159,6 +159,8 @@ export function registerMsiTests(toolsets: ToolsetConfig): void {
       return appThrows(expect, packagerOptions, {}, error => {
         expect(error).toBeInstanceOf(InvalidConfigurationError)
         expect(error.message).toContain('toolsets.wix "0.0.0"')
+        // every msi suite keeps a snapshot entry per test (generateToolsetFilenamesTest); here it records the refusal
+        expect({ arch: "arm64", error: error.constructor.name }).toMatchSnapshot()
       })
     }
     return app(expect, packagerOptions, {

@@ -1,5 +1,12 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`msi > arm64 1`] = `
+{
+  "arch": "arm64",
+  "error": "InvalidConfigurationError",
+}
+`;
+
 exports[`msi > assisted 1`] = `
 {
   "win": [
