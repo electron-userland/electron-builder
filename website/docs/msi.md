@@ -136,8 +136,8 @@ msiexec /i "MyApp 1.0.0.msi" /qn /l*v "%TEMP%\MyApp-install.log"
 rem Install per-machine
 msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1
 
-rem Install to a custom directory
-msiexec /i "MyApp 1.0.0.msi" /qn INSTALLDIR="C:\MyCustomPath\MyApp"
+rem Install per-machine to a custom directory
+msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1 INSTALLDIR="C:\Program Files\MyCompany\MyApp"
 
 rem Silent uninstall, with the .msi that was installed
 msiexec /x "MyApp 1.0.0.msi" /qn
@@ -145,11 +145,13 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 ### Install directory
 
-`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
+`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins.
 
-`INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`, and there it is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
+Windows Installer applies these properties when an administrator, or a deployment that runs as SYSTEM (Intune, Configuration Manager), starts the installation, and in an installation that it doesn't elevate, such as a per-user one. When a standard user starts an installation that Windows Installer elevates, such as a per-machine one, it drops them, and the app installs into the default directory.
 
-The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
+The install directory keeps the permissions it inherits from its parent folder: for a per-machine installation outside Program Files, choose a folder that only administrators can write to.
+
+The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property, and a directory chosen there is applied or dropped like the property.
 
 ### Upgrades, downgrades and detection
 

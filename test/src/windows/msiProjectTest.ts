@@ -306,11 +306,14 @@ describe("MSI project (.wxs)", () => {
   describe("install directory on the command line", () => {
     for (const schema of ["v3", "v4-preview"] as const) {
       for (const msi of [{ oneClick: true }, { oneClick: false }, { oneClick: true, perMachine: true }, { oneClick: false, perMachine: true }]) {
-        test(`INSTALLDIR sets APPLICATIONFOLDER, and both are secure (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
+        test(`INSTALLDIR sets APPLICATIONFOLDER, and neither is a secure property (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
           const all = lines(await renderProject(tmpDir, { schema, msi }))
-          expect(all).toContain(`<Property Id="INSTALLDIR" Secure="yes"/>`)
-          // without Secure, Windows Installer drops the property in the elevated part of an installation started by a non-administrator
-          expect(all).toContain(`<Property Id="APPLICATIONFOLDER" Secure="yes"/>`)
+          // Windows Installer applies them when an administrator or SYSTEM starts the installation, and drops them when a standard user starts
+          // an installation that it elevates, which installs into the default directory
+          for (const id of ["INSTALLDIR", "APPLICATIONFOLDER"]) {
+            expect(all.filter(it => it.startsWith("<Property ") && it.includes(`Id="${id}"`))).toEqual([])
+            expect(all.filter(it => it.includes(`Id="${id}"`) && it.includes(`Secure="yes"`))).toEqual([])
+          }
           // before costing, which resolves the directory; once, so that the UI's directory dialog has the last word; not in a maintenance
           // installation, which must not move the installed product
           expect(all).toContain(`<SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR AND NOT Installed</SetProperty>`)
