@@ -97,6 +97,8 @@ Use `msiProjectCreated` hook to modify the generated WiX project files before th
 msiProjectCreated: ./msi-hook.js
 ```
 
+The generated project sets `APPLICATIONFOLDER` from `INSTALLDIR` with a `SetProperty` (see [Install directory](#install-directory)), so a hook that adds a `SetProperty` or `SetDirectory` for `APPLICATIONFOLDER` fails the build with a duplicate `SetAPPLICATIONFOLDER` action.
+
 ### WiX version and arm64
 
 The MSI target builds with WiX 3.14.1 ([`toolsets.wix`](./toolsets.md) `"latest"`), which produces a native `arm64` MSI for an `arm64` build. The legacy WiX bundle used before v27 (a WiX 4.0.0.5512 preview) has no `arm64`, so with it an `arm64` build is packaged in an **x64** MSI that installs the arm64 app. To keep it:
