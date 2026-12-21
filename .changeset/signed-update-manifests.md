@@ -17,8 +17,8 @@ that write no update info (snap, flatpak, MSI/MSIX, portable, mas/pkg, plain arc
 targets declare update info with the new `Target.writesUpdateInfo` getter; one that does not is checked too, but
 only when its own artifact is created. The error names `electron-builder create-update-key` and the
 `ELECTRON_BUILDER_UPDATE_SIGN_KEY` / `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` environment variables
-(`updateManifest.signingKey` / `signingKeyFile` work too). A build without a publish policy only warns, so local
-builds are unaffected. To keep publishing unsigned manifests, set `updateManifest: false` - the only opt-out; every
+(`updateManifest.signingKey` / `signingKeyFile` work too). A build without a publish policy only warns, unless
+`forceCodeSigning` is set, which fails it the same way (pull-request builds included). To keep publishing unsigned manifests, set `updateManifest: false` - the only opt-out; every
 build that emits a manifest then logs a warning, and `false` also short-circuits the signing-key environment
 variables, so a leftover CI secret cannot re-enable signing behind the opt-out. `updateManifest: null` is not an
 opt-out. A platform block may be `false` on its own and shadows a root signing config for that platform, while a
@@ -26,8 +26,7 @@ platform `null` falls back to the root. `publishAutoUpdate: false` waives the re
 publish provider sets it (no manifest is emitted then); a single provider that emits a manifest keeps it
 enforced. A `publicKey` with no private key does not satisfy it. Because installs that carry a public key are
 fail-closed, do not switch to `updateManifest: false` after shipping signed manifests - those installs would refuse
-every further update. `getAppUpdatePublishConfiguration` (exported for third-party targets) can throw for this
-reason. See the v27 breaking changes guide.
+every further update. See https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required
 
 Ed25519 signing of auto-update manifests (`latest*.yml`). Each manifest is signed over its integrity-critical fields
 with the keys from `updateManifest.signingKey`/`signingKeyFile` or the `ELECTRON_BUILDER_UPDATE_SIGN_KEY`/
@@ -58,10 +57,6 @@ they write. When two targets built from the same app (e.g. `dmg` and `zip`, or `
 resolve different feeds (first providers that differ in more than upload-only options such as `publishAutoUpdate`
 or `timeout`), a publishing build fails at build start with an `InvalidConfigurationError`; a build without a
 publish policy warns that publishing will fail and writes no `app-update.yml` for that app. Configure `publish`
-once at the platform level, or give those targets the same first provider. `getAppUpdatePublishConfiguration`
-honors the target-specific options passed to it. A provider with `publishAutoUpdate: false` is not embedded
+once at the platform level, or give those targets the same first provider. A provider with `publishAutoUpdate: false` is not embedded
 as the feed when a later provider receives the manifest (e.g. `[{ provider: "s3", publishAutoUpdate: false },
 "github"]` embeds the GitHub feed, not an S3 feed that never gets a `latest*.yml`).
-
-Gating of the Linux package-manager signature-bypass flags landed separately as
-`AppUpdater.allowUnverifiedLinuxPackages` (#9990).

@@ -12,7 +12,7 @@ The NSIS Authenticode verification interface returns a result object (electron-u
 type VerifyUpdateFileResult = { response: "success" } | { response: "failure"; message: string }
 ```
 
-BREAKING CHANGE: `NsisUpdater.verifyUpdateCodeSignature` is deprecated in favour of `verifyUpdateFileAuthenticodeSignature`, which differs in return type. The old name is a compatibility shim that translates in both directions, until electron-updater 8.
+BREAKING CHANGE: `NsisUpdater.verifyUpdateCodeSignature` is deprecated in favour of `verifyUpdateFileAuthenticodeSignature`, which differs in return type. The old name is a compatibility shim that translates in both directions, until electron-updater 8. See https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature
 
 ```ts
 // Before
