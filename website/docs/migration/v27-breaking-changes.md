@@ -41,7 +41,7 @@ The changes are split by where you fix them. Each page opens with its own at-a-g
 |---|---|
 | **[Config](./v27-config-changes.md)** | Removed, renamed and restructured config keys. `migrate-schema` rewrites most of them; any left behind fail the build. |
 | **[Build & Publish](./v27-build-changes.md)** | Node.js and CLI, toolsets and environment variables, dependency collection and validation, signing checks, publishing and update metadata, Flatpak build tooling. |
-| **[Runtime (Shipped App)](./v27-runtime-changes.md)** | What changes on users' machines: auto-update defaults and the electron-updater API, macOS entitlements and DMG, NSIS file associations, the Linux launcher, Flatpak and Snap defaults. |
+| **[Runtime (Shipped App)](./v27-runtime-changes.md)** | What changes on users' machines: auto-update defaults and the electron-updater API, macOS entitlements and DMG, NSIS file associations, the MSI install directory, the Linux launcher, Flatpak and Snap defaults. |
 | **[Developer-Only](./v27-developer-changes.md)** | Only if you write code against electron-builder: ESM packaging, the programmatic and plugin APIs, build hooks and custom signers, custom NSIS and maintainer scripts, type exports. |
 
 ---
@@ -158,7 +158,7 @@ Installs on electron-updater 7.0.0-alpha.8 to alpha.11 with an update key config
 
 ### Windows update verification {#prerelease-windows-update-verification}
 
-electron-updater 7.0.0-alpha.0 to alpha.11 installed an update that PowerShell could not verify, with a warning, in the same cases as electron-updater 6. Such an update is rejected with `ERR_UPDATER_SIGNATURE_UNVERIFIABLE`; see [Windows update signature verification fails closed](./v27-runtime-changes.md#windows-update-signature-verification-fails-closed) for the cases and the action. electron-updater 7.0.0-alpha.8 to alpha.11 rejected every update where PowerShell runs in Constrained Language Mode (AppLocker / WDAC script enforcement), because their verification script assigned an output encoding, which that mode forbids. The verification script assigns none.
+Installs on electron-updater 7.0.0-alpha.0 to alpha.11 need the action of [Windows update signature verification fails closed](./v27-runtime-changes.md#windows-update-signature-verification-fails-closed): where PowerShell may be blocked, assign a native `verifyUpdateFileAuthenticodeSignature` in the first release you build with electron-updater 7.0.0. electron-updater 7.0.0-alpha.8 to alpha.11 rejected every update where PowerShell runs in Constrained Language Mode (AppLocker / WDAC script enforcement), because their verification script assigned an output encoding, which that mode forbids. The verification script assigns none.
 
 ### An update deferred with `waitUntilNextLaunch` installs at the next launch {#prerelease-wait-until-next-launch}
 

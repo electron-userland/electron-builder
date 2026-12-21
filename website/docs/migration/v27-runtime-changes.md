@@ -19,7 +19,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [Update credentials are only sent to the feed's origin (electron-updater)](#update-credentials-stay-on-the-feeds-origin) | Warns, advisory, runtime error, runtime log | Only if `latest*.yml` points downloads at another origin (another host, or another port or scheme) that needs your `requestHeaders` / `addAuthHeader` credentials or a token in the feed URL's query: serve the files from the feed origin or use pre-signed URLs. A custom provider returns its feed URL from `Provider.feedBaseUrl` (else `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED`) |
 | [The app chooses the headers sent to another origin (electron-updater, builder-util-runtime)](#cross-origin-headers) | Warns (no app file mentions `crossOriginHeaders`; in a file that bundles electron-updater, only an assignment counts), runtime error | Every app sets `autoUpdater.crossOriginHeaders` before its first check, and before `ready` for an install at launch (else `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`): `autoUpdater.crossOriginHeaders = () => []` sends none of the app's headers to another origin; return the names of the ones an origin may receive to send them there |
 | [Update requests require https (electron-updater)](#update-requests-require-https) | Warns (generic/custom/github/s3 feed), advisory, runtime error | An `http` feed, download or redirect to a host that is not loopback fails with `ERR_UPDATER_INSECURE_FEED`: serve updates over `https`; for a test server on another machine, set `autoUpdater.allowInsecureFeed = !app.isPackaged` |
-| [Windows update signature verification fails closed (electron-updater)](#windows-update-signature-verification-fails-closed) | Runtime error | An NSIS update is installed only when PowerShell verifies it: one electron-updater 6 installed with a warning (PowerShell could not be started or run, Windows 7/8) is now rejected (`ERR_UPDATER_SIGNATURE_UNVERIFIABLE`); a catalog signature is rejected as an invalid signature (`ERR_UPDATER_INVALID_SIGNATURE`) unless the app opts in with `allowCatalogSignature = true` (or the release with `win.allowCatalogSignature` in a signed manifest). If PowerShell may be blocked on your users' machines, assign a native `verifyUpdateFileAuthenticodeSignature` in your first electron-updater 7 release |
+| [Windows update signature verification fails closed (electron-updater)](#windows-update-signature-verification-fails-closed) | Runtime error | An NSIS update is installed only when PowerShell verifies it: one that PowerShell cannot verify is rejected (`ERR_UPDATER_SIGNATURE_UNVERIFIABLE`), and a catalog signature is rejected as an invalid signature (`ERR_UPDATER_INVALID_SIGNATURE`) unless the app opts in with `allowCatalogSignature = true` (or the release with `win.allowCatalogSignature` in a signed manifest). If PowerShell may be blocked on your users' machines, assign a native `verifyUpdateFileAuthenticodeSignature` in your first electron-updater 7 release |
 | [NSIS update installers must carry the update's version (electron-updater)](#nsis-update-installers-must-carry-the-updates-version) | Runtime error | None if you publish the installers electron-builder builds with their `latest*.yml`. An update whose manifest signature is not verified is rejected (`ERR_UPDATER_INSTALLER_VERSION_MISMATCH`) when the ProductVersion of its installer is not exactly the version string in `latest.yml`, or cannot be read. Keep the two equal, or sign update manifests |
 | [An `nsis-web` installer started as an update needs a package file](#an-nsis-web-installer-started-as-an-update-needs-a-package-file) | Silent until install | None with the `latest.yml` electron-builder writes for `nsis-web`. A web installer run with `--updated` but without `--package-file` aborts (exit code `2`): list the `packages` of a hand-written `latest.yml`. An update without a package for the app's arch is rejected (`ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH`) |
 | [NSIS update installer start and `elevate.exe` (electron-updater)](#nsis-update-installer-start-and-elevate-exe) | Runtime error | None for most apps. A missing update installer (`ENOENT`) is neither started elevated nor opened with the shell (`ERR_UPDATER_INSTALLER_START_FAILED`). `elevate.exe` (for `isAdminRightsRequired` and the retry of an installer Windows refuses to start with `EACCES` or `UNKNOWN`, e.g. AppLocker or WDAC) runs only when the current user cannot modify it, its folder or the install folder of the app. Elsewhere a per-machine update is started directly: it installs in an app that runs with administrator rights (Run as administrator, UAC turned off, the built-in Administrator) and fails with `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED` in an app that does not, which includes a per-user install whose update is a per-machine build. Install per-machine apps into a folder only administrators can write, e.g. with `nsis.perMachine: true` |
@@ -36,26 +36,32 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [electron-updater 7 is an ES module](#electron-updater-esm) | Startup error, TS error | Only for an unbundled CommonJS main process on Electron 34.4 or earlier (`ERR_REQUIRE_ESM`): load it with `await import("electron-updater")`, bundle the main process, upgrade Electron to 34.5 or later, or keep electron-updater 6 with `"electronUpdaterCompatibility": ">=6"`. A CommonJS TypeScript main process compiles with `"module": "nodenext"` (TypeScript 5.8 or later) or `"commonjs"`, not `"node16"` |
 | [electron-updater has named exports only](#electron-updater-named-exports-only) | Fails at import, TS error | Replace `import electronUpdater from "electron-updater"` and `electronUpdater.autoUpdater` with `import { autoUpdater } from "electron-updater"` |
 | [`quitAndInstall` takes an options object (electron-updater)](#quitandinstall-takes-an-options-object) | TS error, runtime log | Replace positional args: `quitAndInstall(true, false)` → `quitAndInstall({ isSilent: true, isForceRunAfter: false })` |
-| [`autoInstallOnAppQuit` replaced by `autoInstallEvent` enum (electron-updater)](#autoinstallevent-replaces-autoinstallonappquit) | TS error, runtime log | `autoInstallOnAppQuit = false` → `autoInstallEvent = "manual"`; default `"onQuit"` preserves behavior |
+| [`autoInstallOnAppQuit` replaced by `autoInstallEvent` enum (electron-updater)](#autoinstallevent-replaces-autoinstallonappquit) | Runtime log; deprecated in TypeScript | `autoInstallOnAppQuit = false` → `autoInstallEvent = "manual"`; with the default `"onQuit"`, a quit caused by the OS session ending does not install the update (it stays downloaded for the next quit) |
 | [`downloadUpdate()` resolves with an object, not an array (electron-updater)](#downloadupdate-resolves-with-a-downloadexecutorresult-object) | TS error, runtime log | `const [installer] = await downloadUpdate()` → `const { updateFile } = await downloadUpdate()`; same for `checkForUpdates()` → `downloadPromise` |
 | [`UpdateCheckResult.versionInfo` removed (electron-updater)](#updatecheckresultversioninfo-is-removed) | TS error, runtime log | `result.versionInfo` → `result.updateInfo` |
+| [`autoUpdater.channel` takes a channel name or `null` (electron-updater)](#autoupdater-channel-validated) | Runtime error | Assign a non-empty channel name, or `null` for the channel of the update configuration; `""` and `false` throw `ERR_UPDATER_INVALID_CHANNEL` |
 | [`BaseUpdater.quitAndInstallCalled` removed (electron-updater)](#baseupdaterquitandinstallcalled-is-removed) | TS error, runtime log | Custom updater subclasses only: remove the code that reads or sets it; a failed install can be retried as is |
+| [Custom updater subclasses: changed protected members (electron-updater)](#updater-subclass-protected-members) | TS error | Subclasses only: log with `this.log`; pass `this.resolveElevation()` to `runCommandWithSudoIfNeeded` |
 | [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim) | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
-| [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, partial warning | The bundled default now grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
+| [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, build log (info), partial warning | The bundled default grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
 | [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps now use them over the `mac` values (v26 ignored them). Remove them from `mas` / `masDev` to keep the `mac` values |
 | [Mac App Store apps: a custom signing function and a `sign` object no longer merge](#mas-custom-sign) | Warns | Only if `mac`, `mas` or `masDev` mix a custom `sign` function with a `sign` object: the later one now replaces the earlier one. Set the function in `mas.sign` (and `masDev.sign`) to sign the Mac App Store apps with it |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
+| [macOS: file names inside a signed app are in NFD form](#macos-nfd-file-names) | Silent | Only if the app compares `fs.readdir` results inside its bundle with NFC strings: normalize both sides |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
-| [NSIS: the running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack](#nsis-running-app-check) | Warns (custom script only) | None for most apps: each PowerShell and `tasklist` command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`), and no failure of either ends the installer. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it; run `taskkill` yourself only where `$IsPowerShellAvailable` is `1` |
+| [NSIS: the running-app check gives each PowerShell and `tasklist` command 120 seconds, and `KILL_PROCESS` keeps the stack](#nsis-running-app-check) | Warns (custom script only) | None for most apps: each PowerShell and `tasklist` command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`), and no failure of either ends the installer. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it; run `taskkill` yourself only where `$IsPowerShellAvailable` is `1` |
+| [MSI: `INSTALLDIR` sets the install directory](#msi-installdir) | Silent | Only for deployments that pass `INSTALLDIR`: point detection rules at that directory; remove an `msiProjectCreated` hook that sets `APPLICATIONFOLDER` |
 | [deb, rpm and the other fpm targets: the `.desktop` `Exec` runs a generated `*-launcher` script](#linux-launcher-entrypoint) | Silent | Update custom `.desktop`/AppArmor/MIME tooling that hard-codes the `Exec` command. AppImage passes `executableArgs` through `AppRun` (`Exec=AppRun %U`), snap through `command.sh` and flatpak through `electron-wrapper` |
-| [Linux `executableArgs` field codes are now literal](#linux-launcher-entrypoint) | Warns | Remove `%F`/`%U` from `executableArgs`: the `.desktop` `Exec` key passes the opened files as `%U` |
+| [Linux `executableArgs` field codes are literal](#linux-launcher-entrypoint) | Warns (`linux.executableArgs` only) | Remove `%F`/`%U` from `executableArgs`: the `.desktop` `Exec` key passes the opened files as `%U` |
+| [AppImage: `--no-sandbox` by default only with the legacy FUSE2 runtime](#linux-launcher-entrypoint) | Silent | With the default runtime, `AppRun` adds `--no-sandbox` only where user namespaces are unavailable; set `appImage.executableArgs: ["--no-sandbox"]` to pass it on every launch |
 | [`http-parser` dropped from default pacman `depends`](#pacman-default-dependencies-changed) | Silent | Add it back with `"depends": ["default", "http-parser"]` only if your app really needs it |
-| [Flatpak default permissions no longer include the home directory](#flatpak-default-permissions) | Warns | Only without `flatpak.finishArgs`: the app gets the Downloads folder (`--filesystem=xdg-download`) instead of read/write access to the whole home directory; its data under `~/.var/app` is unaffected. If it opens other paths on its own (recent files, `~/Documents`, dotfiles, `~/.pki/nssdb` certificates), set `finishArgs` to the v26 list or add narrower grants such as `--filesystem=xdg-documents` |
-| [Flatpak default permissions leave out the notifications talk-name](#flatpak-default-permissions) | Warns | Only without `flatpak.finishArgs`, and unless the base is `org.electronjs.Electron2.BaseApp` before `23.08` (the default is `26.08`; any other `base` gets no talk-name either): notifications go through the notification portal. Where the desktop has no portal backend for notifications (e.g. sway with only `xdg-desktop-portal-wlr`) they no longer appear — add `--talk-name=org.freedesktop.Notifications` to `finishArgs`, or users run `flatpak override --user --talk-name=org.freedesktop.Notifications <id>` |
-| [Flatpak `useWaylandFlags` no longer adds `--enable-features=UseOzonePlatform` for Electron 16 to 37](#flatpak-wayland-flags) | Warns | Only with `flatpak.useWaylandFlags`: add the flag to `flatpak.executableArgs` if the app needs it |
-| [Snap core24: no `allow-sandbox` by default](#snap-core24-no-allow-sandbox-by-default) | Warns | None for most apps — default core24 snaps now launch with `--no-sandbox` and pass Snap Store review; vetted publishers can request `allow-sandbox` explicitly |
-| [Snap core24: `"default"` in `plugs` merges the full default set](#snap-core24-default-in-plugs-merges-the-full-default-set) | Warns | `["default", …]` now also adds `browser-support` (and, without the `gnome` extension, the content-snap plugs); list plugs without `"default"` to replace the defaults |
+| [Flatpak default permissions leave out the home directory](#flatpak-default-permissions) | Warns | Only without `flatpak.finishArgs`: the app gets the Downloads folder (`--filesystem=xdg-download`), not read/write access to the whole home directory; its data under `~/.var/app` is unaffected. If it opens other paths on its own (recent files, `~/Documents`, dotfiles, `~/.pki/nssdb` certificates), set `finishArgs` to the v26 list or add narrower grants such as `--filesystem=xdg-documents` |
+| [Flatpak default permissions leave out the notifications talk-name](#flatpak-default-permissions) | Warns | Only without `flatpak.finishArgs`, and unless the base is `org.electronjs.Electron2.BaseApp` before `23.08` (the default is `26.08`; any other `base` gets no talk-name either): notifications go through the notification portal. Where the desktop has no portal backend for notifications (e.g. sway with only `xdg-desktop-portal-wlr`) they do not appear — add `--talk-name=org.freedesktop.Notifications` to `finishArgs`, or users run `flatpak override --user --talk-name=org.freedesktop.Notifications <id>` |
+| [Flatpak: file association MIME types are declared](#flatpak-mime-types) | Silent | Set `mimeType` in `fileAssociations` only for a type of your own; list standard types such as `text/markdown` in `linux.mimeTypes` |
+| [Flatpak: `useWaylandFlags` follows the Electron version](#flatpak-wayland-flags) | Warns | Only with `flatpak.useWaylandFlags`: Electron 16 to 37 get `--ozone-platform=wayland` alone; add `--enable-features=UseOzonePlatform` to `flatpak.executableArgs` if the app needs it |
+| [Snap core24: no `allow-sandbox` by default](#snap-core24-no-allow-sandbox-by-default) | Warns | None for most apps, and none after electron-builder 26.18: default core24 snaps launch with `--no-sandbox` and pass Snap Store review; vetted publishers request `allow-sandbox` explicitly |
+| [Snap core24: `"default"` in `plugs` merges the full default set](#snap-core24-default-in-plugs-merges-the-full-default-set) | Warns | `["default", …]` adds `browser-support` too (and, without the `gnome` extension, the content-snap plugs); list plugs without `"default"` to replace the defaults |
 
 ---
 
@@ -65,15 +71,15 @@ What the installed app, its installer or its auto-updater does differently on yo
 
 **How you'll find out:** **migrate-schema advisory** for an `nsis-web` target. At runtime the update fails with `ERR_UPDATER_WEB_INSTALLER_DISABLED`. The installer's package check is **silent** until an install fails.
 
-`AppUpdater.disableWebInstaller` now defaults to **`true`**. NSIS *web* installers (the small installer that downloads the full payload at install time from a manifest-supplied URL) are no longer loaded unless you opt in, because that payload may not undergo signature verification.
+`AppUpdater.disableWebInstaller` defaults to **`true`** (electron-updater 6: `false`): NSIS *web* installers (the small installer that downloads the full payload at install time from a manifest-supplied URL) are loaded only when the app opts in, because that payload may not undergo signature verification.
 
 Unless `disableWebInstaller` is `false`, a web-installer update is rejected with `ERR_UPDATER_WEB_INSTALLER_DISABLED` — at download time (including an update already cached by a previous launch), before an install on next launch, and at install time.
 
 - **You do not use a web installer** (the common case): no action — this is the safer default.
-- **Your installs were made by an `nsis-web` installer built with v27+**: no action — they opt in automatically. NSIS installers now write a `resources/package-type` marker, and `NsisUpdater` reads it to default `disableWebInstaller` to `false` for web-installer installs.
+- **Your installs were made by an `nsis-web` installer built with v27+**: no action — they opt in automatically. NSIS installers write a `resources/package-type` marker, and `NsisUpdater` reads it to default `disableWebInstaller` to `false` for web-installer installs.
 - **Your web-installer installs lack that marker** (installed by an installer built before v27, or with a custom script), **or you are switching an app from `nsis` to `nsis-web`**: opt in manually (below), or those installs will not update.
 
-A web update cached by a previous launch, or pending an install on next launch, is used only if its web package still matches the freshly fetched manifest. A web-installer update whose update info has no `sha512` for the web package is rejected with `ERR_UPDATER_NO_CHECKSUM`. The `nsis-web` installer now also verifies the package it installs: an explicit `--package-file` must match the SHA-512 of one of the packages built with it (any arch), and a package downloaded from the default publish-derived (versioned) URL must match the package for the detected arch; a package downloaded from an explicit `appPackageUrl` (e.g. a version-independent `latest` URL) is not verified. A mismatch aborts the installation (exit code `2`) before the installed version is removed, so that version stays installed. The new `nsisWeb.allowUnverifiedAppPackage` option (default `false`) opts out, for one web installer used with packages of other builds. See [Web Installer](../nsis.md#web-installer).
+A web update cached by a previous launch, or pending an install on next launch, is used only if its web package matches the freshly fetched manifest. A web-installer update whose update info has no `sha512` for the web package is rejected with `ERR_UPDATER_NO_CHECKSUM`. The `nsis-web` installer also verifies the package it installs: an explicit `--package-file` must match the SHA-512 of one of the packages built with it (any arch), and a package downloaded from the default publish-derived (versioned) URL must match the package for the detected arch; a package downloaded from an explicit `appPackageUrl` (e.g. a version-independent `latest` URL) is not verified. A mismatch aborts the installation (exit code `2`) before the installed version is removed, so that version stays installed. The new `nsisWeb.allowUnverifiedAppPackage` option (default `false`) opts out, for one web installer used with packages of other builds. See [Web Installer](../nsis.md#web-installer).
 
 A local package — passed via `--package-file` (electron-updater does this for updates) or found next to the installer — is first copied into the installer's own temporary directory, and the installer verifies and installs that copy. The local package file is left in place (the installer's copy is moved into the app's update cache instead; electron-updater removes the package it passed from its `pending` directory once the updated app starts), and a `--package-file` package that does not exist or cannot be copied aborts the installation (exit code `2`), also before the installed version is removed; a package next to the installer that cannot be copied is ignored and downloaded instead, as when its checksum doesn't match.
 
@@ -87,7 +93,7 @@ const updater = new NsisUpdater()
 updater.disableWebInstaller = false // only if you intentionally ship a web installer
 ```
 
-> **Tip:** running `electron-builder migrate-schema` on a project that builds an `nsis-web` target now prints an advisory: web-installer updates are rejected unless the app opts in, when to set `autoUpdater.disableWebInstaller = false` at runtime, and when to set `nsisWeb.allowUnverifiedAppPackage`. The advisory is informational only — it never rewrites your config (`disableWebInstaller` is an electron-updater runtime setting, not a build-config key).
+> **Tip:** running `electron-builder migrate-schema` on a project that builds an `nsis-web` target prints an advisory: web-installer updates are rejected unless the app opts in, when to set `autoUpdater.disableWebInstaller = false` at runtime, and when to set `nsisWeb.allowUnverifiedAppPackage`. The advisory is informational only — it never rewrites your config (`disableWebInstaller` is an electron-updater runtime setting, not a build-config key).
 
 ### NSIS: per-machine builds set `isAdminRightsRequired` in the update info {#nsis-per-machine-builds-set-isadminrightsrequired}
 
@@ -113,7 +119,7 @@ electron-updater sends the headers from `requestHeaders` / `addAuthHeader` other
 - The channel file (`latest*.yml`) follows the same rule: one on another origin, such as a GitLab release link to another host or a `channel` value that is a URL, is requested without those headers and without the feed query.
 - When the app sets `previousBlockmapBaseUrlOverride`, the old blockmap is downloaded with the credentials if it is on that origin.
 - A blockmap is downloaded from `${url}.blockmap` with the file URL's query string, which does not fit a pre-signed installer URL. The new, optional `files[].blockMapUrl` in `latest*.yml` names the blockmap's own URL; a relative value resolves like `url`, an absolute one is used as-is; it follows the same origin rule and is covered by the [manifest signature](../features/signed-update-manifests.md#what-is-signed) when present. With it, the old blockmap comes from the local cache or `previousBlockmapBaseUrlOverride`, else that update is downloaded in full. electron-builder does not write it.
-- A custom provider that extends a built-in provider (e.g. `GenericProvider` or `GitHubProvider`) inherits its `feedBaseUrl`. Any other custom provider returns its feed URL from `Provider.feedBaseUrl`, which is required: that origin gets every header, and any other origin only the headers [`crossOriginHeaders`](#cross-origin-headers) keeps. Anything but a URL, `null` included, fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request. The feed URL also scopes the provider's own update info requests through `Provider.httpRequest`, not only the channel file: a request in `getLatestVersion` to another origin, such as an API host, gets only the headers `crossOriginHeaders` keeps, those passed in `httpRequest`'s `headers` argument included; their `Accept` is sent whatever it returns.
+- A custom provider that extends an exported built-in provider (`GitHubProvider`, `PrivateGitHubProvider`, `GitLabProvider`, `BitbucketProvider` or `KeygenProvider`) inherits its `feedBaseUrl`. Any other custom provider returns its feed URL from `Provider.feedBaseUrl`, which is required: that origin gets every header, and any other origin only the headers [`crossOriginHeaders`](#cross-origin-headers) keeps. Anything but a URL, `null` included, fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request. The feed URL also scopes the provider's own update info requests through `Provider.httpRequest`, not only the channel file: a request in `getLatestVersion` to another origin, such as an API host, gets only the headers `crossOriginHeaders` keeps, those passed in `httpRequest`'s `headers` argument included; their `Accept` is sent whatever it returns.
 - Private GitHub's feed is the GitHub API (`api.github.com`, or the Enterprise `host`), whose asset URLs its requests use: they get every header, the token too, and any other origin, such as the storage the API redirects a download to or a release asset URL on another host, gets the token only when `crossOriginHeaders` keeps `authorization` there.
 
 </details>
@@ -184,18 +190,17 @@ Set the publish `url` to `https`, and keep the `http` URL redirecting to the `ht
 
 **How you'll find out:** **Silent** at build time. On users' machines the update fails with `ERR_UPDATER_SIGNATURE_UNVERIFIABLE` (with a link here) or `ERR_UPDATER_INVALID_SIGNATURE`.
 
-The NSIS updater installs an update only when `Get-AuthenticodeSignature` positively verifies it. electron-updater 6 installed the update with a warning when it could not run PowerShell: on Windows 7 and 8 whenever PowerShell failed, and elsewhere when a follow-up `ConvertTo-Json` check failed as well — when `powershell.exe` could not be started (missing, blocked, not found on `PATH`), or when that check failed or timed out after PowerShell had failed or timed out. Each of these rejects the update with the error code `ERR_UPDATER_SIGNATURE_UNVERIFIABLE`, as do a timeout, output that cannot be parsed, a valid signature without a signer certificate subject and output without the path of the verified file (which skipped only that path check). An update whose signature Windows reports from a security catalog instead of one embedded in the installer is rejected too (`ERR_UPDATER_INVALID_SIGNATURE`): an update installer is in no catalog, so the file is another, catalogued one, such as an in-box Windows program (electron-updater 6 matched the catalog signer against `publisherName` like any other). If your update installers are catalog-signed on purpose (for example, an enterprise deployment adds their hashes to a catalog), opt in with `autoUpdater.allowCatalogSignature = true` (an `NsisUpdater` property, `false` by default): a catalog signature is then accepted, with a warning, when it is valid, its signer matches `publisherName` and the verified file is the update file. A release can allow it instead: build with `win.allowCatalogSignature: true` (electron-builder, `false` by default), which writes `allowCatalogSignature: true` into the `latest.yml` of the `nsis` and `nsis-web` targets. electron-updater honors it only when the [signature of that manifest](../features/signed-update-manifests.md) was verified against a trusted key (`updateManifestPublicKey`); in a manifest that was not verified it is ignored with a warning naming `autoUpdater.allowCatalogSignature`. The field is covered by the manifest signature, so changing it for a published release means re-signing or republishing `latest.yml`. Both apply to the default verify function only.
+The NSIS updater installs an update only when `Get-AuthenticodeSignature` positively verifies it. An update that PowerShell cannot verify is rejected with the error code `ERR_UPDATER_SIGNATURE_UNVERIFIABLE`: PowerShell cannot be started or run, times out, prints output that cannot be parsed, reports a valid signature without a signer certificate subject, or does not report the path of the verified file. An update whose signature Windows reports from a security catalog, not one embedded in the installer, is rejected as an invalid signature (`ERR_UPDATER_INVALID_SIGNATURE`). If your update installers are catalog-signed on purpose (for example, an enterprise deployment adds their hashes to a catalog), opt in with `autoUpdater.allowCatalogSignature = true` (an `NsisUpdater` property, `false` by default): a catalog signature is then accepted, with a warning, when it is valid, its signer matches `publisherName` and the verified file is the update file. A release can allow it instead: build with `win.allowCatalogSignature: true` (electron-builder, `false` by default), which writes `allowCatalogSignature: true` into the `latest.yml` of the `nsis` and `nsis-web` targets. electron-updater honors it only when the [signature of that manifest](../features/signed-update-manifests.md) was verified against a trusted key (`updateManifestPublicKey`); in a manifest that was not verified it is ignored with a warning naming `autoUpdater.allowCatalogSignature`. The field is covered by the manifest signature, so changing it for a published release means re-signing or republishing `latest.yml`. Both apply to the default verify function only.
 
-PowerShell is also run more defensively, by electron-updater and by the build-time installer check alike:
+electron-updater and the build-time installer check run PowerShell as follows:
 
-- `powershell.exe` is started by its absolute path (`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`) instead of being looked up in the current directory and `PATH`, where a planted `powershell.exe` — for example next to a document the app was opened with — could report any installer as validly signed. A process without an absolute `SystemRoot` (or `windir`) environment variable cannot verify updates.
-- The installer's path is passed in an environment variable instead of being quoted into the PowerShell command.
+- electron-updater runs Windows PowerShell from `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`. A process without an absolute `SystemRoot` (or `windir`) environment variable cannot verify updates.
 - Non-ASCII characters of paths, certificate subjects and error messages are escaped in PowerShell's output. The script assigns no output encoding, an assignment that PowerShell's Constrained Language Mode (AppLocker / WDAC script enforcement) forbids.
 - PowerShell gets up to 60 s (was 20 s) before the verification fails.
 
 This applies only where electron-updater verifies an update against a `publisherName`. Without one, an `app-update.yml` without `publisherName` fails closed (see [A missing `publisherName` fails update verification](./v27-build-changes.md#missing-publishername-fails-update-verification)), `verifyUpdateCodeSignature: false` opts out, and an app that is not packaged and has no update config file is not verified.
 
-**Action:** none if your users' machines can run Windows PowerShell. If some may not — for example where AppLocker or WDAC blocks `powershell.exe` — verify updates natively by assigning [`verifyUpdateFileAuthenticodeSignature`](../win.md#how-do-you-use-a-custom-verify-function-to-enable-nsis-signature-verification-alternatives-instead-of-powershell) in the first release you build with electron-updater 7. electron-updater 6 still installs that release where PowerShell cannot run (with a warning), but from then on such an install rejects every update, including one that adds the native verifier, and only reinstalling recovers it.
+**Action:** none if your users' machines can run Windows PowerShell. If some may not — for example where AppLocker or WDAC blocks `powershell.exe` — verify updates natively by assigning [`verifyUpdateFileAuthenticodeSignature`](../win.md#how-do-you-use-a-custom-verify-function-to-enable-nsis-signature-verification-alternatives-instead-of-powershell) in the first release you build with electron-updater 7: an install of a release without it, on a machine where PowerShell cannot run, rejects every update, including one that adds the native verifier, and only reinstalling recovers it.
 
 ### NSIS update installers must carry the update's version {#nsis-update-installers-must-carry-the-updates-version}
 
@@ -211,7 +216,7 @@ The check applies when electron-updater verifies the installer's signature again
 
 ### An `nsis-web` installer started as an update needs a package file {#an-nsis-web-installer-started-as-an-update-needs-a-package-file}
 
-**How you'll find out:** **Silent** until an update is installed. The web installer then exits with code `2`; an interactive run shows a message with a link here first. An update whose `packages` have none for the app's arch fails to download with `ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH` (with a link here) instead.
+**How you'll find out:** **Silent** until an update is installed. The web installer then exits with code `2`; an interactive run first shows `This web installer was started as an update without a package file (--package-file). Installation aborted.` An update whose `packages` have none for the app's arch fails to download with `ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH` (with a link here).
 
 electron-updater starts a web installer for an update with `--updated` and passes the package it downloaded and verified against the update manifest with `--package-file`. A web installer built by electron-builder that is started with `--updated` but without `--package-file` aborts before it changes anything. electron-updater starts it that way only when `latest.yml` names the web installer without its `packages`. When `latest.yml` lists `packages` but none for the app's arch (neither its own nor `ia32`), electron-updater rejects the update before downloading it, with `ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH`.
 
@@ -229,14 +234,14 @@ When Windows refuses to start a downloaded NSIS update installer, the error code
 
 `quitAndInstall()` and the install on launch wait for the installer to start: when the start is refused or fails, the install returns `false` and the app keeps running. The install on quit cannot wait for it, so the app quits either way.
 
-`elevate.exe` starts the installer with administrator rights. electron-updater runs it — for an update whose update info sets `isAdminRightsRequired` (every [per-machine build](#nsis-per-machine-builds-set-isadminrightsrequired)) and for the `EACCES` and `UNKNOWN` retry — only when the current user can modify none of these: `elevate.exe` itself, the `resources` folder that holds it, and the install folder of the app (the folder of its executable). Windows folder permissions decide this, so electron-updater tries: it opens `elevate.exe` for writing without changing it, and creates and removes a file in each folder. When the user can write to any of them, or electron-updater cannot tell, `elevate.exe` is not run: there, any program the user runs could replace `elevate.exe`. A missing `elevate.exe` in folders the user cannot write is run like a present one and fails with the error of its start.
+`elevate.exe` starts the installer with administrator rights. electron-updater runs it — for an update whose update info sets `isAdminRightsRequired` (every [per-machine build](#nsis-per-machine-builds-set-isadminrightsrequired)) and for the `EACCES` and `UNKNOWN` retry — only when the current user can modify none of these: `elevate.exe` itself, the `resources` folder that holds it, and the install folder of the app (the folder of its executable). Windows folder permissions decide this, so electron-updater tries: it opens `elevate.exe` for writing without changing it, and creates and removes a file in each folder. When the user can write to any of them, or electron-updater cannot tell, `elevate.exe` is not run. A missing `elevate.exe` in folders the user cannot write is run like a present one and fails with the error of its start.
 
 Where `elevate.exe` is not run, an update with `isAdminRightsRequired` is started directly, like any other update, and gets the rights of the app, never more:
 
 - **An app that runs with administrator rights** can write to its own folders, so `elevate.exe` is not run for it, and it starts the installer directly, with those rights and without a UAC prompt. That is an app started with **Run as administrator**, any app of an administrator on a machine with UAC turned off (`EnableLUA` set to `0`), and any app of the built-in Administrator account unless Admin Approval Mode is turned on for that account.
 - **An app that does not run with administrator rights** gets no elevated installer there: Windows refuses to start the per-machine installer for it (`EACCES`), and the update fails with `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED`. That is the case for a per-machine install in a folder users can write to, and for an **app installed per user whose update is a per-machine build**: an update cannot switch a per-user installation to a per-machine one unless the app runs with administrator rights.
 
-A per-machine install under Program Files meets the `elevate.exe` rule, so an app there that runs without administrator rights still starts its updates through `elevate.exe` and its UAC prompt.
+A per-machine install under Program Files meets the `elevate.exe` rule, so an app there that runs without administrator rights starts its updates through `elevate.exe` and its UAC prompt.
 
 **Action:** none for most apps. Install per-machine apps into a folder only administrators can write: build them with `nsis.perMachine: true` (installed under Program Files), and if your assisted installer (`oneClick: false`) lets users choose the installation folder for all users, have them choose such a folder. To move a per-user app to a per-machine build, keep the per-machine build off the update feed of the per-user installs and have users install it with its installer. Where AppLocker or WDAC lets only administrators run files outside Program Files and Windows, install the app under Program Files with `nsis.perMachine: true`, so that its updates start through `elevate.exe`, or allow the update installer in the policy. If other security software on your users' machines blocks the update installer, allow it there.
 
@@ -250,7 +255,7 @@ The hash is checked against the checksum of the update info, so an update file i
 
 The `pending` cache directory also records whether an NSIS update needs administrator rights (`isAdminRightsRequired`, which decides whether its installer is started through `elevate.exe`). An update check that reuses a cached update starts it with the `isAdminRightsRequired` of the update info it fetched, and so does the install on next launch. The install on next launch also installs the cached file only when it is the file the updater's `findUpdateFile` picks from that update info for a download. An updater subclass whose `doDownloadUpdate` downloads another file, whether it extends `BaseUpdater` (whose `findUpdateFile` picks the first file) or a built-in updater such as `NsisUpdater`, overrides `findUpdateFile` to return that file; otherwise its pending update is not installed, its install-on-next-launch marker is cleared, and a warning with a link here is logged. A record that marks the update as per-machine can make the automatic install at launch skip it; `installPendingUpdateIfAvailable()` then installs it with the flag of the update info.
 
-**Action:** none. Updates that nothing changes after they are downloaded install as before. A hand-written `latest*.yml` needs a `sha512` for each file, which electron-builder writes. Don't modify a downloaded update file in the updater's cache (for example from `verifyUpdateFile`): a file that no longer matches its SHA-512 is not installed. If your app uses an updater subclass whose `doDownloadUpdate` downloads another file than its `findUpdateFile` picks, override `findUpdateFile` to return that file.
+**Action:** none for an update that nothing changes after it is downloaded. A hand-written `latest*.yml` needs a `sha512` for each file, which electron-builder writes. Don't modify a downloaded update file in the updater's cache (for example from `verifyUpdateFile`): a file that does not match its SHA-512 is not installed. If your app uses an updater subclass whose `doDownloadUpdate` downloads another file than its `findUpdateFile` picks, override `findUpdateFile` to return that file.
 
 ### Each updater takes only an update file of its own type {#update-file-type}
 
@@ -328,11 +333,11 @@ The update is also checked before the prompt (see [Downloaded updates are checke
 
 **How you'll find out:** **Silent** at build time. On users' machines the update check fails with `ERR_UPDATER_INVALID_UPDATE_INFO` (with a link here).
 
-YAML aliases (`&name` / `*name`) let a manifest reuse a value: js-yaml hands back the aliased value itself, so a few hundred bytes of nested aliases can reach a value exponentially often, and anything that walks the update info (a deep comparison, JSON serialization) would freeze the app. electron-updater 7 therefore counts the values, mapping keys and string characters a `latest*.yml` reaches, an aliased value each time it is referenced, and rejects the manifest with `ERR_UPDATER_INVALID_UPDATE_INFO` once the total exceeds 100000 (or the file's length, if that is larger). This applies to every built-in provider, including private GitHub repositories, whose manifest is now parsed the same way as the others. electron-updater 6 accepted such a manifest.
+YAML aliases (`&name` / `*name`) let a manifest reuse a value: js-yaml hands back the aliased value itself, so a few hundred bytes of nested aliases can reach a value exponentially often. electron-updater counts the values, mapping keys and string characters a `latest*.yml` reaches, an aliased value each time it is referenced, and rejects the manifest with `ERR_UPDATER_INVALID_UPDATE_INFO` once the total exceeds 100000 (or the file's length, if that is larger). This applies to every built-in provider, including private GitHub repositories, whose manifest is parsed the same way as the others.
 
 A manifest without aliases never exceeds the limit, and electron-builder writes `latest*.yml` without aliases, so its own manifests are unaffected. A manifest that a script or another tool writes or rewrites can be affected: for example, one that merges the `latest-mac.yml` files of several builds with js-yaml's `dump` without `noRefs: true`, and so shares a large value such as the release notes three or more times through aliases.
 
-The Bitbucket and Keygen providers now report a manifest they cannot parse (invalid YAML, or aliases past the limit) with `ERR_UPDATER_INVALID_UPDATE_INFO`, like the other providers; electron-updater 6 reported it as `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`. A failed request for the manifest is still `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`, except a manifest over the channel-file size limit, which fails with `ERR_UPDATER_RESPONSE_TOO_LARGE` like with the other providers.
+The Bitbucket and Keygen providers report a manifest they cannot parse (invalid YAML, or aliases past the limit) with `ERR_UPDATER_INVALID_UPDATE_INFO`, like the other providers; electron-updater 6 reported it as `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`. A failed request for the manifest fails with `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`, except a manifest over the channel-file size limit, which fails with `ERR_UPDATER_RESPONSE_TOO_LARGE` like with the other providers.
 
 **Action:** none if electron-builder writes your `latest*.yml` and nothing rewrites it. If a tool of your own writes or edits it, write it without aliases (js-yaml: `dump(info, { noRefs: true })`, as electron-builder does) or repeat the shared values inline, and check that its output contains no `&` / `*` anchors. App code that checks for `ERR_UPDATER_LATEST_VERSION_NOT_FOUND` with the Bitbucket or Keygen provider should also handle `ERR_UPDATER_INVALID_UPDATE_INFO`.
 
@@ -390,9 +395,9 @@ CommonJS code keeps `const { autoUpdater } = require("electron-updater")`, on th
 
 ### `quitAndInstall` takes an options object {#quitandinstall-takes-an-options-object}
 
-**How you'll find out:** **TypeScript error.** Plain JavaScript callers get a **runtime warning** when they pass booleans.
+**How you'll find out:** **TypeScript error** on `autoUpdater` (typed `AppUpdater`). Plain JavaScript callers, and TypeScript code that calls it on an `NsisUpdater`, `MacUpdater` or Linux updater instance, get a **runtime warning** when they pass booleans.
 
-`AppUpdater.quitAndInstall(isSilent?, isForceRunAfter?)` replaced its positional boolean arguments with a single destructured options object. This is a **hard compile break in TypeScript** (plain JavaScript callers must update by hand — positional booleans are silently ignored):
+`AppUpdater.quitAndInstall` takes a single options object, `quitAndInstall({ isSilent, isForceRunAfter, waitUntilNextLaunch })`; electron-updater 6 took the positional booleans `quitAndInstall(isSilent?, isForceRunAfter?)`. TypeScript reports positional booleans on `autoUpdater` as a compile error. In plain JavaScript, and on an `NsisUpdater`, `MacUpdater` or Linux updater instance (whose signatures accept them until v28), `quitAndInstall(isSilent, isForceRunAfter)` is read as `{ isSilent, isForceRunAfter }` and logs a warning:
 
 ```ts
 // Before (v26)
@@ -402,15 +407,15 @@ autoUpdater.quitAndInstall(true, false)
 autoUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: false })
 ```
 
-Defaults are unchanged (`isSilent: false`, `isForceRunAfter: false`), so `quitAndInstall()` with no arguments behaves exactly as before. The object form also carries the new v27 `waitUntilNextLaunch` flag, which defers the install to the next application launch instead of spawning the installer on quit — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
+Defaults are unchanged (`isSilent: false`, `isForceRunAfter: false`). On Windows, `quitAndInstall()` returns before the installer starts: electron-updater verifies the installer's signature again (the default verification gives PowerShell up to 60 s), starts the installer and then quits the app. When the check or the start fails, it emits `error` and the app keeps running. deb, rpm and pacman updates quit the app once the package manager has finished. `app.exit()` does not wait for the install: do not call it right after `quitAndInstall()`, or the update stays downloaded for a later quit. electron-updater 6 started the installer before `quitAndInstall()` returned. The object form also takes `waitUntilNextLaunch`, which defers the install to the next launch of the app — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
 
 The next launch installs an update deferred with `waitUntilNextLaunch` by itself, right after the app's own `ready` handlers have run, with any `autoInstallEvent` but `"manual"`. The install quits the app, so a call made after an `await` or a dialog does not run first. To install the update at a moment your app controls on Windows and Linux, set `autoUpdater.autoInstallEvent = "manual"` before the app is `ready` or synchronously in a `ready` handler (the install at launch reads it right after your `ready` handlers have run, so a value set after an `await` comes too late), then call `installPendingUpdateIfAvailable()`. Targets that always elevate (deb, rpm, pacman, per-machine NSIS) keep the update pending for that call. Leave macOS on the default: there `waitUntilNextLaunch` only quits the app and Squirrel.Mac applies the update it staged on relaunch, while `"manual"` leaves the update unstaged and `installPendingUpdateIfAvailable()` resolves `false`, so the update is never applied. See [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux) for the timing.
 
 ### `autoInstallEvent` replaces `autoInstallOnAppQuit` {#autoinstallevent-replaces-autoinstallonappquit}
 
-**How you'll find out:** **TypeScript error.** Assigning `autoInstallOnAppQuit` **logs a runtime warning**.
+**How you'll find out:** assigning `autoInstallOnAppQuit` **logs a runtime warning**; TypeScript marks it deprecated (no compile error). With the default `"onQuit"`, a quit caused by the OS session ending **logs a runtime warning** that the update is not installed.
 
-The `autoInstallOnAppQuit` boolean on `AppUpdater` is replaced by a single enum, **`autoInstallEvent: "manual" | "onQuit" | "onNextLaunch"`** (default `"onQuit"`), and is **removed** with no compat alias. A single boolean cannot represent the three states, so this is a clean replacement rather than a shim.
+The `autoInstallOnAppQuit` boolean on `AppUpdater` is replaced by an enum, **`autoInstallEvent: "manual" | "onQuit" | "onNextLaunch"`** (default `"onQuit"`), as a boolean cannot represent the three states. Until v28 a deprecated `autoInstallOnAppQuit` accessor maps the boolean: assigning `true` sets `autoInstallEvent = "onQuit"` and `false` sets `"manual"`, with a warning, and reading it returns whether `autoInstallEvent` is `"onQuit"`.
 
 | Before | After |
 |---|---|
@@ -426,13 +431,13 @@ autoUpdater.autoInstallOnAppQuit = false
 autoUpdater.autoInstallEvent = "manual"
 ```
 
-The default `"onQuit"` preserves prior behavior, so most apps need no change. `"onNextLaunch"` defers the install to the next launch to avoid the OS killing the installer during session end, and is planned to become the default in v28 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
+With the default `"onQuit"`, the update is installed when the app quits, except on a quit caused by the OS session ending. On Windows that is a shutdown, restart or log off that an app window receives as `session-end` (an app without windows is not covered); on Linux, a shutdown or restart that `powerMonitor` reports as `shutdown`. That quit logs a warning, and the update stays downloaded for the next quit; electron-updater 6 started the install on that quit too. If your users usually end the app by shutting down or logging off, set `autoInstallEvent = "onNextLaunch"`. macOS is not affected: Squirrel.Mac applies the update it staged. `"onNextLaunch"` defers the install to the next launch, so the OS cannot end the installer during session end, and is planned to become the default in v28 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
 
 ### `downloadUpdate()` resolves with a `DownloadExecutorResult` object {#downloadupdate-resolves-with-a-downloadexecutorresult-object}
 
 **How you'll find out:** **TypeScript error.** Destructuring the result as an array **logs a runtime warning**, but `result[0]` is silently `undefined`.
 
-`AppUpdater.downloadUpdate()` — and `UpdateCheckResult.downloadPromise`, the same promise handed back by `checkForUpdates()` when `autoDownload` is enabled — used to resolve with a positional `Array<string>`: `[updateFile]`, or `[updateFile, packageFile]` for NSIS *web* installers. It now resolves with a **`DownloadExecutorResult`** object (exported from `electron-updater`) that names both files:
+`AppUpdater.downloadUpdate()` — and `UpdateCheckResult.downloadPromise`, the same promise handed back by `checkForUpdates()` when `autoDownload` is enabled — resolves with a **`DownloadExecutorResult`** object (exported from `electron-updater`) that names both files; electron-updater 6 resolved with a positional `Array<string>`: `[updateFile]`, or `[updateFile, packageFile]` for NSIS *web* installers:
 
 ```ts
 interface DownloadExecutorResult {
@@ -458,7 +463,7 @@ const result = await autoUpdater.checkForUpdates()
 const downloaded = (await result?.downloadPromise)?.updateFile
 ```
 
-Code that only awaits the promise for its side effects, or that relies on the `update-downloaded` event, needs no change. Additively, the `update-downloaded` event payload (`UpdateDownloadedEvent`) now also carries `packageFile` for web installers, next to the existing `downloadedFile`.
+Code that only awaits the promise for its side effects, or that relies on the `update-downloaded` event, needs no change. Additively, the `update-downloaded` event payload (`UpdateDownloadedEvent`) carries `packageFile` for web installers, next to `downloadedFile`.
 
 ### `UpdateCheckResult.versionInfo` is removed {#updatecheckresultversioninfo-is-removed}
 
@@ -476,6 +481,14 @@ Reading `versionInfo` returns `undefined`, so code such as `result.versionInfo.v
 
 **Action:** replace `versionInfo` with `updateInfo`.
 
+### `autoUpdater.channel` takes a channel name or `null` {#autoupdater-channel-validated}
+
+**How you'll find out:** **Runtime error** (`ERR_UPDATER_INVALID_CHANNEL`) at the assignment.
+
+Assigning `autoUpdater.channel` anything but a non-empty string, `null` or `undefined`, such as `""` or the `false` of `isBeta && "beta"`, throws `ERR_UPDATER_INVALID_CHANNEL`, on the first assignment too. electron-updater 6 checked only later assignments and used the channel of the update configuration for such a value. `null` resets the channel to the one of the update configuration.
+
+**Action:** assign a channel name only when the app uses one, e.g. `if (isBeta) autoUpdater.channel = "beta"`.
+
 ### `BaseUpdater.quitAndInstallCalled` is removed {#baseupdaterquitandinstallcalled-is-removed}
 
 **How you'll find out:** **TypeScript error** in a subclass. A plain JavaScript subclass that reads or sets it gets a **runtime warning**, once per updater instance.
@@ -484,11 +497,23 @@ The protected `quitAndInstallCalled` flag of `BaseUpdater` is removed. The updat
 
 **Action:** remove the code that reads or sets `quitAndInstallCalled` in a custom updater subclass. To stop the update from being installed when the app quits, set `autoInstallEvent = "manual"`.
 
+### Custom updater subclasses: changed protected members {#updater-subclass-protected-members}
+
+**How you'll find out:** **TypeScript error** in a subclass.
+
+- `AppUpdater._logger` is private in TypeScript: log with `this.log`, which never throws, and set the logger through `this.logger`.
+- `BaseUpdater.spawnSyncLog()` returns nothing and does not capture the command's output (electron-updater 6 returned it): run a command whose output you need with `child_process.execFileSync`.
+- The deb, rpm and pacman updaters' `runCommandWithSudoIfNeeded(commandWithArgs, elevation)` takes the elevation that `this.resolveElevation()` returns and returns nothing, and `sudoWithArgs()` takes no argument.
+
+In plain JavaScript, `this._logger` reads the logger, `spawnSyncLog()` returns `undefined`, and a `runCommandWithSudoIfNeeded` call without an elevation throws a `TypeError`, which fails the install.
+
+**Action:** only for an updater subclass that uses these members: update it as above.
+
 ### `verifyUpdateCodeSignature` renamed to `verifyUpdateFileAuthenticodeSignature`
 
 **How you'll find out:** **Silent.** The old name keeps working through a deprecated shim until v28.
 
-NSIS Authenticode verification no longer uses the `null`-means-success / `string`-means-error convention. `NsisUpdater.verifyUpdateCodeSignature` is renamed to `verifyUpdateFileAuthenticodeSignature` and returns a result object:
+`NsisUpdater.verifyUpdateCodeSignature` is renamed to `verifyUpdateFileAuthenticodeSignature` and returns a result object; electron-updater 6 resolved `null` for success and a `string` for an error:
 
 ```ts
 type VerifyUpdateFileResult = { response: "success" } | { response: "failure"; message: string }
@@ -503,7 +528,7 @@ autoUpdater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path)
   isValid ? { response: "success" } : { response: "failure", message: "why it failed" }
 ```
 
-The old name is kept as a compatibility shim that translates in both directions, so existing code keeps working; it is deprecated and **will be removed in v28**. The same applies to the protected `_verifyUpdateCodeSignature` member, which is renamed to `_verifyUpdateFileAuthenticodeSignature` — a subclass that *assigns* the old name still works through a deprecated accessor, but a subclass that *redeclares* it as a class field shadows that accessor and must be migrated.
+The old name is kept as a compatibility shim that translates in both directions, so code that uses it keeps working; it is deprecated and **will be removed in v28**. The same applies to the protected `_verifyUpdateCodeSignature` member, which is renamed to `_verifyUpdateFileAuthenticodeSignature` — a subclass that *assigns* the old name works through a deprecated accessor, but a subclass that *redeclares* it as a class field shadows that accessor and must be migrated.
 
 Additively, all updaters gain `AppUpdater.verifyUpdateFile` for app-defined verification of the downloaded file on every path that can lead to an install. See [Custom downloaded-file verification](../features/auto-update.md#custom-downloaded-file-verification).
 
@@ -513,16 +538,16 @@ Additively, all updaters gain `AppUpdater.verifyUpdateFile` for app-defined veri
 
 ### macOS default entitlements tightened {#macos-default-entitlements-tightened}
 
-**How you'll find out:** **migrate-schema advisory** when no entitlements file is named. After signing, the build **warns** about libraries that would fail library validation. Dropping `allow-unsigned-executable-memory` is **silent**.
+**How you'll find out:** **migrate-schema advisory** for a `mac`, `mas` or `masDev` section that names no entitlements file. A build that signs with the bundled default entitlements logs it once at info level, naming `allow-unsigned-executable-memory` and `disable-library-validation`, with a link here; a MAS build without `mas.sign.entitlements` or `build/entitlements.mas.plist` logs that it signs with `@electron/osx-sign`'s `default.mas.plist`. After signing, the build **warns** about libraries that would fail library validation.
 
 The bundled default entitlements file (used when neither `mac.sign.entitlements` nor `build/entitlements.mac.plist` is present) grants **only** `com.apple.security.cs.allow-jit`. `com.apple.security.cs.allow-unsigned-executable-memory` and `com.apple.security.cs.disable-library-validation` are **not granted by default** — modern Electron needs neither in the main process.
 
-- **Nested binaries** (helpers, frameworks, `.node` modules, executables in `app.asar.unpacked`) are no longer signed with one blanket plist. They now receive [`@electron/osx-sign`](https://github.com/electron/osx-sign)'s per-file defaults — renderer/GPU helpers: `allow-jit`; plugin helper: Chromium's looser set; everything else: `default.darwin.plist` — unless you supply `build/entitlements.mac.inherit.plist` / `mac.sign.entitlementsInherit`.
-- **MAS builds** without a `build/entitlements.mas.plist` fall back to `@electron/osx-sign`'s sandboxed `default.mas.plist` (previously they received the non-sandboxed `mac` template).
+- **Nested binaries** (helpers, frameworks, `.node` modules, executables in `app.asar.unpacked`) receive [`@electron/osx-sign`](https://github.com/electron/osx-sign)'s per-file defaults — renderer/GPU helpers: `allow-jit`; plugin helper: Chromium's looser set; everything else: `default.darwin.plist` — unless you supply `build/entitlements.mac.inherit.plist` / `mac.sign.entitlementsInherit` (electron-builder 26 signed them all with one plist).
+- **MAS builds** without a `build/entitlements.mas.plist` fall back to `@electron/osx-sign`'s sandboxed `default.mas.plist` (electron-builder 26: the non-sandboxed `mac` template).
 - **Ad-hoc builds** (`mac.sign.identity: "-"`) keep working: a built-in ad-hoc entitlements file that includes `disable-library-validation` is applied to the app and its nested binaries.
-- **New post-sign warning:** after signing, electron-builder lists Mach-O libraries and bundles under `Contents/Resources/app.asar.unpacked` and `Contents/PlugIns` (which electron-builder never re-signs) whose signature carries a different Team ID (or none) while `disable-library-validation` is not granted — these would fail library validation when loaded. Executables are spawned rather than loaded, so they are not subject to library validation and are not flagged.
+- **New post-sign warning:** after signing, electron-builder lists Mach-O libraries and bundles under `Contents/Resources/app.asar.unpacked` and `Contents/PlugIns` (which electron-builder never re-signs) whose signature carries a different Team ID (or none) while `disable-library-validation` is not granted — these would fail library validation when loaded. Executables are spawned, not loaded, so they are not subject to library validation and are not flagged.
 
-**Action is required only if** your app loads frameworks, plugins, or native modules signed by another Team ID (or unsigned), or still relies on `allow-unsigned-executable-memory`: add the keys back in `build/entitlements.mac.plist` (and in `build/entitlements.mac.inherit.plist` when a helper process or a sidecar executable does the loading — library validation is enforced by the loading process based on its own entitlements, not by what the nested file was signed with). See [Loading third-party or unsigned binaries](../mac.md#loading-third-party-or-unsigned-binaries).
+**Action is required only if** your app loads frameworks, plugins, or native modules signed by another Team ID (or unsigned), or relies on `allow-unsigned-executable-memory`: add the keys back in `build/entitlements.mac.plist` (and in `build/entitlements.mac.inherit.plist` when a helper process or a sidecar executable does the loading — library validation is enforced by the loading process based on its own entitlements, not by what the nested file was signed with). See [Loading third-party or unsigned binaries](../mac.md#loading-third-party-or-unsigned-binaries).
 
 This is a runtime default, not a config-key rename, so `migrate-schema` does not change it.
 
@@ -530,13 +555,13 @@ This is a runtime default, not a config-key rename, so `migrate-schema` does not
 
 **How you'll find out:** **Warns during the build** when the project has an `afterPack` hook. Otherwise silent.
 
-With Electron 41 and later, electron-builder writes a digest of the `ElectronAsarIntegrity` hashes in `Info.plist` into the Electron Framework binary and signs the framework again ad hoc; signing the app afterwards replaces that signature. With the `enableEmbeddedAsarIntegrityValidation` fuse, Electron then refuses to start an app whose `Info.plist` hashes no longer match the digest, so `app.asar` can't be swapped together with its `Info.plist` hash. The digest is computed from `Info.plist` as `afterPack` left it, right before the fuses are flipped and the app is signed. It is skipped on non-macOS hosts (with a warning), with `asar: false` or `asar.disableIntegrity: true`, and for `--prepackaged` apps.
+With Electron 41 and later, electron-builder writes a digest of the `ElectronAsarIntegrity` hashes in `Info.plist` into the Electron Framework binary and signs the framework again ad hoc; signing the app afterwards replaces that signature. With the `enableEmbeddedAsarIntegrityValidation` fuse, Electron then refuses to start an app whose `Info.plist` hashes do not match the digest, so `app.asar` can't be swapped together with its `Info.plist` hash. The digest is computed from `Info.plist` as `afterPack` left it, right before the fuses are flipped and the app is signed. It is skipped on non-macOS hosts (with a warning), with `asar: false` or `asar.disableIntegrity: true`, and for `--prepackaged` apps.
 
 ```json5
 { "build": { "mac": { "asarIntegrityDigest": false } } }  // leave the Electron Framework as Electron ships it
 ```
 
-**Action is required only if** you sign the app yourself in `afterPack` (the framework is signed again after your hook), change `app.asar` or `Info.plist` after `afterPack`, or build `x64` and `arm64` separately and merge them with `@electron/universal` yourself (each framework now has its own `_CodeSignature`, which the merge rejects; build the `universal` arch instead). In those cases set `mac.asarIntegrityDigest: false`.
+**Action is required only if** you sign the app yourself in `afterPack` (the framework is signed again after your hook), change `app.asar` or `Info.plist` after `afterPack`, or build `x64` and `arm64` separately and merge them with `@electron/universal` yourself (each framework has its own `_CodeSignature`, which the merge rejects; build the `universal` arch instead). In those cases set `mac.asarIntegrityDigest: false`.
 
 ### Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas` {#mas-info-plist-options}
 
@@ -577,33 +602,53 @@ The default DMG volume filesystem changed from **`HFS+`** to **`APFS`**. APFS is
 
 This is a runtime default, not a config-key rename, so `migrate-schema` does not change it.
 
+### macOS: file names inside a signed app are in NFD form {#macos-nfd-file-names}
+
+**How you'll find out:** **Silent.**
+
+Before signing, a signed build renames every file and directory name inside the `.app` bundle that is not in decomposed (NFD) form to its NFD form, so that the signature stays valid on an HFS+ volume: non-ASCII names from `fileOptions.extraResources`, `fileOptions.extraFiles`, `asar.unpack` or an `afterPack` hook, and the helper bundles and executables of a non-ASCII `productName` or `executableName`. The `.app` bundle's own name keeps the configured form. Opening a file by its precomposed (NFC) name works on macOS, and `fs.readdir` returns the NFD names.
+
+**Action:** only if the app compares `fs.readdir` results with NFC strings: normalize both sides, e.g. `name.normalize("NFC")`.
+
 ---
 
 ## Windows (NSIS) {#windows-nsis}
 
 ### NSIS file-association ProgID format changed {#nsis-file-association-progid-format-changed}
 
-**How you'll find out:** **Warns during the build** when `nsis.include` / `nsis.script` is set. Otherwise silent.
+**How you'll find out:** **Warns during the build** when the build has file associations and a custom NSIS script: `nsis.include` or `build/installer.nsh`, or `nsis.script` or `build/installer.nsi`. Otherwise silent.
 
-NSIS installers that declare `fileAssociations` now register each association under a unique, Microsoft-recommendation-compliant **ProgID** instead of using the association `name` (or extension) verbatim. The previous value could collide with unrelated applications — most easily when forking a project without changing `fileAssociations[].name`.
+NSIS installers that declare `fileAssociations` register each association under a unique, Microsoft-recommendation-compliant **ProgID**. electron-builder 26 used the association `name` (or extension) verbatim, which could collide with unrelated applications — most easily when forking a project without changing `fileAssociations[].name`.
 
 The generated ProgID has the form `<program>.<component>`: `<program>` is derived from your `productName` (so it stays readable in the registry) and `<component>` mixes a short readable prefix with a value derived from the app GUID. It is at most 39 characters, contains only letters, digits, and a single period, and never starts with a digit.
 
 **No config change is required, and there is nothing to auto-migrate.** `fileAssociations` and its `name` / `ext` / `description` fields are unchanged; the new ProgID is produced automatically. The installer and uninstaller derive the same ProgID, so registration and removal stay in sync.
 
-**Action is required only if** you ship a custom NSIS script (`nsis.include` / `nsis.script`) or external tooling that hard-codes the old ProgID — the association `name` or extension — for example to add extra shell verbs or registry entries under that key. Update those references to the new generated value.
+**Action is required only if** you ship a custom NSIS script (`nsis.include` or `build/installer.nsh`, `nsis.script` or `build/installer.nsi`) or external tooling that hard-codes the old ProgID — the association `name` or extension — for example to add extra shell verbs or registry entries under that key. Update those references to the new generated value.
 
-> On upgrade, an installer built with v27 registers the new ProgID. One-click installers run the previous version's uninstaller during the upgrade, which removes the old-format entry; with assisted installers that do not uninstall the prior version first, the old ProgID may remain in the registry until that version is removed.
+> On upgrade, one-click and assisted installers alike run the uninstaller of the installed version, which removes the old-format entry, and register the new ProgID. An old-format entry stays with an installation that the upgrade does not uninstall, such as a per-machine installation when the new version installs per user, until that installation is removed.
 
-### The running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack {#nsis-running-app-check}
+### The running-app check gives each PowerShell and `tasklist` command 120 seconds, and `KILL_PROCESS` keeps the stack {#nsis-running-app-check}
 
-**How you'll find out:** **Warns (custom script only).** A build with a custom NSIS script (`nsis.include` / `nsis.script`) logs a warning once. On your users' machines the change is silent: where PowerShell hangs or fails, the installer, the uninstaller and updates go on instead of waiting forever.
+**How you'll find out:** **Warns (custom script only).** A build with a custom NSIS script (`nsis.include` or `build/installer.nsh`, `nsis.script` or `build/installer.nsi`) logs a warning once. On your users' machines the change is silent: where PowerShell hangs or fails, the installer, the uninstaller and updates go on, at the latest when the time limit below is reached.
 
-At the start of an installation or uninstallation, the installer and the uninstaller check whether the app runs, through PowerShell where it is available. Each PowerShell and `tasklist` command of the check now has 120 seconds without output (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`); v26 waited for PowerShell without a limit. No failure of PowerShell or `tasklist` ends the installer, also in silent (`/S`) and update (`--updated`) runs. When a PowerShell availability probe times out, the check finds the app by image name through `tasklist` and ends it only through its path-filtered PowerShell command, never by image name. When the PowerShell process query fails, times out, cannot start or exits with a code other than `0` (the app runs) and `1` (it does not run), such as `0xC0000142` when PowerShell crashes at startup, that process check finds the app by image name through `tasklist`; v26 counted the app as not running after such a query. A `tasklist` that cannot list processes, times out or cannot start counts the app as not running. A probe that fails without timing out (PowerShell missing, restricted by policy or crashing at startup) still selects the `tasklist`/`taskkill` fallback. Only an app that runs ends the check: when the user cancels the prompt that it runs, or when it cannot be closed (the Retry/Cancel dialog of the force/retry loop, which silent runs answer with Cancel, exit code `2`). See [Application-running checks](../nsis.md#application-running-checks).
+At the start of an installation or uninstallation, the installer and the uninstaller check whether the app runs, through PowerShell where it is available. Each PowerShell and `tasklist` command of the check has 120 seconds without output (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`); electron-builder 26 waited for PowerShell without a limit. No failure of PowerShell or `tasklist` ends the installer, also in silent (`/S`) and update (`--updated`) runs. When a PowerShell availability probe times out, the check finds the app by image name through `tasklist` and ends it only through its path-filtered PowerShell command, never by image name. When the PowerShell process query fails, times out, cannot start or exits with a code other than `0` (the app runs) and `1` (it does not run), such as `0xC0000142` when PowerShell crashes at startup, that process check finds the app by image name through `tasklist`; electron-builder 26 counted the app as not running after such a query. A `tasklist` that cannot list processes, times out or cannot start counts the app as not running. A probe that fails without timing out (PowerShell missing, restricted by policy or crashing at startup) selects the `tasklist`/`taskkill` fallback. Only an app that runs ends the check: when the user cancels the prompt that it runs, or when it cannot be closed (the Retry/Cancel dialog of the force/retry loop, which silent runs answer with Cancel, exit code `2`). See [Application-running checks](../nsis.md#application-running-checks).
 
-**In a custom NSIS script** (`nsis.include` / `nsis.script`), for example in a `customCheckAppRunning` macro, `KILL_PROCESS` leaves `$0`, `$1` and the stack as it found them and returns no exit code: a `Pop` after `!insertmacro KILL_PROCESS` takes one of the script's own values from the stack, and `$0` holds the script's own value. `$IsPowerShellAvailable` is `2` after an availability probe that timed out: `FIND_PROCESS` then finds the app through `tasklist`, and `KILL_PROCESS` ends it only through its path-filtered PowerShell command (`0`: PowerShell, `1`: the `tasklist`/`taskkill` fallback).
+**In a custom NSIS script** (`nsis.include` or `build/installer.nsh`, `nsis.script` or `build/installer.nsi`), for example in a `customCheckAppRunning` macro, `KILL_PROCESS` leaves `$0`, `$1` and the stack as it found them and returns no exit code: a `Pop` after `!insertmacro KILL_PROCESS` takes one of the script's own values from the stack, and `$0` holds the script's own value. `$IsPowerShellAvailable` is `2` after an availability probe that timed out: `FIND_PROCESS` then finds the app through `tasklist`, and `KILL_PROCESS` ends it only through its path-filtered PowerShell command (`0`: PowerShell, `1`: the `tasklist`/`taskkill` fallback).
 
 **Action:** none for most apps. In a custom script, remove a `Pop` that follows `!insertmacro KILL_PROCESS` and read no exit code from `$0` after it; insert a `FIND_PROCESS` there to find out whether the app runs, as the built-in check does. A custom script that runs `taskkill` itself whenever `$IsPowerShellAvailable` is not `0` should run it only where it is `1`. Where PowerShell starts slowly on your users' machines, define a larger `APP_PROCESS_QUERY_TIMEOUT`, in milliseconds, at the top level of your custom include, for example `!define APP_PROCESS_QUERY_TIMEOUT 300000` (see [Application-running checks](../nsis.md#application-running-checks)).
+
+---
+
+## Windows (MSI) {#windows-msi}
+
+### MSI: `INSTALLDIR` sets the install directory {#msi-installdir}
+
+**How you'll find out:** **Silent.**
+
+An `msi` installer takes the install directory from `INSTALLDIR` on the `msiexec` command line; `APPLICATIONFOLDER`, the id of that directory, works too, and `INSTALLDIR` wins (electron-builder 26: only `APPLICATIONFOLDER`). Windows Installer applies these properties when an administrator, or a deployment that runs as SYSTEM (Intune, Configuration Manager), starts the installation, and in an installation that it doesn't elevate, such as a per-user one. When it elevates an installation by policy for a user who is not an administrator (the AlwaysInstallElevated policy, or a product assigned through Group Policy), it drops them, and the app installs into the default directory.
+
+**Action:** a deployment that passes `INSTALLDIR` installs the app into that directory: point a detection rule that names the default path at it. An `msiProjectCreated` hook that sets `APPLICATIONFOLDER` with `SetProperty` or `SetDirectory` fails the build with a duplicate `SetAPPLICATIONFOLDER` action: remove it. See [Install directory](../msi.md#install-directory).
 
 ---
 
@@ -616,28 +661,28 @@ Also affecting shipped Linux apps, documented elsewhere:
 
 ### Linux launcher entrypoint {#linux-launcher-entrypoint}
 
-**How you'll find out:** **Silent**, except for a build warning when `executableArgs` contains a desktop-entry field code such as `%F`.
+**How you'll find out:** **Silent**, except for a build warning when `linux.executableArgs` contains a desktop-entry field code such as `%F`.
 
-deb, rpm and the other fpm targets launch through a generated `<executableName>-launcher` shell script rather than invoking the executable directly; AppImage passes `executableArgs` through `AppRun`, snap through `command.sh`. Two things change in the built artifact:
+deb, rpm and the other fpm targets launch through a generated `<executableName>-launcher` shell script, which starts the executable; AppImage passes `executableArgs` through `AppRun`, snap through `command.sh`. Two things change in the built artifact:
 
 - deb, rpm and the other fpm packages ship a **new file** — `<executableName>-launcher` (e.g. `/opt/<app>/MyApp-launcher`).
-- Their generated `.desktop` **`Exec` key points at the launcher** instead of the executable (e.g. `Exec=/opt/MyApp/MyApp-launcher %U`), and `executableArgs` are injected into the launcher rather than inlined into `Exec`, as they are into `AppRun` for an AppImage (`Exec=AppRun %U`).
+- Their generated `.desktop` **`Exec` key points at the launcher**, not at the executable (e.g. `Exec=/opt/MyApp/MyApp-launcher %U`), and `executableArgs` are written into the launcher, not into `Exec`, as they are into `AppRun` for an AppImage (`Exec=AppRun %U`).
 
-This makes `executableArgs` apply consistently across all Linux targets and keeps the `.desktop` `Exec` a plain command.
+The `.desktop` `Exec` holds a plain command. `executableArgs` reach every launch of an AppImage (through `AppRun`), a snap and a flatpak, and the launches of a deb, rpm or pacman app through its `.desktop` entry; electron-builder 26 wrote them into the desktop entry of an AppImage only, so starting the `.AppImage` file itself passed none. `/usr/bin/<executableName>` links to the executable, so a start from a terminal gets no `executableArgs`: run `/opt/<productName>/<executableName>-launcher` there.
 
 The flatpak target keeps the entrypoint it had in v26: its own `/app/bin/electron-wrapper` script (which runs the app through `zypak-wrapper`), with `Exec=electron-wrapper %U` in the `.desktop` file and no `*-launcher` file. `executableArgs` are injected into that script, and in v27 they are single-quoted there as in the other launchers.
 
 **Action is required only if** you ship a custom `.desktop` override, an AppArmor profile, a MIME handler, or external tooling that hard-codes the `Exec` command or assumes the executable itself is the launch target. Point those at the `*-launcher` script (or the executable, as appropriate).
 
-**Desktop-entry field codes in `executableArgs` are now literal.** v26 passed an argument like `%F` into the `.desktop` `Exec` key unquoted (and skipped appending `%U`). In v27 `executableArgs` are injected into the launcher script and quoted, so `%F` reaches your app as the literal string `"%F"` instead of the file list. If you relied on a field code to receive opened files, remove it from `executableArgs`: the `Exec` key passes the opened files to the launcher as `%U`. electron-builder warns when it sees one.
+**Desktop-entry field codes in `executableArgs` are literal.** `executableArgs` are written into the launcher script and quoted, so `%F` reaches your app as the literal string `"%F"`, not as the file list; electron-builder 26 passed an argument like `%F` into the `.desktop` `Exec` key unquoted (and skipped appending `%U`). If you relied on a field code to receive opened files, remove it from `executableArgs`: the `Exec` key passes the opened files to the launcher as `%U`. electron-builder warns when `linux.executableArgs` holds one; one in a target's own `executableArgs`, such as `deb.executableArgs` or `appImage.executableArgs`, reaches the app as literal text without a warning.
 
-**AppImage `--no-sandbox` default changed.** The default `--no-sandbox` launch argument is now injected **only for the legacy FUSE2 runtime** (`toolsets.appimage: "0.0.0"`). With the default static FUSE3 runtime (unset / `"latest"` → `1.2.1`), `--no-sandbox` is no longer added automatically — `AppRun` adds it on its own only when user namespaces are unavailable. If you need the Chromium sandbox disabled unconditionally, set `appImage.executableArgs: ["--no-sandbox"]` explicitly: in `linux.executableArgs` it would reach the other Linux targets too, the [flatpak](../flatpak.md#executable-args) included.
+**AppImage `--no-sandbox` default changed.** electron-builder adds the `--no-sandbox` launch argument **only for the legacy FUSE2 runtime** (`toolsets.appimage: "0.0.0"`); electron-builder 26 added it whenever `toolsets.appimage` was unset too. With the default static FUSE3 runtime (unset / `"latest"` → `1.2.1`), `AppRun` adds `--no-sandbox` on its own only when user namespaces are unavailable. If you need the Chromium sandbox disabled unconditionally, set `appImage.executableArgs: ["--no-sandbox"]` explicitly: in `linux.executableArgs` it would reach the other Linux targets too, the [flatpak](../flatpak.md#executable-args) included.
 
 ### `pacman` default dependencies changed
 
 **How you'll find out:** **Silent.**
 
-`http-parser` was dropped from the default pacman `depends` list. Additionally, `depends` for deb/rpm/pacman now accepts the `"default"` keyword, which expands to the built-in list so you can extend it instead of replacing it:
+The default pacman `depends` list leaves out `http-parser` (electron-builder 26 listed it). `depends` for deb/rpm/pacman accepts the `"default"` keyword, which expands to the built-in list, so you can extend the list without replacing it:
 
 ```json5
 { "build": { "pacman": { "depends": ["default", "my-extra-package"] } } }
@@ -649,10 +694,10 @@ The flatpak target keeps the entrypoint it had in v26: its own `/app/bin/electro
 
 A build that does not set `flatpak.finishArgs` gets electron-builder's default permissions. Two of them change:
 
-- the app gets the Downloads folder (`--filesystem=xdg-download`) instead of the whole home directory (`--filesystem=home`);
+- the app gets the Downloads folder (`--filesystem=xdg-download`), not the whole home directory (`--filesystem=home`);
 - `--talk-name=org.freedesktop.Notifications` is in the list only for the Electron base app before `23.08`.
 
-A build that sets `finishArgs` is not affected: its list is used as given, as before. The build does not fail either way: the changes show on the users' machines once they update the app. A build that uses the default list warns once, with a link to this section.
+A build that sets `finishArgs` is not affected: its list is used as given. The build does not fail either way: the changes show on the users' machines once they update the app. A build that uses the default list warns once, with a link to this section.
 
 **To keep the v26 permissions,** set `finishArgs` to the complete v26 default list:
 
@@ -672,25 +717,25 @@ flatpak:
 #### No home directory access
 
 <details>
-<summary>Why, and what keeps working</summary>
+<summary>What home access reaches, and what keeps working</summary>
 
-**Why.** `--filesystem=home` gives the app read/write access to everything in the home directory, dotfiles included, except other apps' data under `~/.var/app` and the flatpak installation in `~/.local/share/flatpak`: `~/.ssh` and `~/.gnupg`, and files that the desktop or the shell runs outside the sandbox at the next login, such as `~/.config/autostart/*.desktop`, `~/.bashrc`, `~/.profile` and the units in `~/.config/systemd/user`.
+**What home access reaches.** `--filesystem=home` gives the app read/write access to everything in the home directory, dotfiles included, except other apps' data under `~/.var/app` and the flatpak installation in `~/.local/share/flatpak`: `~/.ssh` and `~/.gnupg`, and files that the desktop or the shell runs outside the sandbox at the next login, such as `~/.config/autostart/*.desktop`, `~/.bashrc`, `~/.profile` and the units in `~/.config/systemd/user`.
 
 **What keeps working:**
 
-- **App data.** Inside the sandbox `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` always point into `~/.var/app/<id>`, with or without home access, so `app.getPath("userData")` and the data that existing installs keep there do not move.
+- **App data.** Inside the sandbox `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_CACHE_HOME` always point into `~/.var/app/<id>`, with or without home access, so `app.getPath("userData")` and the data that installed copies keep there do not move.
 - **Files the user picks.** File dialogs go through the file chooser portal (Electron 14 and later), which gives the app access to the chosen files.
 - **Files opened from the desktop.** The desktop entry runs `electron-wrapper %U`, and flatpak forwards those files to the app through the document portal.
 
 </details>
 
-**What breaks.** Without home access the app can no longer reach:
+**What breaks.** Without home access the app cannot reach:
 
 - absolute paths outside Downloads that it did not get from a dialog, such as recent-file lists, project folders and paths stored in its settings or typed by the user;
 - default save locations such as `~/Documents`: `app.getPath("documents")`, `"desktop"`, `"pictures"`, `"music"` and `"videos"` return folders the app cannot reach;
-- other apps' configuration and dotfiles, such as `~/.gitconfig` or `~/.ssh`, and its own data in a hard-coded `~/.myapp` instead of `app.getPath()`: that is no longer found, and what the app writes there is not kept;
+- other apps' configuration and dotfiles, such as `~/.gitconfig` or `~/.ssh`, and data the app keeps in a hard-coded `~/.myapp`, not under `app.getPath()`: the app does not find it, and what it writes there is not kept;
 - files passed on a terminal command line (`flatpak run <id> ~/notes.txt`): flatpak forwards only the files of a launch from the desktop entry;
-- the user's certificate database in `~/.pki/nssdb`: corporate CA certificates, which TLS-inspecting proxies need, and client certificates are no longer used. Grant `--filesystem=~/.pki/nssdb:ro`, or `--filesystem=~/.pki/nssdb` if the app imports certificates.
+- the user's certificate database in `~/.pki/nssdb`: corporate CA certificates, which TLS-inspecting proxies need, and client certificates are not used. Grant `--filesystem=~/.pki/nssdb:ro`, or `--filesystem=~/.pki/nssdb` if the app imports certificates.
 
 **To grant less than the whole home directory,** start from the v27 default list in the [option reference](../flatpak.md#configuration), since `finishArgs` replaces it, and add what the app needs:
 
@@ -700,18 +745,26 @@ flatpak:
 
 #### No notifications talk-name on current base apps
 
-Electron shows notifications through libnotify. From version 0.8, libnotify sends them through the notification portal when it runs in a sandbox, and talks to the notification daemon (`org.freedesktop.Notifications`) directly only when no portal answers. The Electron base app ships libnotify 0.8 or later since `23.08`, so the default list has the talk-name only when `base` is `org.electronjs.Electron2.BaseApp` (the default) and `baseVersion` is older than `23.08`. With the default `26.08`, and with any other `base`, it is left out. Without it the app can no longer show notifications under another app's name and icon, or replace and close other apps' notifications: the portal attributes them to the app's ID.
+Electron shows notifications through libnotify. From version 0.8, libnotify sends them through the notification portal when it runs in a sandbox, and talks to the notification daemon (`org.freedesktop.Notifications`) directly only when no portal answers. The Electron base app ships libnotify 0.8 or later since `23.08`, so the default list has the talk-name only when `base` is `org.electronjs.Electron2.BaseApp` (the default) and `baseVersion` is older than `23.08`. With the default `26.08`, and with any other `base`, it is left out. Without it the app cannot show notifications under another app's name and icon, or replace and close other apps' notifications: the portal attributes them to the app's ID.
 
-**Who is affected:** users whose desktop has no xdg-desktop-portal backend that implements notifications, for example sway with only `xdg-desktop-portal-wlr`. The app's notifications no longer appear there. To bring them back:
+**Who is affected:** users whose desktop has no xdg-desktop-portal backend that implements notifications, for example sway with only `xdg-desktop-portal-wlr`. The app's notifications do not appear there. To bring them back:
 
 - add `--talk-name=org.freedesktop.Notifications` to `finishArgs`, or
 - the user runs `flatpak override --user --talk-name=org.freedesktop.Notifications <id>`.
 
-### Flatpak: `useWaylandFlags` no longer adds `--enable-features=UseOzonePlatform` from Electron 16 {#flatpak-wayland-flags}
+### Flatpak: the MIME types of file associations are declared {#flatpak-mime-types}
+
+**How you'll find out:** **Silent.**
+
+The flatpak declares each `mimeType` of `fileAssociations` in `share/mime/packages/<id>.xml`, which flatpak exports to the desktop, with the association's `description`, or `<productName> document` without one; electron-builder 26 declared none in the flatpak. The MIME data that flatpak exports comes before the system's, so for a standard type such as `text/markdown` that description can replace the one the desktop shows for every file of the type.
+
+**Action:** set `mimeType` in `fileAssociations` only for a type of your own; list standard types in `linux.mimeTypes`, which adds them to the desktop entry only. See [What electron-builder Puts in the Bundle](../flatpak.md#what-electron-builder-puts-in-the-bundle).
+
+### Flatpak: `useWaylandFlags` follows the Electron version {#flatpak-wayland-flags}
 
 **How you'll find out:** **Warns during the build** for Electron 16 to 37 with `useWaylandFlags`.
 
-With `flatpak.useWaylandFlags`, v26 added `--enable-features=UseOzonePlatform --ozone-platform=wayland` in a Wayland session whatever the Electron version. v27 adds only `--ozone-platform=wayland` for Electron 16 to 37, where Ozone is on by default, and nothing from Electron 38, which picks Wayland by itself. The second `--enable-features` that v26 added could replace one in `executableArgs`, such as `--enable-features=WaylandWindowDecorations`, because Chromium keeps the last value of a repeated switch. Electron 12 to 15 and an unknown version still get both flags. A build with Electron 16 to 37 warns once about the change.
+With `flatpak.useWaylandFlags`, the app gets `--ozone-platform=wayland` alone in a Wayland session for Electron 16 to 37, where Ozone is on by default, and no flag from Electron 38, which picks Wayland by itself; Electron 12 to 15 and an unknown version get `--enable-features=UseOzonePlatform --ozone-platform=wayland`. electron-builder 26 added both flags whatever the Electron version, and its second `--enable-features` overrode one in `executableArgs`, such as `--enable-features=WaylandWindowDecorations`, because Chromium keeps the last value of a repeated switch. A build with Electron 16 to 37 warns once about the change.
 
 **Action is required only if** the app relied on the `UseOzonePlatform` feature being passed: add `--enable-features=UseOzonePlatform` to `flatpak.executableArgs`. See [Wayland Support](../flatpak.md#wayland-support).
 
@@ -719,7 +772,7 @@ With `flatpak.useWaylandFlags`, v26 added `--enable-features=UseOzonePlatform --
 
 **How you'll find out:** **Warns during the build** once.
 
-When `snapcraft.core24.plugs` is unset, core24 snaps now request the plain `browser-support` interface. electron-builder 26 requested `browser-support` with `allow-sandbox: true`, but the Snap Store reserves that attribute for vetted publishers (browsers), so store review rejected those uploads. Without `allow-sandbox` the app is launched with `--no-sandbox` and the setuid `chrome-sandbox` helper is left out of the snap — the same as the legacy bases (core18/core20/core22) — and the snap confinement isolates the app instead of Chromium's own sandbox. The build logs a one-time warning about the change.
+When `snapcraft.core24.plugs` is unset, core24 snaps request the plain `browser-support` interface, as electron-builder 26.18 does. electron-builder 26.17 and earlier requested `browser-support` with `allow-sandbox: true`, which the Snap Store reserves for vetted publishers (browsers), so store review rejected those uploads. Without `allow-sandbox` the app is launched with `--no-sandbox` and the setuid `chrome-sandbox` helper is left out of the snap, as with the legacy bases (core18/core20/core22), and snap confinement isolates the app. The build logs a one-time warning about it.
 
 **No action is required for most apps.** If your publisher has been granted `allow-sandbox`, request it explicitly to keep Chromium's sandbox:
 
@@ -733,6 +786,6 @@ electron-builder warns whenever a configuration (on any base) requests `allow-sa
 
 **How you'll find out:** **Warns during the build**, listing the plugs the expansion adds.
 
-`"default"` in `snapcraft.core24.plugs` used to expand to the app-level plug list only (`desktop`, `desktop-legacy`, `home`, `x11`, `wayland`, `unity7`, `network`, `gsettings`, `audio-playback`, `pulseaudio`, `opengl`), so `["default", "camera"]` silently dropped `browser-support` and, without the `gnome` extension, the content-snap plugs that the default `layout` relies on. It now expands to the full default set — the app-level list plus everything electron-builder declares when `plugs` is unset for that build (`browser-support`, and for strict builds without the `gnome` extension or destructive mode, `gtk-3-themes`, `icon-themes`, `sound-themes`, `gnome-46-2404` and `gpu-2404`) — and your other entries are added to it, deduplicated by plug name. A descriptor object named like a default plug overrides that plug's attributes, and a `null` descriptor removes a default content-snap plug (for example `{ "sound-themes": null }`) or resets `browser-support` to the snapd defaults. The build logs a one-time warning listing the plugs the expansion adds.
+`"default"` in `snapcraft.core24.plugs` expands to the full default set — the app-level plug list (`desktop`, `desktop-legacy`, `home`, `x11`, `wayland`, `unity7`, `network`, `gsettings`, `audio-playback`, `pulseaudio`, `opengl`) plus everything electron-builder declares when `plugs` is unset for that build (`browser-support`, and for strict builds without the `gnome` extension or destructive mode, `gtk-3-themes`, `icon-themes`, `sound-themes`, `gnome-46-2404` and `gpu-2404`) — and your other entries are added to it, deduplicated by plug name. electron-builder 26 expanded it to the app-level list only, so `["default", "camera"]` silently dropped `browser-support` and, without the `gnome` extension, the content-snap plugs that the default `layout` relies on. A descriptor object named like a default plug overrides that plug's attributes, and a `null` descriptor removes a default content-snap plug (for example `{ "sound-themes": null }`) or resets `browser-support` to the snapd defaults. The build logs a one-time warning listing the plugs the expansion adds.
 
-**Action is required only if** you relied on `"default"` leaving those plugs out. A `plugs` list without `"default"` still replaces the defaults entirely.
+**Action is required only if** you relied on `"default"` leaving those plugs out. A `plugs` list without `"default"` replaces the defaults entirely.

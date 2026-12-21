@@ -64,6 +64,8 @@ If your project uses `"type": "module"` or ESM imports, no changes are needed. I
 
 Every package has an `exports` map, and its compiled files moved from `out/` to `dist/`. Deep imports such as `require("app-builder-lib/out/…")`, `electron-builder/out/…`, `builder-util/out/…` and `electron-updater/out/…` fail, and so do the `dist/` paths. `<package>/package.json` resolves. `<package>/internal` is for electron-builder's own packages and tests: it is not a public API and can change in any release.
 
+electron-updater's `GenericProvider` and the helpers of `electron-updater/out/providers/Provider` and `electron-updater/out/util` (`parseUpdateInfo`, `resolveFiles`, `getFileList`, `findFile`, `newUrlFromBase`, `getChannelFilename`) have no export at the package root: a custom provider extends `Provider` and implements them itself.
+
 **Action:** import from the package root instead.
 
 ### `electron-forge-maker-*` plugins {#electron-forge-maker-plugins}
@@ -221,7 +223,7 @@ abstract class Provider<T extends UpdateInfo> {
 
 Downloads and the provider's own update info requests (the channel file, or an API request through `httpRequest`) on the feed's origin get every request header; any other origin gets only the headers the app's [`autoUpdater.crossOriginHeaders`](./v27-runtime-changes.md#cross-origin-headers) keeps, with the feed URL as the hop's `from`. `feedBaseUrl` is required and returns a URL; `null`, or any other value that is not a URL, fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request, so this applies to every custom provider that does not extend a built-in one, whether or not it sends credentials.
 
-The built-in providers (generic, s3, spaces, r2, github, gitlab, bitbucket, keygen) return their feed URL, so a provider that extends one inherits it. Private GitHub returns the GitHub API (`api.github.com`, or the Enterprise `host`), whose asset URLs its requests use with the token. A provider built on another copy of electron-updater passes the check when it returns a URL, and its own update info requests keep the header rules of that copy.
+The built-in providers (generic, s3, spaces, r2, github, gitlab, bitbucket, keygen) return their feed URL, so a provider that extends an exported one (`GitHubProvider`, `PrivateGitHubProvider`, `GitLabProvider`, `BitbucketProvider` or `KeygenProvider`) inherits it. Private GitHub returns the GitHub API (`api.github.com`, or the Enterprise `host`), whose asset URLs its requests use with the token. A provider built on another copy of electron-updater passes the check when it returns a URL, and its own update info requests keep the header rules of that copy.
 
 `ProviderRuntimeOptions`, the runtime options electron-updater passes to a provider's constructor, has a required `crossOriginHeaderPolicy` (a `CrossOriginHeaderPolicy`), which electron-updater sets to its own, the one that asks the app's `crossOriginHeaders`. A provider constructed with runtime options whose `crossOriginHeaderPolicy` is not a function throws `ERR_UPDATER_CROSS_ORIGIN_HEADER_POLICY_MISSING`, with a link here. Code that constructs a built-in provider itself passes on the runtime options it was given, spreading them to change another field (e.g. `{ ...runtimeOptions, isUseMultipleRangeRequest: false }`).
 
