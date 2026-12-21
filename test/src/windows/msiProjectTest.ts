@@ -308,8 +308,8 @@ describe("MSI project (.wxs)", () => {
       for (const msi of [{ oneClick: true }, { oneClick: false }, { oneClick: true, perMachine: true }, { oneClick: false, perMachine: true }]) {
         test(`INSTALLDIR sets APPLICATIONFOLDER, and neither is a secure property (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
           const all = lines(await renderProject(tmpDir, { schema, msi }))
-          // Windows Installer applies them when an administrator or SYSTEM starts the installation, and drops them when a standard user starts
-          // an installation that it elevates, which installs into the default directory
+          // Windows Installer applies them when an administrator or SYSTEM starts the installation, and drops them when it elevates an
+          // installation by policy for a user who is not an administrator, which installs into the default directory
           for (const id of ["INSTALLDIR", "APPLICATIONFOLDER"]) {
             expect(all.filter(it => it.startsWith("<Property ") && it.includes(`Id="${id}"`))).toEqual([])
             expect(all.filter(it => it.includes(`Id="${id}"`) && it.includes(`Secure="yes"`))).toEqual([])

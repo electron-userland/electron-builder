@@ -24,7 +24,7 @@
     <!--
     The install directory on the command line: msiexec /i app.msi INSTALLDIR="an absolute path". APPLICATIONFOLDER, the id of the directory, works too; INSTALLDIR wins.
     APPLICATIONFOLDER is a Directory id and INSTALLDIR comes from the command line, so neither needs a Property element.
-    Neither is a secure property: Windows Installer drops them when a standard user starts an installation that it elevates, which installs into the default directory, and applies them otherwise, as when an administrator or SYSTEM starts the installation.
+    Neither is a secure property: Windows Installer applies them when an administrator or SYSTEM starts the installation, and drops them when it elevates an installation by policy for a user who is not an administrator (AlwaysInstallElevated, or a product assigned through Group Policy), which installs into the default directory.
     A directory chosen in InstallDirDlg is APPLICATIONFOLDER too, so the same applies to it.
     Sequence="first": with UI, the action runs in the UI sequence only, so it doesn't replace a directory chosen in InstallDirDlg.
     NOT Installed: a maintenance installation (repair, or the same .msi run again) must not change the directory of the installed product. An upgrade has a new product code, so it is not Installed.

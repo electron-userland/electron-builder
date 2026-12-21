@@ -147,9 +147,7 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 `INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins.
 
-Windows Installer applies these properties when an administrator, or a deployment that runs as SYSTEM (Intune, Configuration Manager), starts the installation, and in an installation that it doesn't elevate, such as a per-user one. When a standard user starts an installation that Windows Installer elevates, such as a per-machine one, it drops them, and the app installs into the default directory.
-
-The install directory keeps the permissions it inherits from its parent folder: for a per-machine installation outside Program Files, choose a folder that only administrators can write to.
+Windows Installer applies these properties when an administrator, or a deployment that runs as SYSTEM (Intune, Configuration Manager), starts the installation, and in an installation that it doesn't elevate, such as a per-user one. When it elevates an installation by policy for a user who is not an administrator, under the AlwaysInstallElevated policy or for a product assigned through Group Policy, it drops them, and the app installs into the default directory.
 
 The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property, and a directory chosen there is applied or dropped like the property.
 
