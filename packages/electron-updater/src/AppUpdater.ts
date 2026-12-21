@@ -440,9 +440,15 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     if (value != null) {
       // noinspection SuspiciousTypeOfGuard
       if (typeof value !== "string") {
-        throw newError(`Channel must be a string, but got: ${value}`, "ERR_UPDATER_INVALID_CHANNEL")
+        throw newError(
+          `Channel must be a string, but got: ${value}. See https://www.electron.build/docs/migration/v27-runtime-changes#autoupdater-channel-validated`,
+          "ERR_UPDATER_INVALID_CHANNEL"
+        )
       } else if (value.length === 0) {
-        throw newError(`Channel must be not an empty string`, "ERR_UPDATER_INVALID_CHANNEL")
+        throw newError(
+          `Channel must be not an empty string. See https://www.electron.build/docs/migration/v27-runtime-changes#autoupdater-channel-validated`,
+          "ERR_UPDATER_INVALID_CHANNEL"
+        )
       }
     }
 
