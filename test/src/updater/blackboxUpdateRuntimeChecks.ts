@@ -283,7 +283,7 @@ async function expectNoPartialDownload({ expect, vm }: ScenarioContext): Promise
 }
 
 /** The served update info announces FORGED_VERSION for the installer of 1.0.1 while `test` runs. */
-async function withForgedVersion(rootDirectory: string, test: () => Promise<void>): Promise<void> {
+async function withForgedVersion(rootDirectory: string, test: () => Promise<unknown>): Promise<void> {
   const restore = await rewriteServedManifests(rootDirectory, info => ({ ...info, version: FORGED_VERSION }))
   try {
     await test()
@@ -425,8 +425,8 @@ export async function runNsisInstallerChecksTest(context: TestContext, toolsets:
   })
 }
 
-/** One launch of the installed 1.0.0 with `knobs`. */
-async function launchInstalled(ctx: ScenarioContext, knobs: FixtureUpdaterKnobs, check: (stdout: string) => void): Promise<void> {
+/** One launch of the installed 1.0.0 with `knobs`; resolves with its stdout. */
+async function launchInstalled(ctx: ScenarioContext, knobs: FixtureUpdaterKnobs, check: (stdout: string) => void): Promise<string> {
   const { expect, appPath, vm, updateConfigPath, packageManager } = ctx
   const result = await launchAndWaitForQuit({
     appPath,
@@ -442,6 +442,7 @@ async function launchInstalled(ctx: ScenarioContext, knobs: FixtureUpdaterKnobs,
     expect(result.version).toMatch(OLD_VERSION_NUMBER)
     check(result.stdout)
   })
+  return result.stdout
 }
 
 /** The update is downloaded and queued with quitAndInstall({ waitUntilNextLaunch: true }); nothing is installed. */
@@ -507,7 +508,7 @@ export async function runNsisNextLaunchModesTest(context: TestContext, toolsets:
     await expectManualModeKeepsPendingUpdate(ctx, VERIFIED_BY_STUB)
 
     // the quit timeout also ends the app that the installer starts again (--force-run), which inherits this env
-    await launchInstalled(ctx, { ...VERIFIED_BY_STUB, pendingOnlyQuitAfterMs: 20_000 }, stdout => {
+    const launchStdout = await launchInstalled(ctx, { ...VERIFIED_BY_STUB, pendingOnlyQuitAfterMs: 20_000 }, stdout => {
       expect(countOf(stdout, `Installing pending update ${NEW_VERSION_NUMBER} on launch`)).toBe(1)
       // validated against the latest update info, and verified again right before the installer is started
       expect(authenticodeStubCalls(stdout), "verified when validated and again before the install").toEqual([
@@ -516,7 +517,7 @@ export async function runNsisNextLaunchModesTest(context: TestContext, toolsets:
       ])
       expect(stdout).toMatch(/Executing: .*\\pending\\TestApp Setup\.exe with args: --updated,\/S,--force-run/i)
     })
-    await pollUntilNewVersionInstalled(expect, { ...ctx, packageManagerToTest: ctx.packageManager })
+    await pollUntilNewVersionInstalled(expect, { ...ctx, packageManagerToTest: ctx.packageManager, launchStdout })
     await expectInstalledNsis(ctx)
   })
 }
@@ -536,10 +537,10 @@ export async function runNsisDebugLoggingUpdateTest(context: TestContext, toolse
       const { expect } = ctx
       await queueForNextLaunch(ctx, VERIFIED_BY_STUB)
       // the quit timeout also ends the app that the installer starts again (--force-run), which inherits this env
-      await launchInstalled(ctx, { ...VERIFIED_BY_STUB, pendingOnlyQuitAfterMs: 20_000 }, stdout => {
+      const launchStdout = await launchInstalled(ctx, { ...VERIFIED_BY_STUB, pendingOnlyQuitAfterMs: 20_000 }, stdout => {
         expect(countOf(stdout, `Installing pending update ${NEW_VERSION_NUMBER} on launch`)).toBe(1)
       })
-      await pollUntilNewVersionInstalled(expect, { ...ctx, packageManagerToTest: ctx.packageManager })
+      await pollUntilNewVersionInstalled(expect, { ...ctx, packageManagerToTest: ctx.packageManager, launchStdout })
       await expectInstalledNsis(ctx)
       if (ctx.vm == null) {
         expect(await pathExists(path.join(path.dirname(ctx.appPath), "install.log")), "the installer and uninstaller log to the install directory").toBe(true)
@@ -663,11 +664,11 @@ export async function runAppImageRequestRulesTest(context: TestContext, arch: Ar
         await queueFromOtherOrigin(ctx, other)
         await expectManualModeKeepsPendingUpdate(ctx, {})
 
-        await launchInstalled(ctx, { pendingOnlyQuitAfterMs: 20_000 }, stdout => {
+        const launchStdout = await launchInstalled(ctx, { pendingOnlyQuitAfterMs: 20_000 }, stdout => {
           expect(countOf(stdout, `Installing pending update ${NEW_VERSION_NUMBER} on launch`)).toBe(1)
           expect(stdout).toMatch(/Executing: .*\.AppImage with args: /)
         })
-        await pollUntilNewVersionInstalled(expect, { ...ctx, packageManagerToTest: ctx.packageManager })
+        await pollUntilNewVersionInstalled(expect, { ...ctx, packageManagerToTest: ctx.packageManager, launchStdout })
       },
     })
   )

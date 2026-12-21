@@ -99,14 +99,14 @@ msiProjectCreated: ./msi-hook.js
 
 ### WiX version and arm64
 
-The MSI target builds with WiX 3.14.1 ([`toolsets.wix`](./toolsets.md) `"latest"`), which produces a native `arm64` MSI for an `arm64` build. The legacy WiX bundle used before v27 (a WiX 4.0.0.5512 preview) has no `arm64`, so with it an `arm64` build is packaged in an **x64** MSI that installs the arm64 app. To keep it:
+The MSI target builds with WiX 3.14.1 ([`toolsets.wix`](./toolsets.md) `"latest"`), which produces a native `arm64` MSI for an `arm64` build. The legacy WiX bundle used before v27 (a WiX 4.0.0.5512 preview) has no `arm64`: with it, an `arm64` MSI build fails (before v27 it was packaged in an **x64** MSI that installed the arm64 app; see [the migration note](./migration/v27-build-changes.md#msi-arm64-requires-wix-3)). To keep the legacy bundle for x64 and ia32 builds:
 
 ```yaml
 toolsets:
   wix: "0.0.0"
 ```
 
-For an x64 or ia32 build, both bundles install the same files in the same place, with the same upgrade code. For an `arm64` build the package itself differs: WiX 3 builds an `Arm64` MSI, the legacy bundle an x64 one.
+For an x64 or ia32 build, both bundles install the same files in the same place, with the same upgrade code. An `arm64` build needs WiX 3, which builds an `Arm64` MSI.
 
 The `.wxs` dialect differs too: WiX 3 uses the namespace `http://schemas.microsoft.com/wix/2006/wi`, so an `msiProjectCreated` hook that inserts elements of a WiX 4 extension namespace must use the WiX 3 one, for example `http://schemas.microsoft.com/wix/UtilExtension` instead of `http://wixtoolset.org/schemas/v4/wxs/util` (or pin `"0.0.0"`). With WiX 3, a project that declares a WiX 4 namespace after the hook runs fails the build with an error that names it.
 
@@ -121,24 +121,45 @@ WiX compiler warnings are treated as errors by default. Set to `false` if you're
 
 ## Silent Installation
 
-MSI packages support standard Windows Installer command-line flags for silent deployment:
+MSI packages take the standard Windows Installer (`msiexec`) command line:
 
 ```cmd
-# Silent install (no UI)
-MyApp-Setup.msi /quiet
+rem Silent install (no UI); /quiet is the same as /qn
+msiexec /i "MyApp 1.0.0.msi" /qn
 
-# Passive install (progress bar only)
-MyApp-Setup.msi /passive
+rem Passive install (progress bar only)
+msiexec /i "MyApp 1.0.0.msi" /passive
 
-# Silent uninstall
-msiexec /x {PRODUCT-CODE} /quiet
+rem Silent install with a verbose log
+msiexec /i "MyApp 1.0.0.msi" /qn /l*v "%TEMP%\MyApp-install.log"
 
-# Install per-machine
-MyApp-Setup.msi /quiet ALLUSERS=1
+rem Install per-machine
+msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1
 
-# Install to custom path
-MyApp-Setup.msi /quiet INSTALLDIR="C:\MyCustomPath\MyApp"
+rem Install to a custom directory
+msiexec /i "MyApp 1.0.0.msi" /qn INSTALLDIR="C:\MyCustomPath\MyApp"
+
+rem Silent uninstall, with the .msi that was installed
+msiexec /x "MyApp 1.0.0.msi" /qn
 ```
+
+### Install directory
+
+`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
+
+`INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`, and there it is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
+
+The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property.
+
+### Upgrades, downgrades and detection
+
+- **Upgrades are major upgrades.** Every build gets a new product code, and the [`upgradeCode`](#upgrade-code) ties the versions together: installing a newer MSI removes the installed version and installs the new one. A rebuild of the same version (it has a new product code) replaces the installed one too. Running the same `.msi` again starts a maintenance installation that changes nothing; repair with `msiexec /fa "MyApp 1.0.0.msi" /qn`.
+- **Downgrades are blocked.** Installing an older MSI over a newer one fails with `A newer version of "<product name>" is already installed.` Uninstall the newer version first.
+- **Versions are compared on major.minor.patch only.** Builds that differ only in a prerelease tag or a build number count as the same version and replace each other, whichever is installed second.
+- **Upgrades and the downgrade check stay within one installation context.** A per-machine MSI does not find a per-user installation, or the other way round, so both stay installed. Keep `perMachine` (and `ALLUSERS`) the same across versions, and remove per-user installations before you deploy per-machine.
+- **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that matches this version and any later one, such as the main executable with a file version greater than or equal to the deployed version, or look the product up by its `upgradeCode` and compare its version.
+- **Uninstall.** `msiexec /x` takes the `.msi` that was installed, or its product code (`msiexec /x {PRODUCT-CODE} /qn`).
+- **Auto-update.** `electron-updater` does not update an MSI installation, and the `msi` target writes no update metadata (`latest.yml`). Deploy a new version by installing its MSI. An MSI built on its own contains no `app-update.yml`, so `electron-updater` stays inactive in it. When the same build also makes an `nsis` or `nsis-web` target, the MSI contains `app-update.yml`, and an MSI-installed app that calls `autoUpdater` downloads and runs the NSIS installer, which installs next to or over the MSI's files. Build the MSI in a separate build, or don't call `autoUpdater` in an MSI installation.
 
 ## Complete Example
 
