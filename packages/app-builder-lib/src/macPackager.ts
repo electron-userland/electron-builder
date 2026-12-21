@@ -76,6 +76,18 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
     }
     const { sign: layerSign, ...rest } = clonePlainObjects(it)
     if (layerSign !== undefined) {
+      // v26 kept a custom signing function with a later sign object, and dropped one that came after a sign object
+      if ((typeof sign === "function" && isPlainObject(layerSign)) || (isPlainObject(sign) && typeof layerSign === "function")) {
+        log
+          .once("mas-custom-sign")
+          .warn(
+            null,
+            "electron-builder v27 no longer merges a custom signing function and a sign object of mac, mas and masDev: the later one replaces the earlier one. " +
+              "v26 signed the Mac App Store apps with a mac.sign function even when mas.sign or masDev.sign was an object, and ignored a mas.sign or masDev.sign function that followed a sign object. " +
+              "Set the custom signing function in mas.sign (and masDev.sign) to sign the Mac App Store apps with it. " +
+              "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-custom-sign"
+          )
+      }
       sign = isPlainObject(sign) && isPlainObject(layerSign) ? deepAssign(sign, layerSign) : layerSign
     }
     return rest

@@ -41,6 +41,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, partial warning | The bundled default now grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
 | [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps now use them over the `mac` values (v26 ignored them). Remove them from `mas` / `masDev` to keep the `mac` values |
+| [Mac App Store apps: a custom signing function and a `sign` object no longer merge](#mas-custom-sign) | Warns | Only if `mac`, `mas` or `masDev` mix a custom `sign` function with a `sign` object: the later one now replaces the earlier one. Set the function in `mas.sign` (and `masDev.sign`) to sign the Mac App Store apps with it |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
 | [NSIS: the running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack](#nsis-running-app-check) | Warns (custom script only) | None for most apps: each PowerShell and `tasklist` command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`), and no failure of either ends the installer. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it; run `taskkill` yourself only where `$IsPowerShellAvailable` is `1` |
@@ -512,6 +513,19 @@ v26 wrote these `Info.plist` keys of every macOS app from the `mac` options alon
 - `minimumSystemVersion` (`LSMinimumSystemVersion`), `category` (`LSApplicationCategoryType`) and `darkModeSupport` (`NSRequiresAquaSystemAppearance`): a `mas` or `masDev` value replaces the `mac` one.
 
 **Action is required only if** you set one of these options in `mas` or `masDev` and the Mac App Store apps should keep the `mac` values: remove it from `mas` / `masDev`.
+
+### Mac App Store apps: a custom signing function and a `sign` object no longer merge {#mas-custom-sign}
+
+**How you'll find out:** **Warns during the build** once when `mac`, `mas` or `masDev` sets a custom signing function and the layer before or after it in the `mac` → `mas` (→ `masDev`) cascade sets a `sign` object.
+
+v26 merged `sign` like any other object, which went wrong when one of them was a function:
+
+- `mac.sign` is a function and `mas.sign` (or `masDev.sign`) is an object: v26 signed the `mas` and `mas-dev` apps with the `mac.sign` function and set the `mas` signing options on it as properties. v27 signs them with the built-in signer (`@electron/osx-sign`) and the `mas` options.
+- `mac.sign` (or `mas.sign`) is an object and `mas.sign` (or `masDev.sign`) is a function: v26 ignored the function and signed with the object. v27 calls the function.
+
+Two `sign` objects still merge, and the macOS app is still signed with `mac.sign`.
+
+**Action is required only if** your Mac App Store apps should be signed with the custom function in `mac.sign`: set it in `mas.sign` (and `masDev.sign`) as well.
 
 ### DMG `filesystem` defaults to APFS {#dmg-filesystem-defaults-to-apfs}
 
