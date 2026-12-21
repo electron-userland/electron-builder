@@ -1,5 +1,6 @@
-import { Configuration, MacPackager, WinPackager } from "app-builder-lib"
+import { Configuration, LinuxPackager, MacPackager, WinPackager } from "app-builder-lib"
 import { clonePlainObjects } from "app-builder-lib/src/platformPackager"
+import { LinuxTargetHelper } from "app-builder-lib/src/targets/linux/LinuxTargetHelper"
 import { PkgTarget } from "app-builder-lib/src/targets/mac/pkg"
 import SquirrelWindowsTarget from "electron-builder-squirrel-windows/src/SquirrelWindowsTarget"
 import { describe, test } from "vitest"
@@ -38,6 +39,18 @@ describe("getOptionsForTarget", () => {
     expect(squirrel.options.publish).toEqual(s3OverGithub)
     expect(config.win?.publish).toEqual(github)
     expect(config.squirrelWindows?.publish).toEqual(s3)
+  })
+
+  test("snapcraft.core24.publish is merged into a copy of linux.publish, so the other linux targets keep linux.publish", ({ expect }) => {
+    const config: Configuration = {
+      electronVersion: "30.0.0",
+      linux: { target: ["snap", "AppImage"], publish: { ...github } },
+      snapcraft: { base: "core24", core24: { publish: { ...s3 } } },
+    }
+    const snapCore: any = new LinuxTargetHelper(new LinuxPackager(packagerInfo(config))).getSnapCore()
+    expect(snapCore.options.publish).toEqual(s3OverGithub)
+    expect(config.linux?.publish).toEqual(github)
+    expect(config.snapcraft?.core24?.publish).toEqual(s3)
   })
 
   test("publish: null on the platform reaches the target options", ({ expect }) => {

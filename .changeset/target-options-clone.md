@@ -2,4 +2,4 @@
 "app-builder-lib": patch
 ---
 
-fix: merging a target's options with the platform options (`mac`, `win`, `linux`) leaves the platform options unchanged, so a target such as `pkg` or `squirrelWindows` does not change the `publish` settings of the other targets of its platform
+fix: merging a target's options with the platform options (`mac`, `win`, `linux`) leaves the platform options unchanged, so a target such as `pkg`, `squirrelWindows` or a snap core (`snapcraft.core24`, ...) does not change the `publish` settings of the other targets of its platform
