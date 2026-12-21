@@ -1003,7 +1003,9 @@ export abstract class BaseUpdater extends AppUpdater {
     const isInstallOnQuitHere = this.cancelQuitOnInstallFailure && this.isQuitCancellable && this.isInstallOnQuitDue
     // a custom app adapter may not tell: then the quit is taken as not cancelled
     if (event.defaultPrevented === true) {
-      if (installState.kind === "installing" || isInstallOnQuitHere) {
+      if (installState.kind === "installing") {
+        logger.info("The quit was cancelled by another will-quit listener, so it does not wait for the update install that runs")
+      } else if (isInstallOnQuitHere) {
         logger.info("The quit was cancelled by another will-quit listener: the update is installed on a quit that proceeds")
       }
       return
