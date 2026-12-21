@@ -1,4 +1,5 @@
 // if baseUrl path doesn't ends with /, this path will be not prepended to passed pathname for new URL(input, base)
+import { CancellationError, CancellationToken } from "builder-util-runtime"
 import { URL } from "url"
 
 /** @internal */
@@ -26,4 +27,19 @@ export function newUrlFromBase(pathname: string, baseUrl: URL, addRandomQueryToA
 
 export function getChannelFilename(channel: string): string {
   return `${channel}.yml`
+}
+
+/**
+ * A differential download that failed because the user cancelled it must surface as a cancellation, not fall back to a
+ * full download: rethrows a {@link CancellationError}, or throws one when the token was cancelled and the failure is a
+ * side effect of that (e.g. an aborted request). Returns normally for any other failure.
+ * @internal
+ */
+export function throwIfCancelled(error: unknown, cancellationToken: CancellationToken): void {
+  if (error instanceof CancellationError) {
+    throw error
+  }
+  if (cancellationToken.cancelled) {
+    throw new CancellationError()
+  }
 }
