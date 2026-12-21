@@ -98,14 +98,14 @@ describe("a Windows build that writes app-update.yml without publisherName fails
     ["win.sign: null", { sign: null }, "win.sign is null (signing disabled)"],
     ["no certificate (win.sign unset)", {}, "no code signing certificate is configured"],
     ["no certificate (a signtool object without one)", { sign: { type: "signtool" } }, "no code signing certificate is configured"],
-    ["win.sign.publisherName: null", { sign: { type: "signtool", publisherName: null } }, "win.sign.publisherName is null, which no longer opts out"],
+    ["win.sign.publisherName: null", { sign: { type: "signtool", publisherName: null } }, "win.sign.publisherName is null, which does not opt out"],
     ["an empty publisherName list", { sign: { type: "signtool", publisherName: [] } }, "no code signing certificate is configured"],
     ["verifyUpdateCodeSignature: true", { sign: false, verifyUpdateCodeSignature: true }, "win.sign is false"],
   ])("%s", async ([, win, reason], { expect, tmpDir }) => {
     const { appUpdate, error } = await afterPack(tmpDir, { ...win, publish: generic })
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error!.message).toContain(`Cannot write app-update.yml without publisherName: ${reason}`)
-    expect(error!.message).toContain("Since electron-builder v27, electron-updater 7 rejects every update")
+    expect(error!.message).toContain("electron-updater 7 rejects every update of an app whose app-update.yml has no publisherName. Sign the build")
     expect(error!.message).toContain("Sign the build with a code signing certificate")
     expect(error!.message).toContain('win.sign: { type: "signtool", publisherName: ["CN=My Company, O=My Company, C=US"] }')
     expect(error!.message).toContain("or set win.verifyUpdateCodeSignature: false to opt out")
