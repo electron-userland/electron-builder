@@ -782,6 +782,31 @@ describe("install on quit", { concurrent: false }, () => {
       expect(log.infos.filter(it => it === "The update install finished, quitting").length).toBe(1)
     })
 
+    test("waits for the install without a time limit, on a target where a failed install can cancel the quit", async () => {
+      await seedDownloadedUpdate()
+      const app = makeStubApp()
+      const { updater } = createDebUpdater(app, 0)
+      const { finish } = deferredInstall(updater)
+      const errors: Error[] = []
+      updater.on("error", (error: Error) => errors.push(error))
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      try {
+        const installed = updater.installAsync(true, false)
+        expect(app.quitApp()).toBe(false)
+
+        vi.advanceTimersByTime(10 * 60 * 1000)
+        expect(errors).toEqual([])
+        expect(app.quitCalls).toBe(0)
+
+        finish(true)
+        await expect(installed).resolves.toBe(true)
+        await flush()
+        expect(app.quitCalls).toBe(1)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     test("waits for the install on launch, which quits once it succeeded, and quits only once", async () => {
       await seedDownloadedUpdate()
       const app = makeStubApp()
@@ -867,7 +892,7 @@ describe("install on quit", { concurrent: false }, () => {
 
       const started = (updater as any).beginInstall(true, false)
       expect(started.options).toEqual({ isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false })
-      expect(stateOf(updater)).toEqual({ kind: "installing", updateId: helper.downloadedUpdateId, isQuitDeferred: false })
+      expect(stateOf(updater)).toEqual({ kind: "installing", updateId: helper.downloadedUpdateId, isQuitDeferred: false, quitWaitTimer: null, hasQuitWaitTimedOut: false })
       expect(stateOf(updater)).toBe(started.install)
 
       expect((updater as any).beginInstall(true, false)).toBeNull()
@@ -1177,6 +1202,89 @@ describe("install on quit", { concurrent: false }, () => {
 
       expect(app.quitApp()).toBe(true)
       expect(spawnLog).not.toHaveBeenCalled()
+    })
+
+    describe("an app-supplied verifier that does not settle", () => {
+      beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      })
+
+      afterEach(() => {
+        vi.useRealTimers()
+      })
+
+      test("the quit waits at most 60 seconds, then proceeds after an error, and no later quit waits", async () => {
+        await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+        const app = makeStubApp()
+        const { updater, errors, spawnLog } = createVerifyingNsisUpdater(app)
+
+        updater.quitAndInstall({ isSilent: true })
+        expect(app.quitApp()).toBe(false)
+        // a second quit during the wait does not extend it
+        vi.advanceTimersByTime(30 * 1000)
+        expect(app.quitApp()).toBe(false)
+        vi.advanceTimersByTime(30 * 1000 - 1)
+        expect(errors).toEqual([])
+        expect(app.quitCalls).toBe(0)
+
+        vi.advanceTimersByTime(1)
+        expect(errors.map(it => (it as any).code)).toEqual(["ERR_UPDATER_INSTALL_QUIT_WAIT_TIMEOUT"])
+        expect(app.quitCalls).toBe(1)
+        // the quit that app.quit() starts proceeds, without installing on quit the update whose install still runs
+        expect(app.quitApp()).toBe(true)
+        expect(spawnLog).not.toHaveBeenCalled()
+        expect(await pathExists(nsisInstaller())).toBe(true)
+      })
+
+      test("the quit proceeds when the error cannot be reported (no error listener)", async () => {
+        await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+        const app = makeStubApp()
+        const { updater } = createVerifyingNsisUpdater(app)
+        updater.removeAllListeners("error")
+
+        updater.quitAndInstall({ isSilent: true })
+        expect(app.quitApp()).toBe(false)
+
+        expect(() => vi.advanceTimersByTime(60 * 1000)).not.toThrow()
+        expect(app.quitCalls).toBe(1)
+      })
+
+      test("the time limit ends once the install settled", async () => {
+        await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+        const app = makeStubApp()
+        const { updater, errors, finishVerification } = createVerifyingNsisUpdater(app)
+
+        updater.quitAndInstall({ isSilent: true })
+        expect(app.quitApp()).toBe(false)
+        expect(vi.getTimerCount()).toBe(1)
+
+        finishVerification({ response: "failure", message: "signed by someone else" })
+        await flush()
+        await flush()
+        expect(vi.getTimerCount()).toBe(0)
+
+        vi.advanceTimersByTime(60 * 1000)
+        expect(errors.map(it => (it as any).code)).toEqual(["ERR_UPDATER_INVALID_SIGNATURE"])
+        expect(app.quitCalls).toBe(1)
+      })
+    })
+
+    test("the time limit does not keep the process alive", async () => {
+      await seedDownloadedUpdate("TestApp-Setup-1.0.1.exe")
+      const app = makeStubApp()
+      const { updater, finishVerification } = createVerifyingNsisUpdater(app)
+
+      updater.quitAndInstall({ isSilent: true })
+      expect(app.quitApp()).toBe(false)
+      const timer: unknown = (updater as any).installState.quitWaitTimer
+      try {
+        expect(timer).toHaveProperty("hasRef")
+        expect((timer as { hasRef: () => boolean }).hasRef()).toBe(false)
+      } finally {
+        finishVerification({ response: "success" })
+        await flush()
+        await flush()
+      }
     })
   })
 
