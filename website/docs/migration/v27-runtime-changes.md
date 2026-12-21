@@ -40,6 +40,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim) | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, partial warning | The bundled default now grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
+| [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps now use them over the `mac` values (v26 ignored them). Remove them from `mas` / `masDev` to keep the `mac` values |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
 | [NSIS: the running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack](#nsis-running-app-check) | Warns (custom script only) | None for most apps: each PowerShell and `tasklist` command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`), and no failure of either ends the installer. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it; run `taskkill` yourself only where `$IsPowerShellAvailable` is `1` |
@@ -500,6 +501,17 @@ With Electron 41 and later, electron-builder writes a digest of the `ElectronAsa
 ```
 
 **Action is required only if** you sign the app yourself in `afterPack` (the framework is signed again after your hook), change `app.asar` or `Info.plist` after `afterPack`, or build `x64` and `arm64` separately and merge them with `@electron/universal` yourself (each framework now has its own `_CodeSignature`, which the merge rejects; build the `universal` arch instead). In those cases set `mac.asarIntegrityDigest: false`.
+
+### Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas` {#mas-info-plist-options}
+
+**How you'll find out:** **Warns during the build** once when a `mas` or `mas-dev` app gets a value for one of these options that differs from the `mac` one.
+
+v26 wrote these `Info.plist` keys of every macOS app from the `mac` options alone, so the values set in `mas` and `masDev` were ignored, although the `mas` options inherit and override the [macOS options](../mas.md). v27 takes them for the `mas` app from `mac` → `mas`, and for the `mas-dev` app from `mac` → `mas` → `masDev`; the macOS app still takes the `mac` values:
+
+- `extendInfo`: the `mas` (and `masDev`) keys are merged over `mac.extendInfo`, and an array in `mas` is added to the `mac` array instead of being ignored.
+- `minimumSystemVersion` (`LSMinimumSystemVersion`), `category` (`LSApplicationCategoryType`) and `darkModeSupport` (`NSRequiresAquaSystemAppearance`): a `mas` or `masDev` value replaces the `mac` one.
+
+**Action is required only if** you set one of these options in `mas` or `masDev` and the Mac App Store apps should keep the `mac` values: remove it from `mas` / `masDev`.
 
 ### DMG `filesystem` defaults to APFS {#dmg-filesystem-defaults-to-apfs}
 

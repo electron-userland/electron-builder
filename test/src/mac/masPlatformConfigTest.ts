@@ -51,6 +51,28 @@ describe("getPlatformConfig of the Mac App Store flavors", () => {
     expect(packager.getPlatformConfig("mas").config.sign).toEqual(masSign)
     expect(config.mas?.sign).toEqual(masSign)
   })
+
+  test("a custom signing function replaces the sign before it, and a sign after it replaces the function", ({ expect }) => {
+    const macSigner = () => Promise.resolve()
+    const masSigner = () => Promise.resolve()
+    const masDevSign = { type: "development", provisioningProfile: "build/development.provisionprofile" } as const
+    const config: Configuration = { mac: { target: ["mas", "mas-dev", "dmg"], sign: macSigner }, mas: { sign: { ...masSign } }, masDev: { sign: { ...masDevSign } } }
+    const packager = packagerWith(config)
+    expect(packager.getPlatformConfig("mas").config.sign).toEqual(masSign)
+    expect(packager.getPlatformConfig("mas-dev").config.sign).toEqual({ ...masSign, ...masDevSign })
+    expect(Object.keys(macSigner)).toEqual([])
+    expect(packager.getPlatformConfig("mac").config.sign).toBe(macSigner)
+
+    const masConfig: Configuration = { mac: { sign: { ...macSign } }, mas: { sign: masSigner }, masDev: { sign: { ...masDevSign } } }
+    const masPackager = packagerWith(masConfig)
+    expect(masPackager.getPlatformConfig("mas").config.sign).toBe(masSigner)
+    expect(masPackager.getPlatformConfig("mas-dev").config.sign).toEqual(masDevSign)
+    expect(Object.keys(masSigner)).toEqual([])
+    expect(masConfig.mac?.sign).toEqual(macSign)
+
+    const inheritedPackager = packagerWith({ mac: { sign: macSigner }, mas: { category: "public.app-category.productivity" } })
+    expect(inheritedPackager.getPlatformConfig("mas").config.sign).toBe(macSigner)
+  })
 })
 
 describe("applyCommonInfo of the Mac App Store flavors", () => {
@@ -75,5 +97,25 @@ describe("applyCommonInfo of the Mac App Store flavors", () => {
     expect(macInfo).toMatchObject({ NSCameraUsageDescription: "Scans receipts" })
     expect(macInfo).not.toHaveProperty("ITSAppUsesNonExemptEncryption")
     expect(macInfo).not.toHaveProperty("NSMicrophoneUsageDescription")
+  })
+
+  test("the mas and mas-dev apps take minimumSystemVersion, category and darkModeSupport from the cascade, the macOS app from mac", async ({ expect }) => {
+    const config: Configuration = {
+      mac: { target: ["mas-dev", "mas", "dmg"], minimumSystemVersion: "11.0", category: "public.app-category.productivity" },
+      mas: { minimumSystemVersion: "12.0", darkModeSupport: true },
+      masDev: { category: "public.app-category.developer-tools" },
+    }
+    const packager = packagerWith(config)
+    const masDevInfo: Record<string, unknown> = {}
+    await packager.applyCommonInfo(masDevInfo, "/out/mas-dev/Acme.app/Contents", packager.getPlatformConfig("mas-dev").config)
+    const masInfo: Record<string, unknown> = {}
+    await packager.applyCommonInfo(masInfo, "/out/mas/Acme.app/Contents", packager.getPlatformConfig("mas").config)
+    const macInfo: Record<string, unknown> = {}
+    await packager.applyCommonInfo(macInfo, "/out/mac/Acme.app/Contents", packager.getPlatformConfig("mac").config)
+
+    expect(masDevInfo).toMatchObject({ LSMinimumSystemVersion: "12.0", LSApplicationCategoryType: "public.app-category.developer-tools", NSRequiresAquaSystemAppearance: false })
+    expect(masInfo).toMatchObject({ LSMinimumSystemVersion: "12.0", LSApplicationCategoryType: "public.app-category.productivity", NSRequiresAquaSystemAppearance: false })
+    expect(macInfo).toMatchObject({ LSMinimumSystemVersion: "11.0", LSApplicationCategoryType: "public.app-category.productivity" })
+    expect(macInfo).not.toHaveProperty("NSRequiresAquaSystemAppearance")
   })
 })

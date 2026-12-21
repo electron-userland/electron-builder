@@ -25,6 +25,7 @@ import { mkdir, readdir } from "fs/promises"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import * as semver from "semver"
+import { isDeepStrictEqual } from "util"
 import { AppInfo } from "./appInfo.js"
 import { embedAsarIntegrityDigest, FIRST_ELECTRON_MAJOR_WITH_ASAR_INTEGRITY_DIGEST } from "./electron/mac/asarIntegrityDigest.js"
 import { assertSafeHelperName } from "./electron/mac/electronMacUtils.js"
@@ -45,7 +46,7 @@ import { chooseNotNull, clonePlainObjects, DoPackOptions, PlatformPackager } fro
 import { ArchiveTarget } from "./targets/ArchiveTarget.js"
 import { PkgTarget, prepareProductBuildArgs } from "./targets/mac/pkg.js"
 import { createCommonTarget, NoOpTarget } from "./targets/targetFactory.js"
-import { replaceMergedExcludedExts } from "./util/config/fileOptions.js"
+import { isPlainObject, replaceMergedExcludedExts } from "./util/config/fileOptions.js"
 import { isMacOsHighSierra } from "./util/mac/macosVersion.js"
 import { buildSingleArchFilesPattern, collectIdenticalSingleArchMachOFiles, collectSingleArchPackageNames } from "./util/archCompatibility.js"
 import { expandMacro as doExpandMacro } from "./util/macroExpander.js"
@@ -66,7 +67,20 @@ function isElectronSignOptions(sign: MacConfiguration["sign"]): sign is Electron
  * (see replaceMergedExcludedExts).
  */
 function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | Nullish>): MasConfiguration {
-  const config: MasConfiguration = deepAssign({}, ...layers.map(it => clonePlainObjects(it)))
+  // deepAssign merges into a function as into an object, so `sign` is merged on its own: a custom signing function replaces the `sign`
+  // before it, and a `sign` after it replaces the function
+  let sign: MasConfiguration["sign"]
+  const options = layers.map(it => {
+    if (it == null) {
+      return it
+    }
+    const { sign: layerSign, ...rest } = clonePlainObjects(it)
+    if (layerSign !== undefined) {
+      sign = isPlainObject(sign) && isPlainObject(layerSign) ? deepAssign(sign, layerSign) : layerSign
+    }
+    return rest
+  })
+  const config: MasConfiguration = deepAssign({}, ...options, { sign })
   replaceMergedExcludedExts(config, layers)
   return config
 }
@@ -869,7 +883,23 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       }
     }
 
-    const minimumSystemVersion = this.platformSpecificBuildOptions.minimumSystemVersion
+    // v26 took these from `mac` alone; the mas and mas-dev apps now take them from the mac → mas (→ masDev) cascade
+    const masChangedOptions = (["extendInfo", "minimumSystemVersion", "category", "darkModeSupport"] as const).filter(
+      key => !isDeepStrictEqual(cascadedOptions[key], this.platformSpecificBuildOptions[key])
+    )
+    if (masChangedOptions.length > 0) {
+      log
+        .once("mas-info-plist-cascade")
+        .warn(
+          { options: masChangedOptions.join(", ") },
+          "electron-builder v27 takes extendInfo, minimumSystemVersion, category and darkModeSupport of the Mac App Store apps from mas (and masDev for mas-dev) over mac: " +
+            "v26 used the mac values alone and ignored those set in mas and masDev, and an extendInfo array in mas is now added to the mac one. " +
+            "Remove these options from mas and masDev to keep the mac values. " +
+            "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-info-plist-options"
+        )
+    }
+
+    const minimumSystemVersion = cascadedOptions.minimumSystemVersion
     if (minimumSystemVersion != null) {
       appPlist.LSMinimumSystemVersion = minimumSystemVersion
     }
@@ -878,10 +908,10 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     appPlist.CFBundleShortVersionString = cascadedOptions.bundleShortVersion || appInfo.version
     appPlist.CFBundleVersion = cascadedOptions.bundleVersion || appInfo.buildVersion
 
-    use(this.platformSpecificBuildOptions.category || (this.config as any).category, it => (appPlist.LSApplicationCategoryType = it))
+    use(cascadedOptions.category || (this.config as any).category, it => (appPlist.LSApplicationCategoryType = it))
     appPlist.NSHumanReadableCopyright = appInfo.copyright
 
-    if (this.platformSpecificBuildOptions.darkModeSupport) {
+    if (cascadedOptions.darkModeSupport) {
       appPlist.NSRequiresAquaSystemAppearance = false
     }
 
