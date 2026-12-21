@@ -84,6 +84,45 @@ it("preserves fractional staged rollout percentages", async () => {
   await expect((updater as any).isStagingMatch({ stagingPercentage: 0.5 })).resolves.toBe(true)
 })
 
+describe("AppUpdater stagingPercentage of latest*.yml", () => {
+  // a user id's staging value is bytes 12..15 of the UUID / 0xffffffff: ≈0.05, ≈0.1225 and ≈0.879 for these
+  const USER_AT_5_PERCENT = "12a70172-80f8-5cc4-8131-28f50ccccccc"
+  const USER_AT_12_25_PERCENT = "12a70172-80f8-5cc4-8131-28f51f5c28f5"
+  const USER_AT_88_PERCENT = "12a70172-80f8-5cc4-8131-28f5e0edd2a1"
+
+  // latest*.yml is parsed without a schema, so stagingPercentage can hold a string or any other YAML value
+  function isStagingMatch(stagingUserId: string, stagingPercentage: unknown): Promise<boolean> {
+    const updater = new DebUpdater(null, stubApp)
+    Object.defineProperty(updater, "stagingUserIdPromise", { value: { value: Promise.resolve(stagingUserId) } })
+    return (updater as any).isStagingMatch({ stagingPercentage })
+  }
+
+  it('reads "10%" as 10', async () => {
+    expect(await isStagingMatch(USER_AT_5_PERCENT, 10)).toBe(true)
+    expect(await isStagingMatch(USER_AT_5_PERCENT, "10%")).toBe(true)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 10)).toBe(false)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "10%")).toBe(false)
+  })
+
+  it('reads 50 and "50" alike', async () => {
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 50)).toBe(true)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "50")).toBe(true)
+    expect(await isStagingMatch(USER_AT_88_PERCENT, 50)).toBe(false)
+    expect(await isStagingMatch(USER_AT_88_PERCENT, "50")).toBe(false)
+  })
+
+  it("honours a fractional percentage, as a number or a string", async () => {
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 12)).toBe(false)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 12.5)).toBe(true)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "12.5")).toBe(true)
+  })
+
+  // the last one is a YAML mapping whose toString key is not a function
+  it.each(["", " ", "abc", true, { toString: 1 }])("applies no staging for a stagingPercentage of %j", async stagingPercentage => {
+    expect(await isStagingMatch(USER_AT_88_PERCENT, stagingPercentage)).toBe(true)
+  })
+})
+
 describe("AppUpdater channel validation", () => {
   let updater: DebUpdater
 

@@ -43,6 +43,7 @@ import { load } from "js-yaml"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { eq as isVersionsEqual, gt as isVersionGreaterThan, lt as isVersionLessThan, parse as parseVersion, prerelease as getVersionPreleaseComponents, SemVer } from "semver"
+import { inspect } from "util"
 import { AppAdapter } from "./AppAdapter.js"
 import { createTempUpdateFile, DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
 import { ElectronAppAdapter } from "./ElectronAppAdapter.js"
@@ -861,15 +862,21 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   private async isStagingMatch(updateInfo: UpdateInfo): Promise<boolean> {
-    const rawStagingPercentage = updateInfo.stagingPercentage
-    let stagingPercentage = rawStagingPercentage
-    if (stagingPercentage == null) {
+    // latest*.yml is parsed without a schema, so the value can be of any type: a number is taken as is, a string is read with
+    // parseFloat ("10%" is 10, "" and "abc" are NaN), and any other type is NaN
+    const rawStagingPercentage: unknown = updateInfo.stagingPercentage
+    if (rawStagingPercentage == null) {
       return true
     }
 
-    stagingPercentage = Number(stagingPercentage)
+    let stagingPercentage = Number.NaN
+    if (typeof rawStagingPercentage === "number") {
+      stagingPercentage = rawStagingPercentage
+    } else if (typeof rawStagingPercentage === "string") {
+      stagingPercentage = Number.parseFloat(rawStagingPercentage)
+    }
     if (!Number.isFinite(stagingPercentage)) {
-      this.log.warn(`Staging percentage is NaN: ${rawStagingPercentage}`)
+      this.log.warn(`Staging percentage is NaN: ${inspect(rawStagingPercentage)}`)
       return true
     }
 
