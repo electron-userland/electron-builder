@@ -3,4 +3,4 @@
 "electron-builder-squirrel-windows": patch
 ---
 
-chore(refactor): delete ProtonFramework, LibUiFramework, and binDownload.ts; consolidate all binary downloads into `downloadBuilderToolset`.
+feat!: Electron is the only supported framework: the `proton` / `proton-native` and `libui` support is removed, and a configuration that sets `framework`, `nodeVersion` or `launchUiVersion` fails the build; `electron-builder migrate-schema` removes them. See https://www.electron.build/docs/migration/v27-config-changes#framework-nodeversion-launchuiversion

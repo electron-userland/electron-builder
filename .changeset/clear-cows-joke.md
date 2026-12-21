@@ -2,4 +2,4 @@
 "app-builder-lib": major
 ---
 
-feat(win): Multi-mode Windows code signing under a unified `win.sign` key [HSM, PKCS#11, Azure Trusted Signing, Signtool] (BREAKING)
+feat(win)!: Windows code signing is configured by one `win.sign` key, selected by `type`: `"signtool"` (a certificate file or the Windows certificate store), `"hsm"`, `"pkcs11"` or `"azure"` (Azure Trusted Signing); `win.sign: false` or `null` disables signing. `win.signtoolOptions` becomes `win.sign: { type: "signtool", … }` (its custom signing hook `sign` becomes `win.sign.sign`), `win.azureSignOptions` becomes `win.sign: { type: "azure", … }`, `win.signExecutable: false` becomes `win.sign: false`, and `win.signAndEditExecutable` is removed: resource editing (icon, version info) always runs, and `win.sign: false` skips signing. A configuration that sets a removed key, or a `win.sign` object without `type`, fails the build, naming the replacement; `electron-builder migrate-schema` rewrites them. See https://www.electron.build/docs/migration/v27-config-changes#windows-signing-winsign and https://www.electron.build/docs/migration/v27-config-changes#winsignexecutable-winsignandeditexecutable-removed

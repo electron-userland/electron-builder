@@ -4,5 +4,5 @@
 
 fix(mac): keep `CFBundleName` and helper app bundle names consistent so Electron resolves helper apps on modern macOS
 
-- The `.app` bundle and `CFBundleName` use the product name exactly as configured (not normalized to NFD); in a signed build the file and directory names inside the bundle, the helper bundles included, are renamed to NFD before signing, and name lookups on APFS and HFS+ treat both forms as the same name.
-- macOS builds now require `productName` and `executableName` to be usable as a bundle name without any filename sanitization. A name that would otherwise be silently altered (for example one containing `/`, `\`, `:`, `*`, control characters, or trailing dots/spaces) now fails with a clear configuration error so you can choose a valid name.
+- The `.app` bundle and `CFBundleName` use the product name exactly as configured (not normalized to NFD); in a signed build the file and directory names inside the bundle, the helper bundles included, are renamed to NFD before signing, and name lookups on APFS and HFS+ treat both forms as the same name. An app that compares `readdir` results against NFC string literals should normalize both sides (e.g. `name.normalize("NFC")`).
+- macOS builds require `productName` and `executableName` to be usable as a bundle name without any filename sanitization: a name that sanitization would alter (for example one containing `/`, `\`, `:`, `*`, control characters, or trailing dots/spaces) fails with a configuration error, so you can choose a valid name.

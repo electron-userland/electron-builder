@@ -2,4 +2,4 @@
 "app-builder-lib": patch
 ---
 
-fix: extract `.tar.7z` snap template archives through both compression layers. Since 26.15.0, default-config snap builds packed the template's inner tar as a single file instead of its contents (`desktop-init.sh` etc.), producing snaps that built successfully but failed at launch. The toolset cache directory name for `.tar.7z` archives also changes, so caches corrupted by the broken extraction are automatically re-fetched after upgrading.
+fix: extract `.tar.7z` snap template archives through both compression layers, so a default-config snap contains the template's files (`desktop-init.sh` etc.). The cache directory of a `.tar.7z` toolset is named without `.tar`, so a cached template that holds only the inner tar is downloaded again.
