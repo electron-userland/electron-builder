@@ -298,7 +298,9 @@ describe("migrateConfig — includePdb", () => {
     const result = migrateConfig(structuredClone(input))
     expect(result.migrated).toEqual(input)
     expect(result.modified).toBe(false)
-    expect(result.warnings).toEqual([`${problem}; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.`])
+    expect(result.warnings).toEqual([
+      `${problem}; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually. See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts`,
+    ])
   })
 
   test('includePdb: true kept next to a root list it cannot migrate still adds "!pdb" to a platform list, which replaces the root one', () => {
@@ -306,7 +308,9 @@ describe("migrateConfig — includePdb", () => {
     const result = migrateConfig(structuredClone(input))
     expect(result.migrated).toEqual({ ...input, win: { fileOptions: { excludedExts: ["default", "!pdb"] } } })
     expect(result.changes).toEqual([platformExcludedExtsPdbChange("win")])
-    expect(result.warnings).toEqual(['fileOptions.excludedExts is not a string or an array; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.'])
+    expect(result.warnings).toEqual([
+      'fileOptions.excludedExts is not a string or an array; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually. See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts',
+    ])
     expect(migrateConfig(result.migrated).changes).toHaveLength(0)
   })
 

@@ -12,6 +12,7 @@ import {
   isInsecureFeedEntry,
   fileOptionsChange,
   fileOptionsConflictWarning,
+  FORCE_CODE_SIGNING_ADVISORY,
   GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
   INCLUDE_PDB_CHANGES,
   INCLUDE_PDB_NOT_BOOLEAN,
@@ -45,6 +46,9 @@ import {
 import type { MigrationChange } from "./migrate-schema.js"
 
 const _require = createRequire(import.meta.url)
+
+/** The snapcraft keys of the bases whose options have a `publish`. */
+const SNAPCRAFT_PUBLISH_BASES = ["core18", "core20", "core22", "core24"]
 
 // `typescript` is intentionally NOT a dependency of electron-builder — it is loaded lazily (same
 // pattern as js-yaml/json5/toml) and the feature degrades to manual steps when it is unavailable.
@@ -110,7 +114,7 @@ interface ConfigRoot {
   readonly objLit: any
   /** Where it is, e.g. "build() at line 12", prefixed to its changes and warnings when the file has several. */
   readonly label: string
-  /** The variables it was resolved through. */
+  /** The variables it was resolved through, and `module.exports` or `exports.default` when it is exported through one of them. */
   readonly names: string[]
 }
 
@@ -187,7 +191,8 @@ class ConfigCodemod {
    */
   locateConfigObjects(): { roots: ConfigRoot[]; unread: Array<{ label: string; reason: string }>; reason: string } {
     const ts = this.ts
-    const candidates: Array<{ expr: any; label: string }> = []
+    // `exportTarget`: module.exports or exports.default, whose properties a later assignment may set
+    const candidates: Array<{ expr: any; label: string; exportTarget?: string }> = []
     const lineOf = (node: any) => this.sf.getLineAndCharacterOfPosition(this.start(node)).line + 1
 
     for (const stmt of this.sf.statements) {
@@ -197,7 +202,7 @@ class ConfigCodemod {
       } else if (ts.isExpressionStatement(stmt) && ts.isBinaryExpression(stmt.expression) && stmt.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const lhs = stmt.expression.left
         if (this.isModuleExportsTarget(lhs)) {
-          candidates.push({ expr: stmt.expression.right, label: `export at line ${lineOf(stmt)}` })
+          candidates.push({ expr: stmt.expression.right, label: `export at line ${lineOf(stmt)}`, exportTarget: this.moduleExportsTargetName(lhs) })
         }
       } else if (ts.isFunctionDeclaration(stmt) && this.hasDefaultExport(stmt)) {
         // `export default function () { return {...} }`
@@ -219,8 +224,8 @@ class ConfigCodemod {
     const roots: ConfigRoot[] = []
     const unread: Array<{ label: string; reason: string }> = []
     let reason = "no electron-builder config object literal found (expected a default/module.exports object export or a build({ config }) call)"
-    for (const { expr, label } of candidates) {
-      const names: string[] = []
+    for (const { expr, label, exportTarget } of candidates) {
+      const names: string[] = exportTarget == null ? [] : [exportTarget]
       const configPath = this.unwrap(expr)
       const resolved: { objLit?: any; reason?: string } =
         label.startsWith("build()") && ts.isStringLiteralLike(configPath)
@@ -254,6 +259,11 @@ class ConfigCodemod {
       return true
     }
     return false
+  }
+
+  /** "module.exports" or "exports.default", for a node that isModuleExportsTarget accepts. */
+  private moduleExportsTargetName(lhs: any): string {
+    return `${lhs.expression.text}.${lhs.name.text}`
   }
 
   private hasDefaultExport(node: any): boolean {
@@ -471,16 +481,20 @@ class ConfigCodemod {
     this.advisories.splice(0, this.advisories.length, ...advisories)
   }
 
-  /** Warns about the properties of a config variable that are assigned after its declaration (`config.mac = …`, `Object.assign(config, …)`). */
+  /**
+   * Warns about the properties of a config variable, or of the module.exports / exports.default a config is exported through, that are
+   * assigned after its declaration (`config.mac = …`, `module.exports.mac = …`, `Object.assign(config, …)`).
+   */
   private warnAboutLaterAssignments(names: Set<string>): void {
     const ts = this.ts
     const warned = new Set<string>()
+    // the variable, or module.exports / exports.default, whose properties `expr` reads
     const variableOf = (expr: any): string | null => {
       let target = expr
-      while (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
+      while (!this.isModuleExportsTarget(target) && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target))) {
         target = target.expression
       }
-      return ts.isIdentifier(target) ? target.text : null
+      return this.isModuleExportsTarget(target) ? this.moduleExportsTargetName(target) : ts.isIdentifier(target) ? target.text : null
     }
     this.forEachDescendant(this.sf, node => {
       let warning: string | null = null
@@ -489,6 +503,8 @@ class ConfigCodemod {
         node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
         node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
         (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left)) &&
+        // `module.exports = …` exports the config
+        !this.isModuleExportsTarget(node.left) &&
         names.has(variableOf(node.left) ?? "")
       ) {
         warning = `${this.text.slice(this.start(node.left), node.left.end)} is assigned after the declaration, which migrate-schema does not read; check it for v26 options by hand.`
@@ -513,6 +529,7 @@ class ConfigCodemod {
 
   run(root: any): void {
     this.indentUnit = this.detectIndentUnit(root)
+    const firstWarning = this.warnings.length
     this.ruleUnreadableSections(root)
     this.collectExtends(root)
     this.ruleRemoveKeys(root, ["electronCompile"], "removed electronCompile (unsupported since v27; migrate to electron-vite, esbuild, or webpack)")
@@ -549,7 +566,7 @@ class ConfigCodemod {
     }
     // snapcraft.<base>.publish: accepted by the v26 and v27 schemas, though the snap target reads only snapcraft.publish
     const snapcraft = this.getObjectProp(root, "snapcraft")
-    for (const base of ["core18", "core20", "core22", "core24"]) {
+    for (const base of SNAPCRAFT_PUBLISH_BASES) {
       const options = snapcraft == null ? null : this.getObjectProp(snapcraft, base)
       if (options != null) {
         this.rulePublish(options, "publish", `snapcraft.${base}.`)
@@ -577,6 +594,8 @@ class ConfigCodemod {
         this.ruleFileOptions(p, `${platform}.`)
       }
     }
+    // after the rules, which may already name the spread or computed key of a section
+    this.ruleSectionSpreads(root, firstWarning)
     this.ruleNsisWebAdvisory(root)
     this.ruleMacEntitlementsAdvisory(root)
     this.ruleNsisPerMachineAdvisory(root)
@@ -586,18 +605,21 @@ class ConfigCodemod {
     this.ruleFeedQueryAdvisory(root)
     this.ruleInsecureFeedAdvisory(root)
     this.rulePdbFilesPatternsAdvisory(root)
+    this.ruleForceCodeSigningAdvisory(root)
   }
 
   // ── Rules ───────────────────────────────────────────────────────────────
 
   /**
-   * Warns for each section with v26 options that the rules rewrite which is set to a value they cannot read (a shorthand, a method, a call, a
-   * condition, …): it is left as it is, and the build rejects the v26 options it may set.
+   * The sections with v26 options that the rules rewrite, each with its object literal parent, its name in the warnings, what to change by
+   * hand and the anchor of its v27-config-changes section: the sections of the rules, the other sections that have a `publish` (for its
+   * GitHub entries), and the bases of a snapcraft object literal, which have one too.
    */
-  private ruleUnreadableSections(root: any): void {
-    const ts = this.ts
+  private rewrittenSections(root: any): Array<{ parent: any; key: string; name: string; hint: string; anchor: string }> {
     const customNsisHint = "customNsisBinary / customNsisResources become toolsets.nsis"
     const customNsisAnchor = "customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis"
+    const publishHint = "a GitHub vPrefixedTagName in its publish becomes tagNamePrefix"
+    const publishAnchor = "githuboptions-gitlaboptions-vprefixedtagname"
     const sections: Array<[string, string, string]> = [
       ["mac", "signing options into mac.sign", "macos-signing-macsign"],
       ["mas", "signing options into mas.sign", "macos-signing-macsign"],
@@ -610,27 +632,75 @@ class ConfigCodemod {
       ["nsisWeb", customNsisHint, customNsisAnchor],
       ["portable", customNsisHint, customNsisAnchor],
       ["toolsets", "remove null values and linuxToolsMac", "toolsets-null-rejected"],
+      ...["apk", "appx", "deb", "dmg", "flatpak", "freebsd", "msi", "msiWrapped", "msix", "p5p", "pacman", "pkg", "rpm", "snapcraft"].map((key): [string, string, string] => [
+        key,
+        publishHint,
+        publishAnchor,
+      ]),
     ]
-    for (const [key, hint, anchor] of sections) {
-      const prop = this.getProp(root, key)
+    const snapcraft = this.getObjectProp(root, "snapcraft")
+    return [
+      ...sections.map(([key, hint, anchor]) => ({ parent: root, key, name: key, hint, anchor })),
+      ...(snapcraft == null ? [] : SNAPCRAFT_PUBLISH_BASES.map(base => ({ parent: snapcraft, key: base, name: `snapcraft.${base}`, hint: publishHint, anchor: publishAnchor }))),
+    ]
+  }
+
+  /**
+   * Warns for each section with v26 options that the rules rewrite which is set to a value they cannot read (a shorthand, a method, a call, a
+   * condition, …): it is left as it is, and the build rejects the v26 options it may set.
+   */
+  private ruleUnreadableSections(root: any): void {
+    const ts = this.ts
+    for (const { parent, key, name, hint, anchor } of this.rewrittenSections(root)) {
+      const prop = this.getProp(parent, key)
       const value = prop == null ? null : this.memberValue(prop)
       if (prop != null && (value == null || !(this.isLiteral(value) || this.isNullish(value) || ts.isTemplateExpression(value)))) {
         this.warnings.push(
-          `${key} is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (${hint}). ` +
+          `${name} is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (${hint}). ` +
             `See https://www.electron.build/docs/migration/v27-config-changes#${anchor}`
         )
       }
     }
   }
 
-  /** Collects the string-literal `extends` entries of a config. */
+  /**
+   * Warns for each section of {@link rewrittenSections} that is an object literal with a spread or computed key: the rules cannot read the
+   * options it adds, and the build rejects the v26 options among them. A section that a warning since `firstWarning` already names for its
+   * spread or computed key is skipped.
+   */
+  private ruleSectionSpreads(root: any, firstWarning: number): void {
+    for (const { parent, key, name, hint, anchor } of this.rewrittenSections(root)) {
+      const section = this.getObjectProp(parent, key)
+      const named = (warning: string) => (warning.startsWith(`${name}.`) || warning.startsWith(`${name} `)) && warning.includes("spread or computed key")
+      if (section == null || !this.hasSpreadOrComputed(section) || this.warnings.slice(firstWarning).some(named)) {
+        continue
+      }
+      this.warnings.push(
+        `${name} has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (${hint}). ` +
+          `See https://www.electron.build/docs/migration/v27-config-changes#${anchor}`
+      )
+    }
+  }
+
+  /** Collects the string-literal `extends` entries of a config, and warns for an entry that is not one (or null / undefined). */
   private collectExtends(root: any): void {
     const value = this.propValue(root, "extends")
-    const entries = value !== undefined && this.ts.isArrayLiteralExpression(value) ? value.elements.map((el: any) => this.unwrap(el)) : [value]
+    const isList = value !== undefined && this.ts.isArrayLiteralExpression(value)
+    const entries = isList ? value.elements.map((el: any) => this.unwrap(el)) : [value]
+    let unread = false
     for (const entry of entries) {
       if (entry !== undefined && this.ts.isStringLiteralLike(entry)) {
         this.extendsSpecs.push(entry.text)
+      } else if (entry !== undefined && !this.isNullish(entry)) {
+        unread = true
       }
+    }
+    if (unread) {
+      this.warnings.push(
+        `${isList ? "extends has an entry that is not a string literal" : "extends is not a string literal"}, so migrate-schema cannot tell which config file it names; ` +
+          "if that file sets v26 options, run `electron-builder migrate-schema --config <file>` for it as well. " +
+          "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator"
+      )
     }
   }
 
@@ -913,6 +983,15 @@ class ConfigCodemod {
       }
     }
     return result
+  }
+
+  // Advisory only: forceCodeSigning is literally true at the root or in a platform section (a non-literal value is not read). mas and masDev
+  // apply theirs to the Mac App Store targets.
+  private ruleForceCodeSigningAdvisory(root: any): void {
+    const isTrue = (holder: any) => this.propValue(holder, "forceCodeSigning")?.kind === this.ts.SyntaxKind.TrueKeyword
+    if (isTrue(root) || ["mac", "mas", "masDev", "win", "linux"].some(platform => isTrue(this.objectLiteral(this.propValue(root, platform))))) {
+      this.advisories.push(FORCE_CODE_SIGNING_ADVISORY)
+    }
   }
 
   private ruleToolsets(root: any): void {
@@ -1820,7 +1899,7 @@ class ConfigCodemod {
       if (key === "signAndEditExecutable") {
         if (isFalseProp(prop)) {
           this.warnings.push(
-            "win.signAndEditExecutable: false was used to skip both resource editing and signing. In v27, resource editing always runs; signing is still skipped via win.sign: false. There is no v27 equivalent that also skips resource editing — apply resources manually if needed."
+            "win.signAndEditExecutable: false skipped both resource editing and signing. Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed."
           )
         }
         this.changes.push({ key: "win.signAndEditExecutable", description: "removed win.signAndEditExecutable (resource editing always runs in v27)" })
@@ -1833,7 +1912,7 @@ class ConfigCodemod {
         this.removeProp(signNode)
       }
       this.createChild(win, "sign", [], "false")
-      this.changes.push({ key: "win.sign", description: "set win.sign: false (v26 signExecutable/signAndEditExecutable: false disabled signing; resource editing still runs)" })
+      this.changes.push({ key: "win.sign", description: "set win.sign: false (signExecutable/signAndEditExecutable: false disabled signing; resource editing runs)" })
     }
 
     if (signIsFalse) {
@@ -2015,7 +2094,7 @@ class ConfigCodemod {
         this.removeProp(existingSignProp)
         this.changes.push({
           key: `${name}.sign`,
-          description: `removed ${name}.sign: null (v26 "no custom signer" = v27 default; sign: null now means skip signing)`,
+          description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`,
           validInV27: true,
         })
       }
@@ -2057,7 +2136,7 @@ class ConfigCodemod {
       this.moveInto(platform, "sign", sources, [], /* treatNullAsAbsent */ true)
     } else if (signIsNull) {
       this.removeProp(existingSignProp)
-      this.changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (v26 "no custom signer" = v27 default; sign: null now means skip signing)` })
+      this.changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)` })
     }
   }
 
@@ -2145,6 +2224,7 @@ class ConfigCodemod {
    */
   private ruleIncludePdb(root: any): string[] {
     const ts = this.ts
+    const link = "See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts"
     const prop = this.getProp(root, "includePdb")
     if (prop == null) {
       return []
@@ -2152,8 +2232,9 @@ class ConfigCodemod {
     const value = ts.isPropertyAssignment(prop) ? this.unwrap(prop.initializer) : null
     if (value == null || !(this.isLiteral(value) || (ts.isIdentifier(value) && value.text === "undefined"))) {
       this.warnings.push(
-        "includePdb is not a literal true or false, so it was left in place. In v27, .pdb files are excluded by default: remove includePdb, " +
-          'and where it is true set fileOptions.excludedExts: ["default", "!pdb"] instead (e.g. excludedExts: <condition> ? ["default", "!pdb"] : ["default"]).'
+        "includePdb is not a literal true or false, so it was left in place. The build excludes .pdb files by default: remove includePdb, " +
+          'and where it is true set fileOptions.excludedExts: ["default", "!pdb"] (e.g. excludedExts: <condition> ? ["default", "!pdb"] : ["default"]). ' +
+          link
       )
       return []
     }
@@ -2183,9 +2264,10 @@ class ConfigCodemod {
     const list = this.propValue(fileOptions, "excludedExts")
     if (list !== undefined && list.kind !== ts.SyntaxKind.NullKeyword && !this.isExcludedExtsLiteral(list)) {
       this.warnings.push(
-        includePdb
+        (includePdb
           ? 'fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually.'
-          : 'fileOptions.excludedExts is not a string or array literal (or a spread may set it); remove includePdb: false manually, and set excludedExts: ["default"] where it is unset (written out, it keeps overriding an includePdb: true from another config layer).'
+          : 'fileOptions.excludedExts is not a string or array literal (or a spread may set it); remove includePdb: false manually, and set excludedExts: ["default"] where it is unset (written out, it keeps overriding an includePdb: true from another config layer).') +
+          ` ${link}`
       )
       if (includePdb) {
         this.appendPdbToPlatformLists(root)
@@ -2196,7 +2278,7 @@ class ConfigCodemod {
     // "!pdb" appended to a list whose elements cannot be read could leave only removals (e.g. an empty spread), which the build rejects
     if (includePdb && list !== undefined && list.kind !== ts.SyntaxKind.NullKeyword && this.listExcludesPdb(list) == null) {
       this.warnings.push(
-        'fileOptions.excludedExts has elements that cannot be read (a spread, an identifier, …); if it excludes .pdb files, add "!pdb" to it, and remove includePdb: true manually.'
+        `fileOptions.excludedExts has elements that cannot be read (a spread, an identifier, …); if it excludes .pdb files, add "!pdb" to it, and remove includePdb: true manually. ${link}`
       )
       this.appendPdbToPlatformLists(root)
       return []
@@ -2233,10 +2315,11 @@ class ConfigCodemod {
   /** For `includePdb: true`: adds "!pdb" to each platform-level `fileOptions.excludedExts` that excludes `.pdb` files, since it replaces the root list. */
   private appendPdbToPlatformLists(root: any): void {
     const ts = this.ts
+    const link = "See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts"
     for (const platform of ALL_PLATFORM_KEYS) {
       const platformValue = this.propValue(root, platform)
       if (platformValue !== undefined && platformValue.kind !== ts.SyntaxKind.NullKeyword && !ts.isObjectLiteralExpression(platformValue)) {
-        this.warnings.push(`${platform} cannot be read; if its fileOptions.excludedExts excludes .pdb files, add "!pdb" to it manually (includePdb: true).`)
+        this.warnings.push(`${platform} cannot be read; if its fileOptions.excludedExts excludes .pdb files, add "!pdb" to it manually (includePdb: true). ${link}`)
         continue
       }
       const platformFileOptions = this.propValue(this.objectLiteral(platformValue), "fileOptions")
@@ -2248,7 +2331,7 @@ class ConfigCodemod {
       }
       const excludesPdb = this.isExcludedExtsLiteral(platformList) ? this.listExcludesPdb(platformList) : null
       if (excludesPdb == null) {
-        this.warnings.push(`${platform}.fileOptions.excludedExts cannot be read; if it excludes .pdb files, add "!pdb" to it manually (includePdb: true).`)
+        this.warnings.push(`${platform}.fileOptions.excludedExts cannot be read; if it excludes .pdb files, add "!pdb" to it manually (includePdb: true). ${link}`)
       } else if (excludesPdb) {
         this.appendPdbRemoval(platformList)
         this.changes.push(platformExcludedExtsPdbChange(platform))
@@ -2313,7 +2396,7 @@ class ConfigCodemod {
       const electronGet = prop == null ? null : this.memberValue(prop)
       if (prop != null && (electronGet == null || !(this.isLiteral(electronGet) || this.isNullish(electronGet)))) {
         this.warnings.push(
-          `electronGet is not an object literal, so migrate-schema cannot read it; if it still sets v26 electronDownload options, reshape them by hand (${reshape}). ${link}`
+          `electronGet is not an object literal, so migrate-schema cannot read it; if it sets electronDownload options, reshape them by hand (${reshape}). ${link}`
         )
         return
       }
@@ -2399,7 +2482,10 @@ class ConfigCodemod {
 
     if (dropped.length > 0) {
       this.warnings.push(
-        `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}] — these have no equivalent in @electron/get v5. Set a mirror via electronGet.mirrorOptions if needed.`
+        `electronGet: dropped [${dropped.join(", ")}] from the electronDownload options: electronGet has no key for them. For customDir / customFilename ` +
+          "(a mirror whose paths differ from the default v<version>/ layout), set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, " +
+          "which @electron/get reads, or stage Electron with electronDist. Electron downloads are cached in @electron/get's cache directory (cache has no " +
+          `equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). strictSSL, platform, arch and version have no equivalent. ${link}`
       )
     }
 

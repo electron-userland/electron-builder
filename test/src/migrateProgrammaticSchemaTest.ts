@@ -5,6 +5,7 @@ import type { TmpDir } from "temp-file"
 import { describe, expect, test } from "vitest"
 import {
   FEED_QUERY_ADVISORY,
+  FORCE_CODE_SIGNING_ADVISORY,
   GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
   INCLUDE_PDB_CHANGES,
   INSECURE_FEED_ADVISORY,
@@ -63,6 +64,7 @@ function expectMigratesLikeMigrateConfig(src: string) {
 }
 
 const CONFIG_CHANGES_URL = "https://www.electron.build/docs/migration/v27-config-changes"
+const INCLUDE_PDB_LINK = `See ${CONFIG_CHANGES_URL}#includepdb-fileoptionsexcludedexts`
 const UNREADABLE_WIN = `win is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`
 
 /** Advisories for the config object literal `body` exported as CJS (`module.exports = …`) and as ESM/TS (`export default …`), after `prelude`. */
@@ -268,7 +270,8 @@ export default {
       `const parent = "./base.js"\nmodule.exports = {\n  fileOptions: {\n    files: ["dist/**"],\n    excludedExts: ["default"],\n  },\n  extends: ${parent},\n}\n`
     )
     expect(result.changes.map(c => c.description)).toEqual([INCLUDE_PDB_CHANGES.overridesParent, "moved files → fileOptions.files"])
-    expect(result.warnings).toHaveLength(0)
+    // migrate-schema cannot name the file a variable gives
+    expect(result.warnings.map(w => w.split(",")[0])).toEqual(parent === "parent" ? ["extends is not a string literal"] : [])
   })
 
   test.each<[string, string, string, string]>([
@@ -306,7 +309,7 @@ export default {
     ["fileOptions: shared", `fileOptions is not an object literal; ${includePdbManualStep(false)}`],
     [
       "fileOptions: { excludedExts: shared }",
-      'fileOptions.excludedExts is not a string or array literal (or a spread may set it); remove includePdb: false manually, and set excludedExts: ["default"] where it is unset (written out, it keeps overriding an includePdb: true from another config layer).',
+      `fileOptions.excludedExts is not a string or array literal (or a spread may set it); remove includePdb: false manually, and set excludedExts: ["default"] where it is unset (written out, it keeps overriding an includePdb: true from another config layer). ${INCLUDE_PDB_LINK}`,
     ],
   ])("includePdb: false is left in place when the root list cannot be read (%s)", (fileOptions, warning) => {
     const src = `const shared = {}\nmodule.exports = { includePdb: false, ${fileOptions} }\n`
@@ -418,7 +421,7 @@ export default {
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
     expect(result.warnings).toEqual([
-      expect.stringContaining('fileOptions.excludedExts has elements that cannot be read (a spread, an identifier, …); if it excludes .pdb files, add "!pdb" to it'),
+      `fileOptions.excludedExts has elements that cannot be read (a spread, an identifier, …); if it excludes .pdb files, add "!pdb" to it, and remove includePdb: true manually. ${INCLUDE_PDB_LINK}`,
     ])
   })
 
@@ -471,17 +474,22 @@ export default {
     const result = run(src)
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
-    expect(result.warnings).toHaveLength(1)
-    expect(result.warnings[0]).toContain('excludedExts: <condition> ? ["default", "!pdb"] : ["default"]')
+    expect(result.warnings).toEqual([
+      'includePdb is not a literal true or false, so it was left in place. The build excludes .pdb files by default: remove includePdb, and where it is true set fileOptions.excludedExts: ["default", "!pdb"] ' +
+        `(e.g. excludedExts: <condition> ? ["default", "!pdb"] : ["default"]). ${INCLUDE_PDB_LINK}`,
+    ])
   })
 
   test.each<[string, string]>([
-    ["fileOptions: shared", 'fileOptions is not an object literal; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.'],
+    ["fileOptions: shared", `fileOptions is not an object literal; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually. ${INCLUDE_PDB_LINK}`],
     [
       "fileOptions: { excludedExts: shared }",
-      'fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually.',
+      `fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually. ${INCLUDE_PDB_LINK}`,
     ],
-    ["fileOptions: { ...shared }", 'fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually.'],
+    [
+      "fileOptions: { ...shared }",
+      `fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually. ${INCLUDE_PDB_LINK}`,
+    ],
   ])("includePdb: true is left in place when the root list cannot be read (%s)", (fileOptions, warning) => {
     const src = `const shared = {}\nmodule.exports = { includePdb: true, ${fileOptions} }\n`
     const result = run(src, "electron-builder.cjs")
@@ -493,7 +501,7 @@ export default {
   test("a platform fileOptions the AST cannot read is reported", () => {
     const result = run(`const shared = {}\nmodule.exports = {\n  includePdb: true,\n  win: { fileOptions: shared },\n}\n`, "electron-builder.cjs")
     expect(result.code).toBe(`const shared = {}\nmodule.exports = {\n  fileOptions: {\n    excludedExts: ["default", "!pdb"],\n  },\n  win: { fileOptions: shared },\n}\n`)
-    expect(result.warnings).toEqual(['win.fileOptions.excludedExts cannot be read; if it excludes .pdb files, add "!pdb" to it manually (includePdb: true).'])
+    expect(result.warnings).toEqual([`win.fileOptions.excludedExts cannot be read; if it excludes .pdb files, add "!pdb" to it manually (includePdb: true). ${INCLUDE_PDB_LINK}`])
   })
 
   test.each<[string, string]>([
@@ -504,7 +512,10 @@ export default {
     const prelude = `const shared = {}\nconst win = shared\nconst makeWin = () => shared\n`
     const result = run(`${prelude}module.exports = {\n  includePdb: true,\n  ${win},\n}\n`, "electron-builder.cjs")
     expect(result.code).toBe(`${prelude}module.exports = {\n  fileOptions: {\n    excludedExts: ["default", "!pdb"],\n  },\n  ${win},\n}\n`)
-    expect(result.warnings).toEqual([UNREADABLE_WIN, 'win cannot be read; if its fileOptions.excludedExts excludes .pdb files, add "!pdb" to it manually (includePdb: true).'])
+    expect(result.warnings).toEqual([
+      UNREADABLE_WIN,
+      `win cannot be read; if its fileOptions.excludedExts excludes .pdb files, add "!pdb" to it manually (includePdb: true). ${INCLUDE_PDB_LINK}`,
+    ])
     expect(run(`${prelude}module.exports = {\n  includePdb: false,\n  ${win},\n}\n`, "electron-builder.cjs").warnings).toEqual([UNREADABLE_WIN])
   })
 
@@ -1524,6 +1535,9 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     // emitted where the key is removed, before the advisories of the other rules
     linuxToolsMacWithNsisWeb: { toolsets: { linuxToolsMac: "1.1.1" }, win: { target: "nsis-web" } },
     pdbFilesFileOptionsNotObject: { files: ["native/*.pdb"], fileOptions: ["x"] },
+    forceCodeSigning: { forceCodeSigning: true },
+    forceCodeSigningWin: { win: { forceCodeSigning: true } },
+    forceCodeSigningFalse: { forceCodeSigning: false, linux: { forceCodeSigning: "true" } },
     v26AllButEntitlements: {
       snap: { base: "custom", publish: feed },
       win: { signtoolOptions: { sign: "./sign.js" }, target: "nsis-web:x64", signExecutable: true },
@@ -1566,6 +1580,7 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
       WIN_PUBLISHER_NAME_DN_ADVISORY,
       FEED_QUERY_ADVISORY,
       GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
+      FORCE_CODE_SIGNING_ADVISORY,
     ]) {
       expect(results.some(it => it.includes(advisory))).toBe(true)
       expect(results.some(it => !it.includes(advisory))).toBe(true)
@@ -1577,6 +1592,20 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
       WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY,
       FEED_QUERY_ADVISORY,
     ])
+  })
+})
+
+describe("migrateProgrammaticSource — forceCodeSigning advisory", () => {
+  // mas and masDev apply their forceCodeSigning to the Mac App Store targets
+  test.each([`{ mas: { forceCodeSigning: true, sign: { entitlements: "e.plist" } } }`, `{ masDev: { forceCodeSigning: (true), sign: { entitlements: "e.plist" } } }`])(
+    "%s emits the advisory",
+    body => {
+      expectAdvisories(body, [FORCE_CODE_SIGNING_ADVISORY])
+    }
+  )
+
+  test.each([`{ forceCodeSigning: process.env.SIGN === "1" }`, `{ win: { forceCodeSigning: true, ...base } }`, `{ linux: base }`])("%s is not read as true", body => {
+    expectAdvisories(body, [], "const base = { forceCodeSigning: true }\n")
   })
 })
 
@@ -1619,7 +1648,12 @@ describe("migrateProgrammaticSource — removed customNsisBinary / customNsisRes
       `const shared = {}\nmodule.exports = {\n  portable: {\n    ...shared,\n    customNsisBinary: { debugLogging: true },\n  },\n  nsisWeb: {\n    ...shared,\n    customNsisResources: null,\n  },\n}\n`
     )
     expect(result.code).toBe(`const shared = {}\nmodule.exports = {\n  portable: {\n    ...shared,\n  },\n  nsisWeb: {\n    ...shared,\n  },\n}\n`)
-    expect(result.warnings).toEqual([PORTABLE_DEBUG_LOGGING_DROPPED])
+    // the spread may add a customNsisBinary or customNsisResources of its own
+    expect(result.warnings).toEqual([
+      PORTABLE_DEBUG_LOGGING_DROPPED,
+      expect.stringMatching(/^nsisWeb has a spread or computed key, so migrate-schema cannot read the options it adds; /),
+      expect.stringMatching(/^portable has a spread or computed key, so migrate-schema cannot read the options it adds; /),
+    ])
   })
 })
 
@@ -1880,12 +1914,22 @@ describe("migrateProgrammaticSource — a snap the codemod cannot read", () => {
     ["a shorthand", `const snap = { confinement: "classic" }\nmodule.exports = { appId: "a", snap }\n`],
     ["an object with a spread", `const base = { base: "core22" }\nmodule.exports = { appId: "a", snap: { ...base, confinement: "classic" } }\n`],
     ["a base that is not a string literal", `const SNAP_BASE = "core22"\nmodule.exports = { snap: { base: SNAP_BASE, confinement: "classic" } }\n`],
-    ["a snapcraft that is not an object literal next to it", `const snapcraft = { base: "core22" }\nmodule.exports = { snap: { confinement: "classic" }, snapcraft }\n`],
   ])("snap from %s is left in place with a warning", (_name, src) => {
     const result = run(src, "electron-builder.cjs")
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
     expect(result.warnings).toEqual([expect.stringContaining(`See ${CONFIG_CHANGES_URL}#snap-snapcraft`)])
+  })
+
+  test("snap next to a snapcraft that is not an object literal is left in place, and the snapcraft is reported too", () => {
+    const src = `const snapcraft = { base: "core22" }\nmodule.exports = { snap: { confinement: "classic" }, snapcraft }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^snapcraft is not an object literal, so migrate-schema cannot read it; .*#githuboptions-gitlaboptions-vprefixedtagname$/),
+      expect.stringContaining(`See ${CONFIG_CHANGES_URL}#snap-snapcraft`),
+    ])
   })
 
   test("a snap next to a snapcraft is removed with a warning that names its keys, never merged", () => {
@@ -2016,6 +2060,85 @@ describe("migrateProgrammaticSource — sections the codemod cannot read", () =>
       "Object.assign(config, …) adds options to config",
     ])
   })
+
+  test.each<[string, string, string[]]>([
+    [
+      "module.exports",
+      `module.exports = { appId: "a" }\nmodule.exports.mac = { identity: "X" }\nmodule.exports["win"] = { signExecutable: false }\nObject.assign(module.exports, { npmRebuild: false })\n`,
+      ["module.exports.mac is assigned", 'module.exports["win"] is assigned', "Object.assign(module.exports, …) adds options to module.exports"],
+    ],
+    ["exports.default", `exports.default = { appId: "a" }\nexports.default.mac.identity = "X"\n`, ["exports.default.mac.identity is assigned"]],
+  ])("options assigned to the %s a config is exported through are reported", (_name, src, expected) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings.map(w => w.split(" after the declaration")[0])).toEqual(expected)
+  })
+
+  // the build rejects the GitHub vPrefixedTagName of their publish
+  test.each(["apk", "appx", "deb", "dmg", "flatpak", "freebsd", "msi", "msiWrapped", "msix", "p5p", "pacman", "pkg", "rpm", "snapcraft"])(
+    "a %s that is not an object literal is reported",
+    key => {
+      const result = run(`const options = { publish: { provider: "github", vPrefixedTagName: false } }\nmodule.exports = { ${key}: options }\n`, "electron-builder.cjs")
+      expect(result.status).toBe("no-op")
+      expect(result.warnings).toEqual([
+        `${key} is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (a GitHub vPrefixedTagName in its publish becomes tagNamePrefix). ` +
+          `See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+      ])
+    }
+  )
+
+  test.each(["core18", "core20", "core22", "core24"])("a snapcraft.%s that is not an object literal, or that has a spread, is reported", base => {
+    const prelude = `const options = { publish: { provider: "github", vPrefixedTagName: false } }\n`
+    const unread = run(`${prelude}module.exports = { snapcraft: { base: "${base}", ${base}: options } }\n`, "electron-builder.cjs")
+    expect(unread.status).toBe("no-op")
+    expect(unread.warnings).toEqual([
+      `snapcraft.${base} is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (a GitHub vPrefixedTagName in its publish becomes tagNamePrefix). ` +
+        `See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+    ])
+    const spread = run(`${prelude}module.exports = { snapcraft: { base: "${base}", ${base}: { ...options, grade: "stable" } } }\n`, "electron-builder.cjs")
+    expect(spread.status).toBe("no-op")
+    expect(spread.warnings).toEqual([
+      `snapcraft.${base} has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand ` +
+        `(a GitHub vPrefixedTagName in its publish becomes tagNamePrefix). See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+    ])
+  })
+})
+
+// The v26 options a spread or computed key adds to a section are not visible; the build rejects them.
+describe("migrateProgrammaticSource — a section with a spread or computed key", () => {
+  test("is reported when no v26 option of it is visible", () => {
+    const src =
+      `const base = { identity: "X", hardenedRuntime: true, entitlements: "e.plist" }\nconst winBase = { signtoolOptions: { certificateFile: "c.pfx" } }\n` +
+      `module.exports = { mac: { ...base, target: "dmg" }, win: { ...winBase, target: "nsis" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      `mac has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signing options into mac.sign). See ${CONFIG_CHANGES_URL}#macos-signing-macsign`,
+      `win has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`,
+    ])
+  })
+
+  test.each<[string, string, string]>([
+    ["linux", `{ [key]: true, target: "deb" }`, "linuxsyncdesktopname-always-synced"],
+    ["squirrelWindows", `{ ...base }`, "squirrelwindowsnomsi"],
+    ["appImage", `{ ...base, license: "l.txt" }`, "appimagesystemintegration"],
+    ["nsis", `{ ...base, oneClick: false }`, "customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis"],
+    ["toolsets", `{ ...base, nsis: "3.12" }`, "toolsets-null-rejected"],
+    ["dmg", `{ ...base, title: "t" }`, "githuboptions-gitlaboptions-vprefixedtagname"],
+    ["snapcraft", `{ ...base, base: "core22" }`, "githuboptions-gitlaboptions-vprefixedtagname"],
+  ])("a spread or computed key in %s is reported", (key, value, anchor) => {
+    const result = run(`const base = {}\nconst key = "k"\nmodule.exports = { ${key}: ${value} }\n`, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings).toEqual([
+      expect.stringMatching(new RegExp(`^${key} has a spread or computed key, so migrate-schema cannot read the options it adds; .* See ${CONFIG_CHANGES_URL}#${anchor}$`)),
+    ])
+  })
+
+  test("a warning about another option of the section does not stand for its spread", () => {
+    const result = run(`const base = {}\nmodule.exports = { win: { ...base, signExecutable: process.env.SIGN === "1" } }\n`, "electron-builder.cjs")
+    expect(result.warnings.map(w => w.split(",")[0])).toEqual(["win.signExecutable is not a literal", "win has a spread or computed key"])
+  })
 })
 
 describe("migrateProgrammaticSource — build() calls", () => {
@@ -2098,5 +2221,24 @@ describe("migrateProgrammaticSource — extends", () => {
     const result = run(`const base = "./c.js"\nmodule.exports = { ${body} }\n`, "electron-builder.cjs")
     expect(result.status).toBe("no-op")
     expect(result.extendsSpecs).toEqual(expected)
+  })
+
+  // the build resolves such a value too, and migrate-schema cannot name the file it gives
+  test.each<[string, string]>([
+    [`extends: path.join(__dirname, "base.yml")`, "extends is not a string literal"],
+    ["extends: `./${process.env.BASE}.yml`", "extends is not a string literal"],
+    [`extends: ["./a.yml", base]`, "extends has an entry that is not a string literal"],
+    [`extends: [...bases]`, "extends has an entry that is not a string literal"],
+  ])("{ %s } is reported", (body, subject) => {
+    const result = run(`const path = require("path")\nconst base = "./c.yml"\nconst bases = [base]\nmodule.exports = { ${body}, appId: "a" }\n`, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings).toEqual([
+      `${subject}, so migrate-schema cannot tell which config file it names; if that file sets v26 options, run \`electron-builder migrate-schema --config <file>\` for it as well. ` +
+        "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator",
+    ])
+  })
+
+  test.each([`extends: null`, `extends: undefined`, `extends: ["./a.yml", null, undefined]`])("{ %s } is not reported", body => {
+    expect(run(`module.exports = { ${body} }\n`, "electron-builder.cjs").warnings).toEqual([])
   })
 })

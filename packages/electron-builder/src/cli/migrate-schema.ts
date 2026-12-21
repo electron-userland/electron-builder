@@ -566,9 +566,8 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
       delete win.signAndEditExecutable
       if (val === false) {
         warnings.push(
-          "win.signAndEditExecutable: false was used to skip both resource editing and signing. " +
-            "In v27, resource editing always runs; signing is still skipped via win.sign: false. " +
-            "There is no v27 equivalent that also skips resource editing — apply resources manually if needed."
+          "win.signAndEditExecutable: false skipped both resource editing and signing. " +
+            "Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed."
         )
       }
       changes.push({ key: "win.signAndEditExecutable", description: "removed win.signAndEditExecutable (resource editing always runs in v27)" })
@@ -579,7 +578,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
     }
     if (signingDisabled && win.sign == null) {
       win.sign = false
-      changes.push({ key: "win.sign", description: "set win.sign: false (v26 signExecutable/signAndEditExecutable: false disabled signing; resource editing still runs)" })
+      changes.push({ key: "win.sign", description: "set win.sign: false (signExecutable/signAndEditExecutable: false disabled signing; resource editing runs)" })
     }
 
     if (win.sign === false && (win.azureSignOptions != null || win.signtoolOptions != null)) {
@@ -873,7 +872,8 @@ function pdbFilesPatterns(c: Record<string, any>): Array<{ key: string; pattern:
 
 /** Warning for an `includePdb` that v26 rejected, which is left in place; shared with the JS/TS codemod. */
 export const INCLUDE_PDB_NOT_BOOLEAN =
-  'includePdb is not a boolean (v26 accepted true / false, "true" / "false", 1 / 0 and null), so it was left in place. In v27, .pdb files are excluded by default: remove includePdb, or set fileOptions.excludedExts: ["default", "!pdb"] to keep them.'
+  'includePdb is not a boolean (v26 accepted true / false, "true" / "false", 1 / 0 and null), so it was left in place. The build excludes .pdb files by default: remove includePdb, or set fileOptions.excludedExts: ["default", "!pdb"] to keep them. ' +
+  "See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts"
 
 /**
  * The boolean v26 built with for an `includePdb` value: it validated the config with ajv `coerceTypes: true`, which turns "true" / 1 into
@@ -891,9 +891,10 @@ export function v26IncludePdb(value: unknown): boolean | undefined {
 
 /** The manual step for an `includePdb` whose root `fileOptions.excludedExts` cannot be migrated; shared with the JS/TS codemod. */
 export function includePdbManualStep(keepPdb: boolean): string {
-  return keepPdb
+  const step = keepPdb
     ? 'replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.'
     : 'replace includePdb: false with fileOptions.excludedExts: ["default"] manually (written out, it keeps overriding an includePdb: true from another config layer).'
+  return `${step} See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts`
 }
 
 /** The change that adds "!pdb" to a platform-level `excludedExts` for `includePdb: true`; shared with the JS/TS codemod. */
