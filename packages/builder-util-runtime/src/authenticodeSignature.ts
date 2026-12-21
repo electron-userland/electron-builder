@@ -6,9 +6,7 @@ import { parseDn } from "./rfc2253Parser.js"
 // Windows Authenticode signature helpers shared by electron-updater (verifying a downloaded update at runtime) and
 // electron-builder (checking the signed installer at build time), so the two apply the same publisher name rules.
 
-// The in-box Windows PowerShell 5.1, by absolute path: a bare "powershell.exe" is searched for in the current directory before
-// PATH (libuv's search_path), so a powershell.exe planted next to a document the app was opened with could report any file as
-// validly signed. A 32-bit process is redirected to the 32-bit Windows PowerShell in SysWOW64, as it is for the bare name.
+// The in-box Windows PowerShell 5.1, by absolute path. A 32-bit process is redirected to the 32-bit Windows PowerShell in SysWOW64.
 /**
  * The in-box Windows PowerShell 5.1 of this machine by absolute path: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`.
  * For code that runs on the end user's machine (electron-updater); electron-builder takes PowerShell from `toolsets.executables`.
