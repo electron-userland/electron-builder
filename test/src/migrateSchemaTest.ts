@@ -10,6 +10,7 @@ import {
   INSECURE_FEED_ADVISORY,
   INCLUDE_PDB_CHANGES,
   includePdbManualStep,
+  legacyKeyMessage,
   LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
   migrateConfig,
@@ -2006,5 +2007,24 @@ describe("migrateConfig — files / extraResources / extraFiles → fileOptions"
     const result = migrateConfig(structuredClone(input))
     expect(result.modified).toBe(false)
     expect(result.migrated).toEqual(input)
+  })
+})
+
+// The message of the build-time check for v26 options, which migrate-schema reuses for the keys it leaves in place
+describe("legacyKeyMessage — options that electron-builder 26 rejected as well", () => {
+  test.each<[string, string]>([
+    ["npmSkipBuildFromSource", "`npmSkipBuildFromSource` was replaced by `nativeModules.buildDependenciesFromSource`."],
+    ["asar-unpack", "`asar-unpack` was replaced by `asar.unpack`."],
+    ["asar-unpack-dir", "`asar-unpack-dir` was replaced by `asar.unpack`."],
+    ["asar.unpackDir", "`asar.unpackDir` was replaced by `asar.unpack`."],
+    ["helper-bundle-id", "`helper-bundle-id` was replaced by `mac.helperBundleId`."],
+    ["squirrelWindows.noMsi", "`squirrelWindows.noMsi` was replaced by `squirrelWindows.msi`."],
+  ])("%s names its replacement without a release", (fullPath, expected) => {
+    expect(legacyKeyMessage(fullPath).split("\n")[0]).toBe(expected)
+  })
+
+  test("an option of electron-builder 26 names the release that replaced or removed it", () => {
+    expect(legacyKeyMessage("nativeRebuilder").split("\n")[0]).toBe("`nativeRebuilder` was replaced by `nativeModules.rebuildMode` in electron-builder v27.")
+    expect(legacyKeyMessage("electronCompile").split("\n")[0]).toBe("`electronCompile` was removed in electron-builder v27.")
   })
 })

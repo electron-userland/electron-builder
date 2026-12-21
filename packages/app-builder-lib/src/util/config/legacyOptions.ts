@@ -108,6 +108,8 @@ export interface LegacyConfigOption {
   readonly anchor: string
   /** Page holding `anchor` when it is not the config-changes page. */
   readonly docsUrl?: string
+  /** Set for an option that electron-builder 26 rejected as well: its message names no release. */
+  readonly rejectedBy26?: true
 }
 
 const MAC_SIGN_ANCHOR = "macos-signing-macsign"
@@ -205,6 +207,7 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     severity: "error",
     detail: "Note the value is INVERTED — `npmSkipBuildFromSource: true` becomes `nativeModules.buildDependenciesFromSource: false`.",
     anchor: "npmskipbuildfromsource",
+    rejectedBy26: true,
   },
   { key: "buildDependenciesFromSource", replacement: "nativeModules.buildDependenciesFromSource", autoMigrated: true, severity: "error", anchor: NATIVE_MODULES_ANCHOR },
   { key: "nodeGypRebuild", replacement: "nativeModules.nodeGypRebuild", autoMigrated: true, severity: "error", anchor: NATIVE_MODULES_ANCHOR },
@@ -214,14 +217,14 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
   // ── Renamed / restructured: asar ──────────────────────────────────────────
   { key: "asarUnpack", scope: "all", replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
   { key: "asarUnpack", replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
-  { key: "asar-unpack", replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
-  { key: "asar-unpack-dir", replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
-  { key: "unpackDir", parent: ["asar"], replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
+  { key: "asar-unpack", replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR, rejectedBy26: true },
+  { key: "asar-unpack-dir", replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR, rejectedBy26: true },
+  { key: "unpackDir", parent: ["asar"], replacement: "asar.unpack", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR, rejectedBy26: true },
   { key: "disableSanityCheckAsar", replacement: "asar.disableSanityCheck", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
   { key: "disableAsarIntegrity", replacement: "asar.disableIntegrity", autoMigrated: true, severity: "error", anchor: ASAR_ANCHOR },
 
   // ── Renamed / restructured: misc root ─────────────────────────────────────
-  { key: "helper-bundle-id", replacement: "mac.helperBundleId", autoMigrated: true, severity: "error", anchor: "buildhelper-bundle-id" },
+  { key: "helper-bundle-id", replacement: "mac.helperBundleId", autoMigrated: true, severity: "error", anchor: "buildhelper-bundle-id", rejectedBy26: true },
   {
     key: "includePdb",
     replacement: "fileOptions.excludedExts",
@@ -243,6 +246,7 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     severity: "error",
     detail: "Note the value is INVERTED — `noMsi: true` becomes `msi: false`.",
     anchor: "squirrelwindowsnomsi",
+    rejectedBy26: true,
   },
   {
     key: "customSquirrelVendorDir",
@@ -296,7 +300,7 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     replacement: null,
     autoMigrated: true,
     severity: "error",
-    detail: "It is intentionally not exposed as a config key — set the `ELECTRON_BUILDER_CACHE` environment variable instead.",
+    detail: "Electron downloads are cached in @electron/get's cache directory, which has no config key (`ELECTRON_BUILDER_CACHE` does not move it).",
     anchor: ELECTRON_GET_ANCHOR,
   },
   {
@@ -305,7 +309,9 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     replacement: null,
     autoMigrated: true,
     severity: "error",
-    detail: "Use `electronDist` to stage a custom Electron build.",
+    detail:
+      "For a mirror whose paths differ from the default `v<version>/` layout, set the `ELECTRON_CUSTOM_DIR` environment variable, which @electron/get reads, " +
+      "or stage Electron with `electronDist`.",
     anchor: ELECTRON_GET_ANCHOR,
   },
   {
@@ -314,7 +320,9 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     replacement: null,
     autoMigrated: true,
     severity: "error",
-    detail: "Use `electronDist` to stage a custom Electron build.",
+    detail:
+      "For a mirror whose file names differ from the default ones, set the `ELECTRON_CUSTOM_FILENAME` environment variable, which @electron/get reads, " +
+      "or stage Electron with `electronDist`.",
     anchor: ELECTRON_GET_ANCHOR,
   },
   {
@@ -332,7 +340,7 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     replacement: null,
     autoMigrated: true,
     severity: "error",
-    detail: "@electron/get v5 has no equivalent. Clear the cache directory (or point `ELECTRON_BUILDER_CACHE` at a fresh path) to force a re-download.",
+    detail: "Set the `ELECTRON_DOWNLOAD_CACHE_MODE` environment variable to `2` to download Electron again: @electron/get then skips reading its cache.",
     anchor: "electrongetoptionsforce-removed",
   },
 
@@ -495,14 +503,15 @@ export const RESOLVED_LEGACY_CONFIG_OPTIONS: readonly ResolvedLegacyConfigOption
  */
 export function formatLegacyOptionMessage(option: ResolvedLegacyConfigOption): string {
   const lines: string[] = []
+  const release = option.rejectedBy26 ? "" : " in electron-builder v27"
   if (option.replacement == null) {
-    lines.push(`\`${option.fullPath}\` was removed in electron-builder v27.`)
+    lines.push(`\`${option.fullPath}\` was removed${release}.`)
   } else {
     // A replacement containing a space is prose ("win.sign with `type: \"signtool\"`") — leave it as-is.
     const replacement = option.replacement.includes(" ")
       ? option.replacement
       : `\`${option.scope == null ? option.replacement : [...option.parentPath, option.replacement].join(".")}\``
-    lines.push(`\`${option.fullPath}\` was replaced by ${replacement} in electron-builder v27.`)
+    lines.push(`\`${option.fullPath}\` was replaced by ${replacement}${release}.`)
   }
   if (option.detail != null) {
     lines.push(`  ${option.detail}`)
