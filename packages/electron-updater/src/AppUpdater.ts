@@ -245,7 +245,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   set autoInstallOnAppQuit(value: boolean) {
     const mapped: AutoInstallEvent = value ? "onQuit" : "manual"
-    this.log.warn(
+    this.limitedLogger("removed-auto-install-on-app-quit").warn(
       `autoInstallOnAppQuit was removed in electron-updater 7 (electron-builder v27) — use autoInstallEvent instead. ` +
         `Mapping autoInstallOnAppQuit = ${value} to autoInstallEvent = "${mapped}". ` +
         `This compatibility shim is removed in v28. ` +
@@ -1368,7 +1368,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     }
     const isSilent = typeof options === "boolean" ? options : false
     const isForceRunAfter = legacyIsForceRunAfter === true
-    this.log.warn(
+    this.limitedLogger("positional-quit-and-install").warn(
       `quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter }) in electron-updater 7 (electron-builder v27). ` +
         `Interpreting the positional arguments as { isSilent: ${isSilent}, isForceRunAfter: ${isForceRunAfter} }. ` +
         `This compatibility shim is removed in v28. ` +
