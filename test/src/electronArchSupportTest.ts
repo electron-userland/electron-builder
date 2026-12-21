@@ -23,6 +23,9 @@ describe("assertElectronArchSupported", () => {
       test("Electron 44.0.0 throws InvalidConfigurationError", ({ expect }) => {
         expect(check(platform, arch, "44.0.0")).toThrow(InvalidConfigurationError)
         expect(check(platform, arch, "44.0.0")).toThrow(/electronVersion <= 43\.x/)
+        expect(check(platform, arch, "44.0.0")).toThrow(
+          "See https://www.electron.build/docs/migration/v27-build-changes#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44"
+        )
       })
 
       test("Electron 44 prereleases throw too (whole 44 line is unsupported, including alphas 1-3 that still shipped artifacts)", ({ expect }) => {
