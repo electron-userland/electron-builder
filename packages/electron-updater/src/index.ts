@@ -69,14 +69,29 @@ function loadAutoUpdater(): AppUpdater {
   return _autoUpdater
 }
 
+// one bound function per method, so that every read of a method gives the same function and a listener added with it can be removed with it
+const boundMethods = new WeakMap<(...args: Array<unknown>) => unknown, (...args: Array<unknown>) => unknown>()
+
 // The updater is created on the first operation on the export. The export forwards operations to the updater, apart from isExtensible and
-// preventExtensions (see below), so that it gives the results the updater gives. Methods are not bound: called on the export, `this` is the export.
+// preventExtensions (see below), so that it gives the results the updater gives. Methods are bound to the export, so that a method passed
+// as a callback, such as `setInterval(autoUpdater.checkForUpdates, ms)`, runs on the updater and `autoUpdater.on(...)` returns the export.
 export const autoUpdater: AppUpdater = new Proxy(
   // util.inspect formats a proxy with the custom inspect function of its target, which it reads without calling a trap
   Object.assign({} as AppUpdater, { [Symbol.for("nodejs.util.inspect.custom")]: () => loadAutoUpdater() }),
   {
     get(_target, prop) {
-      return Reflect.get(loadAutoUpdater(), prop)
+      const value = Reflect.get(loadAutoUpdater(), prop)
+      // the constructor stays the updater's class
+      if (typeof value !== "function" || prop === "constructor") {
+        return value
+      }
+      const cached = boundMethods.get(value)
+      if (cached !== undefined) {
+        return cached
+      }
+      const bound = value.bind(autoUpdater)
+      boundMethods.set(value, bound)
+      return bound
     },
     set(_target, prop, value) {
       return Reflect.set(loadAutoUpdater(), prop, value)

@@ -88,6 +88,8 @@ const operations = {
   sameMethodOnEachRead: autoUpdater.checkForUpdates === autoUpdater.checkForUpdates,
   listenersAfterRemove: emitter.listenerCount("check"),
   onReturnsAutoUpdater: autoUpdater.on("update-available", () => {}) === autoUpdater,
+  // a method passed as a callback runs on the updater, whatever this it is called with
+  detachedCalls: [Reflect.apply(autoUpdater.isUpdaterActive, emitter, []), Reflect.apply(autoUpdater.on, undefined, ["update-available", () => {}]) === autoUpdater],
   inspectedFirstLine: inspect(autoUpdater).split("\\n", 1)[0],
   objectSteps: { autoUpdater: objectSteps(autoUpdater), plainObject: objectSteps({}) },
 }
@@ -185,6 +187,7 @@ describe("autoUpdater inlined into a bundled main process", () => {
             sameMethodOnEachRead: true,
             listenersAfterRemove: 0,
             onReturnsAutoUpdater: true,
+            detachedCalls: [false, true],
             // util.inspect marks an object that it meets again inside itself with <ref *1>
             inspectedFirstLine: expect.stringMatching(new RegExp(`^(<ref \\*\\d+> )?${updater} \\{$`)),
             objectSteps: { autoUpdater: plainObjectSteps, plainObject: plainObjectSteps },
