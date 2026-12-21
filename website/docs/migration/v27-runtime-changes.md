@@ -42,7 +42,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [`autoUpdater.channel` takes a channel name or `null` (electron-updater)](#autoupdater-channel-validated) | Runtime error | Assign a non-empty channel name, or `null` for the channel of the update configuration; `""` and `false` throw `ERR_UPDATER_INVALID_CHANNEL` |
 | [`BaseUpdater.quitAndInstallCalled` removed (electron-updater)](#baseupdaterquitandinstallcalled-is-removed) | TS error, runtime log | Custom updater subclasses only: remove the code that reads or sets it; a failed install can be retried as is |
 | [Custom updater subclasses: changed protected members (electron-updater)](#updater-subclass-protected-members) | TS error; silent for a `doInstall` or `runCommandWithSudoIfNeeded` override | Subclasses only: log with `this.log`; pass `this.resolveElevation()` to `runCommandWithSudoIfNeeded`; an NSIS, deb, rpm or pacman subclass that overrides `doInstall` overrides `doInstallAsync` too (deb, rpm, pacman: or `resolveInstallPlan`), and a deb, rpm or pacman subclass that overrides `runCommandWithSudoIfNeeded` overrides `runCommandWithSudoIfNeededAsync` too |
-| [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim); runtime log for a `_verifyUpdateCodeSignature` class field | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
+| [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim); TS error or runtime log for a `_verifyUpdateCodeSignature` class field | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` (electron-updater 6: `null` / `string`) |
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, build log (info), partial warning | The bundled default grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
 | [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps use them over the `mac` values (electron-builder 26 took the `mac` values, and `mas.extendInfo` only next to a `mac.extendInfo`). Remove them from `mas` / `masDev` to keep the `mac` values |
@@ -512,7 +512,7 @@ In plain JavaScript, `this._logger` reads the logger, `spawnSyncLog()` returns `
 
 ### `verifyUpdateCodeSignature` renamed to `verifyUpdateFileAuthenticodeSignature`
 
-**How you'll find out:** **Silent.** The old names keep working through deprecated shims until v28. A subclass that redeclares `_verifyUpdateCodeSignature` as a class field gets a **runtime warning**, once per updater instance.
+**How you'll find out:** **Silent.** The old names keep working through deprecated shims until v28. A TypeScript subclass that redeclares `_verifyUpdateCodeSignature` as a class field gets a compile error (TS2610); a plain JavaScript one gets a **runtime warning**, once per updater instance.
 
 `NsisUpdater.verifyUpdateCodeSignature` is renamed to `verifyUpdateFileAuthenticodeSignature` and returns a result object; electron-updater 6 resolved `null` for success and a `string` for an error:
 
@@ -521,11 +521,14 @@ type VerifyUpdateFileResult = { response: "success" } | { response: "failure"; m
 ```
 
 ```ts
+import { autoUpdater, NsisUpdater } from "electron-updater"
+const updater = autoUpdater as NsisUpdater
+
 // Before (v6)
-autoUpdater.verifyUpdateCodeSignature = async (publisherNames, path) => (isValid ? null : "why it failed")
+updater.verifyUpdateCodeSignature = async (publisherNames, path) => (isValid ? null : "why it failed")
 
 // After (v7)
-autoUpdater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
+updater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
   isValid ? { response: "success" } : { response: "failure", message: "why it failed" }
 ```
 
