@@ -92,6 +92,8 @@ const SIGNED_MANIFESTS_DOCS = "https://www.electron.build/docs/migration/v27-bui
 
 const UNREADABLE_MANIFEST_KEY_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key"
 
+const STAGING_PERCENTAGE_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#staging-percentage-strings"
+
 /** Whether an `updateManifestPublicKey` value has a type that can hold a key: a string or a list of strings. */
 function isPublicKeyText(value: unknown): value is string | Array<string> {
   return typeof value === "string" || (Array.isArray(value) && value.every((it: unknown) => typeof it === "string"))
@@ -862,18 +864,25 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   private async isStagingMatch(updateInfo: UpdateInfo): Promise<boolean> {
-    // latest*.yml is parsed without a schema, so the value can be of any type: a number is taken as is, a string is read with
-    // parseFloat ("10%" is 10, "" and "abc" are NaN), and any other type is NaN
+    // latest*.yml is parsed without a schema, so the value can be of any type. A primitive goes through Number() as before; a string
+    // it cannot read ("10%") is read with parseFloat; a mapping or a list, whose conversion can throw, is NaN
     const rawStagingPercentage: unknown = updateInfo.stagingPercentage
     if (rawStagingPercentage == null) {
       return true
     }
 
     let stagingPercentage = Number.NaN
-    if (typeof rawStagingPercentage === "number") {
-      stagingPercentage = rawStagingPercentage
-    } else if (typeof rawStagingPercentage === "string") {
+    if (typeof rawStagingPercentage === "number" || typeof rawStagingPercentage === "boolean" || typeof rawStagingPercentage === "string") {
+      stagingPercentage = Number(rawStagingPercentage)
+    }
+    if (typeof rawStagingPercentage === "string" && Number.isNaN(stagingPercentage)) {
       stagingPercentage = Number.parseFloat(rawStagingPercentage)
+      if (Number.isFinite(stagingPercentage)) {
+        this.limitedLogger("staging-percentage-string").warn(
+          `stagingPercentage ${inspect(rawStagingPercentage)} of the update info is not a number: since electron-updater 7 it is read as ${stagingPercentage}%, ` +
+            `where earlier versions offered the update to every user. Write it as a plain number, such as stagingPercentage: ${stagingPercentage}. ${STAGING_PERCENTAGE_DOCS}`
+        )
+      }
     }
     if (!Number.isFinite(stagingPercentage)) {
       this.log.warn(`Staging percentage is NaN: ${inspect(rawStagingPercentage)}`)

@@ -85,7 +85,8 @@ it("preserves fractional staged rollout percentages", async () => {
 })
 
 describe("AppUpdater stagingPercentage of latest*.yml", () => {
-  // a user id's staging value is bytes 12..15 of the UUID / 0xffffffff: ≈0.05, ≈0.1225 and ≈0.879 for these
+  // a user id's staging value is bytes 12..15 of the UUID / 0xffffffff: ≈0.0039, ≈0.05, ≈0.1225 and ≈0.879 for these
+  const USER_AT_0_39_PERCENT = "12a70172-80f8-5cc4-8131-28f501000000"
   const USER_AT_5_PERCENT = "12a70172-80f8-5cc4-8131-28f50ccccccc"
   const USER_AT_12_25_PERCENT = "12a70172-80f8-5cc4-8131-28f51f5c28f5"
   const USER_AT_88_PERCENT = "12a70172-80f8-5cc4-8131-28f5e0edd2a1"
@@ -117,8 +118,18 @@ describe("AppUpdater stagingPercentage of latest*.yml", () => {
     expect(await isStagingMatch(USER_AT_12_25_PERCENT, "12.5")).toBe(true)
   })
 
-  // the last one is a YAML mapping whose toString key is not a function
-  it.each(["", " ", "abc", true, { toString: 1 }])("applies no staging for a stagingPercentage of %j", async stagingPercentage => {
+  // as earlier versions did, through Number(): "" and " " are 0, true is 1 and "0x32" is 50, where parseFloat would read NaN, NaN and 0
+  it("reads a value that Number() converts as before", async () => {
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, "")).toBe(false)
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, " ")).toBe(false)
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, false)).toBe(false)
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, true)).toBe(true)
+    expect(await isStagingMatch(USER_AT_5_PERCENT, true)).toBe(false)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "0x32")).toBe(true)
+  })
+
+  // the last two are YAML mappings whose toString key is not a function, on which Number() throws
+  it.each(["abc", "Infinity", [5], { toString: 1 }, [{ toString: 1 }]])("applies no staging for a stagingPercentage of %j", async stagingPercentage => {
     expect(await isStagingMatch(USER_AT_88_PERCENT, stagingPercentage)).toBe(true)
   })
 })
