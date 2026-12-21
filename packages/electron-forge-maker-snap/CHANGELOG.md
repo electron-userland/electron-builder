@@ -1,5 +1,21 @@
 # electron-forge-maker-snap
 
+## 26.18.2
+
+### Patch Changes
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`a4e36e7`](https://github.com/electron-userland/electron-builder/commit/a4e36e714346dc41d91f91de7da00d1f0b89c157) [`dea2881`](https://github.com/electron-userland/electron-builder/commit/dea2881bff029c7ee4eccde6ee9d15829693659a) [`7f293a9`](https://github.com/electron-userland/electron-builder/commit/7f293a90f31ed020ee6bea26fd87b03e2ee21f2b) [`62a893e`](https://github.com/electron-userland/electron-builder/commit/62a893e99b2fb56768139a443077a986c9a7c2f5) [`00e5fdb`](https://github.com/electron-userland/electron-builder/commit/00e5fdb0d56e5b56f363b2f87b5278902da63e3f) [`4055f92`](https://github.com/electron-userland/electron-builder/commit/4055f921fd51f3a728578b7e789580448797391a) [`a539199`](https://github.com/electron-userland/electron-builder/commit/a539199eb38a80da53653ae85b0475c0f54191b6) [`04203f8`](https://github.com/electron-userland/electron-builder/commit/04203f8ebf53095b2ee5f800eb13069d89818e3e) [`8d7e638`](https://github.com/electron-userland/electron-builder/commit/8d7e6385a84340f653c29a6b45b4cf73f9cc9139)
+
+</small>
+
+- `app-builder-lib@26.18.2`
+
+</details>
+
 ## 26.18.1
 
 ### Patch Changes
