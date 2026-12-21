@@ -2,6 +2,8 @@ import { Configuration, LinuxPackager, MacPackager, WinPackager } from "app-buil
 import { clonePlainObjects } from "app-builder-lib/src/platformPackager"
 import { LinuxTargetHelper } from "app-builder-lib/src/targets/linux/LinuxTargetHelper"
 import { PkgTarget } from "app-builder-lib/src/targets/mac/pkg"
+import { WebInstallerTarget } from "app-builder-lib/src/targets/win/nsis/WebInstallerTarget"
+import { AppPackageHelper, CopyElevateHelper } from "app-builder-lib/src/targets/win/nsis/nsisUtil"
 import SquirrelWindowsTarget from "electron-builder-squirrel-windows/src/SquirrelWindowsTarget"
 import { describe, test } from "vitest"
 
@@ -56,6 +58,17 @@ describe("getOptionsForTarget", () => {
   test("publish: null on the platform reaches the target options", ({ expect }) => {
     const packager = new MacPackager(packagerInfo({ mac: { publish: null } }))
     expect(new PkgTarget(packager, "/out").options.publish).toBeNull()
+  })
+})
+
+describe("NsisTarget options", () => {
+  test("nsisWeb.publish is merged into a copy of nsis.publish, so the nsis target keeps nsis.publish", ({ expect }) => {
+    const config: Configuration = { win: { target: ["nsis", "nsis-web"] }, nsis: { publish: { ...github } }, nsisWeb: { publish: { ...s3 } } }
+    const packager = new WinPackager(packagerInfo(config))
+    const web = new WebInstallerTarget(packager, "/out", "nsis-web", new AppPackageHelper(new CopyElevateHelper()))
+    expect(web.options.publish).toEqual(s3OverGithub)
+    expect(config.nsis?.publish).toEqual(github)
+    expect(config.nsisWeb?.publish).toEqual(s3)
   })
 })
 
