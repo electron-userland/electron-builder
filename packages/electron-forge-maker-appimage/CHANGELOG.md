@@ -1,5 +1,21 @@
 # electron-forge-maker-appimage
 
+## 27.0.0-alpha.18
+### Patch Changes
+
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`2882e00`](https://github.com/electron-userland/electron-builder/commit/2882e00a0daabffab5c69ae7aff4387c50507149) [`aa0c76f`](https://github.com/electron-userland/electron-builder/commit/aa0c76f785b369faaf3b9681ed98b098afb2ecbe) [`48e86c0`](https://github.com/electron-userland/electron-builder/commit/48e86c01640dc7fca5e7a7d7fe0d06dc639812d4) [`86ffee8`](https://github.com/electron-userland/electron-builder/commit/86ffee83e27077bfd5aecc62d227faebbec9382d) [`a2e8bdb`](https://github.com/electron-userland/electron-builder/commit/a2e8bdb1df7720cd9f01fa507192865280eafed6) [`a2e8bdb`](https://github.com/electron-userland/electron-builder/commit/a2e8bdb1df7720cd9f01fa507192865280eafed6) [`f7815ba`](https://github.com/electron-userland/electron-builder/commit/f7815bab0f02f5e5b4c7149abac438086c34d5f7) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791) [`77357aa`](https://github.com/electron-userland/electron-builder/commit/77357aa1357e1bd918d381b7d9eaa689cc45ed0f) [`cee96e5`](https://github.com/electron-userland/electron-builder/commit/cee96e5ebf3a17a3ff78be74e24ca1179f5cef6b) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9) [`28421d3`](https://github.com/electron-userland/electron-builder/commit/28421d358eb68f89e5c32140a13a9dab42bda31c) [`d8a892a`](https://github.com/electron-userland/electron-builder/commit/d8a892a975fb8be3df1351fb3ef228dd1b89bfc1)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.18`
+
+</details>
+
 ## 27.0.0-alpha.17
 ### Patch Changes
 
