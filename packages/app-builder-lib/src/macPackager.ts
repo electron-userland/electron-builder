@@ -41,11 +41,11 @@ import { ElectronSignOptions, MacConfiguration, MasConfiguration } from "./optio
 import { AsarOptions } from "./options/PlatformSpecificBuildOptions.js"
 import { Packager } from "./packager.js"
 import type { PlannedTargets } from "./packagerApi.js"
-import { chooseNotNull, DoPackOptions, PlatformPackager } from "./platformPackager.js"
+import { chooseNotNull, clonePlainObjects, DoPackOptions, PlatformPackager } from "./platformPackager.js"
 import { ArchiveTarget } from "./targets/ArchiveTarget.js"
 import { PkgTarget, prepareProductBuildArgs } from "./targets/mac/pkg.js"
 import { createCommonTarget, NoOpTarget } from "./targets/targetFactory.js"
-import { isPlainObject, replaceMergedExcludedExts } from "./util/config/fileOptions.js"
+import { replaceMergedExcludedExts } from "./util/config/fileOptions.js"
 import { isMacOsHighSierra } from "./util/mac/macosVersion.js"
 import { buildSingleArchFilesPattern, collectIdenticalSingleArchMachOFiles, collectSingleArchPackageNames } from "./util/archCompatibility.js"
 import { expandMacro as doExpandMacro } from "./util/macroExpander.js"
@@ -60,12 +60,13 @@ function isElectronSignOptions(sign: MacConfiguration["sign"]): sign is Electron
 }
 
 /**
- * Merges the mac → mas (→ masDev) cascade. `deepAssign` merges a later layer into a nested object it took from an earlier one, so each
- * layer's `fileOptions` is copied first: merging the mas configuration must not change the `fileOptions` of the mac one. A later layer's
- * `fileOptions.excludedExts` replaces an earlier one (see replaceMergedExcludedExts).
+ * Merges the mac → mas (→ masDev) cascade. `deepAssign` merges a later layer into a nested object it took from an earlier one, so the plain
+ * objects of each layer are copied first (see clonePlainObjects): the merge leaves the plain objects of every layer unchanged, e.g. `mas.sign` does not change the
+ * `mac.sign` that the macOS app built next to the mas one is signed with. A later layer's `fileOptions.excludedExts` replaces an earlier one
+ * (see replaceMergedExcludedExts).
  */
 function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | Nullish>): MasConfiguration {
-  const config: MasConfiguration = deepAssign({}, ...layers.map(it => (it != null && isPlainObject(it.fileOptions) ? { ...it, fileOptions: { ...it.fileOptions } } : it)))
+  const config: MasConfiguration = deepAssign({}, ...layers.map(it => clonePlainObjects(it)))
   replaceMergedExcludedExts(config, layers)
   return config
 }
@@ -884,7 +885,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       appPlist.NSRequiresAquaSystemAppearance = false
     }
 
-    const extendInfo = this.platformSpecificBuildOptions.extendInfo
+    const extendInfo = cascadedOptions.extendInfo
     if (extendInfo != null) {
       deepAssign(appPlist, extendInfo)
     }
