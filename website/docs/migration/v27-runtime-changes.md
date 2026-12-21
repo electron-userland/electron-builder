@@ -504,7 +504,7 @@ With Electron 41 and later, electron-builder writes a digest of the `ElectronAsa
 
 ### Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas` {#mas-info-plist-options}
 
-**How you'll find out:** **Warns during the build** once when a `mas` or `mas-dev` app gets a value for one of these options that differs from the `mac` one.
+**How you'll find out:** **Warns during the build** once when these options give a `mas` or `mas-dev` app an `Info.plist` that differs from the one the `mac` values give.
 
 v26 wrote these `Info.plist` keys of every macOS app from the `mac` options alone, so the values set in `mas` and `masDev` were ignored, although the `mas` options inherit and override the [macOS options](../mas.md). v27 takes them for the `mas` app from `mac` → `mas`, and for the `mas-dev` app from `mac` → `mas` → `masDev`; the macOS app still takes the `mac` values:
 

@@ -883,45 +883,55 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       }
     }
 
-    // v26 took these from `mac` alone; the mas and mas-dev apps now take them from the mac → mas (→ masDev) cascade
-    const masChangedOptions = (["extendInfo", "minimumSystemVersion", "category", "darkModeSupport"] as const).filter(
-      key => !isDeepStrictEqual(cascadedOptions[key], this.platformSpecificBuildOptions[key])
-    )
-    if (masChangedOptions.length > 0) {
-      log
-        .once("mas-info-plist-cascade")
-        .warn(
-          { options: masChangedOptions.join(", ") },
-          "electron-builder v27 takes extendInfo, minimumSystemVersion, category and darkModeSupport of the Mac App Store apps from mas (and masDev for mas-dev) over mac: " +
-            "v26 used the mac values alone and ignored those set in mas and masDev, and an extendInfo array in mas is now added to the mac one. " +
-            "Remove these options from mas and masDev to keep the mac values. " +
-            "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-info-plist-options"
-        )
+    // extendInfo is merged last, so it can override any key set before it
+    const applyOptions = (plist: any, options: MacConfiguration | MasConfiguration) => {
+      if (options.minimumSystemVersion != null) {
+        plist.LSMinimumSystemVersion = options.minimumSystemVersion
+      }
+      plist.CFBundleShortVersionString = options.bundleShortVersion || appInfo.version
+      plist.CFBundleVersion = options.bundleVersion || appInfo.buildVersion
+      use(options.category || (this.config as any).category, it => (plist.LSApplicationCategoryType = it))
+      plist.NSHumanReadableCopyright = appInfo.copyright
+      if (options.darkModeSupport) {
+        plist.NSRequiresAquaSystemAppearance = false
+      }
+      if (options.extendInfo != null) {
+        deepAssign(plist, options.extendInfo)
+      }
+      for (const [k, v] of Object.entries(plist)) {
+        if (v === null || v === undefined) {
+          delete plist[k]
+        }
+      }
+      return plist
     }
 
-    const minimumSystemVersion = cascadedOptions.minimumSystemVersion
-    if (minimumSystemVersion != null) {
-      appPlist.LSMinimumSystemVersion = minimumSystemVersion
-    }
-
-    // const activeOpts = this.getPlatformConfig(distType).config
-    appPlist.CFBundleShortVersionString = cascadedOptions.bundleShortVersion || appInfo.version
-    appPlist.CFBundleVersion = cascadedOptions.bundleVersion || appInfo.buildVersion
-
-    use(cascadedOptions.category || (this.config as any).category, it => (appPlist.LSApplicationCategoryType = it))
-    appPlist.NSHumanReadableCopyright = appInfo.copyright
-
-    if (cascadedOptions.darkModeSupport) {
-      appPlist.NSRequiresAquaSystemAppearance = false
-    }
-
-    const extendInfo = cascadedOptions.extendInfo
-    if (extendInfo != null) {
-      deepAssign(appPlist, extendInfo)
-    }
-    for (const [k, v] of Object.entries(appPlist)) {
-      if (v === null || v === undefined) {
-        delete appPlist[k]
+    // v26 took these options from `mac` alone; the mas and mas-dev apps now take them from the mac → mas (→ masDev) cascade.
+    // The Info.plist v26 would have written is built on a copy (deepAssign changes nested objects in place) to warn only when it differs.
+    const macOptions = this.platformSpecificBuildOptions
+    const v26Plist =
+      cascadedOptions === macOptions
+        ? null
+        : applyOptions(clonePlainObjects(appPlist), {
+            ...cascadedOptions,
+            extendInfo: clonePlainObjects(macOptions.extendInfo),
+            minimumSystemVersion: macOptions.minimumSystemVersion,
+            category: macOptions.category,
+            darkModeSupport: macOptions.darkModeSupport,
+          })
+    applyOptions(appPlist, cascadedOptions)
+    if (v26Plist != null) {
+      const changedKeys = [...new Set([...Object.keys(appPlist), ...Object.keys(v26Plist)])].filter(key => !isDeepStrictEqual(appPlist[key], v26Plist[key]))
+      if (changedKeys.length > 0) {
+        log
+          .once("mas-info-plist-cascade")
+          .warn(
+            { infoPlistKeys: changedKeys.join(", ") },
+            "electron-builder v27 takes extendInfo, minimumSystemVersion, category and darkModeSupport of the Mac App Store apps from mas (and masDev for mas-dev) over mac: " +
+              "v26 used the mac values alone and ignored those set in mas and masDev, and an extendInfo array in mas is now added to the mac one. " +
+              "Remove these options from mas and masDev to keep the mac values. " +
+              "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-info-plist-options"
+          )
       }
     }
   }
