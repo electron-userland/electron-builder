@@ -1099,10 +1099,19 @@ describe("migrateConfig — electronDownload → electronGet", () => {
     const [warning] = result.warnings
     expect(warning).toMatch(/^electronGet \(formerly electronDownload\) dropped \[cache, customDir, strictSSL\]: electronGet has no key for them\. /)
     // @electron/get reads the mirror layout from the environment, and caches Electron downloads in its own cache directory
-    expect(warning).toContain("set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist")
+    expect(warning).toContain(
+      "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
+        "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. "
+    )
     expect(warning).toContain("Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force)")
     expect(warning).not.toContain("ELECTRON_BUILDER_CACHE")
     expect(warning.endsWith(" See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget")).toBe(true)
+  })
+
+  test("a single dropped field is named with a singular pronoun", () => {
+    const result = migrateConfig({ electronDownload: { strictSSL: false } })
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toMatch(/^electronGet \(formerly electronDownload\) dropped \[strictSSL\]: electronGet has no key for it\. /)
   })
 })
 
