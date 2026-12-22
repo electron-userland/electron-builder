@@ -86,20 +86,27 @@ describe("checkLegacyConfiguration — aggregation", () => {
       asarUnpack: ["**/*.node"],
       mac: { identity: "Developer ID Application: Acme (TEAM)", hardenedRuntime: true, mergeASARs: true },
     })
-    expect(message).toContain("6 options that were removed")
+    expect(message).toContain("6 options that electron-builder 27 does not accept")
     for (const key of ["electronCompile", "nativeRebuilder", "asarUnpack", "mac.identity", "mac.hardenedRuntime", "mac.mergeASARs"]) {
       expect(message).toContain(key)
     }
   })
 
   test("a single legacy key uses the singular header", () => {
-    expect(expectRejected({ electronCompile: true })).toContain("an option that was removed")
+    expect(expectRejected({ electronCompile: true })).toContain("an option that electron-builder 27 does not accept")
+  })
+
+  test("options electron-builder 26 rejected as well are listed under the same header, in lines that name no release", () => {
+    const message = expectRejected({ appImage: { systemIntegration: "ask" }, devMetadata: {} })
+    expect(message).toMatch(/^Your configuration uses 2 options that electron-builder 27 does not accept:\n/)
+    expect(message).toContain("• `appImage.systemIntegration` was removed.\n")
+    expect(message).toContain("• `devMetadata` was removed.\n")
   })
 
   // the documented v26 form is root-level, next to the platform-level ones
   test("a root-level disableDefaultIgnoredFiles is reported with the other legacy keys and its section link", () => {
     const message = expectRejected({ disableDefaultIgnoredFiles: true, electronCompile: true })
-    expect(message).toContain("2 options that were removed")
+    expect(message).toContain("2 options that electron-builder 27 does not accept")
     expect(message).toContain("• `disableDefaultIgnoredFiles` was removed in electron-builder v27.")
     expect(message).toContain("https://www.electron.build/docs/migration/v27-config-changes#disabledefaultignoredfiles")
     const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
@@ -382,13 +389,13 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
     const message = expectRejected({ extraMetadata: { build: {}, directories: {} } })
     expect(message).toContain("`extraMetadata.build`")
     expect(message).toContain("`extraMetadata.directories`")
-    expect(message).not.toContain("removed in electron-builder v27")
+    expect(message).not.toContain("Your configuration uses")
     expect(message).not.toContain("Full list of breaking changes")
   })
 
-  test("with a removed v27 option too, the extraMetadata key is reported after, and outside, the removed-in-v27 list", () => {
+  test("with an option electron-builder 27 does not accept too, the extraMetadata key is reported after, and outside, the list of those options", () => {
     const message = expectRejected({ nsis: { customNsisBinary: {} }, extraMetadata: { build: {} } })
-    expect(message).toMatch(/^Your configuration uses an option that was removed in electron-builder v27:\n/)
+    expect(message).toMatch(/^Your configuration uses an option that electron-builder 27 does not accept:\n/)
     const [removedList, extraMetadataEntry] = message.split(/\n\n(?=`extraMetadata\.build`)/)
     expect(removedList).toContain("customNsisBinary")
     expect(removedList).toContain("Full list of breaking changes")
