@@ -665,11 +665,13 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
 
   // ── 13. mac/mas/masDev signing + universal consolidation ──────────────────
   // Signing fields (incl. identity) move into `sign`; mergeASARs/singleArchFiles/x64ArchFiles into `universal`.
+  // The `sign` of mac and mas as the config sets it: migrateMacSigning removes a bare `mas.sign: null`, which in v26 kept a custom mac.sign away from masDev.
+  const configuredSign = new Map<string, unknown>(["mac", "mas"].filter(p => isPlainObject(c[p]) && c[p].sign !== undefined).map(p => [p, c[p].sign] as const))
   for (const platform of ["mac", "mas", "masDev"] as const) {
     if (c[platform] != null && typeof c[platform] === "object") {
       // a section without a `sign` of its own inherits the nearest one the build cascades into it: mac → mas → masDev
-      const parent = (platform === "masDev" ? ["mas", "mac"] : platform === "mas" ? ["mac"] : []).find(p => isPlainObject(c[p]) && c[p].sign !== undefined)
-      const parentSign = parent == null ? undefined : c[parent].sign
+      const parent = (platform === "masDev" ? ["mas", "mac"] : platform === "mas" ? ["mac"] : []).find(p => configuredSign.has(p))
+      const parentSign = parent == null ? undefined : configuredSign.get(parent)
       const inheritedCustomSigner = typeof parentSign === "string" || typeof parentSign === "function" ? parent : undefined
       migrateMacSigning(c[platform], platform, inheritedCustomSigner, changes, keptKeyWarnings)
       migrateMacUniversal(c[platform], platform, changes)
@@ -1046,7 +1048,9 @@ function migrateCustomNsis(c: Record<string, any>, changes: MigrationChange[], w
  * so a non-object `sign` cannot absorb these options — that case is warned about, not clobbered.
  * A bare `sign: null` (v26 "no custom signer") is dropped so it does not flip to v27's "skip signing".
  * A mas / masDev section without a `sign` of its own that inherits a custom signer (`inheritedCustomSigner` names the section that sets it)
- * keeps its fields too, with a warning: a `sign` object of its own would replace that signer for MAS builds.
+ * keeps its fields too, with a warning, since a `sign` object of its own would replace that signer for MAS builds; the nulls that mean "unset"
+ * are removed as usual. A section that sets nothing but those nulls and `identity: null` (it skips signing, which v26 did before calling the
+ * signer) takes the usual path.
  */
 function migrateMacSigning(platform: Record<string, any>, name: string, inheritedCustomSigner: string | undefined, changes: MigrationChange[], keptKeyWarnings: string[]) {
   const present = MAC_SIGN_FIELDS.filter(f => f in platform)
@@ -1076,16 +1080,21 @@ function migrateMacSigning(platform: Record<string, any>, name: string, inherite
     return
   }
 
-  const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])].join(", ")
+  const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])]
   if (signIsCustom) {
     keptKeyWarnings.push(
-      `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
+      `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
     )
     return
   }
-  if (existingSign === undefined && inheritedCustomSigner != null) {
+  // identity: null skips signing (v26 did so before calling the signer) and a null that means "unset" is removed, so neither needs a sign object;
+  // any other field lands in one, which replaces the inherited custom signer
+  const setsSignOption = fields.some(f => platform[f] !== null || (f !== "identity" && !MAC_NULL_MEANS_UNSET_FIELDS.has(f)))
+  if (existingSign === undefined && inheritedCustomSigner != null && setsSignOption) {
+    // the nulls that mean "unset" are removed as usual; the other fields are left for the user
+    const kept = fields.filter(f => !dropNullField(platform, f, name, changes))
     keptKeyWarnings.push(
-      `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${fields}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
+      `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${kept.join(", ")}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
         `Keep the custom signer and drop the fields, or move them into a ${name}.sign object.`
     )
     return
