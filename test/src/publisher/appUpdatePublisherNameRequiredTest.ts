@@ -98,7 +98,16 @@ describe("a Windows build that writes app-update.yml without publisherName fails
     ["win.sign: null", { sign: null }, "win.sign is null (signing disabled)"],
     ["no certificate (win.sign unset)", {}, "no code signing certificate is configured"],
     ["no certificate (a signtool object without one)", { sign: { type: "signtool" } }, "no code signing certificate is configured"],
-    ["win.sign.publisherName: null", { sign: { type: "signtool", publisherName: null } }, "win.sign.publisherName is null, which does not opt out"],
+    [
+      "win.sign.publisherName: null",
+      { sign: { type: "signtool", publisherName: null } },
+      "win.sign.publisherName is null, which does not opt out of update signature verification; remove publisherName: null so that electron-builder derives it from the code signing certificate, or set it to a distinguished name.",
+    ],
+    [
+      "win.sign.publisherName: null with a certificate",
+      { sign: { type: "signtool", certificateFile: "c.pfx", publisherName: null } },
+      "win.sign.publisherName is null, which does not opt out of update signature verification; remove publisherName: null",
+    ],
     ["an empty publisherName list", { sign: { type: "signtool", publisherName: [] } }, "no code signing certificate is configured"],
     ["verifyUpdateCodeSignature: true", { sign: false, verifyUpdateCodeSignature: true }, "win.sign is false"],
   ])("%s", async ([, win, reason], { expect, tmpDir }) => {
