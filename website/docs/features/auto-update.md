@@ -366,7 +366,7 @@ The manifest is parsed before its signature is checked, so electron-updater reje
 
 ### `disableWebInstaller` (defaults to `true`) {#disablewebinstaller}
 
-NSIS **web** installers download their full payload at install time from a manifest-supplied URL, which may not undergo signature verification. `AppUpdater.disableWebInstaller` defaults to **`true`**, so a web-installer update is not loaded unless you opt in.
+NSIS **web** installers download the app package at install time. `AppUpdater.disableWebInstaller` defaults to **`true`**, so a web-installer update is loaded only when the app opts in.
 
 Unless the flag is `false`, a web-installer update is rejected with `ERR_UPDATER_WEB_INSTALLER_DISABLED` — at download time (including an update already cached by a previous launch), before an [install on next launch](#install-on-next-launch-windowslinux), and at install time.
 
