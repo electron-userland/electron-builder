@@ -1940,7 +1940,7 @@ export const MANUAL_STEPS: ReadonlyArray<string> = [
   "• Remove appImage.systemIntegration",
   "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",
   "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20), keeping artifactName and publish on snapcraft; if snapcraft is already set, delete snap (v26 ignored it)",
-  '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and remove vPrefixedTagName: true (tagNamePrefix defaults to "v", and a non-empty tagNamePrefix wins over vPrefixedTagName); an empty tagNamePrefix tags releases without a prefix',
+  '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and vPrefixedTagName: true with tagNamePrefix: "v" (the default), and where the entry sets a non-empty tagNamePrefix, keep it and remove vPrefixedTagName; an empty tagNamePrefix tags releases without a prefix',
   "• Move win.signtoolOptions → win.sign: { type: 'signtool', ...fields }",
   "• Move win.azureSignOptions → win.sign: { type: 'azure', ...fields }; move untyped extra keys into win.sign.additionalMetadata",
   "• Remove win.signExecutable and win.signAndEditExecutable; where either was false, set win.sign: false (resource editing always runs in v27)",
