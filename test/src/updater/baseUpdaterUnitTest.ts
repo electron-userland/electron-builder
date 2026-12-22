@@ -85,6 +85,7 @@ it("preserves fractional staged rollout percentages", async () => {
 })
 
 describe("AppUpdater channel validation", () => {
+  const CHANNEL_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#autoupdater-channel-validated"
   let updater: DebUpdater
 
   beforeEach(() => {
@@ -93,10 +94,12 @@ describe("AppUpdater channel validation", () => {
 
   it("rejects an empty initial channel", () => {
     expect(() => (updater.channel = "")).toThrow(/Channel must be not an empty string/)
+    expect(() => (updater.channel = "")).toThrow(CHANNEL_DOCS)
   })
 
   it("rejects a non-string initial channel", () => {
     expect(() => (updater.channel = 1 as any)).toThrow(/Channel must be a string/)
+    expect(() => (updater.channel = 1 as any)).toThrow(CHANNEL_DOCS)
   })
 
   it("allows a configured channel to be reset", () => {
