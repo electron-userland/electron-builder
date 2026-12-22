@@ -1318,9 +1318,9 @@ function migrateElectronDownload(c: Record<string, any>, sourceKey: "electronDow
   const dropped = ELECTRON_DOWNLOAD_DROPPED.filter(k => k in old)
   if (dropped.length > 0) {
     warnings.push(
-      `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for them. ` +
-        "For customDir / customFilename (a mirror whose paths differ from the default v<version>/ layout), set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME " +
-        "environment variables, which @electron/get reads, or stage Electron with electronDist. " +
+      `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
+        "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
+        "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
         "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
         "strictSSL, platform, arch and version have no equivalent. " +
         "See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget"
@@ -1439,7 +1439,8 @@ function migrateSnap(c: Record<string, any>, changes: MigrationChange[], warning
   delete rest.base
 
   if (base === "custom") {
-    // base: custom carries yamlPath / inline yaml — move verbatim, no per-base nesting
+    // electron-builder 26 could not build a snap with base: custom; it moves to snapcraft unchanged, and the user replaces it with a
+    // pass-through snapcraft.custom.yaml (the path of a snapcraft.yaml, or the yaml as an object)
     snapcraft.base = "custom"
     Object.assign(snapcraft, rest)
     c.snapcraft = snapcraft
