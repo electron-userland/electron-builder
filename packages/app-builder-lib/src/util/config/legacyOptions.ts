@@ -186,6 +186,7 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     severity: "error",
     detail: "Desktop integration is handled automatically by AppImageLauncher.",
     anchor: "appimagesystemintegration",
+    rejectedBy26: true,
   },
   {
     key: "syncDesktopName",
@@ -433,6 +434,7 @@ export const LEGACY_CONFIG_OPTIONS: readonly LegacyConfigOption[] = [
     detail: "Put build configuration at the configuration root instead.",
     anchor: "devmetadata-extrametadata-programmatic-packageroptions",
     docsUrl: DEVELOPER_CHANGES_URL,
+    rejectedBy26: true,
   },
 
   // ── macOS signing: one entry per moved field, per platform key ────────────

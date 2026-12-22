@@ -284,8 +284,8 @@ export function checkLegacyConfiguration(config: Configuration): void {
   if (errors.length > 0) {
     const header =
       errors.length === 1
-        ? "Your configuration uses an option that was removed in electron-builder v27:"
-        : `Your configuration uses ${errors.length} options that were removed in electron-builder v27:`
+        ? "Your configuration uses an option that electron-builder 27 does not accept:"
+        : `Your configuration uses ${errors.length} options that electron-builder 27 does not accept:`
     // the merged configuration keeps the `extends` of the config that extends the others, so a reported option may come from one of these files
     const parents = asArray<unknown>(raw.extends).filter((it): it is string => typeof it === "string" && it !== "react-cra")
     const extendsNote =
@@ -297,7 +297,7 @@ export function checkLegacyConfiguration(config: Configuration): void {
         : []
     sections.push([header, "", ...errors.map(e => `• ${e}`), "", ...extendsNote, `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n"))
   }
-  // v26 rejected these extraMetadata keys too, so they stay out of the "removed in v27" list
+  // the extraMetadata keys follow the list of options, each with its own link
   sections.push(...unsupported)
   log.error(null, "invalid configuration")
   throw new InvalidConfigurationError(sections.join("\n\n"))
