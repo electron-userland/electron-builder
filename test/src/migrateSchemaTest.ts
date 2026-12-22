@@ -2200,6 +2200,13 @@ describe("legacyKeyMessage — options that electron-builder 26 rejected as well
     expect(legacyKeyMessage(fullPath).split("\n")[0]).toBe(expected)
   })
 
+  test.each<[string, string]>([
+    ["appImage.systemIntegration", "`appImage.systemIntegration` was removed."],
+    ["devMetadata", "`devMetadata` was removed."],
+  ])("%s is named removed without a release", (fullPath, expected) => {
+    expect(legacyKeyMessage(fullPath).split("\n")[0]).toBe(expected)
+  })
+
   test("an option of electron-builder 26 names the release that replaced or removed it", () => {
     expect(legacyKeyMessage("nativeRebuilder").split("\n")[0]).toBe("`nativeRebuilder` was replaced by `nativeModules.rebuildMode` in electron-builder v27.")
     expect(legacyKeyMessage("electronCompile").split("\n")[0]).toBe("`electronCompile` was removed in electron-builder v27.")

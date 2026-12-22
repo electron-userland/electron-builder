@@ -136,7 +136,7 @@ export function registerLinuxPackagerTests(toolsets: ToolsetConfig): void {
       // `error.message`, so a snapshot here would collapse to the generic
       // ERR_ELECTRON_BUILDER_INVALID_CONFIGURATION and stop covering the message entirely.
       error => {
-        expect(error.message).toContain("`appImage.systemIntegration` was removed in electron-builder v27")
+        expect(error.message).toContain("`appImage.systemIntegration` was removed.")
         expect(error.message).toContain("AppImageLauncher")
         expect(error.message).toContain("electron-builder migrate-schema")
         expect(error.message).toContain("v27-config-changes#appimagesystemintegration")
