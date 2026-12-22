@@ -550,7 +550,7 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 
 ### `mac.notarize: true` requires notarization credentials {#mac-notarize-true-requires-credentials}
 
-**How you'll find out:** **Fails the build** (only with `mac.notarize: true`), at build start on a macOS host, with a link here.
+**How you'll find out:** **Fails the build** (only with `mac.notarize: true`), at build start on a macOS host, with a link here, and `migrate-schema` prints an advisory for it in a static config.
 
 `mac.notarize: true` now means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity or custom signer); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. Previously `true` behaved like leaving `notarize` unset, which notarizes when the credentials are set and skips notarization with a warning otherwise; that is still the default.
 

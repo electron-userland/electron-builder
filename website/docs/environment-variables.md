@@ -9,7 +9,7 @@ electron-builder reads a handful of environment variables — almost all of them
 This page is a grouped reference for every environment variable electron-builder itself reads. For the deeper "how", each group links to the relevant guide.
 
 :::warning[Upgrading from v26?]
-Several environment variables were **removed in v27** — most notably `CI_BUILD_TAG` (use `CI_COMMIT_TAG`), `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY`, and every toolset-override variable (`USE_SYSTEM_WINE`, `ELECTRON_BUILDER_NSIS_DIR`, …). See [Removed in v27](#removed-in-v27) below and the [v27 breaking changes](./migration/v27-breaking-changes.md).
+Several environment variables were **removed in v27** — most notably `CI_BUILD_TAG` (use `CI_COMMIT_TAG`), `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY`, and the toolset-override variables (`USE_SYSTEM_WINE`, `ELECTRON_BUILDER_NSIS_DIR`, …). See [Removed in v27](#removed-in-v27) below and the [v27 breaking changes](./migration/v27-breaking-changes.md).
 :::
 
 ---
@@ -38,6 +38,7 @@ Signing credentials are read from the environment so certificates and passwords 
 |---|---|
 | `WIN_CSC_LINK` | Windows certificate. Falls back to `CSC_LINK` if unset. |
 | `WIN_CSC_KEY_PASSWORD` | Password for the Windows certificate. Falls back to `CSC_KEY_PASSWORD` if unset. |
+| `ELECTRON_BUILDER_OFFLINE` | `true` or `1`: Windows files are signed without a timestamp server (signtool, osslsigncode, HSM and PKCS#11), so signing works without network access; an empty value keeps timestamping on. A signature without a timestamp stops validating once the signing certificate expires, so the build warns once when it signs without one. See [the breaking-change note](./migration/v27-build-changes.md#electron_builder_offline-skips-the-signing-timestamp). |
 
 :::tip[Cross-compiling Windows on macOS]
 Use `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` to supply a separate Windows certificate while keeping your macOS certificate in `CSC_LINK` / `CSC_KEY_PASSWORD`.
@@ -90,13 +91,13 @@ These publish credentials and the update-manifest signing key are not passed to 
 
 | Variable | Description |
 |---|---|
-| `GITLAB_TOKEN` | GitLab token. Required to publish to the `gitlab` provider. When `gitlab.host` is set, publishing sends the token to that host. |
+| `GITLAB_TOKEN` | GitLab token. Required to publish to the `gitlab` provider. If defined (and no GitHub token is), publishing defaults to `[{ provider: "gitlab" }]`. When `gitlab.host` is set, publishing sends the token to that host. |
 
 ### Bitbucket
 
 | Variable | Description |
 |---|---|
-| `BITBUCKET_TOKEN` | Bitbucket token. Required to publish to the `bitbucket` provider. |
+| `BITBUCKET_TOKEN` | Bitbucket token. Required to publish to the `bitbucket` provider. If defined (and no GitHub, GitLab or Keygen token is), publishing defaults to `[{ provider: "bitbucket" }]`. |
 | `BITBUCKET_USERNAME` | Bitbucket username / Atlassian account email — selects the auth scheme (see below). |
 
 :::warning[v27 auth change]
@@ -112,7 +113,7 @@ If `BITBUCKET_TOKEN` holds an app password or API token, you **must** also set `
 
 | Variable | Description |
 |---|---|
-| `KEYGEN_TOKEN` | Keygen token. If defined (and no GitHub token is), publishing defaults to `[{ provider: "keygen" }]`. When `keygen.host` is set, publishing sends the token to that host. |
+| `KEYGEN_TOKEN` | Keygen token. If defined (and neither a GitHub nor a GitLab token is), publishing defaults to `[{ provider: "keygen" }]`. When `keygen.host` is set, publishing sends the token to that host. |
 
 ### Cloudflare R2
 
@@ -177,7 +178,8 @@ The GitHub repository is auto-detected from `TRAVIS_REPO_SLUG`, `APPVEYOR_REPO_N
 
 | Variable | Description |
 |---|---|
-| `ELECTRON_BUILDER_CACHE` | Overrides the cache directory used for downloaded Electron binaries and toolsets. Must be an **absolute** path. Defaults to `~/Library/Caches/electron-builder` (macOS), `%LOCALAPPDATA%` (Windows), or `$XDG_CACHE_HOME` / `~/.cache` (Linux). |
+| `ELECTRON_BUILDER_CACHE` | Overrides electron-builder's cache directory, which holds the toolsets and the Electron artifacts electron-builder extracts, such as ffmpeg. Must be an **absolute** path. Defaults to `~/Library/Caches/electron-builder` (macOS), `%LOCALAPPDATA%\electron-builder\Cache` (Windows), or `$XDG_CACHE_HOME/electron-builder` / `~/.cache/electron-builder` (Linux). `@electron/get` caches the Electron zip in its own cache root, which this variable does not change: see [Offline / Air-Gapped Builds](./tutorials/offline-air-gapped-builds.md#cache-layout). |
+| `ELECTRON_BUILDER_DANGEROUSLY_ALLOW_HTTP` | `true` allows a plain-`http` mirror or download URL on a host other than `localhost`, `127.0.0.1` or `[::1]`; any other value does not. See [the breaking-change note](./migration/v27-build-changes.md#electron_builder_binaries_allow_http-renamed). |
 | `USE_HARD_LINKS` | Set to `"true"` to copy files via hard links where possible (faster, less disk use). Ignored on Windows. |
 
 :::note[Electron mirror is config, not an env var]
@@ -191,6 +193,9 @@ To download Electron from a mirror, configure [`electronGet.mirrorOptions`](./mi
 | Variable | Description |
 |---|---|
 | `DEBUG=electron-builder` | Enables verbose debug logging via the [`debug`](https://www.npmjs.com/package/debug) package. |
+| `FPM_DEBUG` | `true`, `1` or an empty value: runs fpm with `--debug` for deb, rpm and the other fpm targets. |
+| `ELECTRON_BUILDER_REMOVE_STAGE_EVEN_IF_DEBUG` | `true`, `1` or an empty value: removes a target's staging directory also while `DEBUG=electron-builder` logging is on, which keeps it otherwise. |
+| `NPM_NO_BIN_LINKS` | `true`, `1` or an empty value: passes `--no-bin-links` to a dependency install that electron-builder runs with Yarn Berry. |
 
 ```bash
 DEBUG=electron-builder electron-builder --linux snap
@@ -210,10 +215,11 @@ These variables were removed in v27. `electron-builder migrate-schema` does **no
 |---|---|
 | `CI_BUILD_TAG` | [`CI_COMMIT_TAG`](#ci-and-release-tags) |
 | `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY` | The [`ignoredProductionDependencies`](./configuration.md) build option — see the [breaking-change note](./migration/v27-build-changes.md#redundant-production-dependencies-are-excluded-not-rejected). |
+| `ELECTRON_BUILDER_BINARIES_ALLOW_HTTP` | [`ELECTRON_BUILDER_DANGEROUSLY_ALLOW_HTTP`](#cache--download) — see the [breaking-change note](./migration/v27-build-changes.md#electron_builder_binaries_allow_http-renamed). |
 
 ### Toolset overrides
 
-The environment variables that pointed electron-builder at custom build-tool bundles are **all removed**. Supply a custom bundle through a [`ToolsetCustom`](./migration/v27-build-changes.md#toolset-env-var-overrides-removed) object on the relevant `toolsets` key instead (`toolsets.<name>: { url, checksum }`).
+The environment variables that pointed electron-builder at custom build-tool bundles are removed (`CUSTOM_DMGBUILD_PATH`, which selects the dmgbuild binary, is kept). Supply a custom bundle through a [`ToolsetCustom`](./migration/v27-build-changes.md#toolset-env-var-overrides-removed) object on the relevant `toolsets` key (`toolsets.<name>: { url, checksum }`).
 
 | Removed variable | What it controlled |
 |---|---|
@@ -228,6 +234,15 @@ The environment variables that pointed electron-builder at custom build-tool bun
 | `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` | NSIS resources/plugins directory. |
 | `CUSTOM_NSIS_RESOURCES` | Alternate NSIS resources bundle. |
 | `ELECTRON_BUILDER_WINE_TOOLSET_DIR` | Wine bundle directory. |
+| `MKSQUASHFS_PATH` | `mksquashfs` for legacy-base snaps. Replaced by `toolsets.appimage`. |
+| `ELECTRON_BUILDER_7ZIP_PATH` | 7-Zip executable. Replaced by `toolsets.sevenZip`. |
+| `ELECTRON_BUILDER_ICONS_TOOLSET_DIR` | Icons toolset bundle directory. Replaced by `toolsets.icons`. |
+| `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH` | `osslsigncode` executable. Replaced by `toolsets.winCodeSign`. |
+| `ELECTRON_BUILDER_RCEDIT_PATH` | `rcedit` executable. Replaced by `toolsets.winCodeSign`. |
+| `ELECTRON_BUILDER_WINDOWS_KITS_PATH` | Windows Kits directory. Replaced by `toolsets.winCodeSign`. |
+| `SIGNTOOL_PATH` | Path to `signtool.exe`. Replaced by `win.sign` and `toolsets.winCodeSign`. |
+
+A build with one of the removed variables above set fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH`, `ELECTRON_BUILDER_WINDOWS_KITS_PATH` and `ELECTRON_BUILDER_BINARIES_ALLOW_HTTP`, which have no effect and warn.
 
 The two signing `USE_SYSTEM_*` variables (`USE_SYSTEM_SIGNCODE`, `USE_SYSTEM_OSSLSIGNCODE`) have **no env-var replacement** — configure signing through [`win.sign`](./migration/v27-config-changes.md#windows-signing-winsign) and the `winCodeSign` toolset. For the full replacement mechanics (archive formats, checksums, `file://` directories), see [Toolset env-var overrides removed](./migration/v27-build-changes.md#toolset-env-var-overrides-removed).
 

@@ -275,6 +275,7 @@ These are documented on other pages:
 - **`afterPack` hooks on macOS:** with Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`. If you sign the app in `afterPack`, or change `app.asar` / `Info.plist` after it, see [the ASAR integrity digest](./v27-runtime-changes.md#macos-asar-integrity-digest).
 - **Custom Windows signing hooks** move to `win.sign.sign` ([config change](./v27-config-changes.md#custom-windows-signing-hooks-move-to-winsignsign)) and need `win.sign.publisherName` when the build writes `app-update.yml` and `win.verifyUpdateCodeSignature` is not `false` ([build check](./v27-build-changes.md#windows-publishername-is-validated-against-the-signing-certificate)).
 - **Custom macOS signing functions** (`mac.sign: "./customSign.js"`) can no longer sit next to sibling signing options: see [macOS signing → `mac.sign`](./v27-config-changes.md#macos-signing-macsign).
+- **`msiProjectCreated` hooks:** the generated WiX project sets `APPLICATIONFOLDER` from `INSTALLDIR` with `<SetProperty Id="APPLICATIONFOLDER" …>`, so a `SetProperty` or `SetDirectory` for `APPLICATIONFOLDER` that your hook adds fails the build with a duplicate `SetAPPLICATIONFOLDER` action: remove it. See [MSI: `INSTALLDIR` sets the install directory](./v27-runtime-changes.md#msi-installdir) and [Install directory](../msi.md#install-directory).
 
 ---
 

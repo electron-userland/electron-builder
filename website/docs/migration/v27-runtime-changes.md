@@ -41,7 +41,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [`UpdateCheckResult.versionInfo` removed (electron-updater)](#updatecheckresultversioninfo-is-removed) | TS error, runtime log | `result.versionInfo` → `result.updateInfo` |
 | [`autoUpdater.channel` takes a channel name or `null` (electron-updater)](#autoupdater-channel-validated) | Runtime error | Assign a non-empty channel name, or `null` for the channel of the update configuration; `""` and `false` throw `ERR_UPDATER_INVALID_CHANNEL` |
 | [`BaseUpdater.quitAndInstallCalled` removed (electron-updater)](#baseupdaterquitandinstallcalled-is-removed) | TS error, runtime log | Custom updater subclasses only: remove the code that reads or sets it; a failed install can be retried as is |
-| [Custom updater subclasses: changed protected members (electron-updater)](#updater-subclass-protected-members) | TS error | Subclasses only: log with `this.log`; pass `this.resolveElevation()` to `runCommandWithSudoIfNeeded` |
+| [Custom updater subclasses: changed protected members (electron-updater)](#updater-subclass-protected-members) | TS error; silent for a `doInstall` override | Subclasses only: log with `this.log`; pass `this.resolveElevation()` to `runCommandWithSudoIfNeeded`; an NSIS, deb, rpm or pacman subclass that overrides `doInstall` overrides `doInstallAsync` too (deb, rpm, pacman: or `resolveInstallPlan`) |
 | [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim) | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, build log (info), partial warning | The bundled default grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
@@ -71,11 +71,11 @@ What the installed app, its installer or its auto-updater does differently on yo
 
 **How you'll find out:** **migrate-schema advisory** for an `nsis-web` target. At runtime the update fails with `ERR_UPDATER_WEB_INSTALLER_DISABLED`. The installer's package check is **silent** until an install fails.
 
-`AppUpdater.disableWebInstaller` defaults to **`true`** (electron-updater 6: `false`): NSIS *web* installers (the small installer that downloads the full payload at install time from a manifest-supplied URL) are loaded only when the app opts in, because that payload may not undergo signature verification.
+`AppUpdater.disableWebInstaller` defaults to **`true`** (electron-updater 6: `false`). An NSIS web installer (the small installer that downloads the app package at install time) is loaded only when the app opts in.
 
 Unless `disableWebInstaller` is `false`, a web-installer update is rejected with `ERR_UPDATER_WEB_INSTALLER_DISABLED` — at download time (including an update already cached by a previous launch), before an install on next launch, and at install time.
 
-- **You do not use a web installer** (the common case): no action — this is the safer default.
+- **You do not use a web installer** (the common case): no action.
 - **Your installs were made by an `nsis-web` installer built with v27+**: no action — they opt in automatically. NSIS installers write a `resources/package-type` marker, and `NsisUpdater` reads it to default `disableWebInstaller` to `false` for web-installer installs.
 - **Your web-installer installs lack that marker** (installed by an installer built before v27, or with a custom script), **or you are switching an app from `nsis` to `nsis-web`**: opt in manually (below), or those installs will not update.
 
@@ -333,7 +333,7 @@ The update is also checked before the prompt (see [Downloaded updates are checke
 
 **How you'll find out:** **Silent** at build time. On users' machines the update check fails with `ERR_UPDATER_INVALID_UPDATE_INFO` (with a link here).
 
-YAML aliases (`&name` / `*name`) let a manifest reuse a value: js-yaml hands back the aliased value itself, so a few hundred bytes of nested aliases can reach a value exponentially often. electron-updater counts the values, mapping keys and string characters a `latest*.yml` reaches, an aliased value each time it is referenced, and rejects the manifest with `ERR_UPDATER_INVALID_UPDATE_INFO` once the total exceeds 100000 (or the file's length, if that is larger). This applies to every built-in provider, including private GitHub repositories, whose manifest is parsed the same way as the others.
+YAML aliases (`&name` / `*name`) let a manifest reuse a value. electron-updater counts the values, mapping keys and string characters a `latest*.yml` reaches, an aliased value each time it is referenced, and rejects the manifest with `ERR_UPDATER_INVALID_UPDATE_INFO` once the total exceeds 100000 (or the file's length, if that is larger). This applies to every built-in provider, including private GitHub repositories, whose manifest is parsed the same way as the others.
 
 A manifest without aliases never exceeds the limit, and electron-builder writes `latest*.yml` without aliases, so its own manifests are unaffected. A manifest that a script or another tool writes or rewrites can be affected: for example, one that merges the `latest-mac.yml` files of several builds with js-yaml's `dump` without `noRefs: true`, and so shares a large value such as the release notes three or more times through aliases.
 
@@ -499,11 +499,12 @@ The protected `quitAndInstallCalled` flag of `BaseUpdater` is removed. The updat
 
 ### Custom updater subclasses: changed protected members {#updater-subclass-protected-members}
 
-**How you'll find out:** **TypeScript error** in a subclass.
+**How you'll find out:** **TypeScript error** in a subclass; **silent** for a `doInstall` override in an NSIS, deb, rpm or pacman updater subclass, which `quitAndInstall()` does not call.
 
 - `AppUpdater._logger` is private in TypeScript: log with `this.log`, which never throws, and set the logger through `this.logger`.
 - `BaseUpdater.spawnSyncLog()` returns nothing and does not capture the command's output (electron-updater 6 returned it): run a command whose output you need with `child_process.execFileSync`.
 - The deb, rpm and pacman updaters' `runCommandWithSudoIfNeeded(commandWithArgs, elevation)` takes the elevation that `this.resolveElevation()` returns and returns nothing, and `sudoWithArgs()` takes no argument.
+- `quitAndInstall()`, `installAsync()` and the install at launch call `doInstallAsync`; only the install on quit calls `doInstall` (electron-updater 6 called `doInstall` for every install). The NSIS updater and the deb, rpm and pacman updaters implement `doInstallAsync` without calling `doInstall`, so in their subclasses a `doInstall` override runs only for the install on quit, with no TypeScript error: override `doInstallAsync` as well. The deb, rpm and pacman updaters run the install commands that `resolveInstallPlan(installerPath)` returns, in both methods: override it to change the commands.
 
 In plain JavaScript, `this._logger` reads the logger, `spawnSyncLog()` returns `undefined`, and a `runCommandWithSudoIfNeeded` call without an elevation throws a `TypeError`, which fails the install.
 

@@ -103,7 +103,7 @@ toolsets.<name>: { url: string, checksum?: string, version?: string }
 **`url` accepts two forms:**
 
 - **`https://…`** — the bundle is **downloaded, checksum-verified, extracted, and cached** locally.
-- **`file://…`** — a local path. A bare **directory** is used **as-is** (no checksum, no extraction). A local **archive file** is **checksum-verified**, then extracted and cached (checksum required); a mismatch fails the build and leaves the file untouched. Relative `file://` paths must resolve inside the project's build-resources directory; absolute paths are used directly.
+- **`file://…`** — a local path. A bare **directory** is used **as-is** (no checksum, no extraction). A local **archive file** is **checksum-verified**, then extracted and cached (checksum required); a mismatch fails the build and leaves the file untouched. The path must be absolute; a relative `file://` path fails the build.
 
 ```json5
 // Remote bundle (URL) — checksum required
