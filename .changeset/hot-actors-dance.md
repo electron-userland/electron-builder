@@ -12,15 +12,18 @@ The NSIS Authenticode verification interface returns a result object (electron-u
 type VerifyUpdateFileResult = { response: "success" } | { response: "failure"; message: string }
 ```
 
-BREAKING CHANGE: `NsisUpdater.verifyUpdateCodeSignature` is deprecated in favour of `verifyUpdateFileAuthenticodeSignature`, which differs in return type. The old name is a compatibility shim that translates in both directions, until electron-updater 8. See https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature
+BREAKING CHANGE: `NsisUpdater.verifyUpdateCodeSignature` is deprecated in favour of `verifyUpdateFileAuthenticodeSignature`, which differs in return type. `verifyUpdateCodeSignature` is a compatibility shim that translates in both directions, until electron-updater 8. See https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature
 
 ```ts
+import { autoUpdater, NsisUpdater } from "electron-updater"
+const updater = autoUpdater as NsisUpdater
+
 // Before
-autoUpdater.verifyUpdateCodeSignature = async (publisherNames, path) => (isValid ? null : "why it failed")
+updater.verifyUpdateCodeSignature = async (publisherNames, path) => (isValid ? null : "why it failed")
 
 // After
-autoUpdater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
+updater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
   isValid ? { response: "success" } : { response: "failure", message: "why it failed" }
 ```
 
-BREAKING CHANGE: the protected `NsisUpdater._verifyUpdateCodeSignature` member is renamed to `_verifyUpdateFileAuthenticodeSignature` and takes the new return type. A deprecated accessor under the old name forwards to it, so a subclass that **assigns** `this._verifyUpdateCodeSignature` keeps working; a subclass that **redeclares** it as a class field shadows the accessor and must be migrated.
+BREAKING CHANGE: the protected `NsisUpdater._verifyUpdateCodeSignature` member is renamed to `_verifyUpdateFileAuthenticodeSignature` and takes the new return type. A deprecated `_verifyUpdateCodeSignature` accessor forwards to it, so a subclass that **assigns** `this._verifyUpdateCodeSignature` keeps working; a subclass that **redeclares** it as a class field shadows the accessor and must be migrated.
