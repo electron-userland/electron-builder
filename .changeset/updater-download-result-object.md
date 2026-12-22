@@ -2,31 +2,29 @@
 "electron-updater": major
 ---
 
-refactor(updater): `downloadUpdate()` and `UpdateCheckResult.downloadPromise` resolve with a `DownloadExecutorResult` object instead of a positional `Array<string>`
+refactor(updater)!: `downloadUpdate()` and `UpdateCheckResult.downloadPromise` resolve with a `DownloadExecutorResult` object, not a positional `Array<string>`
 
-BREAKING CHANGE: the promise returned by `AppUpdater.downloadUpdate()` (and `UpdateCheckResult.downloadPromise` when `autoDownload` is enabled) now resolves with `{ updateFile, packageFile? }` instead of `[updateFile]` / `[updateFile, packageFile]`. The array shape depended on element order to tell the installer apart from the optional NSIS web-installer package; the new `DownloadExecutorResult` type (exported from `electron-updater`) names both files. `UpdateDownloadedEvent` additionally gains an optional `packageFile` field for web installers.
+BREAKING CHANGE: `AppUpdater.downloadUpdate()` and `UpdateCheckResult.downloadPromise` (with `autoDownload`) resolve with a `DownloadExecutorResult` object, `{ updateFile, packageFile? }` (exported from `electron-updater`), which names the installer and the optional NSIS web-installer package. TypeScript code that reads the result as `Array<string>` fails to compile. In JavaScript, indexing it (`files[0]`, `files[1]`) or destructuring it as an array returns `updateFile` and `packageFile` and logs a warning once per updater instance until v28; `files.length` reads `undefined`, and array methods such as `files.forEach` throw a `TypeError`. `UpdateDownloadedEvent` has an optional `packageFile` field for web installers. See https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object
 
 ```ts
-// Before (v6)
+// electron-updater 6
 const files = await autoUpdater.downloadUpdate()
 const installer = files[0]
 const webInstallerPackage = files[1] // only for NSIS web installers
 
-// After (v7)
+// electron-updater 7
 const { updateFile, packageFile } = await autoUpdater.downloadUpdate()
 ```
 
 The same applies to the result of `checkForUpdates()`:
 
 ```ts
-// Before (v6)
+// electron-updater 6
 const result = await autoUpdater.checkForUpdates()
 const [installer] = (await result?.downloadPromise) ?? []
 
-// After (v7)
+// electron-updater 7
 const result = await autoUpdater.checkForUpdates()
 const download = await result?.downloadPromise
 const installer = download?.updateFile
 ```
-
-The underlying cache-consistency fix from #10098 already produced this object internally; this change stops converting it back to an array at the public API boundary.
