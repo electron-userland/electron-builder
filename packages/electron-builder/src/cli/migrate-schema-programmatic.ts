@@ -52,6 +52,13 @@ const _require = createRequire(import.meta.url)
 /** The snapcraft keys of the bases whose options have a `publish`. */
 const SNAPCRAFT_PUBLISH_BASES = ["core18", "core20", "core22", "core24"]
 
+/** What replaces the electronDownload options electronGet has no key for, as migrateConfig's warning for the options it drops names it. */
+const ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS =
+  "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
+  "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
+  "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
+  "strictSSL, platform, arch and version have no equivalent."
+
 // `typescript` is intentionally NOT a dependency of electron-builder — it is loaded lazily (same
 // pattern as js-yaml/json5/toml) and the feature degrades to manual steps when it is unavailable.
 // Types are kept loose (`any`) on purpose so no `typescript` types are required at compile time.
@@ -669,12 +676,14 @@ class ConfigCodemod {
   /**
    * Warns for each section of {@link rewrittenSections} that is an object literal with a spread or computed key: the rules cannot read the
    * options it adds, and the build rejects the v26 options among them. A section that a warning since `firstWarning` already names for its
-   * spread or computed key is skipped.
+   * spread or computed key, with the anchor of its migration section (e.g. the win.sign warning), is skipped: a warning about another option of
+   * the section (helper-bundle-id, universal, asar, fileOptions) does not say that the spread may set the v26 options of the section.
    */
   private ruleSectionSpreads(root: any, firstWarning: number): void {
     for (const { parent, key, name, hint, anchor } of this.rewrittenSections(root)) {
       const section = this.getObjectProp(parent, key)
-      const named = (warning: string) => (warning.startsWith(`${name}.`) || warning.startsWith(`${name} `)) && warning.includes("spread or computed key")
+      const named = (warning: string) =>
+        (warning.startsWith(`${name}.`) || warning.startsWith(`${name} `)) && warning.includes("spread or computed key") && warning.includes(`#${anchor}`)
       if (section == null || !this.hasSpreadOrComputed(section) || this.warnings.slice(firstWarning).some(named)) {
         continue
       }
@@ -1046,9 +1055,12 @@ class ConfigCodemod {
       const value = this.unwrap(prop.initializer)
       if (value.kind === ts.SyntaxKind.NullKeyword) {
         this.removeProp(prop)
+        // as migrateConfig notes it: "latest" of wine is the host Wine; only these toolsets have a "0.0.0" legacy bundle
+        const latest = name === "wine" ? 'the host Wine ("system"), which a macOS build of a Windows target needs installed' : "the newest bundle"
+        const legacyPin = ["appimage", "nsis", "winCodeSign", "wine", "wix"].includes(name) ? ' — pin "0.0.0" to keep the legacy bundle' : ""
         this.changes.push({
           key: `toolsets.${name}`,
-          description: `removed toolsets.${name}: null (v27 rejects null; unset resolves to "latest", the newest bundle — pin "0.0.0" to keep the legacy bundle v26 used)`,
+          description: `removed toolsets.${name}: null (null is rejected; unset resolves to "latest": ${latest}${legacyPin})`,
         })
       } else if (name === "appimage" && ts.isStringLiteral(value)) {
         const retired = RETIRED_APPIMAGE_PINS.get(value.text)
@@ -2457,8 +2469,7 @@ class ConfigCodemod {
     if (old.properties.some((p: any) => this.propName(p) == null || this.memberValue(p) == null) || (mirrorOptionsProp != null && !readable(mirrorOptions))) {
       this.warnings.push(
         `${sourceKey} has a spread, method, accessor or computed key, or a mirrorOptions that is not an object literal, which migrate-schema cannot reshape, so it was left in place; ` +
-          `rewrite it by hand as electronGet (${reshape}, cache → the ELECTRON_BUILDER_CACHE environment variable; ` +
-          `${ELECTRON_DOWNLOAD_DROPPED.filter(k => k !== "cache").join(", ")} have no equivalent). ${link}`
+          `rewrite it by hand as electronGet (${reshape}), without ${ELECTRON_DOWNLOAD_DROPPED.join(", ")}: electronGet has no key for them. ${ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS} ${link}`
       )
       return
     }
@@ -2512,10 +2523,8 @@ class ConfigCodemod {
 
     if (dropped.length > 0) {
       this.warnings.push(
-        `electronGet: dropped [${dropped.join(", ")}] from the electronDownload options: electronGet has no key for them. For customDir / customFilename ` +
-          "(a mirror whose paths differ from the default v<version>/ layout), set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, " +
-          "which @electron/get reads, or stage Electron with electronDist. Electron downloads are cached in @electron/get's cache directory (cache has no " +
-          `equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). strictSSL, platform, arch and version have no equivalent. ${link}`
+        `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
+          `${ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS} ${link}`
       )
     }
 

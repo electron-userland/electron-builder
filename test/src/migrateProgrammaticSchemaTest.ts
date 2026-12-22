@@ -68,6 +68,7 @@ function expectMigratesLikeMigrateConfig(src: string) {
 const CONFIG_CHANGES_URL = "https://www.electron.build/docs/migration/v27-config-changes"
 const INCLUDE_PDB_LINK = `See ${CONFIG_CHANGES_URL}#includepdb-fileoptionsexcludedexts`
 const UNREADABLE_WIN = `win is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`
+const MAC_SECTION_SPREAD = `mac has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signing options into mac.sign). See ${CONFIG_CHANGES_URL}#macos-signing-macsign`
 
 /** Advisories for the config object literal `body` exported as CJS (`module.exports = …`) and as ESM/TS (`export default …`), after `prelude`. */
 function advisoriesOfBothForms(body: string, prelude = ""): { cjs: string[]; esm: string[] } {
@@ -823,6 +824,19 @@ describe("migrateProgrammaticSource — toolsets", () => {
     expect(result.advisories).toEqual([LINUX_TOOLS_MAC_ADVISORY])
   })
 
+  // the "latest" of wine is the host Wine, and only some toolsets have a "0.0.0" legacy bundle
+  test("removes a toolset set to null with the change note of migrateConfig", () => {
+    const config = { toolsets: { wine: null, nsis: null, archive: null, executables: null } }
+    const result = run(`module.exports = ${JSON.stringify(config)}\n`, "electron-builder.cjs")
+    expect(objFromCjs(result.code)).toEqual({ toolsets: { executables: null } })
+    expect(result.changes).toEqual(migrateConfig(config).changes)
+    expect(result.changes.map(it => it.description)).toEqual([
+      'removed toolsets.wine: null (null is rejected; unset resolves to "latest": the host Wine ("system"), which a macOS build of a Windows target needs installed — pin "0.0.0" to keep the legacy bundle)',
+      'removed toolsets.nsis: null (null is rejected; unset resolves to "latest": the newest bundle — pin "0.0.0" to keep the legacy bundle)',
+      'removed toolsets.archive: null (null is rejected; unset resolves to "latest": the newest bundle)',
+    ])
+  })
+
   test("removes toolsets.linuxToolsMac whose value is not a literal", () => {
     const result = run(`export default {\n  toolsets: {\n    linuxToolsMac: process.env.LINUX_TOOLS_MAC,\n  },\n}\n`)
     expect(result.status).toBe("migrated")
@@ -938,7 +952,8 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
   ])("a platform asarUnpack is not moved when a spread may set the platform asar: %s", (_name, src) => {
     const result = run(src)
     expect(result.code).toBe(src)
-    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.asar: a spread or computed key in mac may set it\./)])
+    // the spread may set v26 signing options of mac too
+    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.asar: a spread or computed key in mac may set it\./), MAC_SECTION_SPREAD])
     expect(result.warnings[0]).toMatch(/ and move mac\.asarUnpack there manually\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/)
   })
 
@@ -1759,7 +1774,11 @@ export default {
     const src = `const base = {}\nmodule.exports = { win: { ...base, files: ["dist/**"] } }\n`
     const result = run(src, "electron-builder.cjs")
     expect(result.code).toBe(src)
-    expect(result.warnings).toEqual([`win.fileOptions may be set by a spread or computed key; move win.files into it manually. See ${CONFIG_CHANGES_URL}#file-options-fileoptions`])
+    expect(result.warnings).toEqual([
+      `win.fileOptions may be set by a spread or computed key; move win.files into it manually. See ${CONFIG_CHANGES_URL}#file-options-fileoptions`,
+      // the spread may set v26 signing options of win too
+      `win has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`,
+    ])
   })
 
   test("a fileOptions that is not an object literal is not rewritten", () => {
@@ -1844,7 +1863,6 @@ describe("migrateProgrammaticSource — moves into an object that cannot be read
     ["a mac.sign from a call", `const makeSign = () => ({})\nmodule.exports = { mac: { sign: makeSign(), identity: "Developer ID Application: X" } }\n`, "#macos-signing-macsign"],
     ["a mac a spread may set sign in", `const base = { sign: "./sign.js" }\nmodule.exports = { mac: { ...base, hardenedRuntime: true } }\n`, "#macos-signing-macsign"],
     ["a mac.universal with a spread", `const base = {}\nmodule.exports = { mac: { universal: { ...base }, mergeASARs: true } }\n`, "#macuniversal"],
-    ["a mac with a spread for helper-bundle-id", `const base = {}\nmodule.exports = { "helper-bundle-id": "com.x.helper", mac: { ...base } }\n`, "#buildhelper-bundle-id"],
     ["a win a spread may set sign in", `const base = {}\nmodule.exports = { win: { ...base, signtoolOptions: { certificateFile: "c.pfx" } } }\n`, "#windows-signing-winsign"],
   ])("%s is left in place with a warning", (_name, src, anchor) => {
     const result = run(src, "electron-builder.cjs")
@@ -1941,6 +1959,27 @@ describe("migrateProgrammaticSource — electronDownload and win.azureSignOption
     expect(result.warnings).toHaveLength(1)
     expect(result.warnings[0]).toContain(`${CONFIG_CHANGES_URL}${anchor}`)
     expect(result.warnings[0]).not.toContain("process.env")
+  })
+
+  test.each<[string, Record<string, any>]>([
+    ["one option", { electronDownload: { mirror: "https://m/", cache: "/c" } }],
+    ["several options", { electronDownload: { customDir: "d", customFilename: "f", force: true } }],
+    ["a hand-renamed electronGet", { electronGet: { mirror: "https://m/", strictSSL: false } }],
+  ])("the electronDownload options electronGet has no key for are named as migrateConfig names them: %s", (_name, config) => {
+    const result = run(`module.exports = ${JSON.stringify(config)}\n`, "electron-builder.cjs")
+    expect(result.warnings).toEqual(migrateConfig(config).warnings)
+    expect(result.warnings).toHaveLength(1)
+  })
+
+  test("an electronDownload that cannot be reshaped names what replaces the options electronGet has no key for, as migrateConfig does", () => {
+    const result = run(`const shared = {}\nmodule.exports = { electronDownload: { ...shared, cache: "/c", force: true } }\n`, "electron-builder.cjs")
+    const dropped = migrateConfig({ electronDownload: { cache: "/c", force: true } }).warnings[0]
+    expect(result.warnings).toEqual([
+      "electronDownload has a spread, method, accessor or computed key, or a mirrorOptions that is not an object literal, which migrate-schema cannot reshape, so it was left in place; " +
+        "rewrite it by hand as electronGet (mirror → mirrorOptions.mirror, isVerifyChecksum: false → unsafelyDisableChecksums: true), " +
+        `without cache, customDir, customFilename, strictSSL, platform, arch, version, force: electronGet has no key for them. ${dropped.substring(dropped.indexOf("For customDir / customFilename"))}`,
+    ])
+    expect(result.warnings[0]).not.toContain("ELECTRON_BUILDER_CACHE")
   })
 
   test("a win.azureSignOptions extra key that is not a literal is named, without its value", () => {
@@ -2202,6 +2241,29 @@ describe("migrateProgrammaticSource — a section with a spread or computed key"
   test("a warning about another option of the section does not stand for its spread", () => {
     const result = run(`const base = {}\nmodule.exports = { win: { ...base, signExecutable: process.env.SIGN === "1" } }\n`, "electron-builder.cjs")
     expect(result.warnings.map(w => w.split(",")[0])).toEqual(["win.signExecutable is not a literal", "win has a spread or computed key"])
+  })
+
+  // the spread of base holds v26 signing options, which only the warning for the spread of mac names
+  test.each<[string, string, string]>([
+    ["mac.universal", `mac: { ...base, mergeASARs: true }`, "#macuniversal"],
+    ["helper-bundle-id", `"helper-bundle-id": "com.x.helper", mac: { ...base }`, "#buildhelper-bundle-id"],
+    ["mac.asar", `mac: { ...base, asarUnpack: ["m/**"] }`, "#asar-options-asar"],
+    ["mac.fileOptions", `mac: { ...base, files: ["dist/**"] }`, "#file-options-fileoptions"],
+  ])("a %s warning that names the spread of mac does not stand for it", (_name, members, anchor) => {
+    const src = `const base = { identity: "X", hardenedRuntime: true }\nmodule.exports = { ${members} }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([expect.stringContaining(`${CONFIG_CHANGES_URL}${anchor}`), MAC_SECTION_SPREAD])
+    expect(result.warnings[0]).toContain("spread or computed key")
+  })
+
+  test.each<[string, string]>([
+    ["mac.sign", `mac: { ...base, identity: "Developer ID Application: X" }`],
+    ["win.sign", `win: { ...base, signtoolOptions: { certificateFile: "c.pfx" } }`],
+  ])("the %s warning, which links the migration section of the spread, stands for it", (_name, members) => {
+    const result = run(`const base = {}\nmodule.exports = { ${members} }\n`, "electron-builder.cjs")
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain("spread or computed key")
   })
 })
 
