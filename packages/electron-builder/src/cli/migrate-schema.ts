@@ -106,15 +106,25 @@ export function hasInvalidPublisherNameDn(publisherName: unknown): boolean {
   return (Array.isArray(publisherName) ? publisherName : [publisherName]).some(it => !isValidPublisherNameDn(it))
 }
 
-// Advisory surfaced when a mac/mas/masDev config does not name its own entitlements file, also for a custom signer, which receives the defaults.
-// Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant allow-unsigned-executable-memory or
-// disable-library-validation, which only fails at runtime.
+// Advisory surfaced when a mac config does not name both its entitlements files (the app's, and the inherit one of its nested code), also for a
+// custom signer, which receives the defaults. Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant
+// allow-unsigned-executable-memory or disable-library-validation, which only fails at runtime.
 export const MAC_ENTITLEMENTS_ADVISORY =
-  "The bundled default macOS entitlements grant com.apple.security.cs.allow-jit only, and nested code gets @electron/osx-sign's per-file defaults, " +
+  "Without sign.entitlements or build/entitlements.mac.plist, a mac build signs the app with the bundled default entitlements, which grant com.apple.security.cs.allow-jit only, " +
+  "and without sign.entitlementsInherit or build/entitlements.mac.inherit.plist, its nested code with @electron/osx-sign's per-file defaults, " +
   "which grant neither allow-unsigned-executable-memory nor disable-library-validation (except the plugin helper). " +
   "If your app loads native modules, frameworks or plugins signed by another Team ID (or unsigned), grant those entitlements in build/entitlements.mac.plist, " +
   "and in build/entitlements.mac.inherit.plist (or sign.entitlementsInherit) when a helper process such as a utilityProcess or a nodeIntegration renderer loads them. " +
   "A custom mac.sign signer receives the same defaults in optionsForFile. " +
+  "See https://www.electron.build/docs/migration/v27-runtime-changes#macos-default-entitlements-tightened"
+
+// Advisory surfaced when a mas/masDev config does not name both its entitlements files, also for a custom signer: a MAS build has no bundled default
+// and signs with @electron/osx-sign's sandboxed defaults.
+export const MAS_ENTITLEMENTS_ADVISORY =
+  "Without sign.entitlements or build/entitlements.mas.plist, a mas or masDev build signs the app with @electron/osx-sign's default.mas.plist, which enables the App Sandbox, " +
+  "and without sign.entitlementsInherit or build/entitlements.mas.inherit.plist, its nested code with @electron/osx-sign's default.mas.child.plist, which inherits the App Sandbox. " +
+  "If your MAS app needs other entitlements, grant them in build/entitlements.mas.plist, and in build/entitlements.mas.inherit.plist (or sign.entitlementsInherit) for its nested code. " +
+  "A custom signer receives these files in optionsForFile, and no entitlements file where they are missing. " +
   "See https://www.electron.build/docs/migration/v27-runtime-changes#macos-default-entitlements-tightened"
 
 // Advisory surfaced when forceCodeSigning is set. forceCodeSigning also covers notarization and update-manifest signing, and verifies the signatures the build produces.
@@ -267,18 +277,28 @@ function detectMissingPublisherName(config: Record<string, any>): boolean {
   return win.sign === false || win.sign === null || (isPlainObject(win.sign) && win.sign.publisherName === null)
 }
 
+/** The macOS sections in the order the build cascades them: a mas build reads mac and mas, a masDev build all three. */
+const MAC_SIGN_CASCADE = ["mac", "mas", "masDev"] as const
+
 /**
- * True when a mac/mas/masDev section signs with electron-builder's defaults without naming its own entitlements
- * file. `sign.identity: null` (skip signing) bypasses the defaults; a custom signer receives them in optionsForFile.
+ * True when one of the `platforms` sections signs the app or its nested code with electron-builder's defaults: the `sign` its build reads (the
+ * `sign` of each section of {@link MAC_SIGN_CASCADE} up to it, where an object merges into an object and replaces any other value) names no
+ * `entitlements` or no `entitlementsInherit` file. `sign.identity: null` (skip signing) bypasses the defaults; a custom signer receives them
+ * in optionsForFile.
  */
-function detectDefaultMacEntitlements(config: Record<string, any>): boolean {
-  return (["mac", "mas", "masDev"] as const).some(p => {
-    const platform = config[p]
-    if (!isPlainObject(platform)) {
+function detectDefaultMacEntitlements(config: Record<string, any>, platforms: ReadonlyArray<(typeof MAC_SIGN_CASCADE)[number]>): boolean {
+  return platforms.some(p => {
+    if (!isPlainObject(config[p])) {
       return false
     }
-    const sign = platform.sign
-    return !(isPlainObject(sign) && (sign.entitlements != null || sign.identity === null))
+    let sign: unknown
+    for (const section of MAC_SIGN_CASCADE.slice(0, MAC_SIGN_CASCADE.indexOf(p) + 1)) {
+      const own: unknown = isPlainObject(config[section]) ? config[section].sign : undefined
+      if (own !== undefined) {
+        sign = isPlainObject(sign) && isPlainObject(own) ? { ...sign, ...own } : own
+      }
+    }
+    return !(isPlainObject(sign) && (sign.identity === null || (sign.entitlements != null && sign.entitlementsInherit != null)))
   })
 }
 
@@ -716,8 +736,11 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
   if (detectTarget(c, "win", ["nsis-web"])) {
     advisories.push(NSIS_WEB_ADVISORY)
   }
-  if (detectDefaultMacEntitlements(c)) {
+  if (detectDefaultMacEntitlements(c, ["mac"])) {
     advisories.push(MAC_ENTITLEMENTS_ADVISORY)
+  }
+  if (detectDefaultMacEntitlements(c, ["mas", "masDev"])) {
+    advisories.push(MAS_ENTITLEMENTS_ADVISORY)
   }
   if (c.nsis?.perMachine === true || c.nsisWeb?.perMachine === true) {
     advisories.push(NSIS_PER_MACHINE_UPDATE_ADVISORY)

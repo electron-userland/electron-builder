@@ -12,6 +12,8 @@ import {
   includePdbManualStep,
   LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
+  MAC_NOTARIZE_TRUE_ADVISORY,
+  MAS_ENTITLEMENTS_ADVISORY,
   migrateConfig,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
   NSIS_WEB_ADVISORY,
@@ -553,7 +555,7 @@ describe("migrateProgrammaticSource — files patterns that name .pdb files", ()
       prelude
     )
     expectAdvisories(
-      `{ files: pattern, win: shared, linux: { fileOptions: shared, files: ["l.pdb"] }, mac: { fileOptions: { files: ["m.pdb"], ...shared }, entitlements: "e.plist" } }`,
+      `{ files: pattern, win: shared, linux: { fileOptions: shared, files: ["l.pdb"] }, mac: { fileOptions: { files: ["m.pdb"], ...shared }, entitlements: "e.plist", entitlementsInherit: "ei.plist" } }`,
       [],
       prelude
     )
@@ -963,8 +965,10 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
 
   test("mac config without entitlements emits the entitlements advisory", () => {
     expect(run(`module.exports = { mac: { target: "dmg" } }\n`).advisories.some(a => a.includes("allow-jit"))).toBe(true)
-    expect(run(`module.exports = { mac: { entitlements: "build/e.plist" } }\n`).advisories).toHaveLength(0)
-    expect(run(`module.exports = { mac: { sign: "./customSign.js" } }\n`).advisories).toHaveLength(0)
+    expect(run(`module.exports = { mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } }\n`).advisories).toHaveLength(0)
+    // nested code is signed with the default inherit entitlements, and a custom signer receives the defaults in optionsForFile
+    expect(run(`module.exports = { mac: { entitlements: "build/e.plist" } }\n`).advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
+    expect(run(`module.exports = { mac: { sign: "./customSign.js" } }\n`).advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
     expect(run(`module.exports = { mac: { identity: null } }\n`).advisories).toHaveLength(0)
   })
 })
@@ -1404,9 +1408,30 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     nsisOnly: { win: { target: "nsis" } },
     nsisWebNullAndDeepObject: { win: { target: [null, { target: { target: "nsis-web" } }] } },
     macDefault: { mac: { target: "dmg" } },
-    macV26Entitlements: { mac: { entitlements: "build/e.plist" } },
-    macV27Entitlements: { mas: { sign: { entitlements: "build/e.plist" } } },
+    macV26Entitlements: { mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } },
+    macV27Entitlements: { mas: { sign: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } } },
+    macEntitlementsAcrossLocations: { mac: { entitlementsInherit: "ei.plist", sign: { entitlements: "e.plist" } } },
+    // nested code is signed with the default inherit entitlements
+    macEntitlementsWithoutInherit: { mac: { sign: { entitlements: "build/e.plist" } } },
+    masEntitlementsInheritNull: { mas: { entitlements: "build/e.plist", entitlementsInherit: null } },
+    // the v26 location is moved over sign
+    macV26EntitlementsInheritNullOverSign: { mac: { entitlementsInherit: null, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
     macIdentityNull: { masDev: { identity: null } },
+    macIdentityOverSignIdentityNull: { mac: { identity: "Developer ID Application: X", sign: { identity: null } } },
+    // a custom signer receives the defaults in optionsForFile; sign: null and sign: undefined set none
+    macCustomSigner: { mac: { sign: "./sign.js" } },
+    macSignNullNextToBothFiles: { mac: { sign: null, entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    macSignUndefinedNextToBothFiles: { mac: { sign: undefined, entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    masDefault: { mas: { hardenedRuntime: false } },
+    masDevCustomSigner: { masDev: { sign: "./sign.js" } },
+    macAndMasDevDefault: { mac: { target: "dmg" }, masDev: { type: "development" } },
+    // a mas build reads the sign of mac and mas, a masDev build that of masDev too
+    masCascadeBothFilesInMac: { mac: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } }, mas: { provisioningProfile: "p.provisionprofile" } },
+    masDevCascadeIdentityNull: { mac: { identity: null }, masDev: { type: "development" } },
+    masCascadeOneFileEach: { mac: { entitlements: "e.plist" }, mas: { entitlementsInherit: "ei.plist" } },
+    masCascadeCustomSignerReplacesMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { sign: "./sign.js" } },
+    masCascadeObjectReplacesMacSigner: { mac: { sign: "./sign.js" }, mas: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
+    masDevCascadeInheritNull: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, masDev: { entitlementsInherit: null } },
     nsisPerMachine: { win: { target: "nsis" }, nsis: { perMachine: true } },
     nsisWebPerMachine: { nsisWeb: { perMachine: true } },
     perMachineFalse: { nsis: { perMachine: false }, nsisWeb: { perMachine: false } },
@@ -1474,7 +1499,7 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     hookUndefinedSuppressors: { cscLink: undefined, win: { sign: { ...hook, publisherName: undefined, certificateFile: undefined }, verifyUpdateCodeSignature: undefined } },
     feedRootObject: { publish: feed },
     feedRootArray: { publish: [{ provider: "github", owner: "o", repo: "r" }, feed] },
-    feedPlatform: { mac: { entitlements: "e.plist", publish: feed } },
+    feedPlatform: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist", publish: feed } },
     feedTargetSection: { nsis: { publish: [feed] } },
     feedMacro: { linux: { publish: [{ provider: "generic", url: "https://u.example.com/?key=${env.KEY}" }] } },
     feedNoQuery: { publish: { provider: "generic", url: "https://u.example.com/app" } },
@@ -1538,11 +1563,14 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     forceCodeSigning: { forceCodeSigning: true },
     forceCodeSigningWin: { win: { forceCodeSigning: true } },
     forceCodeSigningFalse: { forceCodeSigning: false, linux: { forceCodeSigning: "true" } },
+    macNotarizeTrue: { forceCodeSigning: true, mac: { notarize: true, sign: { identity: null } } },
+    // the build reads notarize of the mac section only
+    macNotarizeNotTrue: { mac: { notarize: false, sign: { identity: null } }, mas: { notarize: true, sign: { identity: null } }, masDev: { notarize: true, identity: null } },
     v26AllButEntitlements: {
       snap: { base: "custom", publish: feed },
       win: { signtoolOptions: { sign: "./sign.js" }, target: "nsis-web:x64", signExecutable: true },
       nsisWeb: { perMachine: true },
-      mac: { target: "dmg", entitlements: "e.plist", hardenedRuntime: true },
+      mac: { target: "dmg", entitlements: "e.plist", entitlementsInherit: "ei.plist", hardenedRuntime: true },
       asarUnpack: ["x"],
     },
   }
@@ -1575,12 +1603,14 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     for (const advisory of [
       NSIS_WEB_ADVISORY,
       MAC_ENTITLEMENTS_ADVISORY,
+      MAS_ENTITLEMENTS_ADVISORY,
       NSIS_PER_MACHINE_UPDATE_ADVISORY,
       WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY,
       WIN_PUBLISHER_NAME_DN_ADVISORY,
       FEED_QUERY_ADVISORY,
       GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
       FORCE_CODE_SIGNING_ADVISORY,
+      MAC_NOTARIZE_TRUE_ADVISORY,
     ]) {
       expect(results.some(it => it.includes(advisory))).toBe(true)
       expect(results.some(it => !it.includes(advisory))).toBe(true)
@@ -1597,15 +1627,49 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
 
 describe("migrateProgrammaticSource — forceCodeSigning advisory", () => {
   // mas and masDev apply their forceCodeSigning to the Mac App Store targets
-  test.each([`{ mas: { forceCodeSigning: true, sign: { entitlements: "e.plist" } } }`, `{ masDev: { forceCodeSigning: (true), sign: { entitlements: "e.plist" } } }`])(
-    "%s emits the advisory",
-    body => {
-      expectAdvisories(body, [FORCE_CODE_SIGNING_ADVISORY])
-    }
-  )
+  test.each([
+    `{ mas: { forceCodeSigning: true, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } }`,
+    `{ masDev: { forceCodeSigning: (true), sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } }`,
+  ])("%s emits the advisory", body => {
+    expectAdvisories(body, [FORCE_CODE_SIGNING_ADVISORY])
+  })
 
   test.each([`{ forceCodeSigning: process.env.SIGN === "1" }`, `{ win: { forceCodeSigning: true, ...base } }`, `{ linux: base }`])("%s is not read as true", body => {
     expectAdvisories(body, [], "const base = { forceCodeSigning: true }\n")
+  })
+})
+
+describe("migrateProgrammaticSource — mac.notarize: true advisory", () => {
+  test.each([`{ mac: { notarize: true, identity: null } }`, `{ mac: { notarize: (true), sign: { identity: null } } }`])("%s emits the advisory", body => {
+    expectAdvisories(body, [MAC_NOTARIZE_TRUE_ADVISORY])
+  })
+
+  test.each([`{ mac: { notarize: process.env.NOTARIZE === "1", identity: null } }`, `{ mac: { identity: null, notarize: true, ...base } }`, `{ mac: shared }`])(
+    "%s is not read as true",
+    body => {
+      expectAdvisories(body, [], "const base = {}\nconst shared = { notarize: true, identity: null }\n")
+    }
+  )
+})
+
+describe("migrateProgrammaticSource — default-entitlements advisory", () => {
+  // a custom signer receives the defaults in optionsForFile; a JS config usually passes a function or an imported module
+  test.each([
+    "{ mac: { sign: customSign } }",
+    '{ mac: { sign: require("./sign.js") } }',
+    "{ mac: { async sign(configuration) {} } }",
+    "{ mac: { sign: async configuration => {} } }",
+    "{ mac: { sign: `./sign-${process.platform}.js` } }",
+  ])("the custom signer of %s gets the advisory", body => {
+    expectAdvisories(body, [MAC_ENTITLEMENTS_ADVISORY], "const customSign = async () => {}\n")
+  })
+
+  test.each<[string, string[]]>([
+    ["{ masDev: { sign: customSign } }", [MAS_ENTITLEMENTS_ADVISORY]],
+    ['{ mac: { sign: customSign }, mas: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } }', [MAC_ENTITLEMENTS_ADVISORY]],
+    ['{ mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, masDev: { sign: customSign } }', [MAS_ENTITLEMENTS_ADVISORY]],
+  ])("a custom signer counts for the sections whose build reads it: %s", (body, expected) => {
+    expectAdvisories(body, expected, "const customSign = async () => {}\n")
   })
 })
 

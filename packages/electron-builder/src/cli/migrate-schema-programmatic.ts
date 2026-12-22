@@ -23,10 +23,12 @@ import {
   LINUX_TOOLS_MAC_ADVISORY,
   LINUX_TOOLS_MAC_REMOVED,
   MAC_ENTITLEMENTS_ADVISORY,
+  MAC_NOTARIZE_TRUE_ADVISORY,
   MAC_NULL_MEANS_UNSET_FIELDS,
   MAC_SIGN_FIELDS,
   MAC_SIGN_REMOVED_FIELDS,
   MAC_UNIVERSAL_FIELDS,
+  MAS_ENTITLEMENTS_ADVISORY,
   namesPdbFiles,
   normalizeTargetName,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
@@ -606,6 +608,7 @@ class ConfigCodemod {
     this.ruleInsecureFeedAdvisory(root)
     this.rulePdbFilesPatternsAdvisory(root)
     this.ruleForceCodeSigningAdvisory(root)
+    this.ruleMacNotarizeTrueAdvisory(root)
   }
 
   // ── Rules ───────────────────────────────────────────────────────────────
@@ -711,28 +714,48 @@ class ConfigCodemod {
     }
   }
 
-  // Advisory only. Mirrors migrateConfig: a mac/mas/masDev object that names no entitlements file (at the v26
-  // location or under `sign`) relies on the bundled default, which v27 tightened.
+  // Advisory only. Mirrors migrateConfig: MAC_ENTITLEMENTS_ADVISORY for a mac section and MAS_ENTITLEMENTS_ADVISORY for a mas or masDev
+  // section whose build signs the app or its nested code with electron-builder's defaults: the sign it reads (the build merges the sign of mac,
+  // mas and masDev in this order, up to it) names no entitlements or no entitlementsInherit file, and its identity is not null (skip signing). A
+  // member at the v26 location goes over the one under `sign`, as the migration moves it there. A sign that is not an object literal, null or
+  // undefined is a custom signer (a JS config usually passes a function or an imported module), which receives the defaults in optionsForFile.
   private ruleMacEntitlementsAdvisory(root: any): void {
     const ts = this.ts
     const isNullLiteral = (prop: any) => prop != null && ts.isPropertyAssignment(prop) && this.unwrap(prop.initializer).kind === ts.SyntaxKind.NullKeyword
-    const namesEntitlements = (obj: any): boolean => {
-      const prop = obj == null ? null : this.getProp(obj, "entitlements")
-      return prop != null && !isNullLiteral(prop)
-    }
-    // Not signing with electron-builder's defaults at all: a custom signer, or identity: null (skip signing).
-    const bypassesDefaults = (p: any, sign: any): boolean => {
-      const signProp = this.getProp(p, "sign")
-      const custom = signProp != null && ts.isPropertyAssignment(signProp) && sign == null && !isNullLiteral(signProp)
-      return custom || isNullLiteral(this.getProp(p, "identity")) || (sign != null && isNullLiteral(this.getProp(sign, "identity")))
-    }
-    for (const platform of ["mac", "mas", "masDev"]) {
-      const p = this.getObjectProp(root, platform)
-      const sign = p == null ? null : this.getObjectProp(p, "sign")
-      if (p != null && !namesEntitlements(p) && !namesEntitlements(sign) && !bypassesDefaults(p, sign)) {
-        this.advisories.push(MAC_ENTITLEMENTS_ADVISORY)
-        return
+    const cascade = ["mac", "mas", "masDev"]
+    const usesDefaults = (platform: string): boolean => {
+      if (this.getObjectProp(root, platform) == null) {
+        return false
       }
+      // the members of the sign its build reads: the members a section sets go over the ones before them, and a custom signer sets none
+      const members = new Map<string, any>()
+      for (const name of cascade.slice(0, cascade.indexOf(platform) + 1)) {
+        const section = this.getObjectProp(root, name)
+        if (section == null) {
+          continue
+        }
+        const signProp = this.getProp(section, "sign")
+        const signValue = signProp == null ? undefined : this.memberValue(signProp)
+        if (signProp != null && (signValue == null || !(ts.isObjectLiteralExpression(signValue) || this.isNullish(signValue)))) {
+          members.clear()
+          continue
+        }
+        const sign = this.objectLiteral(signValue)
+        for (const member of ["identity", "entitlements", "entitlementsInherit"]) {
+          const prop = this.getProp(section, member) ?? (sign == null ? null : this.getProp(sign, member))
+          if (prop != null) {
+            members.set(member, prop)
+          }
+        }
+      }
+      const names = (member: string) => members.get(member) != null && !isNullLiteral(members.get(member))
+      return !isNullLiteral(members.get("identity")) && !(names("entitlements") && names("entitlementsInherit"))
+    }
+    if (usesDefaults("mac")) {
+      this.advisories.push(MAC_ENTITLEMENTS_ADVISORY)
+    }
+    if (usesDefaults("mas") || usesDefaults("masDev")) {
+      this.advisories.push(MAS_ENTITLEMENTS_ADVISORY)
     }
   }
 
@@ -991,6 +1014,13 @@ class ConfigCodemod {
     const isTrue = (holder: any) => this.propValue(holder, "forceCodeSigning")?.kind === this.ts.SyntaxKind.TrueKeyword
     if (isTrue(root) || ["mac", "mas", "masDev", "win", "linux"].some(platform => isTrue(this.objectLiteral(this.propValue(root, platform))))) {
       this.advisories.push(FORCE_CODE_SIGNING_ADVISORY)
+    }
+  }
+
+  // Advisory only. Mirrors migrateConfig: mac.notarize is literally true (a non-literal value is not read).
+  private ruleMacNotarizeTrueAdvisory(root: any): void {
+    if (this.propValue(this.objectLiteral(this.propValue(root, "mac")), "notarize")?.kind === this.ts.SyntaxKind.TrueKeyword) {
+      this.advisories.push(MAC_NOTARIZE_TRUE_ADVISORY)
     }
   }
 
