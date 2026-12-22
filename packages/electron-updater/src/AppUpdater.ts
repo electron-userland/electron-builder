@@ -105,6 +105,20 @@ function noManifestPublicKeyError(where: string, value: unknown): Error {
   )
 }
 
+function mergeRequestHeaders(defaults: OutgoingHttpHeaders, overrides: AppUpdater["requestHeaders"]): OutgoingHttpHeaders {
+  const headers = { ...defaults, ...overrides }
+  const omitted = new Set<string>()
+  for (const [name, value] of Object.entries(headers)) {
+    if (value == null && Object.hasOwn(overrides ?? {}, name)) {
+      omitted.add(name.toLowerCase())
+    } else if (Array.isArray(value)) {
+      headers[name] = [...value]
+    }
+  }
+  // Only the app can omit a header. An undefined provider default must not remove an app value with a different spelling.
+  return filterHeaders(headers as OutgoingHttpHeaders, (name, value) => value != null && !omitted.has(name.toLowerCase()))
+}
+
 /** `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, for `subject`: what needs `autoUpdater.crossOriginHeaders`. */
 function crossOriginHeadersNotConfiguredError(subject: string): Error {
   return newError(
@@ -493,26 +507,39 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   updateManifestPublicKey: string | Array<string> | null = null
 
   /**
-   *  The request headers.
+   * Headers for update checks and downloads. They override the updater's defaults, including a provider's extra download headers.
+   * Headers a provider sets for its own update info requests and the `Accept` and `Range` of differential downloads take precedence.
+   *
+   * Set an entry to `null` or `undefined` to omit that header (case-insensitive) wherever a value would override it. An empty string
+   * sends an empty value. Omitting `User-Agent` restores the default (`electron-builder`). The HTTP executor always sets
+   * `Cache-Control: no-cache` for update checks and downloads. Without `x-user-staging-id`, staged rollouts still use the local
+   * `.updaterId`. Set `requestHeaders` to `null` to restore the defaults.
+   * @example autoUpdater.requestHeaders = { "x-user-staging-id": null }
    */
-  requestHeaders: OutgoingHttpHeaders | null = null
+  requestHeaders: { [K in keyof OutgoingHttpHeaders]: OutgoingHttpHeaders[K] | null } | null = null
 
   /**
-   *  Shortcut for explicitly adding auth tokens to request headers
+   * Sets `Authorization` in {@link requestHeaders}, replacing any previous value or omission regardless of case.
    */
   addAuthHeader(token: string) {
-    this.requestHeaders = Object.assign({}, this.requestHeaders, {
-      authorization: token,
-    })
+    const headers = { ...this.requestHeaders }
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === "authorization") {
+        delete headers[name]
+      }
+    }
+    headers.authorization = token
+    this.requestHeaders = headers
   }
 
   /**
    * Required: chooses the request headers sent to another origin than the update feed (`Provider.feedBaseUrl`; for private GitHub, the
    * GitHub API), on each request and redirect there. It gets the lowercase names of the request headers about to be sent (never their
    * values) and the hop (`from`, the URL the headers are meant for, and `to`, the URL on the other origin), and returns the names of the ones
-   * to send. The feed's own origin gets every header without asking it. A header left out, such as `Authorization` from `addAuthHeader`, a
-   * custom header from `requestHeaders` or `x-user-staging-id`, stays on the original origin. The headers the updater builds for each request
-   * itself (the default `User-Agent`, `Cache-Control`, the `Accept` it sets and `Range`) are sent whatever it returns.
+   * to send. Headers omitted through {@link requestHeaders} are already absent. The feed's own origin gets every remaining header without
+   * asking it. A header the callback leaves out, such as `Authorization` from `addAuthHeader`, a custom header or `x-user-staging-id`,
+   * stays on the original origin. The headers the updater builds for each request itself (the default `User-Agent`, `Cache-Control`,
+   * the `Accept` it sets and `Range`) are sent whatever the callback returns.
    *
    * Without a function, `checkForUpdates`, `checkForUpdatesAndNotify` and `downloadUpdate` reject (and emit `error`) with
    * `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, also in an unpackaged run that would skip the check, and so does any request to another origin, such as those of the install at launch of an
@@ -884,10 +911,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   private computeFinalHeaders(headers: OutgoingHttpHeaders) {
-    if (this.requestHeaders != null) {
-      Object.assign(headers, this.requestHeaders)
-    }
-    return headers
+    return mergeRequestHeaders(headers, this.requestHeaders)
   }
 
   private async isUpdateAvailable(updateInfo: UpdateInfo): Promise<boolean> {
@@ -1386,16 +1410,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   private computeRequestHeaders(provider: Provider<any>): OutgoingHttpHeaders {
     const fileExtraDownloadHeaders = provider.fileExtraDownloadHeaders
-    if (fileExtraDownloadHeaders != null) {
-      const requestHeaders = this.requestHeaders
-      return requestHeaders == null
-        ? fileExtraDownloadHeaders
-        : {
-            ...fileExtraDownloadHeaders,
-            ...requestHeaders,
-          }
-    }
-    return this.computeFinalHeaders({ accept: "*/*" })
+    return mergeRequestHeaders(fileExtraDownloadHeaders ?? { accept: "*/*" }, this.requestHeaders)
   }
 
   /**
@@ -1420,6 +1435,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * `crossOriginHeaders` returns: the `Accept` that {@link computeRequestHeaders} sets: `*\/*`, or the provider's own.
    */
   protected downloadOwnHeaders(downloadUpdateOptions: DownloadUpdateOptions): OutgoingHttpHeaders {
+    if (acceptHeaderOf(downloadUpdateOptions.requestHeaders) == null) {
+      return {}
+    }
     const fileExtraDownloadHeaders = downloadUpdateOptions.updateInfoAndProvider.provider.fileExtraDownloadHeaders
     return fileExtraDownloadHeaders == null ? { accept: "*/*" } : (acceptHeaderOf(fileExtraDownloadHeaders) ?? {})
   }
@@ -1464,13 +1482,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   /** @internal */
   get isAddNoCacheQuery(): boolean {
-    const headers = this.requestHeaders
     // https://github.com/electron-userland/electron-builder/issues/3021
-    if (headers == null) {
-      return true
-    }
-
-    for (const headerName of Object.keys(headers)) {
+    for (const headerName of Object.keys(mergeRequestHeaders({}, this.requestHeaders))) {
       const s = headerName.toLowerCase()
       if (s === "authorization" || s === "private-token") {
         return false

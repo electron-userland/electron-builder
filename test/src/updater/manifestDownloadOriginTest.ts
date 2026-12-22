@@ -401,6 +401,31 @@ describe("differential downloads use the per-download headers", () => {
     expect(rangeRequestHeaders[0]).toHaveProperty("accept", "*/*")
   })
 
+  test("a download snapshot omits every spelling of a removed header and copies the remaining values", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "generic", url: FEED_URL } as GenericServerOptions)
+    Object.defineProperty(provider, "fileExtraDownloadHeaders", { value: Object.freeze({ "x-tenant": undefined }) })
+    const values = ["a", "b"]
+    const headers = Object.freeze({ Foo: "v", foo: null, bar: null, Bar: "v", "X-Tenant": "acme", Empty: "", Zero: 0, List: values })
+    updater.requestHeaders = headers
+    const options = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe"))
+    values.push("c")
+
+    expect(updater.requestHeaders).toBe(headers)
+    expect(options.requestHeaders).toStrictEqual({ "X-Tenant": "acme", Empty: "", Zero: 0, List: ["a", "b"] })
+  })
+
+  test("private GitHub: omitted download headers stay omitted on another origin even after requestHeaders changes", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "github", owner: "owner", repo: "repo", token: "t" } as GithubOptions)
+    updater.requestHeaders = { Accept: null, Authorization: undefined }
+    const options = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe"))
+    updater.requestHeaders = null
+
+    expect(options.requestHeaders).toStrictEqual({})
+    expect((updater as any).downloadRequestHeaders(new URL("https://objects.example.net/app.exe"), options)).toStrictEqual({})
+  })
+
   // its feed is the GitHub API, whose asset URLs need the token
   test("private GitHub: the request headers go to the API's asset URLs, only the download's own Accept elsewhere", async ({ tmpDir, expect }) => {
     const updater = await setUpUpdater(await createNsisUpdater("1.0.0"), tmpDir)

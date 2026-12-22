@@ -34,17 +34,18 @@ describe("autoUpdater.crossOriginHeaders", () => {
     const root = await tmpDir.getTempDir({ prefix: "cross-origin-headers-server" })
     const { server, port } = await createLocalServer(root)
     servers.push(server)
-    const requests: Array<{ pathname: string; headers: IncomingHttpHeaders }> = []
+    const requests: Array<{ pathname: string; headers: IncomingHttpHeaders; rawHeaders: string[] }> = []
     server.on("request", (request: IncomingMessage) => {
-      requests.push({ pathname: new URL(request.url ?? "/", "http://localhost").pathname, headers: request.headers })
+      requests.push({ pathname: new URL(request.url ?? "/", "http://localhost").pathname, headers: request.headers, rawHeaders: request.rawHeaders })
     })
     const url = `http://127.0.0.1:${port}`
     return { url, origin: new URL(url).origin, requests, write: (name: string, content: string | Buffer) => fsExtra.outputFile(path.join(root, name), content) }
   }
 
-  function channelYml(installerUrl: string) {
+  function channelYml(installerUrl: string, stagingPercentage?: number) {
     return serializeToYaml({
       version: "1.1.0",
+      stagingPercentage,
       files: [{ url: installerUrl, sha512: INSTALLER_SHA512, size: INSTALLER.length }],
       releaseDate: "2024-01-01T00:00:00.000Z",
     })
@@ -70,10 +71,13 @@ describe("autoUpdater.crossOriginHeaders", () => {
     )
   }
 
-  // a server that redirects every request to `target`, a fixed URL on another origin (never built from the request)
-  async function redirectTo(target: string): Promise<string> {
-    const redirector = createServer((_request, response) => {
-      response.writeHead(302, { location: target })
+  // Redirect the channel file and installer to a fixed origin.
+  async function redirectTo(origin: string) {
+    const requests: IncomingMessage[] = []
+    const redirector = createServer((request, response) => {
+      requests.push(request)
+      const file = request.url?.startsWith(`/${INSTALLER_NAME}`) ? INSTALLER_NAME : "latest.yml"
+      response.writeHead(302, { location: `${origin}/${file}` })
       response.end()
     })
     servers.push(redirector)
@@ -82,8 +86,124 @@ describe("autoUpdater.crossOriginHeaders", () => {
     if (address == null || typeof address === "string") {
       throw new Error("the redirecting server has no port")
     }
-    return `http://127.0.0.1:${address.port}`
+    return { url: `http://127.0.0.1:${address.port}`, requests }
   }
+
+  function droppedNotices(logger: ReturnType<typeof makeLogger>): Array<string> {
+    return logger.warns.filter(it => it.startsWith("autoUpdater.crossOriginHeaders left out"))
+  }
+
+  describe("autoUpdater.requestHeaders", () => {
+    const stagingId = "00000000-0000-4000-8000-000040000000" // 25% of the rollout
+
+    test("an empty staging header sends an empty value, resetting requestHeaders restores the default", async ({ tmpDir, expect }) => {
+      const { updater, feed } = await createUpdater(tmpDir)
+      await updater.checkForUpdates()
+      updater.requestHeaders = { "x-user-staging-id": "" }
+      await updater.checkForUpdates()
+      updater.requestHeaders = { "x-user-staging-id": null }
+      await updater.checkForUpdates()
+      updater.requestHeaders = null
+      await updater.checkForUpdates()
+
+      const id = feed.requests[0].headers["x-user-staging-id"]
+      expect(id).toBeTruthy()
+      expect(feed.requests.map(it => it.headers["x-user-staging-id"])).toEqual([id, "", undefined, id])
+    })
+
+    for (const [name, value] of [
+      ["x-user-staging-id", null],
+      ["X-User-Staging-Id", undefined],
+    ] as const) {
+      test(`${name}: ${value} keeps staged rollouts local across checks, downloads and redirects`, async ({ tmpDir, expect }) => {
+        const host = await serve(tmpDir)
+        const feed = await redirectTo(host.url)
+        const updater = await createNsisUpdater("1.0.0")
+        const idFile = path.join((updater as any).app.userDataPath, ".updaterId")
+        await fsExtra.outputFile(idFile, stagingId)
+        updater.updateConfigPath = await writeUpdateConfig({ provider: "generic", url: feed.url })
+        updater.autoDownload = false
+        updater.requestHeaders = { [name]: value, accept: null }
+        const logger = makeLogger()
+        updater.logger = logger
+        const crossOriginHeaders = vi.fn((_names: string[]) => [])
+        updater.crossOriginHeaders = crossOriginHeaders
+        ;(updater as any).httpExecutor = new TestNodeHttpExecutor((updater as any).crossOriginHeaderPolicy)
+
+        await host.write("latest.yml", channelYml(INSTALLER_NAME, 10))
+        expect((await updater.checkForUpdates())!.isUpdateAvailable).toBe(false)
+        await host.write("latest.yml", channelYml(INSTALLER_NAME, 50))
+        await host.write(INSTALLER_NAME, INSTALLER)
+        expect((await updater.checkForUpdates())!.isUpdateAvailable).toBe(true)
+        await updater.downloadUpdate()
+
+        expect(await fsExtra.readFile(idFile, "utf8")).toBe(stagingId)
+        expect(feed.requests).toHaveLength(3)
+        expect(host.requests.map(it => it.pathname)).toEqual(["/latest.yml", "/latest.yml", `/${INSTALLER_NAME}`])
+        for (const { rawHeaders } of [...feed.requests, ...host.requests]) {
+          const names = rawHeaders.filter((_, index) => index % 2 === 0).map(it => it.toLowerCase())
+          expect(names).not.toContain("x-user-staging-id")
+          expect(names).not.toContain("accept")
+        }
+        expect(crossOriginHeaders).toHaveBeenCalledTimes(3)
+        for (const [names] of crossOriginHeaders.mock.calls) {
+          expect(names).not.toContain("x-user-staging-id")
+          expect(names).not.toContain("accept")
+        }
+        expect(droppedNotices(logger)).toEqual([])
+      })
+    }
+
+    test("omitting Accept keeps the GitHub provider's JSON Accept for the release lookup", async ({ tmpDir, expect }) => {
+      const { updater, feed } = await createUpdater(tmpDir)
+      const releases = "owner/repo/releases"
+      const latest = `api/v3/repos/${releases}/latest`
+      const channel = `${releases}/download/v1.1.0/latest.yml`
+      await feed.write(`${releases}.atom`, `<feed><entry><link href="/${releases}/tag/v1.1.0"/></entry></feed>`)
+      await feed.write(latest, JSON.stringify({ tag_name: "v1.1.0" }))
+      await feed.write(channel, channelYml(INSTALLER_NAME))
+      updater.setFeedURL({ provider: "github", owner: "owner", repo: "repo", protocol: "http", host: new URL(feed.url).host })
+      updater.requestHeaders = { accept: null }
+
+      await updater.checkForUpdates()
+
+      expect(feed.requests.find(it => it.pathname === `/${latest}`)?.headers.accept).toBe("application/json")
+      expect(feed.requests.find(it => it.pathname === `/${channel}`)?.headers).not.toHaveProperty("accept")
+    })
+
+    test("an omitted Accept is not added back on a full download to another origin", async ({ tmpDir, expect }) => {
+      const cdn = await serve(tmpDir)
+      await cdn.write(INSTALLER_NAME, INSTALLER)
+      const { updater } = await createUpdater(tmpDir, () => `${cdn.url}/${INSTALLER_NAME}`)
+      updater.requestHeaders = { accept: null }
+      await updater.checkForUpdates()
+      await updater.downloadUpdate()
+      expect(cdn.requests).toHaveLength(1)
+      expect(cdn.requests[0].headers).not.toHaveProperty("accept")
+    })
+
+    test("addAuthHeader replaces a previous omission and preserves other omissions", async ({ tmpDir, expect }) => {
+      const { updater, feed } = await createUpdater(tmpDir)
+      updater.requestHeaders = Object.freeze({ Authorization: null, "X-User-Staging-Id": null, "Private-Token": undefined })
+      updater.addAuthHeader("Bearer new")
+      expect(updater.requestHeaders).toStrictEqual({ authorization: "Bearer new", "X-User-Staging-Id": null, "Private-Token": undefined })
+      expect(updater.isAddNoCacheQuery).toBe(false)
+      await updater.checkForUpdates()
+      expect(feed.requests[0].headers.authorization).toBe("Bearer new")
+      expect(feed.requests[0].headers).not.toHaveProperty("x-user-staging-id")
+    })
+
+    test("an omission after addAuthHeader removes the token and restores the no-cache query", async ({ tmpDir, expect }) => {
+      const { updater, feed } = await createUpdater(tmpDir)
+      updater.requestHeaders = { ...updater.requestHeaders, Authorization: null, "Private-Token": undefined }
+      expect(updater.isAddNoCacheQuery).toBe(true)
+      await updater.checkForUpdates()
+      expect(feed.requests[0].headers).not.toHaveProperty("authorization")
+      expect(feed.requests[0].headers).not.toHaveProperty("private-token")
+      updater.requestHeaders = { "Private-Token": "token" }
+      expect(updater.isAddNoCacheQuery).toBe(false)
+    })
+  })
 
   describe("is required", () => {
     const notConfigured: ReadonlyArray<readonly [string, unknown]> = [
@@ -278,10 +398,6 @@ describe("autoUpdater.crossOriginHeaders", () => {
 
   // a host or CDN that starts redirecting to a new origin shows up in the log: names and origins only, once per origin
   describe("announces the headers it leaves out", () => {
-    function droppedNotices(logger: ReturnType<typeof makeLogger>): Array<string> {
-      return logger.warns.filter(it => it.startsWith("autoUpdater.crossOriginHeaders left out"))
-    }
-
     test("once per origin, with the header names and both origins, never a value", async ({ tmpDir, expect }) => {
       const first = await serve(tmpDir)
       const second = await serve(tmpDir)
@@ -440,7 +556,7 @@ describe("autoUpdater.crossOriginHeaders", () => {
     async function createUpdaterWithRedirectedPendingInstall(tmpDir: TmpDir) {
       const channelHost = await serve(tmpDir)
       await channelHost.write("latest.yml", channelYml(INSTALLER_NAME))
-      const feedUrl = await redirectTo(`${channelHost.url}/latest.yml`)
+      const { url: feedUrl } = await redirectTo(channelHost.url)
       const updater = await createNsisUpdater("1.0.0")
       updater.updateConfigPath = await writeUpdateConfig({ provider: "generic", url: feedUrl })
       updater.autoDownload = false
