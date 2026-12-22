@@ -489,7 +489,7 @@ All macOS code-signing options live inside a single `sign` object on `mac` (and 
 { "mac": { "sign": { "identity": "Developer ID Application: My Company (TEAMID)", "hardenedRuntime": true, "ignore": ["**/*.txt"] } } }
 ```
 
-To skip signing, use `mac.sign.identity: null` (or `mac.sign: null`). The same structure applies to `mas` and `masDev`.
+To skip signing, use `mac.sign.identity: null` (or `mac.sign: null`); on the command line, `-c.mac.sign.identity=null`. The same structure applies to `mas` and `masDev`.
 
 In v26, `mac.sign: null` meant "no custom signer" and the app was still signed; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev`; a build that still has it skips signing with a warning that links here.
 
