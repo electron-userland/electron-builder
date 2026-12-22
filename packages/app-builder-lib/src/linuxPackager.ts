@@ -28,8 +28,8 @@ function warnAboutDesktopFieldCodes(executableArgs: Array<string> | Nullish): vo
   }
   log.warn(
     { fieldCodes: fieldCodes.join(", "), solution: "remove the field code from executableArgs: the .desktop Exec key passes the opened files to the app as %U" },
-    "linux.executableArgs contains desktop-entry field codes, which are no longer expanded. " +
-      "In v27 executableArgs are injected into the generated *-launcher script and quoted, so these reach your app as literal arguments. " +
+    "linux.executableArgs contains desktop-entry field codes, which are not expanded: " +
+      "since electron-builder v27, executableArgs are injected into the generated *-launcher script and quoted, so these reach your app as literal arguments. " +
       "See https://www.electron.build/docs/migration/v27-runtime-changes#linux-launcher-entrypoint"
   )
 }
