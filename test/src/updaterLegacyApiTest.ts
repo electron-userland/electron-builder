@@ -72,7 +72,7 @@ describe("AppUpdater source contract", () => {
     const source = await read("AppUpdater.ts")
     expect(source).toContain("get autoInstallOnAppQuit()")
     expect(source).toContain("set autoInstallOnAppQuit(")
-    expect(source).toContain("removed in v28")
+    expect(source).toContain("removed in electron-updater 8")
   })
 
   test("AppUpdater declares the positional quitAndInstall normalizer", async () => {
@@ -91,7 +91,7 @@ describe("AppUpdater source contract", () => {
     const source = await read("AppUpdater.ts")
     expect(source).toContain("withLegacyArrayCompat")
     expect(source).toContain("Symbol.iterator")
-    expect(source).toContain("removed in v28")
+    expect(source).toContain("removed in electron-updater 8")
   })
 })
 

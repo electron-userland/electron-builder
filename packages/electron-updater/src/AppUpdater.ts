@@ -204,7 +204,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    *   explicitly at a moment the app controls.
    * - `"manual"` — never auto-install; the downloaded update stays cached until an explicit `quitAndInstall()`.
    *
-   * `"onNextLaunch"` is planned to become the DEFAULT in v28 to resolve this class of bug once and for all.
+   * `"onNextLaunch"` is planned to become the DEFAULT in electron-updater 8 to resolve this class of bug once and for all.
    * @default "onQuit"
    */
   autoInstallEvent: AutoInstallEvent = "onQuit"
@@ -231,8 +231,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   cancelQuitOnInstallFailure = false
 
   /**
-   * @deprecated Removed in v27 — use {@link autoInstallEvent}. This accessor is a compatibility shim
-   * and will be deleted in v28.
+   * @deprecated Removed in electron-updater 7 — use {@link autoInstallEvent}. This accessor is a compatibility shim
+   * and will be deleted in electron-updater 8.
    *
    * A boolean cannot express the three install timings, so `autoInstallOnAppQuit` was replaced rather
    * than extended. Without this shim the property assignment silently no-ops on a plain object: an app
@@ -246,9 +246,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   set autoInstallOnAppQuit(value: boolean) {
     const mapped: AutoInstallEvent = value ? "onQuit" : "manual"
     this.limitedLogger("removed-auto-install-on-app-quit").warn(
-      `autoInstallOnAppQuit was removed in electron-updater 7 (electron-builder v27) — use autoInstallEvent instead. ` +
+      `autoInstallOnAppQuit was removed in electron-updater 7 — use autoInstallEvent instead. ` +
         `Mapping autoInstallOnAppQuit = ${value} to autoInstallEvent = "${mapped}". ` +
-        `This compatibility shim is removed in v28. ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
         `https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit`
     )
     this.autoInstallEvent = mapped
@@ -1375,9 +1375,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     const isSilent = typeof options === "boolean" ? options : false
     const isForceRunAfter = legacyIsForceRunAfter === true
     this.limitedLogger("positional-quit-and-install").warn(
-      `quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter }) in electron-updater 7 (electron-builder v27). ` +
+      `quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter }) in electron-updater 7. ` +
         `Interpreting the positional arguments as { isSilent: ${isSilent}, isForceRunAfter: ${isForceRunAfter} }. ` +
-        `This compatibility shim is removed in v28. ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
         `https://www.electron.build/docs/migration/v27-runtime-changes#quitandinstall-takes-an-options-object`
     )
     return { isSilent, isForceRunAfter }
@@ -2096,7 +2096,7 @@ function withRemovedVersionInfo(result: UpdateCheckResult, logger: LimitedLogger
 function withLegacyArrayCompat(result: DownloadExecutorResult, logger: LimitedLogger<Logger>): DownloadExecutorResult {
   const warn = () => {
     logger.warn(
-      "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7 (electron-builder v27), not an array; indexing it ([0], [1]) or destructuring it as an array returns [updateFile, packageFile] until this compatibility shim is removed in v28. " +
+      "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7, not an array; indexing it ([0], [1]) or destructuring it as an array returns [updateFile, packageFile] until this compatibility shim is removed in electron-updater 8. " +
         "Replace `const [updateFile] = await downloadUpdate()` or `files[0]` with `const { updateFile } = await downloadUpdate()`, and `files[1]` with `packageFile`. " +
         "See https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object"
     )

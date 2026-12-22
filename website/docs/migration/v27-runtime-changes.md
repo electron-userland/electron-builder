@@ -397,7 +397,7 @@ CommonJS code keeps `const { autoUpdater } = require("electron-updater")`, on th
 
 **How you'll find out:** **TypeScript error** on `autoUpdater` (typed `AppUpdater`). Plain JavaScript callers, and TypeScript code that calls it on an `NsisUpdater`, `MacUpdater` or Linux updater instance, get a **runtime warning** when they pass booleans.
 
-`AppUpdater.quitAndInstall` takes a single options object, `quitAndInstall({ isSilent, isForceRunAfter, waitUntilNextLaunch })`; electron-updater 6 took the positional booleans `quitAndInstall(isSilent?, isForceRunAfter?)`. TypeScript reports positional booleans on `autoUpdater` as a compile error. In plain JavaScript, and on an `NsisUpdater`, `MacUpdater` or Linux updater instance (whose signatures accept them until v28), `quitAndInstall(isSilent, isForceRunAfter)` is read as `{ isSilent, isForceRunAfter }` and logs a warning:
+`AppUpdater.quitAndInstall` takes a single options object, `quitAndInstall({ isSilent, isForceRunAfter, waitUntilNextLaunch })`; electron-updater 6 took the positional booleans `quitAndInstall(isSilent?, isForceRunAfter?)`. TypeScript reports positional booleans on `autoUpdater` as a compile error. In plain JavaScript, and on an `NsisUpdater`, `MacUpdater` or Linux updater instance (whose signatures accept them until electron-updater 8), `quitAndInstall(isSilent, isForceRunAfter)` is read as `{ isSilent, isForceRunAfter }` and logs a warning:
 
 ```ts
 // Before (v26)
@@ -415,7 +415,7 @@ The next launch installs an update deferred with `waitUntilNextLaunch` by itself
 
 **How you'll find out:** assigning `autoInstallOnAppQuit` **logs a runtime warning**; TypeScript marks it deprecated (no compile error). With the default `"onQuit"`, a quit caused by the OS session ending **logs a runtime warning** that the update is not installed.
 
-The `autoInstallOnAppQuit` boolean on `AppUpdater` is replaced by an enum, **`autoInstallEvent: "manual" | "onQuit" | "onNextLaunch"`** (default `"onQuit"`), as a boolean cannot represent the three states. Until v28 a deprecated `autoInstallOnAppQuit` accessor maps the boolean: assigning `true` sets `autoInstallEvent = "onQuit"` and `false` sets `"manual"`, with a warning, and reading it returns whether `autoInstallEvent` is `"onQuit"`.
+The `autoInstallOnAppQuit` boolean on `AppUpdater` is replaced by an enum, **`autoInstallEvent: "manual" | "onQuit" | "onNextLaunch"`** (default `"onQuit"`), as a boolean cannot represent the three states. Until electron-updater 8, a deprecated `autoInstallOnAppQuit` accessor maps the boolean: assigning `true` sets `autoInstallEvent = "onQuit"` and `false` sets `"manual"`, with a warning, and reading it returns whether `autoInstallEvent` is `"onQuit"`.
 
 | Before | After |
 |---|---|
@@ -431,11 +431,11 @@ autoUpdater.autoInstallOnAppQuit = false
 autoUpdater.autoInstallEvent = "manual"
 ```
 
-With the default `"onQuit"`, the update is installed when the app quits, except on a quit caused by the OS session ending. On Windows that is a shutdown, restart or log off that an app window receives as `session-end` (an app without windows is not covered); on Linux, a shutdown or restart that `powerMonitor` reports as `shutdown`. That quit logs a warning, and the update stays downloaded for the next quit; electron-updater 6 started the install on that quit too. If your users usually end the app by shutting down or logging off, set `autoInstallEvent = "onNextLaunch"`. macOS is not affected: Squirrel.Mac applies the update it staged. `"onNextLaunch"` defers the install to the next launch, so the OS cannot end the installer during session end, and is planned to become the default in v28 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
+With the default `"onQuit"`, the update is installed when the app quits, except on a quit caused by the OS session ending. On Windows that is a shutdown, restart or log off that an app window receives as `session-end` (an app without windows is not covered); on Linux, a shutdown or restart that `powerMonitor` reports as `shutdown`. That quit logs a warning, and the update stays downloaded for the next quit; electron-updater 6 started the install on that quit too. If your users usually end the app by shutting down or logging off, set `autoInstallEvent = "onNextLaunch"`. macOS is not affected: Squirrel.Mac applies the update it staged. `"onNextLaunch"` defers the install to the next launch, so the OS cannot end the installer during session end, and is planned to become the default in electron-updater 8 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
 
 ### `downloadUpdate()` resolves with a `DownloadExecutorResult` object {#downloadupdate-resolves-with-a-downloadexecutorresult-object}
 
-**How you'll find out:** **TypeScript error.** Plain JavaScript code that indexes (`files[0]`) or destructures the result as an array gets the files and a **runtime warning**, once per updater instance, until v28.
+**How you'll find out:** **TypeScript error.** Plain JavaScript code that indexes (`files[0]`) or destructures the result as an array gets the files and a **runtime warning**, once per updater instance, until electron-updater 8.
 
 `AppUpdater.downloadUpdate()` — and `UpdateCheckResult.downloadPromise`, the same promise handed back by `checkForUpdates()` when `autoDownload` is enabled — resolves with a **`DownloadExecutorResult`** object (exported from `electron-updater`) that names both files; electron-updater 6 resolved with a positional `Array<string>`: `[updateFile]`, or `[updateFile, packageFile]` for NSIS *web* installers:
 
@@ -446,7 +446,7 @@ interface DownloadExecutorResult {
 }
 ```
 
-This is a **hard compile break in TypeScript**. In plain JavaScript, indexing (`files[0]`, `files[1]`) and array destructuring return the files in the v26 order until v28 and log a warning; other array use does not work: `files.length` reads `undefined`, and array methods such as `files.forEach(...)` throw a `TypeError`. Update the call sites:
+This is a **hard compile break in TypeScript**. In plain JavaScript, indexing (`files[0]`, `files[1]`) and array destructuring return the files in the v26 order until electron-updater 8 and log a warning; other array use does not work: `files.length` reads `undefined`, and array methods such as `files.forEach(...)` throw a `TypeError`. Update the call sites:
 
 ```ts
 // Before (v26 / electron-updater 6)
@@ -512,7 +512,7 @@ In plain JavaScript, `this._logger` reads the logger, `spawnSyncLog()` returns `
 
 ### `verifyUpdateCodeSignature` renamed to `verifyUpdateFileAuthenticodeSignature`
 
-**How you'll find out:** **Silent.** The old names keep working through deprecated shims until v28. A TypeScript subclass that redeclares `_verifyUpdateCodeSignature` as a class field gets a compile error (TS2610); a plain JavaScript one gets a **runtime warning**, once per updater instance.
+**How you'll find out:** **Silent.** The old names keep working through deprecated shims until electron-updater 8. A TypeScript subclass that redeclares `_verifyUpdateCodeSignature` as a class field gets a compile error (TS2610); a plain JavaScript one gets a **runtime warning**, once per updater instance.
 
 `NsisUpdater.verifyUpdateCodeSignature` is renamed to `verifyUpdateFileAuthenticodeSignature` and returns a result object; electron-updater 6 resolved `null` for success and a `string` for an error:
 
@@ -532,7 +532,7 @@ updater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
   isValid ? { response: "success" } : { response: "failure", message: "why it failed" }
 ```
 
-The old name is kept as a compatibility shim that translates in both directions, so code that uses it keeps working; it is deprecated and **will be removed in v28**. The same applies to the protected `_verifyUpdateCodeSignature` member, renamed to `_verifyUpdateFileAuthenticodeSignature`: code that assigns it or reads it (for example to wrap the default verify function) keeps the v6 contract (`null` when the file is verified, else the failure message) until v28, and a function assigned to it may also resolve the new result object. A subclass that *redeclares* it as a class field shadows that accessor, so the field is not called and a warning is logged once per updater instance. Migrate such a subclass: assign the function to `this._verifyUpdateCodeSignature` in its constructor in place of the field, or rename the field to `_verifyUpdateFileAuthenticodeSignature` and return the new result object.
+The old name is kept as a compatibility shim that translates in both directions, so code that uses it keeps working; it is deprecated and **will be removed in electron-updater 8**. The same applies to the protected `_verifyUpdateCodeSignature` member, renamed to `_verifyUpdateFileAuthenticodeSignature`: code that assigns it or reads it (for example to wrap the default verify function) keeps the v6 contract (`null` when the file is verified, else the failure message) until electron-updater 8, and a function assigned to it may also resolve the new result object. A subclass that *redeclares* it as a class field shadows that accessor, so the field is not called and a warning is logged once per updater instance. Migrate such a subclass: assign the function to `this._verifyUpdateCodeSignature` in its constructor in place of the field, or rename the field to `_verifyUpdateFileAuthenticodeSignature` and return the new result object.
 
 Additively, all updaters gain `AppUpdater.verifyUpdateFile` for app-defined verification of the downloaded file on every path that can lead to an install. See [Custom downloaded-file verification](../features/auto-update.md#custom-downloaded-file-verification).
 

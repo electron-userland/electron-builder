@@ -865,12 +865,12 @@ export function safeGetHeader(response: any, headerKey: string) {
  * Detection is unambiguous: base64-encoded sha512 is always 88 characters ending in "==", so it can never match the
  * strict 128-hex-character pattern (and a wrong pick would only fail closed with ERR_CHECKSUM_MISMATCH).
  *
- * Hex-encoded sha512 manifest values are deprecated and support will be removed in v28 — emit base64 instead.
+ * Hex-encoded sha512 manifest values are deprecated and support will be removed in electron-updater 8 — emit base64 instead.
  */
 export function detectSha512Encoding(sha512: string): BinaryToTextEncoding {
   const isLegacyHex = sha512.length === 128 && /^[0-9a-fA-F]{128}$/.test(sha512)
   if (isLegacyHex) {
-    debug("Deprecation warning: hex-encoded sha512 detected in the update manifest. Hex support is deprecated and will be removed in v28 — emit base64 instead.")
+    debug("Deprecation warning: hex-encoded sha512 detected in the update manifest. Hex support is deprecated and will be removed in electron-updater 8 — emit base64 instead.")
     return "hex"
   }
   return "base64"

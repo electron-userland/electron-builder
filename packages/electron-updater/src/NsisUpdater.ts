@@ -183,7 +183,7 @@ export class NsisUpdater extends BaseUpdater {
    * @deprecated Use `verifyUpdateFileAuthenticodeSignature` instead, which differs in return type.
    * This is a compatibility shim that keeps the old contract: reading it returns a function that resolves null if the file is verified, else
    * the failure message, and a function assigned to it may resolve null, a failure message or a `VerifyUpdateFileResult`.
-   * Shall be deleted in electron-builder v28.
+   * Shall be deleted in electron-updater 8.
    */
   protected get _verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
     return this.verifyUpdateCodeSignature
@@ -218,7 +218,7 @@ export class NsisUpdater extends BaseUpdater {
   /**
    * @deprecated Use verifyUpdateFileAuthenticodeSignature instead, which differs in return type.
    * This is a compatibility shim that keeps the old return type: returns null if verify signature succeeds or returns error message if it failed.
-   * Shall be deleted in electron-builder v28.
+   * Shall be deleted in electron-updater 8.
    */
   get verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
     const implementation = this._verifyUpdateFileAuthenticodeSignature
