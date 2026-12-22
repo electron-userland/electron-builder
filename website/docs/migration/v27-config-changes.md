@@ -15,7 +15,7 @@ electron-builder migrate-schema --dry-run  # preview only
 It rewrites every change marked **Auto ✓** below. See the [walkthrough](./v26-to-v27.md#step-1-run-the-automated-migrator) for flags and serialization caveats.
 :::
 
-**How you'll find out:** a config that sets any removed or moved key here **fails the build** with one error that lists each key, its replacement and a link to its section. Exceptions:
+**How you'll find out:** a config that sets any removed or moved key here **fails the build** with one error that lists each key, its replacement where it has one and a link to its section. Exceptions:
 
 - Flat `files` / `extraResources` / `extraFiles` keys only **warn**; they are applied as their [`fileOptions`](#file-options-fileoptions) counterparts.
 - A GitHub [`tagNamePrefix: ""`](#githuboptions-gitlaboptions-vprefixedtagname) is honored and tags releases `<version>`. It does not fail the build: publishing warns once when the CI tag is `v<version>`, or when the repository's releases have `v`-prefixed tags and none has a bare version tag, and `migrate-schema` prints an advisory.
@@ -32,7 +32,7 @@ It rewrites every change marked **Auto ✓** below. See the [walkthrough](./v26-
 | [`linux.syncDesktopName` removed](#linuxsyncdesktopname-always-synced) | ✓ | Removed automatically. Where `package.json` sets a `desktopName` that differs from `executableName`, the installed `.desktop` file is named after `desktopName`, also when the flag was unset (electron-builder 26 did so only with `syncDesktopName: true`, which was off by default). The build warns once with both names |
 | [`GithubOptions.vPrefixedTagName` removed](#githuboptions-gitlaboptions-vprefixedtagname) | ✓ | Use `tagNamePrefix`; an empty `tagNamePrefix: ""` is honored (electron-builder 26 ignored it) |
 | [`GitlabOptions.vPrefixedTagName` retained](#githuboptions-gitlaboptions-vprefixedtagname) | — | None — it works as in electron-builder 26; the migrator leaves GitLab entries untouched |
-| [Keys electron-builder 26 already rejected](#keys-electron-builder-26-already-rejected) | ✓ | `appImage.systemIntegration`, `npmSkipBuildFromSource`, `helper-bundle-id`, `squirrelWindows.noMsi`, `asar-unpack`, `asar-unpack-dir` and `asar.unpackDir` fail the build, naming their replacement; `migrate-schema` rewrites them |
+| [Keys electron-builder 26 already rejected](#keys-electron-builder-26-already-rejected) | ✓ | `appImage.systemIntegration`, `npmSkipBuildFromSource`, `helper-bundle-id`, `squirrelWindows.noMsi`, `asar-unpack`, `asar-unpack-dir` and `asar.unpackDir` fail the build, naming their replacement where they have one; `migrate-schema` rewrites them |
 | [`squirrelWindows.customSquirrelVendorDir` removed](#squirrelwindowscustomsquirrelvendordir) | — | Supply a custom Squirrel bundle via `toolsets.squirrel` (a `ToolsetCustom` object); `migrate-schema` warns but cannot rewrite it (different bundle layout) |
 | [`.customNsisBinary` / `.customNsisResources` removed](#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis) | partial | Available on `nsis`, `nsisWeb` and `portable` in electron-builder 26; combined and moved to a [NSIS Toolset Bundle](../toolsets.md#custom-nsis-bundle-layout) configured under `toolsets.nsis`. **Manual action required** - [a complete migration guide is available](./v26-to-v27.md#step-4-custom-nsis-migration-guide). A config that sets the removed keys fails the build with a message naming the replacement (`migrate-schema` warns and cannot convert it). |
 | [`toolsets.*: null` rejected; `appimage` `"1.0.2"` retired](#toolsets-null-rejected) | ✓ | `null` entries are removed (unset = `"latest"`: the newest bundle, or the host Wine for `wine`; pin `"0.0.0"` for the bundle electron-builder 26 used); `"1.0.2"` becomes `"1.0.3"` |
@@ -145,7 +145,7 @@ Only the **GitHub** field is removed. On **GitLab**, `vPrefixedTagName` is part 
 
 ### Keys electron-builder 26 already rejected {#keys-electron-builder-26-already-rejected}
 
-electron-builder 26 rejected these keys as well, so a configuration that electron-builder 26 built has none of them. A configuration that sets one fails the build with a message naming its replacement, and `migrate-schema` rewrites them. The hyphenated `asar-unpack` / `asar-unpack-dir` keys and `asar.unpackDir` belong here too: see [ASAR options → `asar`](#asar-options-asar).
+electron-builder 26 rejected these keys as well, so a configuration that electron-builder 26 built has none of them. A configuration that sets one fails the build with a message naming its replacement where it has one, and `migrate-schema` rewrites them. The hyphenated `asar-unpack` / `asar-unpack-dir` keys and `asar.unpackDir` belong here too: see [ASAR options → `asar`](#asar-options-asar).
 
 #### `appImage.systemIntegration` {#appimagesystemintegration}
 
@@ -254,7 +254,7 @@ See [Custom NSIS Migration Guide](./v26-to-v27.md#step-4-custom-nsis-migration-g
 }
 ```
 
-Supplying your own archive works as in electron-builder 26, with one bundle for the binary and the resources.
+As with `customNsisBinary` in electron-builder 26, you supply your own archive with a `url`, `checksum` and `version`, but one bundle holds both the binary and the resources, which electron-builder 26 took as two (`customNsisBinary` and `customNsisResources`).
 
 The `url` field also accepts a `file://` path. A `file://` path to an unpacked bundle directory needs no checksum and is used as-is with no caching; a `file://` path to an archive needs a `checksum`.
 
@@ -267,7 +267,7 @@ The `url` field also accepts a `file://` path. A `file://` path to an unpacked b
 
 ### `toolsets.*: null` rejected; `appimage` `"1.0.2"` retired {#toolsets-null-rejected}
 
-`null` is not a value of the bundled toolsets. `toolsets.appimage`, `archive`, `fpm`, `icons`, `nsis`, `sevenZip`, `squirrel`, `winCodeSign`, `wine` and `wix` take a `ToolsetCustom` object or a version string, and schema validation **rejects `null`**; `toolsets.executables`, which is not a bundle, accepts it. In electron-builder 26, `null` selected the legacy `"0.0.0"` bundle. `migrate-schema` removes `null` entries. An unset toolset resolves to `"latest"`: the newest bundle, or the host Wine (`"system"`) for `toolsets.wine`. Pin `"0.0.0"` to keep what electron-builder 26 used. The `appimage` `"1.0.2"` pin is not offered; `migrate-schema` rewrites it to `"1.0.3"`.
+`null` is not a value of the bundled toolsets. `toolsets.appimage`, `archive`, `fpm`, `icons`, `nsis`, `sevenZip`, `squirrel`, `winCodeSign`, `wine` and `wix` take a `ToolsetCustom` object or a version string, and schema validation **rejects `null`**; `toolsets.executables`, which is not a bundle, accepts it. In electron-builder 26, `null` selected the legacy `"0.0.0"` bundle, or the host Wine for `wine` on Linux. `migrate-schema` removes `null` entries. An unset toolset resolves to `"latest"`: the newest bundle, or the host Wine (`"system"`) for `toolsets.wine`. Pin `"0.0.0"` to keep what electron-builder 26 used. The `appimage` `"1.0.2"` pin is not offered; `migrate-schema` rewrites it to `"1.0.3"`.
 
 What `"latest"` resolves to for each toolset is covered under [Toolset defaults resolve to `"latest"`](./v27-build-changes.md#toolset-defaults-resolve-to-latest-newest-bundle).
 
@@ -553,7 +553,7 @@ win.sign: { type: "signtool" | "hsm" | "pkcs11" | "azure", … } | false | null
 v27 introduces two new signing modes in `win.sign`:
 
 - **`type: "hsm"`** — Hardware Security Module via signtool `/csp /kc` (signtool on Windows; any `toolsets.winCodeSign` except a `"0.0.0"` pin, so the default works).
-- **`type: "pkcs11"`** — PKCS#11 token via osslsigncode, on macOS and Linux hosts with no Windows VM. On Windows hosts, and for AppX packages, use `type: "hsm"` or `type: "signtool"`.
+- **`type: "pkcs11"`** — PKCS#11 token via osslsigncode, on macOS and Linux hosts with no Windows VM. On Windows hosts, and for AppX packages, use `type: "hsm"` or `type: "signtool"`: a macOS or Linux host signs AppX packages with signtool, through the Windows VM that builds them.
 
 ```json5
 {

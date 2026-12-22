@@ -179,11 +179,12 @@ The GitHub repository is auto-detected from `TRAVIS_REPO_SLUG`, `APPVEYOR_REPO_N
 | Variable | Description |
 |---|---|
 | `ELECTRON_BUILDER_CACHE` | Overrides electron-builder's cache directory, which holds the toolsets and the Electron artifacts electron-builder extracts, such as ffmpeg. Must be an **absolute** path. Defaults to `~/Library/Caches/electron-builder` (macOS), `%LOCALAPPDATA%\electron-builder\Cache` (Windows), or `$XDG_CACHE_HOME/electron-builder` / `~/.cache/electron-builder` (Linux). `@electron/get` caches the Electron zip in its own cache root, which this variable does not change: see [Offline / Air-Gapped Builds](./tutorials/offline-air-gapped-builds.md#cache-layout). |
+| `ELECTRON_DOWNLOAD_CACHE_MODE` | The cache mode electron-builder passes to `@electron/get` for the downloads it makes through it, such as the Electron zip: `0` ReadWrite (the default), `1` ReadOnly, `2` WriteOnly (downloads again and replaces the cached copy), `3` Bypass; other values are ignored. See [`ElectronGetOptions.force` removed](./migration/v27-config-changes.md#electrongetoptionsforce-removed). |
 | `ELECTRON_BUILDER_DANGEROUSLY_ALLOW_HTTP` | `true` allows a plain-`http` mirror or download URL on a host other than `localhost`, `127.0.0.1` or `[::1]`; any other value does not. See [the breaking-change note](./migration/v27-build-changes.md#electron_builder_binaries_allow_http-renamed). |
 | `USE_HARD_LINKS` | Set to `"true"` to copy files via hard links where possible (faster, less disk use). Ignored on Windows. |
 
-:::note[Electron mirror is config, not an env var]
-To download Electron from a mirror, configure [`electronGet.mirrorOptions`](./migration/v27-config-changes.md#electrondownload-electronget) in your build config — e.g. `electronGet: { mirrorOptions: { mirror: "https://my-mirror/" } }`. (In v26 this was `electronDownload.mirror`.) See [Configuration](./configuration.md).
+:::note[Electron mirror]
+To download Electron from a mirror, configure [`electronGet.mirrorOptions`](./migration/v27-config-changes.md#electrondownload-electronget) in your build config — e.g. `electronGet: { mirrorOptions: { mirror: "https://my-mirror/" } }`. (In v26 this was `electronDownload.mirror`.) `@electron/get`, which downloads Electron, also reads the `ELECTRON_MIRROR`, `ELECTRON_CUSTOM_DIR` and `ELECTRON_CUSTOM_FILENAME` environment variables: `ELECTRON_MIRROR` takes precedence over `mirrorOptions.mirror`, and the other two set the directory and the file name on a mirror whose layout differs from the default. See [Configuration](./configuration.md).
 :::
 
 ---
@@ -242,7 +243,7 @@ The environment variables that pointed electron-builder at custom build-tool bun
 | `ELECTRON_BUILDER_WINDOWS_KITS_PATH` | Windows Kits directory. Replaced by `toolsets.winCodeSign`. |
 | `SIGNTOOL_PATH` | Path to `signtool.exe`. Replaced by `win.sign` and `toolsets.winCodeSign`. |
 
-A build with one of the removed variables above set fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH`, `ELECTRON_BUILDER_WINDOWS_KITS_PATH` and `ELECTRON_BUILDER_BINARIES_ALLOW_HTTP`, which have no effect and warn.
+A build with one of the removed variables above set to a non-empty value fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH`, `ELECTRON_BUILDER_WINDOWS_KITS_PATH` and `ELECTRON_BUILDER_BINARIES_ALLOW_HTTP`, which have no effect and warn. Set to an empty value, any of them has no effect and warns.
 
 The two signing `USE_SYSTEM_*` variables (`USE_SYSTEM_SIGNCODE`, `USE_SYSTEM_OSSLSIGNCODE`) have **no env-var replacement** — configure signing through [`win.sign`](./migration/v27-config-changes.md#windows-signing-winsign) and the `winCodeSign` toolset. For the full replacement mechanics (archive formats, checksums, `file://` directories), see [Toolset env-var overrides removed](./migration/v27-build-changes.md#toolset-env-var-overrides-removed).
 

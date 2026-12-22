@@ -32,11 +32,11 @@ Each property of `toolsets` corresponds to one downloadable bundle, hosted at [e
 | `wix` | Building `msi` and `msiWrapped` installers (`candle.exe`, `light.exe`, WiX extensions) | `2.0.0` (WiX 3.14.1) |
 
 :::note[Platform notes]
-- **`wine`** is only needed to build **Windows targets on a non-Windows machine**. On Windows it has no effect. It defaults to the **host-installed `wine`** (`"system"`) on both macOS and Linux, so a macOS build needs Wine installed (`brew install --cask wine-stable`) for the `msi`, `msiWrapped` and `squirrel` targets and Azure Trusted Signing; AppX/MSIX and certificate-store signing need a Parallels Windows VM, or PowerShell 7 and Wine. `nsis`, `portable` and the archive targets build without Wine unless the NSIS uninstaller has to be written by running the installer. See [Host Wine](#host-wine) for where it is looked for. `toolsets.wine: "1.0.1"` downloads the Wine 11.0 bundle on macOS when pinned explicitly, but the published bundle ships no PE builtins, so it cannot run Windows tools on its own.
+- **`wine`** is only needed to build **Windows targets on a non-Windows machine**. On Windows it has no effect. It defaults to the **host-installed `wine`** (`"system"`) on both macOS and Linux, so a macOS build needs Wine installed (`brew install --cask wine-stable`) for the `msi`, `msiWrapped` and `squirrel` targets and Azure Trusted Signing; AppX/MSIX and certificate-store signing need a Parallels Windows VM, or PowerShell 7 and Wine. `nsis`, `portable` and the archive targets build without Wine unless the NSIS uninstaller has to be written by running the installer, which runs in a Parallels Windows VM when there is one, else with Wine. See [Host Wine](#host-wine) for where it is looked for. `toolsets.wine: "1.0.1"` downloads the Wine 11.0 bundle on macOS when pinned explicitly, but the published bundle ships no PE builtins, so it cannot run Windows tools on its own.
 - **`winCodeSign`** is used on all platforms (`signtool.exe` on Windows, `osslsigncode` on macOS/Linux).
 - **`squirrel`** is only used by the `squirrelWindows` target. It runs natively on Windows; on macOS/Linux it needs a host-installed `mono` (see [`executables`](#executables)), and `rcedit` (from `winCodeSign`) runs under Wine.
 - **`archive`** ships for Linux x64, arm64 and ia32 and macOS arm64 and x64; its `bin/` goes first on fpm's `PATH`. The bundle needs glibc 2.28 or newer on Linux x64 and arm64, glibc 2.17 or newer on Linux ia32, and macOS 15 or newer, and does not run on musl (e.g. Alpine); on older or musl hosts, set `toolsets.archive: "system"`. Other hosts, and `toolsets.archive: "system"` on any host, use their own tools (`lzip` from [`executables`](#executables)). `rpm`/`rpmbuild` are bundled only on Linux x64 and arm64 and macOS arm64: on **Intel macOS** and **32-bit Linux**, building `rpm` uses the host `rpmbuild` on `PATH` (e.g. `brew install rpm`, `apt-get install rpm`). A custom `archive` bundle must have the same `bin/` layout.
-- **`icons`** has only one published version today, so `"latest"` and the listed version are equivalent.
+- **`icons`** takes one version, `"1.2.3"`, which is what `"latest"` resolves to, so the two are equivalent.
 - **`wix`** `"latest"` is WiX 3.14.1, which builds a native **arm64** MSI for `arm64`; `"0.0.0"` is the legacy WiX 4.0.0.5512 preview bundle, which has no arm64: an `arm64` MSI build with it fails. On macOS/Linux, `candle.exe` and `light.exe` run under Wine with [wine-mono](https://gitlab.winehq.org/wine-mono/wine-mono). If an `msiProjectCreated` hook adds elements in a WiX 4 namespace (for example `http://wixtoolset.org/schemas/v4/wxs/util`), switch it to the WiX 3 one (`http://schemas.microsoft.com/wix/UtilExtension`), or pin `"0.0.0"`; with WiX 3 the build fails with an error that names the namespace.
 :::
 
@@ -65,7 +65,7 @@ toolsets:
 
 ## Pinning the legacy bundle (`"0.0.0"`) {#pinning-the-legacy-bundle}
 
-Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pre-v27 legacy bundle** for that tool. It is the escape hatch if a newer bundle introduces a regression:
+The `winCodeSign`, `nsis`, `appimage`, `wine` and `wix` toolsets accept the sentinel version **`"0.0.0"`**, which selects the **pre-v27 legacy bundle** for that tool. It is the escape hatch if a newer bundle introduces a regression:
 
 ```json5
 {
@@ -364,7 +364,7 @@ v27 **removes** the toolset environment-variable overrides. Replace each with a 
 | `USE_SYSTEM_OSSLSIGNCODE` | Host `osslsigncode` | Configure via [`win.sign`](./features/code-signing/code-signing-win.md) + `winCodeSign` |
 | `USE_SYSTEM_FPM` | Host `fpm` instead of the bundle | `toolsets.fpm: { url }` |
 
-A build with one of them set fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH` and `ELECTRON_BUILDER_WINDOWS_KITS_PATH`, which have no effect and warn.
+A build with one of them set to a non-empty value fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH` and `ELECTRON_BUILDER_WINDOWS_KITS_PATH`, which have no effect and warn. Set to an empty value, any of them has no effect and warns.
 
 ```json5
 { "build": { "toolsets": { "nsis": {
