@@ -147,7 +147,6 @@ The other pages of this section compare electron-builder 27.0.0 and electron-upd
 | [An update deferred with `waitUntilNextLaunch` installs at the next launch](#prerelease-wait-until-next-launch) | Apps written for electron-updater 7.0.0-alpha.5 to alpha.13 | Set `autoInstallEvent = "manual"` to install it at a moment the app controls |
 | [`verifyInstallerSignatureOnLaunch` returns a result object](#prerelease-verify-installer-signature-on-launch) | Updater subclasses written for electron-updater 7.0.0-alpha.5 to alpha.8 | Return `{ response: "success" }`, not `null` |
 | `HttpExecutor.sensitiveHeaderNames` and `HttpExecutor.removeCrossOriginSensitiveHeaders` removed | Custom publishers and providers written for builder-util-runtime 10.0.0-alpha.9 to alpha.13 (electron-builder 27.0.0-alpha.10 to alpha.14, electron-updater 7.0.0-alpha.9 to alpha.13) | Pass a `CrossOriginHeaderPolicy` to the `HttpExecutor` constructor, or call `HttpExecutor.crossOriginHeaders` ([cross-origin header policy](./v27-developer-changes.md#builder-util-runtime-cross-origin-headers)) |
-| [The methods of the exported `autoUpdater` are not bound](#prerelease-autoupdater-unbound-methods) | Apps written for electron-updater 7.0.0-alpha.0 to alpha.17 that pass a method of `autoUpdater` as a callback, e.g. `setInterval(autoUpdater.checkForUpdates, 3600000)` or `ipcMain.handle("check", autoUpdater.checkForUpdates)`: the call throws a `TypeError` | Call the method on the export: `setInterval(() => autoUpdater.checkForUpdates(), 3600000)` |
 | [Reading `_verifyUpdateCodeSignature` returns the electron-updater 6 contract](#prerelease-verify-update-code-signature-read) | `NsisUpdater` subclasses written for electron-updater 7.0.0-alpha.9 to alpha.17 that read `this._verifyUpdateCodeSignature` and expect `{ response }` | Read `this._verifyUpdateFileAuthenticodeSignature` |
 
 ### `toolsets.appimage` `"1.2.0"` withdrawn {#prerelease-appimage-1-2-0}
@@ -177,10 +176,6 @@ electron-updater 7.0.0-alpha.5 to alpha.13 installed an update deferred with `qu
 ### `verifyInstallerSignatureOnLaunch` returns a result object {#prerelease-verify-installer-signature-on-launch}
 
 The protected `BaseUpdater.verifyInstallerSignatureOnLaunch` is new in electron-updater 7. From 7.0.0-alpha.9 it returns `Promise<VerifyUpdateFileResult>`: an override that resolves `null` to mean "verified" is read as a verification failure and blocks every install on next launch. Return `{ response: "success" }`, or `{ response: "failure", message }`.
-
-### The methods of the exported `autoUpdater` are not bound {#prerelease-autoupdater-unbound-methods}
-
-electron-updater 7.0.0-alpha.0 to alpha.17 bound each method read from `autoUpdater` to the updater. The `autoUpdater` export of electron-updater 7.0.0 forwards every operation to the updater, and, as in electron-updater 6, a method read from it is not bound: a callback such as `setInterval(autoUpdater.checkForUpdates, 3600000)` or `ipcMain.handle("check", autoUpdater.checkForUpdates)` throws a `TypeError` when it runs. Call the method on the export: `setInterval(() => autoUpdater.checkForUpdates(), 3600000)`.
 
 ### Reading `_verifyUpdateCodeSignature` returns the electron-updater 6 contract {#prerelease-verify-update-code-signature-read}
 
