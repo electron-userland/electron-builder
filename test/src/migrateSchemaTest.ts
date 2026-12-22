@@ -1029,6 +1029,47 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(result.migrated.mas).toEqual({ sign: { identity: "X" } })
     expect(result.warnings).toEqual([])
   })
+
+  // identity: null skips signing (v26 returned before calling the signer) and a null that means "unset" is removed: neither needs a sign object
+  test("a section that sets only those nulls takes the usual path: identity: null moves into sign, a null that means unset is removed", () => {
+    const skipped = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null } })
+    expect(skipped.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(skipped.changes.map(c => c.description)).toEqual(["moved mas.identity → mas.sign.identity"])
+    expect(skipped.warnings).toEqual([])
+
+    const unset = migrateConfig({ mac: { sign: "./sign.js" }, mas: { provisioningProfile: null } })
+    expect(unset.migrated.mas).toEqual({})
+    expect(unset.changes.map(c => c.description)).toEqual(['removed mas.provisioningProfile: null (null meant "unset" in v26; the v27 option does not accept null)'])
+    expect(unset.warnings).toEqual([])
+  })
+
+  test("next to a field set to a value, a null that means unset is removed and the other fields are kept with the warning", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null, entitlements: "build/mas.plist", provisioningProfile: null } })
+    expect(result.migrated.mas).toEqual({ identity: null, entitlements: "build/mas.plist" })
+    expect(result.changes.map(c => c.key)).toEqual(["mas.provisioningProfile"])
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signer and mas sets [identity, entitlements]: a mas.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object.",
+    ])
+  })
+
+  // the v27 sign object takes entitlements: null, so moving it would replace the custom signer
+  test("another null field is kept with the warning", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { entitlements: null } })
+    expect(result.migrated.mas).toEqual({ entitlements: null })
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signer and mas sets [entitlements]: a mas.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object.",
+    ])
+  })
+
+  // the bare mas.sign: null is removed, but in v26 it kept the custom signer of mac away from masDev (deepAssign assigns null)
+  test("masDev next to a mas.sign: null does not inherit the custom signer of mac, so its fields move into its sign", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: null }, masDev: { provisioningProfile: "build/dev.provisionprofile" } })
+    expect(result.migrated.mas).toEqual({})
+    expect(result.migrated.masDev).toEqual({ sign: { provisioningProfile: "build/dev.provisionprofile" } })
+    expect(result.warnings).toEqual([])
+  })
 })
 
 describe("migrateConfig — mac universal consolidation", () => {
