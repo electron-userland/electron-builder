@@ -1,6 +1,11 @@
 import { Platform } from "app-builder-lib"
 import { assertElectronArchSupported } from "app-builder-lib/src/electron/electronArchSupport"
 import { Arch, InvalidConfigurationError } from "builder-util"
+import { afterEach, vi } from "vitest"
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 const check =
   (platform: Platform, arch: Arch, electronVersion: string, config: any = {}) =>
@@ -55,12 +60,8 @@ describe("assertElectronArchSupported", () => {
       })
 
       test("downgraded to a warning when the ELECTRON_MIRROR env var is set", ({ expect }) => {
-        process.env.ELECTRON_MIRROR = "https://mirror.example.com/electron/"
-        try {
-          expect(check(platform, arch, "44.0.0")).not.toThrow()
-        } finally {
-          delete process.env.ELECTRON_MIRROR
-        }
+        vi.stubEnv("ELECTRON_MIRROR", "https://mirror.example.com/electron/")
+        expect(check(platform, arch, "44.0.0")).not.toThrow()
       })
     })
   }
