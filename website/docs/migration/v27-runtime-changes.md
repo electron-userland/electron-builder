@@ -60,7 +60,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [Flatpak default permissions leave out the notifications talk-name](#flatpak-default-permissions) | Warns | Only without `flatpak.finishArgs`, and unless the base is `org.electronjs.Electron2.BaseApp` before `23.08` (the default is `26.08`; any other `base` gets no talk-name either): notifications go through the notification portal. Where the desktop has no portal backend for notifications (e.g. sway with only `xdg-desktop-portal-wlr`) they do not appear — add `--talk-name=org.freedesktop.Notifications` to `finishArgs`, or users run `flatpak override --user --talk-name=org.freedesktop.Notifications <id>` |
 | [Flatpak: file association MIME types are declared](#flatpak-mime-types) | Silent | Set `mimeType` in `fileAssociations` only for a type of your own; list standard types such as `text/markdown` in `linux.mimeTypes` |
 | [Flatpak: `useWaylandFlags` follows the Electron version](#flatpak-wayland-flags) | Warns | Only with `flatpak.useWaylandFlags`: Electron 16 to 37 get `--ozone-platform=wayland` alone; add `--enable-features=UseOzonePlatform` to `flatpak.executableArgs` if the app needs it |
-| [Snap core24: no `allow-sandbox` by default](#snap-core24-no-allow-sandbox-by-default) | Warns | None for most apps, and none after electron-builder 26.18: default core24 snaps launch with `--no-sandbox` and pass Snap Store review; vetted publishers request `allow-sandbox` explicitly |
+| [Snap core24: no `allow-sandbox` by default](#snap-core24-no-allow-sandbox-by-default) | Build log (info) | None for most apps, and none when upgrading from 26.18: default core24 snaps launch with `--no-sandbox` and pass Snap Store review; vetted publishers request `allow-sandbox` explicitly |
 | [Snap core24: `"default"` in `plugs` merges the full default set](#snap-core24-default-in-plugs-merges-the-full-default-set) | Warns | `["default", …]` adds `browser-support` too (and, without the `gnome` extension, the content-snap plugs); list plugs without `"default"` to replace the defaults |
 
 ---
@@ -772,9 +772,9 @@ With `flatpak.useWaylandFlags`, the app gets `--ozone-platform=wayland` alone in
 
 ### Snap core24: no `allow-sandbox` by default {#snap-core24-no-allow-sandbox-by-default}
 
-**How you'll find out:** **Warns during the build** once.
+**How you'll find out:** **Info log only.** A core24 build that leaves `snapcraft.core24.plugs` unset logs once, with a link here, that the snap requests plain `browser-support` and the app is launched with `--no-sandbox`.
 
-When `snapcraft.core24.plugs` is unset, core24 snaps request the plain `browser-support` interface, as electron-builder 26.18 does. electron-builder 26.17 and earlier requested `browser-support` with `allow-sandbox: true`, which the Snap Store reserves for vetted publishers (browsers), so store review rejected those uploads. Without `allow-sandbox` the app is launched with `--no-sandbox` and the setuid `chrome-sandbox` helper is left out of the snap, as with the legacy bases (core18/core20/core22), and snap confinement isolates the app. The build logs a one-time warning about it.
+When `snapcraft.core24.plugs` is unset, core24 snaps request the plain `browser-support` interface, as electron-builder 26.18 does. electron-builder 26.12 to 26.17 requested `browser-support` with `allow-sandbox: true`, which the Snap Store reserves for vetted publishers (browsers), so store review rejected those uploads. Without `allow-sandbox` the app is launched with `--no-sandbox` and the setuid `chrome-sandbox` helper is left out of the snap, as with the legacy bases (core18/core20/core22), and snap confinement isolates the app. The build logs this once at info level.
 
 **No action is required for most apps.** If your publisher has been granted `allow-sandbox`, request it explicitly to keep Chromium's sandbox:
 

@@ -272,16 +272,15 @@ export function warnAboutAllowSandboxPlugs(rootPlugs: Record<string, any> | Null
   )
 }
 
-/** v27 behaviour-change notice: default core24 plugs no longer keep Chromium's sandbox. */
-export function warnAboutCore24NoSandboxDefault(scope: object): void {
-  warnOncePerBuild(
-    "core24-no-sandbox-default",
-    scope,
-    { reason: "the Snap Store rejects allow-sandbox from non-vetted publishers", solution: "no action needed unless you are a vetted publisher" },
-    `snapcraft.core24 now requests the plain browser-support interface by default (electron-builder <= 26 added "allow-sandbox: true", which the Snap Store rejects for most publishers). ` +
-      "The app is launched with --no-sandbox and chrome-sandbox is left out of the snap; snap confinement isolates the app instead. " +
-      `See ${CORE24_NO_ALLOW_SANDBOX_DOCS}`
-  )
+/** Logs once per build, at info level, that a core24 snap with the generated plugs runs with --no-sandbox under snap confinement. */
+export function logCore24NoSandboxDefault(scope: object): void {
+  log
+    .once("snap-plugs:core24-no-sandbox-default", scope)
+    .info(
+      { reason: "snapcraft.core24.plugs is unset" },
+      "the core24 snap requests the plain browser-support interface: the app is launched with --no-sandbox, chrome-sandbox is left out of the snap, " +
+        `and snap confinement isolates the app. See ${CORE24_NO_ALLOW_SANDBOX_DOCS}`
+    )
 }
 
 /** v27 behaviour-change notice: `"default"` in core24 `plugs` now expands to the full default set. */
