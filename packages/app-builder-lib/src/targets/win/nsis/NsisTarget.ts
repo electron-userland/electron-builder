@@ -452,7 +452,7 @@ export class NsisTarget extends Target {
       defines.REQUEST_EXECUTION_LEVEL = requestExecutionLevel || "user"
 
       // https://github.com/electron-userland/electron-builder/issues/5764
-      if (typeof unpackDirName === "string" || !unpackDirName) {
+      if (typeof unpackDirName !== "boolean") {
         defines.UNPACK_DIR_NAME = unpackDirName || generateKsuid()
       }
 
