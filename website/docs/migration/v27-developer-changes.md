@@ -19,6 +19,7 @@ Changes that only matter if you write code that plugs into electron-builder: bui
 | [`devMetadata` / `extraMetadata` in `PackagerOptions` removed](#devmetadata-extrametadata-programmatic-packageroptions) | Fails build | Use `config` / `config.extraMetadata` |
 | [`PlatformPackager.info` & `platformSpecificBuildOptions` now `protected`](#programmatic-plugin-author-api-changes) | TS error | Plugin authors: hard break — `.info` no longer compiles externally; use the new pass-through getters |
 | [Other `PlatformPackager` and `MacPackager` signatures](#other-platformpackager-and-macpackager-signatures) | TS error | Update code that calls or overrides `doSignAfterPack`, `applyCommonInfo`, `doSign` or `signMas`, or passes `normalizeNfd` to the `AppInfo` constructor |
+| [Custom electron-updater subclasses](#custom-electron-updater-subclasses) | TS error; silent for a `doInstall` override | Subclasses of `NsisUpdater`, `DebUpdater`, `RpmUpdater`, `PacmanUpdater` or another updater: see [changed protected members](./v27-runtime-changes.md#updater-subclass-protected-members) on the Runtime page |
 | [Renamed type exports (`ElectronDownloadOptions`, `WindowsAzureSigningConfiguration`, …)](#renamed-type-exports) | TS error | Import the new names — no compat aliases |
 | [`SnapOptions`, `CustomNsisBinary`, `getUserDefinedCacheDir` and `resolveEnvToolsetPath` exports removed](#removed-exports) | TS error, import error | Type the `snapcraft` config with `SnapcraftOptions` (app-builder-lib) or `Configuration["snapcraft"]`; use `ToolsetCustom` for `toolsets.nsis`; read `process.env.ELECTRON_BUILDER_CACHE` |
 | [builder-util-runtime: a cross-origin header policy per `HttpExecutor`](#builder-util-runtime-cross-origin-headers) | — | None: new, optional APIs. Pass a `CrossOriginHeaderPolicy` to an `HttpExecutor`'s constructor to choose the headers a redirect to another origin sends |
@@ -149,6 +150,14 @@ External consumers should use the two new public helpers instead:
 **How you'll find out:** **TypeScript error**; in plain JavaScript the arguments of `doSignAfterPack` shift.
 
 `doSignAfterPack` takes `platformType` as its fourth parameter, before `arch`; `MacPackager.applyCommonInfo(appPlist, contentsPath, cascadedOptions)` takes the cascaded `mac`/`mas` options; `MacPackager.doSign(opts, signConfig, identity)` takes the `sign` value of that configuration; `MacPackager.signMas` is removed (override `sign(appPath, arch, targetPlatform)`); the `AppInfo` constructor takes no `normalizeNfd` argument.
+
+### Custom electron-updater subclasses {#custom-electron-updater-subclasses}
+
+**How you'll find out:** **TypeScript error** in a subclass; **silent** for a `doInstall` override in an `NsisUpdater`, `DebUpdater`, `RpmUpdater` or `PacmanUpdater` subclass.
+
+A subclass of an electron-updater updater meets changed protected members: `_logger`, `spawnSyncLog()`, and the `runCommandWithSudoIfNeeded(commandWithArgs, elevation)` and `sudoWithArgs()` of `DebUpdater`, `RpmUpdater` and `PacmanUpdater`, which run the install commands that `resolveInstallPlan(installerPath)` returns. `quitAndInstall()`, `installAsync()` and the install at launch call `doInstallAsync`, so a `doInstall` override in an NSIS, deb, rpm or pacman updater subclass runs only for the install on quit and for `install()`. Each change and its replacement is listed under [Custom updater subclasses: changed protected members](./v27-runtime-changes.md#updater-subclass-protected-members) on the Runtime page.
+
+**Action:** only for an updater subclass: update it as described there.
 
 ---
 
