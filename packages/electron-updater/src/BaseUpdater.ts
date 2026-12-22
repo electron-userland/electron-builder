@@ -728,6 +728,7 @@ export abstract class BaseUpdater extends AppUpdater {
       await this.verifyUpdateFile({
         updateFilePath: installerPath,
         originalUpdateFileName: path.basename(installerPath),
+        updateInfo: structuredClone(latestInfo),
         // the cached package of a web installer is passed to it with --package-file, so the verifier gets it as well
         packageFilePath: downloadedUpdateHelper.packageFile ?? undefined,
       })

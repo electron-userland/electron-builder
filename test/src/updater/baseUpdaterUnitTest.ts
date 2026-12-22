@@ -399,6 +399,7 @@ describe("BaseUpdater verifyUpdateFile integration", () => {
     })
 
     expect(observation.originalUpdateFileName).toBe("TestApp-2.0.0.AppImage")
+    expect(observation.updateInfo.version).toBe("2.0.0")
     expect(observation.packageFilePath).toBeUndefined()
     expect(updateDownloaded).not.toHaveBeenCalled()
   })
