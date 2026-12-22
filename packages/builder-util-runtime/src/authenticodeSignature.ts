@@ -6,9 +6,9 @@ import { parseDn } from "./rfc2253Parser.js"
 // Windows Authenticode signature helpers shared by electron-updater (verifying a downloaded update at runtime) and
 // electron-builder (checking the signed installer at build time), so the two apply the same publisher name rules.
 
-// The in-box Windows PowerShell 5.1, by absolute path. A 32-bit process is redirected to the 32-bit Windows PowerShell in SysWOW64.
 /**
  * The in-box Windows PowerShell 5.1 of this machine by absolute path: `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`.
+ * A 32-bit process is redirected to the 32-bit Windows PowerShell in SysWOW64.
  * For code that runs on the end user's machine (electron-updater); electron-builder takes PowerShell from `toolsets.executables`.
  */
 export function windowsPowerShellPath(): string {
@@ -72,8 +72,7 @@ export function preparePowerShellExec(command: string, timeout?: number, extraEn
   return [powershell ?? windowsPowerShellPath(), args, options] as const
 }
 
-// The file to verify is passed in an environment variable rather than in the script, so no character of its path can ever be
-// parsed as PowerShell code (no quoting or escaping is involved).
+// The file to verify reaches PowerShell in an environment variable.
 const AUTHENTICODE_FILE_ENV = "ELECTRON_BUILDER_AUTHENTICODE_FILE"
 
 // A PowerShell function that escapes every non-ASCII UTF-16 code unit of a text as \uXXXX: printed that way, a path or certificate

@@ -278,15 +278,13 @@ export function parseUpdateInfo(rawData: string | null, channelFile: string, cha
     throw newError(`Cannot parse update info from ${channelFile} in the latest release artifacts (${location}): rawData: null`, "ERR_UPDATER_INVALID_UPDATE_INFO")
   }
 
-  // js-yaml returns an aliased node by reference, so a few hundred bytes of nested aliases can reach a value exponentially often,
-  // and a long string referenced by many aliases is read in full each time.
-  // Anything that walks the update info (a deep comparison, JSON serialization) would then block the main process.
-  // Without aliases, a document's keys and values, a string counted by its length, add up to at most its number of characters, so a legitimate channel file is never rejected.
+  // js-yaml returns an aliased node by reference. The update info is limited to `budget` values and string characters, an aliased value
+  // counted each time it is referenced. Without aliases, a document's keys and values, a string counted by its length, add up to at most
+  // its number of characters, so a channel file without aliases stays within the budget.
   const budget = Math.max(100_000, rawData.length)
   const budgetExceeded = (): Error => yamlAliasBudgetError(channelFile, location, budget)
 
-  // js-yaml itself expands aliases while loading: it converts a complex mapping key (`? [*a, *a]`) to a string,
-  // so a few hundred KB of aliases in keys would build strings of hundreds of MB before load returns.
+  // js-yaml expands the aliases of a complex mapping key while loading, as it converts the key to a string.
   // Each alias is charged with everything it reaches as soon as js-yaml reads it, before the key that holds it is converted,
   // and at least as much as it adds to that string: an aliased timestamp becomes about 60 characters of key text.
   let aliasTotal = 0
