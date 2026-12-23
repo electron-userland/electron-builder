@@ -5,10 +5,9 @@ import fsExtra from "fs-extra"
 import { access, chmod, link, lstat, mkdir, readdir, readlink, stat, symlink, unlink, writeFile } from "fs/promises"
 import { platform } from "os"
 import * as path from "path"
-import asyncPool from "tiny-async-pool"
 import { log } from "./log.js"
 import { ERR_PATH_OUTSIDE_ROOT, ExternalLinkPolicy, isPathWithin, resolvePhysicalPath, SYMLINK_CONTAINMENT_DOCS_URL, WriteContainment } from "./pathContainment.js"
-import { orIfFileNotExist, orNullIfFileNotExist } from "./promise.js"
+import { mapConcurrently, orIfFileNotExist, orNullIfFileNotExist } from "./promise.js"
 import { InvalidConfigurationError } from "./util.js"
 
 export const MAX_FILE_REQUESTS = 8
@@ -104,7 +103,7 @@ export async function walk(initialDirPath: string, filter?: Filter | null, consu
 
     const dirs: Array<string> = []
     // our handler is async, but we should add sorted files, so, we add file to result not in the mapper, but after map
-    const sortedFilePaths = await asyncPool<string, string>(MAX_FILE_REQUESTS, childNames, async name => {
+    const sortedFilePaths = await mapConcurrently(MAX_FILE_REQUESTS, childNames, async name => {
       if (name === ".DS_Store" || name === ".gitkeep") {
         return null
       }
@@ -405,7 +404,7 @@ export async function copyDir(src: string, destination: string, options: CopyDir
     },
   })
   // after the walk, so that a symlink to a file that is not copied yet works (#998), and checked once all of them exist
-  await asyncPool(MAX_FILE_REQUESTS, links, async it => {
+  await mapConcurrently(MAX_FILE_REQUESTS, links, async it => {
     await containment.prepareFile(it.file)
     await symlink(it.link, it.file, symlinkType)
   })

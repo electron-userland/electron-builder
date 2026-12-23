@@ -249,16 +249,48 @@ Deferring the install to the next launch moves the installer out of the session-
 The session-end guard does **not** cover this launch window: it is wired into the on-quit path only, and on a fresh launch the `shutdown` / `session-end` signal generally arrives *after* the startup install has already been spawned, so it cannot reliably win the race. The probability is very low — it requires a deferred update, a launch inside the shutdown window, *and* the OS killing the installer mid-write — and macOS is immune (Squirrel.Mac swaps the app bundle atomically). The only complete fix for NSIS/AppImage is an atomic install, which is out of scope for this feature.
 :::
 
-## Windows: installs that need an administrator to update {#windows-install-access}
+## macOS: apps the current user cannot replace {#macos-install-access}
 
-An NSIS update installer runs with the rights of the user unless it has to write where the user cannot. For an app installed per machine (by an MDM tool such as Intune, by an administrator, or with `nsis.perMachine: true`) and run by a standard user, or by an administrator whose app does not run elevated, the update installer needs elevation: Windows shows a User Account Control prompt, which asks a standard user for an administrator's name and password. A user who cannot answer it can only cancel, and nothing is installed. electron-updater cannot tell whether the current user is able to answer the prompt. The app decides:
+On macOS, electron-updater downloads the update and hands it to Squirrel.Mac (Electron's native `autoUpdater`), which replaces the app bundle. What Squirrel.Mac does depends on whether the current user can write to the bundle and to the folder that holds it:
+
+| The app bundle | What happens today | `installAccess().status` |
+| --- | --- | --- |
+| The user can write to the bundle and its folder (an app the user copied to `/Applications` as an administrator, or to `~/Applications`) | The update installs without a prompt | `writable` |
+| The user cannot write to the bundle or its folder: an app that an MDM tool (Jamf, Intune) or an administrator installed, an app installed from a `pkg` (owned by `root`), or any app in `/Applications` for a standard user | When it gets the downloaded update (right after the download, or at `quitAndInstall()` with `autoInstallEvent: "manual"`), Squirrel.Mac shows the macOS authorization dialog ("An update is ready to install.") and asks for an administrator's name and password, then installs with administrator rights. A user who is an administrator can go on. A user who cannot enter an administrator's name and password can only cancel: nothing is installed, and the `error` event carries the authorization error (an `OSStatus` code), which does not say why it was asked | `administrator-required` |
+| The bundle is on a read-only volume: started from the mounted disk image, or run by macOS from a read-only copy (App Translocation) because it was started from the Downloads folder | Squirrel.Mac installs nothing there. electron-updater does not download the update: `downloadUpdate` rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` (see [the migration note](../migration/v27-runtime-changes.md#macos-read-only-volume)) | `read-only-volume` |
+
+The prompt is how administrators update a `pkg`-installed app, so electron-updater keeps it by default and logs a warning before the download. It cannot tell whether the current user is able to answer the prompt. The app decides:
 
 ```js
-import { autoUpdater } from "electron-updater"
-// with CommonJS: const { autoUpdater } = require("electron-updater")
+import { autoUpdater, MacUpdater } from "electron-updater"
+// with CommonJS: const { autoUpdater, MacUpdater } = require("electron-updater")
 
-// on Windows, autoUpdater is an NsisUpdater
-if (process.platform === "win32") {
+if (autoUpdater instanceof MacUpdater) {
+  // a build that an MDM tool or an administrator installs and updates: never show the administrator prompt
+  autoUpdater.allowAdministratorPrompt = false
+
+  // or ask first, for example to hide the update UI
+  const { status, reason } = autoUpdater.installAccess()
+  if (status !== "writable") {
+    hideUpdateUi(reason)
+  }
+}
+```
+
+- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when the install would need an administrator, `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_MAC_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or handed to Squirrel.Mac, so no prompt is shown. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it. It changes nothing for an install the user can replace.
+- **`autoUpdater.installAccess()`** returns `{ bundlePath, status, reason }` for the running app without downloading or changing anything; it only asks the file system whether the user may write (`access(2)`), after Squirrel.Mac's rule: the user needs write access to the bundle and to its folder. With Squirrel.Mac's `SquirrelMacEnableDirectContentsWrite` user default the folder does not count, in Electron 44 and later only: the Squirrel.Mac of Electron 43 and earlier asks for an administrator for such a folder with the default as well. An answer it cannot get counts as `writable`, as in Squirrel.Mac. An access control list (ACL) that denies `delete_child` on the bundle or its folder is not detected: `installAccess()` reports `writable` there, and Squirrel.Mac can still ask for an administrator.
+
+For such an install, the options are to deliver updates with the tool that installed the app (and set `allowAdministratorPrompt = false`, or not call `checkForUpdates` there), or to reinstall the app where the user can replace it: copied by that user from the disk image, for example to `~/Applications`.
+
+## Windows: installs that need an administrator to update {#windows-install-access}
+
+An NSIS update installer runs with the rights of the user unless it has to write where the user cannot. For an app installed per machine (by an MDM tool such as Intune, by an administrator, or with `nsis.perMachine: true`) and run by a standard user, or by an administrator whose app does not run elevated, the update installer needs elevation: Windows shows a User Account Control prompt, which asks a standard user for an administrator's name and password. A user who cannot answer it can only cancel, and nothing is installed. electron-updater cannot tell whether the current user is able to answer the prompt. The app decides, with `allowAdministratorPrompt` and `installAccess()` as on [macOS](#macos-install-access):
+
+```js
+import { autoUpdater, NsisUpdater } from "electron-updater"
+// with CommonJS: const { autoUpdater, NsisUpdater } = require("electron-updater")
+
+if (autoUpdater instanceof NsisUpdater) {
   // a build that an MDM tool or an administrator installs and updates: never download or install an update that would show the prompt
   autoUpdater.allowAdministratorPrompt = false
 
@@ -270,15 +302,13 @@ if (process.platform === "win32") {
 }
 ```
 
-Test for the platform as above, not with `autoUpdater instanceof NsisUpdater`: in this version that is `false`, because the exported `autoUpdater` is a proxy that creates the updater on first use. In TypeScript, where `autoUpdater` is typed as `AppUpdater`, use `const updater = autoUpdater as NsisUpdater` inside the platform check, or create the updater yourself with `new NsisUpdater()`.
-
+- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when `installAccess()` (below) reports `administrator-required`, no update is downloaded and no update installer is started. With the default nothing changes and the install folder is not written to.
+  - `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or reused from the cache. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it.
+  - An update that was downloaded before (by an earlier launch, before the option was set, or while the folder was still writable) is not installed either: `quitAndInstall()`, the install on quit, the install at launch and `installPendingUpdateIfAvailable()` emit `error` with the same code instead of starting the installer or `elevate.exe`, as for an installer that fails to start. The app keeps running after `quitAndInstall()`, and the downloaded update is kept, so with `autoInstallEvent: "onNextLaunch"` the install at launch fetches the update info and emits this `error` again at every launch, until the install folder is writable again or the update server no longer offers that update.
 - **`autoUpdater.installAccess()`** returns `{ installDirectory, status, reason }` for the install folder of the running app (the folder of its executable), without downloading anything. Node.js cannot read Windows access control lists (ACLs), so it finds out by writing: it creates a file with a unique name in the install folder and removes it at once.
   - `writable`: the user can create files there, so the update installs with the user's own rights (`reason` is `null`).
   - `administrator-required`: the user cannot (`EACCES`, `EPERM`, or `EROFS` for a read-only volume), and `reason` says so.
   - When the attempt fails with any other error (a missing folder, a full disk, a busy folder), it cannot be told: that counts as `writable`, and the error is logged as a warning. `installAccess()` never throws.
-- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when `installAccess()` reports `administrator-required`, no update is downloaded and no update installer is started. With the default nothing changes and the install folder is not written to.
-  - `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or reused from the cache. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it.
-  - An update that was downloaded before (by an earlier launch, before the option was set, or while the folder was still writable) is not installed either: `quitAndInstall()`, the install on quit, the install at launch and `installPendingUpdateIfAvailable()` emit `error` with the same code instead of starting the installer or `elevate.exe`, as for an installer that fails to start. The app keeps running after `quitAndInstall()`, and the downloaded update is kept, so with `autoInstallEvent: "onNextLaunch"` the install at launch fetches the update info and emits this `error` again at every launch, until the install folder is writable again or the update server no longer offers that update.
 
 `installAccess()` tells what the install folder allows, which is what decides for most installs, but it is not what the update installer itself asks for:
 
