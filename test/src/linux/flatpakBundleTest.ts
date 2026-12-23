@@ -16,8 +16,9 @@ import * as path from "path"
 import { TmpDir } from "temp-file"
 
 const DOCS = "https://www.electron.build/docs/flatpak#building-in-unprivileged-containers"
-// the version check and the app-prefix check are new in v27, so their messages say so and link to the migration guide
-const NEW_IN_V27 = "This is new in electron-builder v27. See https://www.electron.build/docs/migration/v27-build-changes#flatpak-tooling-requirements"
+const TOOLING_REQUIREMENTS = "https://www.electron.build/docs/migration/v27-build-changes#flatpak-tooling-requirements"
+// the version check is new in v27, so its message says so; it and the app-prefix checks link to the migration guide
+const NEW_IN_V27 = `This is new in electron-builder v27. See ${TOOLING_REQUIREMENTS}`
 
 const manifest: FlatpakBuilderManifest = {
   id: "com.example.App",
@@ -559,7 +560,7 @@ describe("buildFlatpakBundle", { concurrent: false }, () => {
       async function expectRefused(expect: ExpectStatic, error: unknown, quoted: string, outside: string) {
         expect(error).toBeInstanceOf(InvalidConfigurationError)
         expect((error as Error).message).toContain(`${quoted} resolves outside the app prefix (/app in the sandbox) through a symlink, to "${await realpath(outside)}"`)
-        expect((error as Error).message.endsWith(NEW_IN_V27)).toBe(true)
+        expect((error as Error).message.endsWith(`points outside it. See ${TOOLING_REQUIREMENTS}`)).toBe(true)
       }
 
       for (const kind of ["relative", "absolute"] as const) {
@@ -673,7 +674,7 @@ describe("buildFlatpakBundle", { concurrent: false }, () => {
 
         expect(error).toBeInstanceOf(InvalidConfigurationError)
         expect((error as Error).message).toContain(`${quoted} is outside the app prefix`)
-        expect((error as Error).message.endsWith(NEW_IN_V27)).toBe(true)
+        expect((error as Error).message.endsWith(`such as "/lib/<name>". See ${TOOLING_REQUIREMENTS}`)).toBe(true)
         expect(commands(expect, options)).toEqual([])
       })
     }

@@ -222,8 +222,9 @@ export default class FlatpakTarget extends Target {
         .once("flatpak-default-finish-args", this)
         .warn(
           { reason: "flatpak.finishArgs is not set", docs: "https://www.electron.build/docs/flatpak#finish-args-permissions" },
-          "electron-builder v27 narrowed the default flatpak.finishArgs: --filesystem=home -> --filesystem=xdg-download, and --talk-name=org.freedesktop.Notifications only for the base app org.electronjs.Electron2.BaseApp before 23.08. " +
-            "The app can no longer reach the home directory outside Downloads. Set flatpak.finishArgs to grant more (the v26 list is in the migration guide). " +
+          "the default flatpak.finishArgs give the app read/write access to the Downloads folder (--filesystem=xdg-download) and to no other part of the home directory, " +
+            "and include --talk-name=org.freedesktop.Notifications only for the base app org.electronjs.Electron2.BaseApp older than 23.08. " +
+            "Set flatpak.finishArgs to grant the permissions the app needs. " +
             `See ${RUNTIME_CHANGES_URL}#flatpak-default-permissions`
         )
     }
@@ -331,8 +332,8 @@ export function getWaylandFlags(electronVersion: string | Nullish): string[] {
  * other Linux targets.
  */
 export function getElectronWrapperScript(executableName: string, executableArgs: string[] | Nullish, waylandFlags: string[]): string {
-  // executableName is interpolated into the generated POSIX wrapper script below; reject shell
-  // metacharacters (matches the snap and AppImage targets) so it cannot inject shell commands.
+  // executableName is written into the generated POSIX wrapper script below: a name with shell metacharacters fails
+  // the build, as for the snap and AppImage targets.
   validateShellEmbeddable(executableName, "executableName")
   const preamble = 'export TMPDIR="$XDG_RUNTIME_DIR/app/$FLATPAK_ID"'
   const command = ["zypak-wrapper", `"${executableName}"`]
