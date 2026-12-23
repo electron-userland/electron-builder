@@ -572,9 +572,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * Emits `download-progress`. It runs inside download streams and response handlers, where an exception from an app's
-   * listener would escape as an uncaught exception or break the download, so a throwing listener is logged and ignored.
-   * Each listener is called on its own: `emit` stops at the first listener that throws, so the ones after it would get no progress.
+   * Emits `download-progress`. It runs inside download streams and response handlers: a listener that throws is logged and ignored,
+   * and the download goes on. Each listener is called on its own, so a listener that throws does not keep progress from the ones after it.
    * @internal
    */
   protected emitDownloadProgress(info: ProgressInfo): void {
@@ -1556,8 +1555,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     const done = async (isSaveCache: boolean, verifiedWith: UpdateInfoAndProvider) => {
       await downloadedUpdateHelper.setDownloadedFile(updateFile, packageFile, updateInfo, fileInfo, updateFileName, isSaveCache)
       downloadedUpdateHelper.setVerifiedUpdateInfoAndProvider(verifiedWith)
-      // before `taskOptions.done`: it emits `update-downloaded`, and an app that calls quitAndInstall() from that listener exits
-      // before anything after it runs, which would leave the next update without the blockmap of the installed version
+      // before `taskOptions.done`, which emits `update-downloaded`: the blockmap of the installed version is cached also for an app that
+      // calls quitAndInstall() from that listener and exits before anything after it runs
       if (await fsExtra.pathExists(pendingBlockMapFile)) {
         await fsExtra.copyFile(pendingBlockMapFile, cachedBlockMapFile)
       } else if (!taskOptions.downloadUpdateOptions.disableDifferentialDownload) {
@@ -1642,8 +1641,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       if (cancellationToken.cancelled) {
         throw new CancellationError()
       }
-      // only now may the file be made executable — doing it inside `task` would leave an unverified binary
-      // executable under a predictable path for as long as verification takes
+      // a file is made executable here, once it is verified, not inside `task`
       await taskOptions.afterVerification?.(tempUpdateFile)
       await retry(() => fsExtra.rename(tempUpdateFile, updateFile), {
         retries: 60,

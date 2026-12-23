@@ -111,8 +111,7 @@ export class AppImageUpdater extends BaseUpdater {
         const notAnAppImage = appImageFileError(cachedFile)
         return notAnAppImage == null ? Promise.resolve() : Promise.reject(notAnAppImage)
       },
-      // deferred until after verification: the temporary path is predictable, so marking the AppImage executable
-      // before it is verified would leave an unverified binary runnable for as long as verification takes
+      // the AppImage is marked executable once it is verified
       afterVerification: updateFile => fsExtra.chmod(updateFile, 0o755),
     })
   }

@@ -1100,7 +1100,7 @@ export abstract class BaseUpdater extends AppUpdater {
    * `stdin`, a file descriptor, becomes the command's stdin; without it the command gets none.
    */
   protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): Promise<void> {
-    // logging runs in child-process callbacks, where a throwing logger would escape as an uncaught exception
+    // logging runs in child-process callbacks, through this.log, which ignores a logger call that throws
     const logger = this.log
     logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }

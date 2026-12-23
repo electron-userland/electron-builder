@@ -71,8 +71,7 @@ export function copyData(task: Operation, out: Writable, oldFileFd: number, reje
       end: task.end - 1,
     })
   } catch (e: unknown) {
-    // an invalid range throws synchronously, usually inside the `end` listener of a response or of the previous copy, where it
-    // would be an uncaught exception that leaves the download pending
+    // an invalid range throws synchronously, usually inside the `end` listener of a response or of the previous copy: the copy rejects
     reject(e instanceof Error ? e : new Error(String(e)))
     return
   }

@@ -161,9 +161,8 @@ function doExecuteTasks(differentialDownloader: DifferentialDownloader, options:
       return
     }
 
-    // The watchdog below only exists for a response that ends before every part was handled. It must not outlive a
-    // successful batch: the next batch reuses the same `reject`, so a stale watchdog used to fail any multi-batch
-    // download whose later batches took longer than the grace period.
+    // The watchdog below only exists for a response that ends before every part was handled. It is cleared once the batch is
+    // finished, since the next batch reuses the same `reject`.
     let isBatchFinished = false
     let watchdog: ReturnType<typeof setTimeout> | null = null
     const onBatchFinished = (): void => {
@@ -249,7 +248,7 @@ export function requestRange(
       return
     }
     // sent from stream and response callbacks too: a request that cannot be created (a URL the updater rejects, a protocol net.request
-    // does not support) would escape from them as an uncaught exception, and the download would never settle
+    // does not support) rejects the download
     let request: AbortableRequest & { end(): void }
     try {
       request = differentialDownloader.createRangeRequest(requestOptions, (response: IncomingMessage) => onResponse(response, request))

@@ -930,10 +930,9 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
   const fileOut = createWriteStream(destination)
   streams.push(fileOut)
 
-  // A failure is reported once the destination is closed. createWriteStream opens the file asynchronously: reported before, a caller
-  // that removes the partly written file (electron-updater empties pending/) can run before that open creates it and leave it behind,
-  // and on Windows a file that is still open cannot be removed. The first failure is the download's: the abort that a failed stream
-  // leads to (the size limit's) fails the response and the request too.
+  // A failure is reported once the destination is closed (createWriteStream opens the file asynchronously), so a caller that removes
+  // the partly written file on the failure (electron-updater empties pending/) finds it created and closed. The first failure is the
+  // download's: the abort that a failed stream leads to (the size limit's) fails the response and the request too.
   let failure: Error | null = null
   const fail = (error: Error) => {
     if (failure != null) {
@@ -955,8 +954,8 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
   }
 
   // .pipe() does not pass a failure of its source on: a response that errors or is aborted before its end (lost connection,
-  // a request timeout, Electron's request.abort() destroying it) would leave the transforms and fileOut, and with it the
-  // destination's file descriptor, open for the life of the process. The error itself is reported by whoever ended it.
+  // a request timeout, Electron's request.abort() destroying it) destroys the transforms and fileOut here, which closes the
+  // destination's file descriptor. The error itself is reported by whoever ended it.
   let isResponseEnded = false
   response.on("end", () => {
     isResponseEnded = true

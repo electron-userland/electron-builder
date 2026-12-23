@@ -106,7 +106,7 @@ export abstract class DifferentialDownloader {
     readonly httpExecutor: HttpExecutor<any>,
     readonly options: DifferentialDownloaderOptions
   ) {
-    // logging runs in stream and response callbacks, where a throwing logger would escape as an uncaught exception
+    // logging runs in stream and response callbacks, so a logger call that throws is ignored
     this.logger = nonThrowingLogger(options.logger)
     this.isUseMultipleRangeRequest = options.isUseMultipleRangeRequest === true
   }
@@ -242,8 +242,8 @@ export abstract class DifferentialDownloader {
   }
 
   private writeNewFile(tasks: Array<Operation>, oldFileFd: number, fileOut: WriteStream, streams: Array<any>, newSize: number): Promise<void> {
-    // A cancel is otherwise only noticed by the progress transform when data flows, so a stalled range request would never
-    // settle: createPromise rejects on cancel (and unsubscribes once settled), and the requests in flight are aborted.
+    // createPromise rejects on cancel (and unsubscribes once settled), and the requests in flight are aborted: a cancel settles the
+    // download also while a range request stalls (the progress transform notices a cancel only when data flows).
     return this.options.cancellationToken.createPromise<void>((resolve, reject, onCancel) => {
       onCancel(() => this.abortRequestsInFlight())
 
