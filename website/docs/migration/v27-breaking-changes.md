@@ -114,6 +114,7 @@ The quickest way through an upgrade is:
 | [S3 publishing needs `awsCredentials.source`](./v27-build-changes.md#s3-publishing-requires-an-explicit-awscredentialssource) | You publish to S3. Builds that don't publish don't check it | Build |
 | [`github.host` / `gitlab.host` / `keygen.host` must be a host name](./v27-build-changes.md#publish-host-must-be-a-host-name) | Your publish `host` has user info, a query, a fragment or (outside GitLab) a path. Builds that don't publish don't check it | Build |
 | [macOS: the ASAR integrity digest is embedded](./v27-runtime-changes.md#macos-asar-integrity-digest) | You merge separately built x64 and arm64 apps with `@electron/universal` yourself. The build only warns when you have an `afterPack` hook | Runtime |
+| [Mac App Store apps: a custom signer and a `sign` object replace each other](./v27-runtime-changes.md#mas-custom-sign) | Your custom `mac.sign` signer is a module path (`"./customSign.js"`, the only form a JSON or YAML config can hold) and `mas.sign` or `masDev.sign` is an object: the Mac App Store apps are signed with `@electron/osx-sign` and that object's options. The build warns only for a custom signing function | Runtime |
 
 ---
 
