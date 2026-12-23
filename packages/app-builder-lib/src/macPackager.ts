@@ -938,7 +938,8 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       return plist
     }
 
-    // v26 took these options from `mac` alone; the mas and mas-dev apps take them from the mac → mas (→ masDev) cascade.
+    // The mas and mas-dev apps take these options from the mac → mas (→ masDev) cascade. electron-builder 26 took minimumSystemVersion, category
+    // and darkModeSupport from `mac` alone, and extendInfo from `mac`, with the mas (and masDev) extendInfo merged into it when `mac` set one.
     // The Info.plist v26 would have written is built on a copy (deepAssign changes nested objects in place) to warn only when it differs.
     const macOptions = this.platformSpecificBuildOptions
     const v26Plist =
@@ -946,7 +947,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
         ? null
         : applyOptions(clonePlainObjects(appPlist), {
             ...cascadedOptions,
-            extendInfo: clonePlainObjects(macOptions.extendInfo),
+            extendInfo: macOptions.extendInfo == null ? undefined : clonePlainObjects(cascadedOptions.extendInfo),
             minimumSystemVersion: macOptions.minimumSystemVersion,
             category: macOptions.category,
             darkModeSupport: macOptions.darkModeSupport,
@@ -960,7 +961,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
           .warn(
             { infoPlistKeys: changedKeys.join(", ") },
             "electron-builder v27 takes extendInfo, minimumSystemVersion, category and darkModeSupport of the Mac App Store apps from mas (and masDev for mas-dev) over mac: " +
-              "v26 used the mac values alone and ignored those set in mas and masDev, and an extendInfo array in mas is now added to the mac one. " +
+              "v26 took minimumSystemVersion, category and darkModeSupport from mac alone, and the extendInfo of mas and masDev only when mac set extendInfo. " +
               "Remove these options from mas and masDev to keep the mac values. " +
               "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-info-plist-options"
           )
