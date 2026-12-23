@@ -146,13 +146,13 @@ describe("PowerShell script construction", () => {
   })
 
   test("the file is passed verbatim in an environment variable, never in the script", ({ expect }) => {
-    const file = "C:\\Users\\D’Andre\\it's ‘a’b‚c‛d $(whoami) `x %USERNAME% & calc\\Pálfi 你好 😀.exe"
+    const file = "C:\\Users\\D’Andre\\it's ‘a’b‚c‛d $(draft) `x %USERNAME% & notes\\Pálfi 你好 😀.exe"
     const [, args, options] = prepareAuthenticodeSignatureExec(file, 1)
     expect(options.env?.[FILE_ENV]).toBe(file)
     const script = decodeScript(args)
     expect(script).toContain(`Get-AuthenticodeSignature -LiteralPath $env:${FILE_ENV} -ErrorAction Stop | ConvertTo-Json -Compress`)
     expect(script).not.toContain("D’Andre")
-    expect(script).not.toContain("whoami")
+    expect(script).not.toContain("draft")
     expect(process.env[FILE_ENV]).toBeUndefined()
   })
 
