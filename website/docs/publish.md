@@ -76,7 +76,7 @@ nsis:
     bucket: my-updates
 ```
 
-installed NSIS apps poll the S3 bucket and embed the update-manifest trust key. An install polls the feed in the `app-update.yml` of the release it runs (in the app's `resources` folder, `Contents/Resources` on macOS): check that file in a release you shipped to see which feed its installs poll.
+installed NSIS apps poll the S3 bucket and embed the update-manifest trust key. An install that does not call `autoUpdater.setFeedURL()` polls the feed in the `app-update.yml` of the release it runs (in the app's `resources` folder, `Contents/Resources` on macOS): check that file in a release you shipped to see which feed its installs poll.
 
 You can also configure publishing using CLI arguments, for example, to force publishing snap not to Snap Store, but to GitHub: `-c.snap.publish=github`
 
