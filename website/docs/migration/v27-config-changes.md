@@ -483,10 +483,10 @@ All macOS code-signing options live inside a single `sign` object on `mac` (and 
 
 ```json5
 // Before
-{ "mac": { "identity": "Developer ID Application: My Company (TEAMID)", "hardenedRuntime": true, "signIgnore": ["**/*.txt"] } }
+{ "mac": { "identity": "My Company (TEAMID)", "hardenedRuntime": true, "signIgnore": ["**/*.txt"] } }
 
 // After
-{ "mac": { "sign": { "identity": "Developer ID Application: My Company (TEAMID)", "hardenedRuntime": true, "ignore": ["**/*.txt"] } } }
+{ "mac": { "sign": { "identity": "My Company (TEAMID)", "hardenedRuntime": true, "ignore": ["**/*.txt"] } } }
 ```
 
 To skip signing, use `mac.sign.identity: null` (or `mac.sign: null`); on the command line, `-c.mac.sign.identity=null`. The same structure applies to `mas` and `masDev`.
