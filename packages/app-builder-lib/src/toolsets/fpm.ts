@@ -52,11 +52,11 @@ function fpmArchiveSuffix(platform: NodeJS.Platform, arch: string): string | nul
 /**
  * Resolve the archive of fpm bundle `version` for a host platform and arch, from that version's own checksum entry.
  *
- * Throws an {@link InvalidConfigurationError} for a version that has no checksum entry, or a host the release publishes
- * no archive for, instead of downloading without a checksum to verify against.
+ * Throws an {@link InvalidConfigurationError} for a version that has no checksum entry, or a host the release publishes no archive
+ * for: every fpm bundle is downloaded against its checksum entry.
  */
 export function getFpmArchiveName(version: string, platform: NodeJS.Platform, arch: string): string {
-  // The `toolsets.fpm` type and scheme.json only admit known versions, but a programmatic config bypasses both.
+  // The `toolsets.fpm` type and scheme.json admit only known versions; this check covers a programmatic config too.
   if (!Object.prototype.hasOwnProperty.call(fpmChecksums, version)) {
     throw new InvalidConfigurationError(
       `Unknown toolsets.fpm version "${version}". Known versions: ${Object.keys(fpmChecksums).join(", ")} (or "latest"). ` +
@@ -83,8 +83,8 @@ export async function getFpmPath(toolset: ToolsetConfig["fpm"], resourcesDir: st
   }
 
   if (process.platform === "win32") {
-    // No fpm binary is bundled for Windows. Rather than resolving a bare `fpm` from $PATH (a binary-hijack
-    // vector), require an explicit custom toolset pointing at the directory that contains the fpm executable.
+    // No fpm binary is bundled for Windows: a Windows build takes fpm from a custom toolset that points at the directory that
+    // contains the fpm executable.
     throw new InvalidConfigurationError(
       `fpm is not bundled for Windows. Configure a custom toolset pointing at the directory containing your fpm executable, e.g. toolsets: { fpm: { url: "file:///absolute/path/to/fpm/dir" } }`
     )
