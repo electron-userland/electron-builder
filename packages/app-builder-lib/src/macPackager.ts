@@ -275,8 +275,8 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
         break
 
       case "mas-dev":
-        // `mas-dev` cascades mac → mas → masDev. The development/distribution distinction is not a
-        // config field; it is derived from `platformType` wherever signing happens.
+        // `mas-dev` cascades mac → mas → masDev and adds no signing type: signing takes an explicit `sign.type`, otherwise it derives the
+        // type from `platformType` (MacTargetHelper.resolveSigningType).
         config = mergeMasConfig(this.platformSpecificBuildOptions, this.config.mas, this.config.masDev)
         platformName = "mas"
         break
