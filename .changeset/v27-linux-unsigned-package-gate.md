@@ -4,7 +4,7 @@
 
 feat(updater): add `allowUnverifiedLinuxPackages` to optionally enforce Linux package signature verification
 
-Adds `AppUpdater.allowUnverifiedLinuxPackages`. Because electron-builder does not sign Linux packages, this defaults to `true`, which matches electron-updater 6: `.deb`/`.rpm` auto-updates install with the package manager's signature/GPG checks bypassed where a bypass flag exists (`--allow-unsigned-rpm` for zypper, `--nogpgcheck` for dnf/yum; the apt fallback's `--allow-unauthenticated` only accepts dependencies from unauthenticated repositories).
+Adds `AppUpdater.allowUnverifiedLinuxPackages`. Because electron-builder does not sign Linux packages, it defaults to `true`: `.deb`/`.rpm` auto-updates install with the package manager's signature/GPG checks bypassed where a bypass flag exists (`--allow-unsigned-rpm` for zypper, `--nogpgcheck` for dnf/yum; the apt fallback's `--allow-unauthenticated` only accepts dependencies from unauthenticated repositories).
 
 If you sign your Linux packages through your own pipeline and the target systems trust your keys, set `autoUpdater.allowUnverifiedLinuxPackages = false`. What this enforces depends on the package manager used on the target system:
 
