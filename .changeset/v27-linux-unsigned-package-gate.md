@@ -4,7 +4,7 @@
 
 feat(updater): add `allowUnverifiedLinuxPackages` to optionally enforce Linux package signature verification
 
-Adds `AppUpdater.allowUnverifiedLinuxPackages`. Because electron-builder does not sign Linux packages, it defaults to `true`: `.deb`/`.rpm` auto-updates install with the package manager's signature/GPG checks bypassed where a bypass flag exists (`--allow-unsigned-rpm` for zypper, `--nogpgcheck` for dnf/yum; the apt fallback's `--allow-unauthenticated` only accepts dependencies from unauthenticated repositories).
+Adds `AppUpdater.allowUnverifiedLinuxPackages`. Because electron-builder does not sign Linux packages, `allowUnverifiedLinuxPackages` defaults to `true`: `.deb`/`.rpm` auto-updates install with the package manager's signature/GPG checks bypassed where a bypass flag exists (`--allow-unsigned-rpm` for zypper, `--nogpgcheck` for dnf/yum; the apt fallback's `--allow-unauthenticated` only accepts dependencies from unauthenticated repositories).
 
 If you sign your Linux packages through your own pipeline and the target systems trust your keys, set `autoUpdater.allowUnverifiedLinuxPackages = false`. What this enforces depends on the package manager used on the target system:
 
@@ -14,4 +14,4 @@ If you sign your Linux packages through your own pipeline and the target systems
 - dnf/yum: enforced via `--setopt=localpkg_gpgcheck=1` (local package files are not GPG-checked by default).
 - bare rpm (fallback): cannot be enforced via the CLI (a warning is logged) — rpm verifies signatures when present but by default does not fail the install on unsigned/untrusted packages; the `rpm -Uvh ... --nodeps` fallback command is unchanged (`--nodeps` is a dependency-resolution bypass, not a signature bypass).
 
-The new `allowUnverified` parameter on `DebUpdater.installWithCommandRunner` / `RpmUpdater.installWithCommandRunner` is a trailing optional argument (default `true`), so existing callers remain source- and runtime-compatible.
+The new `allowUnverified` parameter on `DebUpdater.installWithCommandRunner` / `RpmUpdater.installWithCommandRunner` is a trailing optional argument (default `true`), so a call that omits it uses the default.

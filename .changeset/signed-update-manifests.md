@@ -49,9 +49,9 @@ explicit `publicKey` list that contains none of the signing keys fails a publish
 app embeds the first manifest-receiving provider of the publish settings of its manifest-emitting targets
 (NSIS/NSIS web, AppX with `electronUpdaterAware`, macOS dmg/zip, AppImage, deb/rpm/pacman), resolving target, then
 platform, then top level (electron-builder 26: the platform/top-level `publish` only). A build with only `nsis.publish`
-therefore ships an `app-update.yml` with that feed and the key verifying its signed manifests. An install polls the feed in the `app-update.yml` of the release it runs (in the app's `resources` folder, `Contents/Resources` on macOS): check that file in a release you shipped to see which feed its installs poll. With no such target (snap-only,
+therefore ships an `app-update.yml` with that feed and the key verifying its signed manifests. With no such target (snap-only,
 `publish: null` or `publishAutoUpdate: false` on the target) the platform/top-level settings apply,
-including the GitHub fallback. AppImage and deb/rpm/pacman honor `appImage.publish`/`deb.publish` etc. for the file
+including the GitHub fallback. An install that does not call `autoUpdater.setFeedURL()` polls the feed in the `app-update.yml` of the release it runs (in the app's `resources` folder, `Contents/Resources` on macOS): check that file in a release you shipped to see which feed its installs poll. AppImage and deb/rpm/pacman honor `appImage.publish`/`deb.publish` etc. for the file
 they write. When two targets built from the same app (e.g. `dmg` and `zip`, or `nsis` and an updater-aware `appx`)
 resolve different feeds (first providers that differ in more than upload-only options such as `publishAutoUpdate`
 or `timeout`), a publishing build fails at build start with an `InvalidConfigurationError`; a build without a
