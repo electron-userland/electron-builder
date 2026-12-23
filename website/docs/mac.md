@@ -89,7 +89,7 @@ Use `mac.sign.identity` to specify the signing certificate by name:
 ```yaml
 mac:
   sign:
-    identity: "Developer ID Application: My Company (TEAM1234AB)"
+    identity: "My Company (TEAM1234AB)"
 ```
 
 Or use environment variables — the recommended approach for CI:
