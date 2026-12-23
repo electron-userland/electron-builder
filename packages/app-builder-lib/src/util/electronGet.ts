@@ -140,9 +140,8 @@ export function isSafeExtractPath(destPath: string, dir: string): boolean {
 }
 
 /**
- * Creates the missing directories of `target` one level at a time under the real path of the extraction dir,
- * resolving symlinks after every step, so a symlink extracted earlier cannot redirect a write outside it.
- * Returns the real path of `target`.
+ * Creates the missing directories of `target` one level at a time under the real path of the extraction dir, checking the real
+ * path of each one. Returns the real path of `target`.
  */
 async function mkdirInsideRealDir(target: string, dir: string, realDir: string, entryPath: string): Promise<string> {
   let current = realDir
@@ -217,7 +216,7 @@ async function extractZipStreaming(file: string, dir: string): Promise<void> {
   }
   const isSymlink = (mode: number) => (mode & 0o170000) === 0o120000
 
-  // Lexical checks alone miss chained symlinks, so every write is also confined by real path at write time.
+  // Besides the lexical check of each entry path, every write is confined by real path at write time.
   const realDir = await fs.realpath(dir)
   const symlinks: { realParent: string; target: string }[] = []
 
@@ -235,8 +234,7 @@ async function extractZipStreaming(file: string, dir: string): Promise<void> {
       const mode = entryModes.get(entry.path) ?? 0
       if (mode > 0 && isSymlink(mode)) {
         const target = (await entry.buffer()).toString()
-        // on Windows a drive-relative target ("C:x") is not absolute but resolves against that drive's current directory,
-        // and a ":" inside a component names an alternate data stream, so any ":" is refused there
+        // an absolute target is refused, and on Windows any target that contains ":" (a drive or an alternate data stream)
         if (path.isAbsolute(target) || (process.platform === "win32" && target.includes(":"))) {
           throw new Error(`Absolute symlink target blocked: ${target}`)
         }
@@ -279,8 +277,7 @@ async function extractZipStreaming(file: string, dir: string): Promise<void> {
     readStream.destroy()
   }
 
-  // A later entry can turn a component of an earlier symlink's target into a symlink, so re-check every link against
-  // the finished tree: the build writes into this directory afterwards and must not be redirected outside it.
+  // Once every entry is extracted, every link is checked again against the finished tree.
   for (const { realParent, target } of symlinks) {
     if (!(await isLinkTargetInside(realParent, target, realDir, true))) {
       throw new Error(`Symlink target escapes extraction dir: ${target}`)
@@ -715,7 +712,7 @@ async function downloadAndExtract(
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
- * Downloads a certificate link (CSC_LINK) straight to `output`, without the download cache, so the certificate is not kept on disk.
+ * Downloads a certificate link (CSC_LINK) straight to `output`, outside the download cache.
  * User info in the link is sent as HTTP Basic authentication. No error names the link with its user info or query.
  */
 export async function download(url: string, output: string): Promise<void> {

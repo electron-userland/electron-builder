@@ -834,8 +834,8 @@ export function stripBuildTimeOnlyPublishOptions<T extends PublishConfiguration>
 }
 
 /**
- * Writes `app-update.yml` into the resources directory. Untrusted files (extraResources, the app directory) were copied there before,
- * so the write is confined to `containmentRoot` by real path and replaces, rather than follows, a symlink already at the file name.
+ * Writes `app-update.yml` into the resources directory, confined to `containmentRoot` by real path; a symlink already at
+ * the file name is replaced, never followed.
  */
 export async function writeAppUpdateYaml(resourcesDir: string, publishConfig: PublishConfiguration, containmentRoot: string = resourcesDir): Promise<void> {
   const file = path.join(resourcesDir, "app-update.yml")

@@ -10,7 +10,7 @@ export async function importCertificate(cscLink: string, tmpDir: TmpDir, current
   cscLink = cscLink.trim()
 
   if (cscLink.startsWith("https://")) {
-    // the TypeError of new URL would hold the whole link, user info and query included, in its input property
+    // an invalid https link fails with an InvalidConfigurationError that does not show the link
     // (not URL.canParse: the TypeScript of the schema generation, typescript-json-schema, does not know it)
     try {
       new URL(cscLink)
@@ -32,8 +32,8 @@ export async function importCertificate(cscLink: string, tmpDir: TmpDir, current
   }
 
   const file = resolveCscLinkPath(cscLink, currentDir)
-  // any other link is read as a path, and can be a mistyped URL with user info or a pre-signed query, or a truncated base64 value: no error
-  // shows it, not even an error of stat (ENAMETOOLONG for a long query, EACCES), which names the path, only that error's code
+  // any other link is read as a path: an error names only why it cannot be used (not a file, or the code of the stat
+  // error), never the link
   const reason = await stat(file).then(
     it => (it.isFile() ? null : "not a file"),
     (e: any) => (typeof e?.code === "string" ? e.code : "cannot read it")

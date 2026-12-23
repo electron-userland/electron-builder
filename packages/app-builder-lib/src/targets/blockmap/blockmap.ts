@@ -424,8 +424,8 @@ export async function buildBlockMap(inFile: string, compressionFormat: Compressi
 }
 
 /**
- * Writes `data` to `file` through a new temporary file in the same directory, renamed into place: `writeFile` would follow
- * a symlink already at `file` and write wherever it points, while a rename replaces the link itself.
+ * Writes `data` to `file` through a new temporary file in the same directory, renamed into place, so a symlink already
+ * at `file` is replaced, never followed.
  */
 export async function writeBlockMapFile(file: string, data: Buffer): Promise<void> {
   const tempFile = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString("hex")}.tmp`)

@@ -352,8 +352,8 @@ export async function validateConfiguration(config: Configuration, debugLogger: 
     name: `electron-builder ${PACKAGE_VERSION}`,
     postFormatter: (formattedError, error): string => {
       if (debugLogger.isEnabled) {
-        // the value that failed (`data`, with the verbose option) is not under its own name, so a secret in it, such as a requestHeaders value,
-        // would not be masked: the configuration is in the "effective config" debug line
+        // the value that failed (`data`, with the verbose option) is left out: the configuration, with its secrets masked, is in the
+        // "effective config" debug line
         const { data: _data, ...rest } = error
         debugLogger.add("invalidConfig", safeStringifyConfig(rest))
       }
