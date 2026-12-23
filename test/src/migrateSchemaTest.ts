@@ -1812,7 +1812,7 @@ describe("migrateConfig — toolsets", () => {
 })
 
 describe("migrateConfig — nativeRebuilder: legacy", () => {
-  test("drops the removed legacy rebuilder instead of emitting an invalid rebuildMode", () => {
+  test("drops the removed legacy rebuilder and emits no rebuildMode", () => {
     const result = migrateConfig({ nativeRebuilder: "legacy", npmRebuild: false })
     expect(result.migrated).toEqual({ nativeModules: { npmRebuild: false } })
     expect(result.warnings.some(w => w.includes("legacy") && w.includes("@electron/rebuild"))).toBe(true)
