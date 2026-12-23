@@ -184,7 +184,11 @@ function doExecuteTasks(differentialDownloader: DifferentialDownloader, options:
       onBatchFinished,
       grandTotalBytes,
       differentialDownloader.options.onProgress,
-      differentialDownloader.logger
+      () => {
+        // the response is destroyed too: an abort fails a response that has not ended, and the download with it
+        response.destroy()
+        request.abort()
+      }
     )
     dicer.on("error", reject)
     response.pipe(dicer)

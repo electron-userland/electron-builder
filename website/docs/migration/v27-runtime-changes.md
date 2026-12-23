@@ -24,6 +24,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [An `nsis-web` installer started as an update needs a package file](#an-nsis-web-installer-started-as-an-update-needs-a-package-file) | Silent until install | None with the `latest.yml` electron-builder writes for `nsis-web`. A web installer run with `--updated` but without `--package-file` aborts (exit code `2`): list the `packages` of a hand-written `latest.yml`. An update without a package for the app's arch is rejected (`ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH`) |
 | [NSIS update installer start and `elevate.exe` (electron-updater)](#nsis-update-installer-start-and-elevate-exe) | Runtime error | None for most apps. A missing update installer (`ENOENT`) is neither started elevated nor opened with the shell (`ERR_UPDATER_INSTALLER_START_FAILED`). `elevate.exe` (for `isAdminRightsRequired` and the retry of an installer Windows refuses to start with `EACCES` or `UNKNOWN`, e.g. AppLocker or WDAC) runs only when the current user cannot modify it, its folder or the install folder of the app. Elsewhere a per-machine update is started directly: it installs in an app that runs with administrator rights (Run as administrator, UAC turned off, the built-in Administrator) and fails with `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED` in an app that does not, which includes a per-user install whose update is a per-machine build. Install per-machine apps into a folder only administrators can write, e.g. with `nsis.perMachine: true` |
 | [Downloaded updates are checked again right before they are installed (electron-updater)](#downloaded-updates-are-checked-again-before-they-are-installed) | Runtime error | None. An update whose file changed in the updater's cache after it was downloaded is not installed (`ERR_UPDATER_UPDATE_FILE_CHANGED`). On Windows, an NSIS installer cached by an earlier launch has its signature and ProductVersion verified when it is reused, and its signature is verified again before `quitAndInstall()`, `installAsync()` or the install on next launch (`ERR_UPDATER_INVALID_SIGNATURE`). An update file whose update info has no `sha512` (or legacy `sha2`) checksum is not downloaded (`ERR_UPDATER_NO_CHECKSUM`) |
+| [Each updater takes only an update file of its own type (electron-updater)](#update-file-type) | Runtime error | None if you publish the files electron-builder builds with their `latest*.yml`. An update without a file of the updater's type (`.exe`, `.zip` on macOS, `.AppImage`, `.deb`, `.rpm` or `.pacman`, by its URL path or its `url` in `latest*.yml`) fails with `ERR_UPDATER_UPDATE_FILE_NOT_FOUND` or `ERR_UPDATER_ZIP_FILE_NOT_FOUND`, and an AppImage update must be an AppImage for the arch of the app (`ERR_UPDATER_INVALID_UPDATE_FILE`). Keep `${ext}` in a custom `artifactName` |
 | [Full downloads stop at the declared size (electron-updater)](#full-downloads-stop-at-the-declared-size) | Runtime error | None if `latest*.yml` is published together with the files it describes. A download that receives more bytes than the file's `size` in the manifest fails with `ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED` |
 | [Channel files are limited to 10 MiB (electron-updater)](#channel-files-are-limited-to-10-mib) | Runtime error | None for manifests electron-builder writes. A `latest*.yml` larger than 10 MiB fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`; to allow larger ones, set `maxUpdateInfoSize` in the publish configuration or `autoUpdater.maxUpdateInfoSize` (`0` for no limit) |
 | [Linux: gksudo, kdesudo and beesu are not used (electron-updater)](#linux-gksudo-kdesudo-and-beesu-are-not-used) | Runtime log, runtime warning | None on most systems, which have polkit (`pkexec`). A deb/rpm/pacman update is elevated with `pkexec`, else `sudo`. Where `gksudo`, `kdesudo` or `beesu` is installed and `pkexec` is not, `sudo` asks for the password on the app's terminal or through an askpass helper: install `pkexec` and run a polkit authentication agent for a graphical prompt |
@@ -34,12 +35,17 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [`quitAndInstall` takes an options object (electron-updater)](#quitandinstall-takes-an-options-object) | TS error, runtime log | Replace positional args: `quitAndInstall(true, false)` → `quitAndInstall({ isSilent: true, isForceRunAfter: false })` |
 | [`autoInstallOnAppQuit` replaced by `autoInstallEvent` enum (electron-updater)](#autoinstallevent-replaces-autoinstallonappquit) | TS error, runtime log | `autoInstallOnAppQuit = false` → `autoInstallEvent = "manual"`; default `"onQuit"` preserves behavior |
 | [`downloadUpdate()` resolves with an object, not an array (electron-updater)](#downloadupdate-resolves-with-a-downloadexecutorresult-object) | TS error, runtime log | `const [installer] = await downloadUpdate()` → `const { updateFile } = await downloadUpdate()`; same for `checkForUpdates()` → `downloadPromise` |
+| [`UpdateCheckResult.versionInfo` removed (electron-updater)](#updatecheckresultversioninfo-is-removed) | TS error, runtime log | `result.versionInfo` → `result.updateInfo` |
+| [`BaseUpdater.quitAndInstallCalled` removed (electron-updater)](#baseupdaterquitandinstallcalled-is-removed) | TS error, runtime log | Custom updater subclasses only: remove the code that reads or sets it; a failed install can be retried as is |
 | [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim) | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, partial warning | The bundled default now grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
+| [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps now use them over the `mac` values (v26 ignored them). Remove them from `mas` / `masDev` to keep the `mac` values |
+| [Mac App Store apps: a custom signing function and a `sign` object no longer merge](#mas-custom-sign) | Warns | Only if `mac`, `mas` or `masDev` mix a custom `sign` function with a `sign` object: the later one now replaces the earlier one. Set the function in `mas.sign` (and `masDev.sign`) to sign the Mac App Store apps with it |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
 | [NSIS: a silent assisted install in the per-machine mode asks for elevation](#nsis-silent-per-machine-install-elevates) | Warns (with `selectPerMachineByDefault`) | A silent install (`/S`) that selects the per-machine mode without an installation to update and is not run with administrator rights shows a UAC prompt, and exits with code `1223` when it is declined. Run it with administrator rights, or pass `/currentuser` to install per-user |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
+| [NSIS: the running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack](#nsis-running-app-check) | Warns (custom script only) | None for most apps: each PowerShell and `tasklist` command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`), and no failure of either ends the installer. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it; run `taskkill` yourself only where `$IsPowerShellAvailable` is `1` |
 | [Linux `.desktop` `Exec` now runs a generated `*-launcher` script](#linux-launcher-entrypoint) | Silent | Update custom `.desktop`/AppArmor/MIME tooling that hard-codes the `Exec` command (the flatpak target is not affected) |
 | [Linux `executableArgs` field codes are now literal](#linux-launcher-entrypoint) | Warns | Remove `%F`/`%U` from `executableArgs`; use `linux.desktop.entry.Exec` |
 | [`http-parser` dropped from default pacman `depends`](#pacman-default-dependencies-changed) | Silent | Add it back with `"depends": ["default", "http-parser"]` only if your app really needs it |
@@ -244,11 +250,21 @@ The `pending` cache directory also records whether an NSIS update needs administ
 
 **Action:** none. Updates that nothing changes after they are downloaded install as before. A hand-written `latest*.yml` needs a `sha512` for each file, which electron-builder writes. Don't modify a downloaded update file in the updater's cache (for example from `verifyUpdateFile`): a file that no longer matches its SHA-512 is not installed. If your app uses an updater subclass whose `doDownloadUpdate` downloads another file than its `findUpdateFile` picks, override `findUpdateFile` to return that file.
 
+### Each updater takes only an update file of its own type {#update-file-type}
+
+**How you'll find out:** **Silent** at build time. On users' machines the update fails with `ERR_UPDATER_UPDATE_FILE_NOT_FOUND`, `ERR_UPDATER_ZIP_FILE_NOT_FOUND`, `ERR_UPDATER_INVALID_FILE_NAME` or `ERR_UPDATER_INVALID_UPDATE_FILE` (with a link here).
+
+Each updater downloads a file of its own type from the update info: the NSIS updater an `.exe`, the macOS updater a `.zip`, the AppImage updater an `.AppImage`, and the deb, rpm and pacman updaters a `.deb`, `.rpm` or `.pacman` file. A file has the type when its URL path, or its `url` in `latest*.yml`, ends with the extension, in any case. The `url` names the file where the download URL does not, as with a private GitHub repository, whose files are downloaded from API URLs. An update without a file of the type fails with `ERR_UPDATER_UPDATE_FILE_NOT_FOUND`, or `ERR_UPDATER_ZIP_FILE_NOT_FOUND` on macOS, before anything is downloaded: a file of another type, or one named without an extension, is never downloaded in its place. The updater saves the file in its cache under a name with the extension, and an updater subclass whose `findUpdateFile` returns a file of another type fails with `ERR_UPDATER_INVALID_FILE_NAME`.
+
+An AppImage update is also an AppImage that the machine runs: an ELF executable built for the arch of the running app. The AppImage updater checks this after the download, before it reuses an update that an earlier launch downloaded, and before it replaces the installed AppImage. A file that fails the check is removed, the installed AppImage is kept, and the update fails with `ERR_UPDATER_INVALID_UPDATE_FILE`.
+
+**Action:** none if you publish the files electron-builder builds together with their `latest*.yml`. If you set an `artifactName` without `${ext}`, add it, so that each file name ends with the extension of its type. A `latest*.yml` you write yourself names each file with its extension, and an updater subclass returns a file of its own type from `findUpdateFile`.
+
 ### Full downloads stop at the declared size {#full-downloads-stop-at-the-declared-size}
 
 **How you'll find out:** **Silent** at build time. On users' machines the download fails with `ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED` (with a link here).
 
-A full download (an installer, a macOS zip, a Linux package or an `nsis-web` package) stops, and its connection is closed, as soon as it has received more bytes than the `size` that `latest*.yml` declares for the file, so a server cannot make electron-updater receive and store more data than the manifest declares. A file without a numeric `size` in the manifest is not limited (electron-builder writes none for an NSIS installer built with `nsis.differentialPackage: false` or for the `nsis-web` installer itself); differential downloads are not affected.
+A full download (an installer, a macOS zip, a Linux package or an `nsis-web` package) stops, and its connection is closed, as soon as it has received more bytes than the `size` that `latest*.yml` declares for the file, so a server cannot make electron-updater receive and store more data than the manifest declares. A file without a numeric `size` in the manifest is not limited (electron-builder writes none for an NSIS installer built with `nsis.differentialPackage: false` or for the `nsis-web` installer itself).
 
 **Action:** none for manifests electron-builder generated with the files they describe. If a release process changes a file after `latest*.yml` is written (for example, signs the installer again), it must regenerate the `sha512` and the `size` together, as the SHA-512 check already required.
 
@@ -408,6 +424,30 @@ const downloaded = (await result?.downloadPromise)?.updateFile
 
 Code that only awaits the promise for its side effects, or that relies on the `update-downloaded` event, needs no change. Additively, the `update-downloaded` event payload (`UpdateDownloadedEvent`) now also carries `packageFile` for web installers, next to the existing `downloadedFile`.
 
+### `UpdateCheckResult.versionInfo` is removed {#updatecheckresultversioninfo-is-removed}
+
+**How you'll find out:** **TypeScript error.** Plain JavaScript callers that read it get `undefined` and a **runtime warning**, once per updater instance.
+
+The `versionInfo` member of the `UpdateCheckResult` that `checkForUpdates()` and `checkForUpdatesAndNotify()` resolve with is removed. Read `updateInfo`, which holds the same object:
+
+```ts
+// result?.versionInfo.version → result?.updateInfo.version
+const result = await autoUpdater.checkForUpdates()
+const version = result?.updateInfo.version
+```
+
+Reading `versionInfo` returns `undefined`, so code such as `result.versionInfo.version` throws a `TypeError`; the warning logged right before it names `updateInfo` and links here. `versionInfo` is not an enumerable property of the result, which serializes as `{ isUpdateAvailable, updateInfo, ... }`.
+
+**Action:** replace `versionInfo` with `updateInfo`.
+
+### `BaseUpdater.quitAndInstallCalled` is removed {#baseupdaterquitandinstallcalled-is-removed}
+
+**How you'll find out:** **TypeScript error** in a subclass. A plain JavaScript subclass that reads or sets it gets a **runtime warning**, once per updater instance.
+
+The protected `quitAndInstallCalled` flag of `BaseUpdater` is removed. The updater tracks the install in its own private state: a failed install can be retried as is, and an install started while another one runs, or after one installed the update, started its installer or marked it for the next launch, is ignored with a warning. Reading `this.quitAndInstallCalled` returns `undefined`, and setting it does nothing: it neither stops later installs nor lets a second install start.
+
+**Action:** remove the code that reads or sets `quitAndInstallCalled` in a custom updater subclass. To stop the update from being installed when the app quits, set `autoInstallEvent = "manual"`.
+
 ### `verifyUpdateCodeSignature` renamed to `verifyUpdateFileAuthenticodeSignature`
 
 **How you'll find out:** **Silent.** The old name keeps working through a deprecated shim until v28.
@@ -464,6 +504,30 @@ With Electron 41 and later, electron-builder writes a digest of the `ElectronAsa
 
 **Action is required only if** you sign the app yourself in `afterPack` (the framework is signed again after your hook), change `app.asar` or `Info.plist` after `afterPack`, or build `x64` and `arm64` separately and merge them with `@electron/universal` yourself (each framework now has its own `_CodeSignature`, which the merge rejects; build the `universal` arch instead). In those cases set `mac.asarIntegrityDigest: false`.
 
+### Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas` {#mas-info-plist-options}
+
+**How you'll find out:** **Warns during the build** once when these options give a `mas` or `mas-dev` app an `Info.plist` that differs from the one the `mac` values give.
+
+v26 wrote these `Info.plist` keys of every macOS app from the `mac` options alone, so the values set in `mas` and `masDev` were ignored, although the `mas` options inherit and override the [macOS options](../mas.md). v27 takes them for the `mas` app from `mac` → `mas`, and for the `mas-dev` app from `mac` → `mas` → `masDev`; the macOS app still takes the `mac` values:
+
+- `extendInfo`: the `mas` (and `masDev`) keys are merged over `mac.extendInfo`, and an array in `mas` is added to the `mac` array instead of being ignored.
+- `minimumSystemVersion` (`LSMinimumSystemVersion`), `category` (`LSApplicationCategoryType`) and `darkModeSupport` (`NSRequiresAquaSystemAppearance`): a `mas` or `masDev` value replaces the `mac` one.
+
+**Action is required only if** you set one of these options in `mas` or `masDev` and the Mac App Store apps should keep the `mac` values: remove it from `mas` / `masDev`.
+
+### Mac App Store apps: a custom signing function and a `sign` object no longer merge {#mas-custom-sign}
+
+**How you'll find out:** **Warns during the build** once when `mac`, `mas` or `masDev` sets a custom signing function and the layer before or after it in the `mac` → `mas` (→ `masDev`) cascade sets a `sign` object.
+
+v26 merged `sign` like any other object, which went wrong when one of them was a function:
+
+- `mac.sign` is a function and `mas.sign` (or `masDev.sign`) is an object: v26 signed the `mas` and `mas-dev` apps with the `mac.sign` function and set the `mas` signing options on it as properties. v27 signs them with the built-in signer (`@electron/osx-sign`) and the `mas` options.
+- `mac.sign` (or `mas.sign`) is an object and `mas.sign` (or `masDev.sign`) is a function: v26 ignored the function and signed with the object. v27 calls the function.
+
+Two `sign` objects still merge, and the macOS app is still signed with `mac.sign`.
+
+**Action is required only if** your Mac App Store apps should be signed with the custom function in `mac.sign`: set it in `mas.sign` (and `masDev.sign`) as well.
+
 ### DMG `filesystem` defaults to APFS {#dmg-filesystem-defaults-to-apfs}
 
 **How you'll find out:** **Silent.**
@@ -510,6 +574,16 @@ The same goes for every assisted installer without `perMachine` whose silent ins
 Nothing changes for a silent install that is run with administrator rights (from an elevated process, or as SYSTEM), for `/S /currentuser`, for interactive installs, or for one-click and `perMachine: true` installers.
 
 **Action:** run a silent per-machine install with administrator rights, or pass `/currentuser` to install per-user without elevation.
+
+### The running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack {#nsis-running-app-check}
+
+**How you'll find out:** **Warns (custom script only).** A build with a custom NSIS script (`nsis.include` / `nsis.script`) logs a warning once. On your users' machines the change is silent: where PowerShell hangs or fails, the installer, the uninstaller and updates go on instead of waiting forever.
+
+At the start of an installation or uninstallation, the installer and the uninstaller check whether the app runs, through PowerShell where it is available. Each PowerShell and `tasklist` command of the check now has 120 seconds without output (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`); v26 waited for PowerShell without a limit. No failure of PowerShell or `tasklist` ends the installer, also in silent (`/S`) and update (`--updated`) runs. When a PowerShell availability probe times out, the check finds the app by image name through `tasklist` and ends it only through its path-filtered PowerShell command, never by image name. When the PowerShell process query fails, times out, cannot start or exits with a code other than `0` (the app runs) and `1` (it does not run), such as `0xC0000142` when PowerShell crashes at startup, that process check finds the app by image name through `tasklist`; v26 counted the app as not running after such a query. A `tasklist` that cannot list processes, times out or cannot start counts the app as not running. A probe that fails without timing out (PowerShell missing, restricted by policy or crashing at startup) still selects the `tasklist`/`taskkill` fallback. Only an app that runs ends the check: when the user cancels the prompt that it runs, or when it cannot be closed (the Retry/Cancel dialog of the force/retry loop, which silent runs answer with Cancel, exit code `2`). See [Application-running checks](../nsis.md#application-running-checks).
+
+**In a custom NSIS script** (`nsis.include` / `nsis.script`), for example in a `customCheckAppRunning` macro, `KILL_PROCESS` leaves `$0`, `$1` and the stack as it found them and returns no exit code: a `Pop` after `!insertmacro KILL_PROCESS` takes one of the script's own values from the stack, and `$0` holds the script's own value. `$IsPowerShellAvailable` is `2` after an availability probe that timed out: `FIND_PROCESS` then finds the app through `tasklist`, and `KILL_PROCESS` ends it only through its path-filtered PowerShell command (`0`: PowerShell, `1`: the `tasklist`/`taskkill` fallback).
+
+**Action:** none for most apps. In a custom script, remove a `Pop` that follows `!insertmacro KILL_PROCESS` and read no exit code from `$0` after it; insert a `FIND_PROCESS` there to find out whether the app runs, as the built-in check does. A custom script that runs `taskkill` itself whenever `$IsPowerShellAvailable` is not `0` should run it only where it is `1`. Where PowerShell starts slowly on your users' machines, define a larger `APP_PROCESS_QUERY_TIMEOUT`, in milliseconds, at the top level of your custom include, for example `!define APP_PROCESS_QUERY_TIMEOUT 300000` (see [Application-running checks](../nsis.md#application-running-checks)).
 
 ---
 

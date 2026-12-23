@@ -254,7 +254,13 @@ Function uninstallOldVersion
     SetErrors
 FunctionEnd
 
+# The uninstaller of the installed version inherits the process ID of the installer in this environment variable, and its running-app check
+# skips the installer (CHECK_APP_RUNNING, allowOnlyOneInstallerInstance.nsh), which can run from the installation directory. It is set while
+# uninstallOldVersion runs, which starts no other program than that uninstaller.
 !macro uninstallOldVersion ROOT_KEY
+  System::Call 'kernel32::GetCurrentProcessId() i .s'
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID", t s)'
   Push "${ROOT_KEY}"
   Call uninstallOldVersion
+  System::Call 'kernel32::SetEnvironmentVariable(t "ELECTRON_BUILDER_PROCESS_PATH_FILTER_INSTALLER_PID", p 0)'
 !macroend

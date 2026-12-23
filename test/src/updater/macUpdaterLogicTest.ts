@@ -1,6 +1,10 @@
+import { CancellationToken } from "builder-util-runtime"
 import { MacUpdater } from "electron-updater/internal"
+import { EventEmitter } from "events"
 import { describe, expect, test } from "vitest"
+import { mockForNodeRequire } from "vitest-mock-commonjs"
 import type { ResolvedUpdateFileInfo } from "electron-updater/src/types"
+import { TestAppAdapter } from "../helpers/TestAppAdapter.js"
 
 // MacUpdater is in skipPerOSTests.darwin (requires live Electron), but
 // filterFilesForArch is a protected static with no Electron dependency — it
@@ -106,4 +110,24 @@ describe("MacUpdater.filterFilesForArch", () => {
     expect(filterFilesForArch(files, false)).toEqual([files[0]])
     expect(filterFilesForArch(files, true)).toEqual([files[1]])
   })
+})
+
+// the macOS updater downloads only the zip of an update: a file of another type is never downloaded in its place
+test("MacUpdater finds no update file in an update without a zip", async context => {
+  mockForNodeRequire("electron", { autoUpdater: new EventEmitter() })
+  const updater = new MacUpdater(undefined, new TestAppAdapter("1.0.0", await context.tmpDir.getTempDir({ prefix: "mac-updater-file-type" })))
+  updater.logger = null
+  const files = [makeFile("TestApp-1.1.0-mac.tar.gz"), makeFile("TestApp-1.1.0.dmg")]
+  const error = await (updater as any)
+    .doDownloadUpdate({
+      updateInfoAndProvider: { info: { version: "1.1.0", files: files.map(it => it.info), path: "", sha512: "", releaseDate: "" }, provider: { resolveFiles: () => files } },
+      requestHeaders: {},
+      cancellationToken: new CancellationToken(),
+    })
+    .then(
+      () => null,
+      (e: Error) => e
+    )
+  expect(error).toMatchObject({ code: "ERR_UPDATER_ZIP_FILE_NOT_FOUND" })
+  expect(error.message).toMatch(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#update-file-type$/)
 })

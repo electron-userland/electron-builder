@@ -21,7 +21,7 @@ import * as path from "path"
 import { Target } from "../../../core.js"
 import { DesktopShortcutCreationPolicy, getEffectiveOptions } from "../../../options/CommonWindowsInstallerConfiguration.js"
 import { FileAssociation } from "../../../options/FileAssociation.js"
-import { chooseNotNull, computeSafeArtifactNameIfNeeded, normalizeExt } from "../../../platformPackager.js"
+import { chooseNotNull, clonePlainObjects, computeSafeArtifactNameIfNeeded, normalizeExt } from "../../../platformPackager.js"
 import { envWithoutPublishCredentials } from "../../../util/bundledTool.js"
 import { hashFile } from "../../../util/hash.js"
 import { time } from "../../../util/timer.js"
@@ -110,12 +110,13 @@ export class NsisTarget extends Target {
 
     this.packageHelper.refCount++
 
+    // nsisWeb is merged into a copy of the nsis options, so it does not change `nsis.publish` for the nsis target
     this.options =
       targetName === "portable"
         ? Object.create(null)
         : {
             preCompressedFileExtensions: [".avi", ".mov", ".m4v", ".mp4", ".m4p", ".qt", ".mkv", ".webm", ".vmdk"],
-            ...this.packager.config.nsis,
+            ...clonePlainObjects(this.packager.config.nsis),
           }
 
     if (targetName !== "nsis") {
@@ -380,6 +381,7 @@ export class NsisTarget extends Target {
             "an existing installation keeps its folder. See https://www.electron.build/docs/migration/v27-build-changes#nsis-arm64-per-machine-program-files"
         )
     }
+    await this.warnAboutRunningAppCheckChange()
 
     // installer.nsi: a silent install in the per-machine mode without an installation to update asks for elevation since v27
     if (!oneClick && !isPerMachine && options.selectPerMachineByDefault === true) {
@@ -1036,6 +1038,40 @@ export class NsisTarget extends Target {
       "NSIS file associations now register a generated ProgID instead of the association name or extension. " +
         "You ship a custom NSIS script (nsis.include / nsis.script), which may reference the old value. " +
         "See https://www.electron.build/docs/migration/v27-runtime-changes#nsis-file-association-progid-format-changed"
+    )
+  }
+
+  /**
+   * v27 changes the macros of the running-app check (allowOnlyOneInstallerInstance.nsh) that a custom script can insert: `KILL_PROCESS`
+   * leaves `$0`, `$1` and the stack as it found them and returns no exit code, and `$IsPowerShellAvailable` is 2 after a PowerShell
+   * availability probe that timed out. A custom script that pops a value after `KILL_PROCESS`, reads its exit code from `$0`, or runs
+   * taskkill whenever `$IsPowerShellAvailable` is not 0 behaves differently.
+   *
+   * Only warns when a custom script is actually supplied, and not for the portable target, whose template has no running-app check.
+   */
+  private async warnAboutRunningAppCheckChange(): Promise<void> {
+    if (this.isPortable) {
+      return
+    }
+    // checked first: resolving the custom script is not free
+    const limited = log.once("nsis-running-app-check")
+    if (limited.isExhausted) {
+      return
+    }
+    const hasCustomScript = (await this.resolveCustomIncludes()).length > 0 || (await this.packager.getResource(this.options.script, "installer.nsi")) != null
+    if (!hasCustomScript) {
+      return
+    }
+    limited.warn(
+      {
+        solution:
+          "remove a Pop after !insertmacro KILL_PROCESS and read no exit code from $0 after it (insert a FIND_PROCESS to find out whether the app still runs), and run taskkill only where $IsPowerShellAvailable is 1",
+      },
+      "Since electron-builder v27, KILL_PROCESS of the NSIS running-app check leaves $0, $1 and the stack as it found them and returns no exit code, " +
+        "and $IsPowerShellAvailable is 2 after a PowerShell availability probe that timed out: FIND_PROCESS then finds the app by image name through tasklist, " +
+        "and KILL_PROCESS ends processes only through its path-filtered PowerShell command. " +
+        "You ship a custom NSIS script (nsis.include / nsis.script), which may insert these macros. " +
+        "See https://www.electron.build/docs/migration/v27-runtime-changes#nsis-running-app-check"
     )
   }
 
