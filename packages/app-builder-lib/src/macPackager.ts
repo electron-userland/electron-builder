@@ -25,6 +25,7 @@ import { mkdir, readdir } from "fs/promises"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import * as semver from "semver"
+import { isDeepStrictEqual } from "util"
 import { AppInfo } from "./appInfo.js"
 import { embedAsarIntegrityDigest, FIRST_ELECTRON_MAJOR_WITH_ASAR_INTEGRITY_DIGEST } from "./electron/mac/asarIntegrityDigest.js"
 import { assertSafeHelperName } from "./electron/mac/electronMacUtils.js"
@@ -41,7 +42,7 @@ import { ElectronSignOptions, MacConfiguration, MasConfiguration } from "./optio
 import { AsarOptions } from "./options/PlatformSpecificBuildOptions.js"
 import { Packager } from "./packager.js"
 import type { PlannedTargets } from "./packagerApi.js"
-import { chooseNotNull, DoPackOptions, PlatformPackager } from "./platformPackager.js"
+import { chooseNotNull, clonePlainObjects, DoPackOptions, PlatformPackager } from "./platformPackager.js"
 import { ArchiveTarget } from "./targets/ArchiveTarget.js"
 import { PkgTarget, prepareProductBuildArgs } from "./targets/mac/pkg.js"
 import { createCommonTarget, NoOpTarget } from "./targets/targetFactory.js"
@@ -60,12 +61,38 @@ function isElectronSignOptions(sign: MacConfiguration["sign"]): sign is Electron
 }
 
 /**
- * Merges the mac → mas (→ masDev) cascade. `deepAssign` merges a later layer into a nested object it took from an earlier one, so each
- * layer's `fileOptions` is copied first: merging the mas configuration must not change the `fileOptions` of the mac one. A later layer's
- * `fileOptions.excludedExts` replaces an earlier one (see replaceMergedExcludedExts).
+ * Merges the mac → mas (→ masDev) cascade. `deepAssign` merges a later layer into a nested object it took from an earlier one, so the plain
+ * objects of each layer are copied first (see clonePlainObjects): the merge leaves the plain objects of every layer unchanged, e.g. `mas.sign` does not change the
+ * `mac.sign` that the macOS app built next to the mas one is signed with. A later layer's `fileOptions.excludedExts` replaces an earlier one
+ * (see replaceMergedExcludedExts).
  */
 function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | Nullish>): MasConfiguration {
-  const config: MasConfiguration = deepAssign({}, ...layers.map(it => (it != null && isPlainObject(it.fileOptions) ? { ...it, fileOptions: { ...it.fileOptions } } : it)))
+  // deepAssign merges into a function as into an object, so `sign` is merged on its own: a custom signing function replaces the `sign`
+  // before it, and a `sign` after it replaces the function
+  let sign: MasConfiguration["sign"]
+  const options = layers.map(it => {
+    if (it == null) {
+      return it
+    }
+    const { sign: layerSign, ...rest } = clonePlainObjects(it)
+    if (layerSign !== undefined) {
+      // v26 kept a custom signing function with a later sign object, and dropped one that came after a sign object
+      if ((typeof sign === "function" && isPlainObject(layerSign)) || (isPlainObject(sign) && typeof layerSign === "function")) {
+        log
+          .once("mas-custom-sign")
+          .warn(
+            null,
+            "electron-builder v27 no longer merges a custom signing function and a sign object of mac, mas and masDev: the later one replaces the earlier one. " +
+              "v26 signed the Mac App Store apps with a mac.sign function even when mas.sign or masDev.sign was an object, and ignored a mas.sign or masDev.sign function that followed a sign object. " +
+              "Set the custom signing function in mas.sign (and masDev.sign) to sign the Mac App Store apps with it. " +
+              "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-custom-sign"
+          )
+      }
+      sign = isPlainObject(sign) && isPlainObject(layerSign) ? deepAssign(sign, layerSign) : layerSign
+    }
+    return rest
+  })
+  const config: MasConfiguration = deepAssign({}, ...options, { sign })
   replaceMergedExcludedExts(config, layers)
   return config
 }
@@ -868,29 +895,55 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       }
     }
 
-    const minimumSystemVersion = this.platformSpecificBuildOptions.minimumSystemVersion
-    if (minimumSystemVersion != null) {
-      appPlist.LSMinimumSystemVersion = minimumSystemVersion
+    // extendInfo is merged last, so it can override any key set before it
+    const applyOptions = (plist: any, options: MacConfiguration | MasConfiguration) => {
+      if (options.minimumSystemVersion != null) {
+        plist.LSMinimumSystemVersion = options.minimumSystemVersion
+      }
+      plist.CFBundleShortVersionString = options.bundleShortVersion || appInfo.version
+      plist.CFBundleVersion = options.bundleVersion || appInfo.buildVersion
+      use(options.category || (this.config as any).category, it => (plist.LSApplicationCategoryType = it))
+      plist.NSHumanReadableCopyright = appInfo.copyright
+      if (options.darkModeSupport) {
+        plist.NSRequiresAquaSystemAppearance = false
+      }
+      if (options.extendInfo != null) {
+        deepAssign(plist, options.extendInfo)
+      }
+      for (const [k, v] of Object.entries(plist)) {
+        if (v === null || v === undefined) {
+          delete plist[k]
+        }
+      }
+      return plist
     }
 
-    // const activeOpts = this.getPlatformConfig(distType).config
-    appPlist.CFBundleShortVersionString = cascadedOptions.bundleShortVersion || appInfo.version
-    appPlist.CFBundleVersion = cascadedOptions.bundleVersion || appInfo.buildVersion
-
-    use(this.platformSpecificBuildOptions.category || (this.config as any).category, it => (appPlist.LSApplicationCategoryType = it))
-    appPlist.NSHumanReadableCopyright = appInfo.copyright
-
-    if (this.platformSpecificBuildOptions.darkModeSupport) {
-      appPlist.NSRequiresAquaSystemAppearance = false
-    }
-
-    const extendInfo = this.platformSpecificBuildOptions.extendInfo
-    if (extendInfo != null) {
-      deepAssign(appPlist, extendInfo)
-    }
-    for (const [k, v] of Object.entries(appPlist)) {
-      if (v === null || v === undefined) {
-        delete appPlist[k]
+    // v26 took these options from `mac` alone; the mas and mas-dev apps now take them from the mac → mas (→ masDev) cascade.
+    // The Info.plist v26 would have written is built on a copy (deepAssign changes nested objects in place) to warn only when it differs.
+    const macOptions = this.platformSpecificBuildOptions
+    const v26Plist =
+      cascadedOptions === macOptions
+        ? null
+        : applyOptions(clonePlainObjects(appPlist), {
+            ...cascadedOptions,
+            extendInfo: clonePlainObjects(macOptions.extendInfo),
+            minimumSystemVersion: macOptions.minimumSystemVersion,
+            category: macOptions.category,
+            darkModeSupport: macOptions.darkModeSupport,
+          })
+    applyOptions(appPlist, cascadedOptions)
+    if (v26Plist != null) {
+      const changedKeys = [...new Set([...Object.keys(appPlist), ...Object.keys(v26Plist)])].filter(key => !isDeepStrictEqual(appPlist[key], v26Plist[key]))
+      if (changedKeys.length > 0) {
+        log
+          .once("mas-info-plist-cascade")
+          .warn(
+            { infoPlistKeys: changedKeys.join(", ") },
+            "electron-builder v27 takes extendInfo, minimumSystemVersion, category and darkModeSupport of the Mac App Store apps from mas (and masDev for mas-dev) over mac: " +
+              "v26 used the mac values alone and ignored those set in mas and masDev, and an extendInfo array in mas is now added to the mac one. " +
+              "Remove these options from mas and masDev to keep the mac values. " +
+              "See https://www.electron.build/docs/migration/v27-runtime-changes#mas-info-plist-options"
+          )
       }
     }
   }

@@ -2,11 +2,30 @@
 
 exports[`msi > arm64 1`] = `
 {
+  "arch": "arm64",
+  "error": "InvalidConfigurationError",
+}
+`;
+
+exports[`msi > assisted 1`] = `
+{
   "win": [
     {
-      "arch": "arm64",
-      "file": "Test MSI arm64 1.1.0 arm64.msi",
-      "safeArtifactName": "Test-MSI-arm64-1.1.0-arm64.msi",
+      "arch": "x64",
+      "file": "Test MSI Assisted 1.1.0.msi",
+      "safeArtifactName": "Test-MSI-Assisted-1.1.0.msi",
+    },
+  ],
+}
+`;
+
+exports[`msi > assisted per-machine 1`] = `
+{
+  "win": [
+    {
+      "arch": "x64",
+      "file": "Test MSI Assisted Machine 1.1.0.msi",
+      "safeArtifactName": "Test-MSI-Assisted-Machine-1.1.0.msi",
     },
   ],
 }

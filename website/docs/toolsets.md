@@ -38,7 +38,7 @@ Each property of `toolsets` corresponds to one downloadable bundle, hosted at [e
 - **`archive`** ships for Linux x64, arm64 and ia32 and macOS arm64 and x64; its `bin/` goes first on fpm's `PATH`. The bundle needs glibc 2.28 or newer on Linux x64 and arm64, glibc 2.17 or newer on Linux ia32, and macOS 15 or newer, and does not run on musl (e.g. Alpine); on older or musl hosts, set `toolsets.archive: "system"`. Other hosts, and `toolsets.archive: "system"` on any host, use their own tools (`lzip` from [`executables`](#executables)). `rpm`/`rpmbuild` are bundled only on Linux x64 and arm64 and macOS arm64: on **Intel macOS** and **32-bit Linux**, building `rpm` uses the host `rpmbuild` on `PATH` (e.g. `brew install rpm`, `apt-get install rpm`). A custom `archive` bundle must have the same `bin/` layout.
 - **`appimage`** `"1.2.0"` was withdrawn because the bundle was missing license files: a `"1.2.0"` pin fails as an unknown version. Use `"1.2.1"`, its license-corrected re-release, or `"latest"`; `electron-builder migrate-schema` rewrites a `"1.2.0"` pin to `"1.2.1"`.
 - **`icons`** has only one published version today, so `"latest"` and the listed version are equivalent.
-- **`wix`** `"latest"` is WiX 3.14.1, which builds a native **arm64** MSI for `arm64`; `"0.0.0"` is the legacy WiX 4.0.0.5512 preview bundle, which packages an arm64 app in an x64 MSI. On macOS/Linux, `candle.exe` and `light.exe` run under Wine with [wine-mono](https://gitlab.winehq.org/wine-mono/wine-mono). If an `msiProjectCreated` hook adds elements in a WiX 4 namespace (for example `http://wixtoolset.org/schemas/v4/wxs/util`), switch it to the WiX 3 one (`http://schemas.microsoft.com/wix/UtilExtension`), or pin `"0.0.0"`; with WiX 3 the build fails with an error that names the namespace.
+- **`wix`** `"latest"` is WiX 3.14.1, which builds a native **arm64** MSI for `arm64`; `"0.0.0"` is the legacy WiX 4.0.0.5512 preview bundle, which has no arm64: an `arm64` MSI build with it fails. On macOS/Linux, `candle.exe` and `light.exe` run under Wine with [wine-mono](https://gitlab.winehq.org/wine-mono/wine-mono). If an `msiProjectCreated` hook adds elements in a WiX 4 namespace (for example `http://wixtoolset.org/schemas/v4/wxs/util`), switch it to the WiX 3 one (`http://schemas.microsoft.com/wix/UtilExtension`), or pin `"0.0.0"`; with WiX 3 the build fails with an error that names the namespace.
 :::
 
 For the full version-by-version breakdown of what each `"latest"` bundle upgrades from — and which are drop-in replacements versus behavior changes — see the migration table in [Toolset defaults resolve to `"latest"`](./migration/v27-build-changes.md#toolset-defaults-resolve-to-latest-newest-bundle).
@@ -64,7 +64,7 @@ toolsets:
   winCodeSign: "1.3.3"
 ```
 
-## Pinning the legacy bundle (`"0.0.0"`)
+## Pinning the legacy bundle (`"0.0.0"`) {#pinning-the-legacy-bundle}
 
 Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pre-v27 legacy bundle** for that tool. It is the escape hatch if a newer bundle introduces a regression:
 
@@ -82,6 +82,10 @@ Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pr
 ```
 
 Pinning `"0.0.0"` also changes a few behaviors that are gated on the bundle version — for example, the legacy AppImage bundle (`appimage: "0.0.0"`) is the FUSE2 runtime and re-adds the automatic `--no-sandbox` launch argument, and a `winCodeSign` below `1.3.0` forces the legacy PowerShell path for Azure Trusted Signing (see [Code signing & toolsets](#code-signing-and-toolsets)).
+
+:::warning[Legacy NSIS bundle]
+`nsis: "0.0.0"` is NSIS 3.0.4.1. The installer stubs of NSIS 3.11 and later retry creating the restricted temporary plugins directory (`$PLUGINSDIR`), and those of NSIS 3.12 and later do not use the low-integrity temp directory in an elevated installer; the NSIS 3.0.4.1 stubs do neither. electron-builder's installer scripts extract the app package into `$PLUGINSDIR`, copy the uninstaller of the installed version there and run it, and move the previous installation there during an update. An installer that runs as SYSTEM (for example from a software deployment tool) has `C:\Windows\Temp` as its temp directory. The default bundle (`2.0.4`, NSIS 3.13) and `1.2.1` (NSIS 3.12) have both. Pin `nsis: "0.0.0"` only for compatibility, and move off it once the regression that needed it is fixed.
+:::
 
 ## Custom toolsets
 

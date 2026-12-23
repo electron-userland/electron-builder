@@ -186,7 +186,16 @@ export async function testLinux(expect: ExpectStatic, arch: Arch, toolset: Tools
     await doBuild(expect, outDirs, Platform.LINUX.createTarget(["appimage"], arch), tmpDir, { appimage: toolset })
 
     process.env.APPIMAGE = path.join(outDirs[0], `Test App ßW-${OLD_VERSION_NUMBER}${arch === Arch.ia32 ? "-i386" : ""}.AppImage`)
-    await testBlockMap(expect, outDirs[0], outDirs[1], AppImageUpdater, Platform.LINUX, arch)
+    // the updater runs as a process of the AppImage's arch: it takes only an AppImage that the arch it runs on can start
+    const realArch = Object.getOwnPropertyDescriptor(process, "arch")
+    Object.defineProperty(process, "arch", { ...realArch, value: Arch[arch] })
+    try {
+      await testBlockMap(expect, outDirs[0], outDirs[1], AppImageUpdater, Platform.LINUX, arch)
+    } finally {
+      if (realArch != null) {
+        Object.defineProperty(process, "arch", realArch)
+      }
+    }
   } finally {
     await tmpDir.cleanup()
   }

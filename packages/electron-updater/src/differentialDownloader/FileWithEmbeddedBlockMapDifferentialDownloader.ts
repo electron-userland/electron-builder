@@ -1,6 +1,6 @@
 import { BlockMap, newError } from "builder-util-runtime"
 import fsExtra from "fs-extra"
-import { blockMapSizeLimit, DifferentialDownloader, ERR_UPDATER_INVALID_BLOCKMAP } from "./DifferentialDownloader.js"
+import { blockMapSizeLimit, DifferentialDownloader, ERR_UPDATER_INVALID_BLOCKMAP, getBlockMapEnd } from "./DifferentialDownloader.js"
 import { inflateRawSync } from "zlib"
 
 export class FileWithEmbeddedBlockMapDifferentialDownloader extends DifferentialDownloader {
@@ -13,6 +13,7 @@ export class FileWithEmbeddedBlockMapDifferentialDownloader extends Differential
     if (
       !(
         typeof fileSize === "number" &&
+        Number.isSafeInteger(fileSize) &&
         typeof blockMapSize === "number" &&
         Number.isSafeInteger(blockMapSize) &&
         blockMapSize > 0 &&
@@ -24,12 +25,16 @@ export class FileWithEmbeddedBlockMapDifferentialDownloader extends Differential
     }
     const offset = fileSize - (blockMapSize + 4)
     this.fileMetadataBuffer = await this.readRemoteBytes(offset, fileSize - 1)
-    const newBlockMap = readBlockMap(this.fileMetadataBuffer.slice(0, this.fileMetadataBuffer.length - 4), limit)
+    const newBlockMap = readBlockMap(this.fileMetadataBuffer.slice(0, this.fileMetadataBuffer.length - 4), limit, offset, "The embedded block map of the update")
     await this.doDownload(await readEmbeddedBlockMapData(this.options.oldFile), newBlockMap)
   }
 }
 
-function readBlockMap(data: Buffer, maxOutputLength: number): BlockMap {
+/**
+ * Inflates and parses an embedded block map, which `offset` bytes of file data precede. The planner loops over the blocks of both maps,
+ * so a map is used only when it is well formed and its blocks end where it begins.
+ */
+function readBlockMap(data: Buffer, maxOutputLength: number, offset: number, source: string): BlockMap {
   let json: Buffer
   try {
     json = inflateRawSync(data, { maxOutputLength })
@@ -39,7 +44,12 @@ function readBlockMap(data: Buffer, maxOutputLength: number): BlockMap {
     }
     throw e
   }
-  return JSON.parse(json.toString())
+  const blockMap = JSON.parse(json.toString())
+  const end = getBlockMapEnd(blockMap)
+  if (end !== offset) {
+    throw newError(`${source} does not describe the ${offset} bytes in front of it (${end == null ? "malformed" : `its blocks end at ${end}`})`, ERR_UPDATER_INVALID_BLOCKMAP)
+  }
+  return blockMap
 }
 
 async function readEmbeddedBlockMapData(file: string): Promise<BlockMap> {
@@ -55,8 +65,9 @@ async function readEmbeddedBlockMapData(file: string): Promise<BlockMap> {
       throw newError(`"${file}" declares a ${blockMapSize}-byte block map: empty, or more than the file holds or the ${limit}-byte limit`, ERR_UPDATER_INVALID_BLOCKMAP)
     }
     const dataBuffer = Buffer.allocUnsafe(blockMapSize)
-    await fsExtra.read(fd, dataBuffer, 0, dataBuffer.length, fileSize - sizeBuffer.length - dataBuffer.length)
-    return readBlockMap(dataBuffer, limit)
+    const offset = fileSize - sizeBuffer.length - dataBuffer.length
+    await fsExtra.read(fd, dataBuffer, 0, dataBuffer.length, offset)
+    return readBlockMap(dataBuffer, limit, offset, `The embedded block map of "${file}"`)
   } finally {
     await fsExtra.close(fd)
   }

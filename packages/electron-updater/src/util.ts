@@ -35,6 +35,29 @@ export function getChannelFilename(channel: string): string {
   return `${channel}.yml`
 }
 
+/** @private */
+export class NoOpLogger implements NonThrowableLogger {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  info(message?: any) {
+    // ignore
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  warn(message?: any) {
+    // ignore
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  error(message?: any) {
+    // ignore
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  debug(message?: any) {
+    // ignore
+  }
+}
+
 /** Calls `log`, ignoring an exception it throws: a throwing logger must not break the caller. */
 function ignoreErrors(log: () => void): void {
   try {
@@ -43,6 +66,9 @@ function ignoreErrors(log: () => void): void {
     // a throwing logger must not break the caller
   }
 }
+
+// the logger that each logger made by nonThrowingLogger wraps
+const wrappedLoggers = new WeakMap<Logger, Logger>()
 
 /**
  * `logger` with every call made safe: a call that throws is ignored, so logging can never change how a download ends (a throw
@@ -55,12 +81,24 @@ export function nonThrowingLogger(logger: Logger): NonThrowableLogger {
     ...nonThrowingAppLogger(logger),
     debug: message => ignoreErrors(() => logger.debug?.(message)),
   }
+  wrappedLoggers.set(result, logger)
   return result
 }
 
 /**
+ * Whether a message passed to `logger.debug` reaches a `debug()` method other than the no-op one of {@link NoOpLogger}: for a logger
+ * made by {@link nonThrowingLogger}, whether the logger it wraps has one. A debug message that is costly to build is built only then.
+ * @internal
+ */
+export function isDebugLogged(logger: Logger): boolean {
+  const wrapped = wrappedLoggers.get(logger)
+  return wrapped == null ? hasDebug(logger) : isDebugLogged(wrapped)
+}
+
+/**
  * `logger` with every call made safe like {@link nonThrowingLogger}, but keeping its shape: `debug` is only present when `logger`
- * has one, so a log limiter wrapping it still sees that the app's logger drops debug messages and does not use up its quota on them.
+ * has one other than the no-op one of {@link NoOpLogger}, so a log limiter wrapping it sees that the app's logger drops debug messages
+ * and does not use up its quota on them.
  * @internal
  */
 export function nonThrowingAppLogger(logger: Logger): Logger {
@@ -75,10 +113,13 @@ export function nonThrowingAppLogger(logger: Logger): Logger {
   return result
 }
 
-/** Whether `logger` has a `debug()` method; a logger whose property access throws counts as having none. */
+/**
+ * Whether `logger` has a `debug()` method other than the no-op one of {@link NoOpLogger}, which a NoOpLogger and a subclass that does not
+ * override `debug()` share; a logger whose property access throws counts as having none.
+ */
 function hasDebug(logger: Logger): boolean {
   try {
-    return typeof logger.debug === "function"
+    return typeof logger.debug === "function" && logger.debug !== NoOpLogger.prototype.debug
   } catch (_ignored) {
     return false
   }

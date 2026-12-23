@@ -111,6 +111,21 @@ async function removeRootCertificate(thumbprint: string): Promise<void> {
   )
 }
 
+/**
+ * Whether this process runs with administrator rights on Windows (an elevated session, as on the GitHub-hosted Windows runners): it can
+ * then write to the LocalMachine stores, HKLM and Program Files without a UAC prompt. False off Windows.
+ */
+export async function isElevatedWindowsSession(): Promise<boolean> {
+  if (process.platform !== "win32") {
+    return false
+  }
+  const isElevated = await runPowerShell(
+    "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+    60_000
+  )
+  return isElevated.trim() === "True"
+}
+
 /** A certificate that {@link trustSigningIdentityInMachineRoot} added to LocalMachine\Root. */
 export interface TrustedRootCertificate {
   readonly thumbprint: string
@@ -131,11 +146,7 @@ export async function trustSigningIdentityInMachineRoot(identity: SelfSignedIden
     return null
   }
   // only a session that is not elevated skips: any other failure to add the certificate fails the test
-  const isElevated = await runPowerShell(
-    "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
-    60_000
-  )
-  if (isElevated.trim() !== "True") {
+  if (!(await isElevatedWindowsSession())) {
     console.warn("cannot add the signing identity to LocalMachine\\Root: the session is not elevated")
     return null
   }

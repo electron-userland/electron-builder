@@ -419,6 +419,17 @@ test.for([
   expect(findFile(files, "exe")?.info.url).toBe("TestApp Setup 1.1.0.exe")
 })
 
+// An updater takes only a file of its own type: an update whose files all have another extension, or none, has no file for it
+test.for([
+  { extension: "AppImage", names: ["TestApp Setup 1.1.0.exe", "TestApp-1.1.0-mac.zip", "TestApp-1.1.0.deb", "TestApp-1.1.0"] },
+  { extension: "deb", names: ["TestApp-1.1.0.AppImage", "TestApp Setup 1.1.0.exe", "TestApp-1.1.0.snap"] },
+  { extension: "exe", names: ["TestApp-1.1.0.msi", "TestApp-1.1.0.AppImage", "TestApp-1.1.0-win.zip"] },
+  { extension: "zip", names: ["TestApp-1.1.0.dmg", "TestApp-1.1.0.pkg", "TestApp-1.1.0-mac.tar.gz"] },
+])("findFile - finds no .$extension file among files of other types", ({ extension, names }, { expect }) => {
+  const updateInfo = { version: "1.1.0", files: names.map(url => ({ url, sha512: "abc" })), path: names[0], sha512: "abc", releaseDate: "2024-01-01T00:00:00.000Z" }
+  expect(findFile(resolveFiles(updateInfo, new URL("https://example.com/")), extension)).toBeUndefined()
+})
+
 function withProcessArch<T>(arch: string, run: () => T): T {
   const realArch = Object.getOwnPropertyDescriptor(process, "arch")
   Object.defineProperty(process, "arch", { ...realArch, value: arch })

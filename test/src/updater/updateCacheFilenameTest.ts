@@ -21,6 +21,29 @@ test("prefers a matching decoded download URL filename", () => {
   expect(getCacheUpdateFileName(fileInfo("fallback.exe", "https://example.com/My%20App.exe"), "exe")).toBe("My App.exe")
 })
 
+// the cache file of an update has the extension of the updater's type, so it is never named like a file of another type or like one of the
+// cache's own files (update-info.json, current.blockmap)
+test.each([
+  ["current.blockmap", "AppImage"],
+  ["update-info.json", "exe"],
+  ["TestApp-2.0.0.AppImage", "zip"],
+  ["TestApp-2.0.0", "deb"],
+  // Windows drops a trailing dot or space from a file name it opens
+  ["TestApp Setup 2.0.0.exe.", "exe"],
+  ["TestApp Setup 2.0.0.exe ", "exe"],
+])("rejects the manifest filename %j for a .%s update", (manifestUrl, extension) => {
+  expect(() => getCacheUpdateFileName(fileInfo(manifestUrl), extension)).toThrowError(
+    expect.objectContaining({
+      code: "ERR_UPDATER_INVALID_FILE_NAME",
+      message: expect.stringMatching(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#update-file-type$/),
+    })
+  )
+})
+
+test("accepts the extension of the update's type in any case", () => {
+  expect(getCacheUpdateFileName(fileInfo("TestApp-2.0.0.appimage"), "AppImage")).toBe("TestApp-2.0.0.appimage")
+})
+
 // the extension of the web installer package comes from the URL path: a query (Keygen's `?product=`, an auth token, a pre-signed URL)
 // must not reach the file name, and `?` or `:` cannot be in a Windows file name
 test.each([

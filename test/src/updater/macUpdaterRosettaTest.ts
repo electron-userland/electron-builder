@@ -1,6 +1,7 @@
 import { serializeToYaml } from "builder-util"
 import { GenericServerOptions } from "builder-util-runtime"
 import { MacUpdater } from "electron-updater"
+import { UPDATE_FILE_TYPE_HINT } from "electron-updater/src/providers/Provider"
 import { EventEmitter } from "events"
 import fsExtra from "fs-extra"
 import * as path from "path"
@@ -73,14 +74,14 @@ describe("MacUpdater under Rosetta", () => {
   test("an x64 app translated by Rosetta takes the arm64 update files", async ({ expect, tmpDir }) => {
     const error = await filesLeftForX64Process(tmpDir, () => "sysctl.proc_translated: 1\n")
     expect(error.code).toBe("ERR_UPDATER_ZIP_FILE_NOT_FOUND")
-    expect(error.message).toBe(`ZIP file not provided: ${error.feedUrl}/${ARM64_FILE}`)
+    expect(error.message).toBe(`ZIP file not provided: ${error.feedUrl}/${ARM64_FILE}. ${UPDATE_FILE_TYPE_HINT}`)
     expect(execFileSync).toHaveBeenCalledWith("/usr/sbin/sysctl", ["sysctl.proc_translated"], { encoding: "utf8" })
   })
 
   test("an x64 app on an Intel Mac takes the x64 update files", async ({ expect, tmpDir }) => {
     const error = await filesLeftForX64Process(tmpDir, () => "sysctl.proc_translated: 0\n")
     expect(error.code).toBe("ERR_UPDATER_ZIP_FILE_NOT_FOUND")
-    expect(error.message).toBe(`ZIP file not provided: ${error.feedUrl}/${X64_FILE}`)
+    expect(error.message).toBe(`ZIP file not provided: ${error.feedUrl}/${X64_FILE}. ${UPDATE_FILE_TYPE_HINT}`)
   })
 
   test("a failed Rosetta check is taken for no Rosetta", async ({ expect, tmpDir }) => {
@@ -89,6 +90,6 @@ describe("MacUpdater under Rosetta", () => {
       throw new Error("sysctl: unknown oid 'sysctl.proc_translated'")
     })
     expect(error.code).toBe("ERR_UPDATER_ZIP_FILE_NOT_FOUND")
-    expect(error.message).toBe(`ZIP file not provided: ${error.feedUrl}/${X64_FILE}`)
+    expect(error.message).toBe(`ZIP file not provided: ${error.feedUrl}/${X64_FILE}. ${UPDATE_FILE_TYPE_HINT}`)
   })
 })

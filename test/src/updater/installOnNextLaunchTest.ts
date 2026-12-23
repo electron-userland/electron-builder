@@ -4,7 +4,7 @@ import { mkdir, outputFile, outputJson, pathExists, readJson } from "fs-extra"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { BaseUpdater, DebUpdater, NsisUpdater } from "electron-updater"
+import { AppImageUpdater, BaseUpdater, DebUpdater, NsisUpdater } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
 import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
 import type { DownloadExecutorResult, ResolvedUpdateFileInfo } from "electron-updater/src/types"
@@ -461,7 +461,7 @@ describe("install on next launch", { concurrent: false }, () => {
     })
 
     test("the launch-time signature re-verification gets the latest update info the cached installer was matched against", async () => {
-      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
+      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1", fileName: "TestApp-Setup.exe" })
       const { updater, doInstall, getUpdateInfoAndProvider } = createUpdater(seeded.updateInfo, NsisUpdater)
       helper.markInstallOnNextLaunchSync(log)
       // what getUpdateInfoAndProvider records for a manifest a trusted key verified
@@ -553,7 +553,7 @@ describe("install on next launch", { concurrent: false }, () => {
     })
 
     test("automatic startup path installs a validated per-user pending update on a supporting target (NSIS)", async () => {
-      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
+      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1", fileName: "TestApp-Setup.exe" })
       const { updater, app, doInstall } = createUpdater(seeded.updateInfo, NsisUpdater)
       helper.markInstallOnNextLaunchSync(log)
       vi.spyOn(updater as any, "verifyInstallerSignatureOnLaunch").mockResolvedValue({ response: "success" })
@@ -571,7 +571,7 @@ describe("install on next launch", { concurrent: false }, () => {
     }
 
     test("automatic startup path skips per-machine installs but explicit call installs them", async () => {
-      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
+      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1", fileName: "TestApp-Setup.exe" })
       const latestUpdateInfo = perMachineUpdateInfo(seeded.updateInfo)
       const { updater, doInstall } = createUpdater(latestUpdateInfo, NsisUpdater)
       vi.spyOn(updater as any, "verifyInstallerSignatureOnLaunch").mockResolvedValue({ response: "success" })
@@ -581,7 +581,7 @@ describe("install on next launch", { concurrent: false }, () => {
         null,
         latestUpdateInfo,
         { ...seeded.fileInfo, info: { ...seeded.fileInfo.info, isAdminRightsRequired: true } },
-        "TestApp-Setup.deb",
+        "TestApp-Setup.exe",
         true
       )
       helper.markInstallOnNextLaunchSync(log)
@@ -599,7 +599,7 @@ describe("install on next launch", { concurrent: false }, () => {
 
     test("takes isAdminRightsRequired from the latest update info when the pending cache says the install is per-user", async () => {
       // the pending cache records a per-user install, the latest update info a per-machine one
-      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
+      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1", fileName: "TestApp-Setup.exe" })
       helper.markInstallOnNextLaunchSync(log)
       expect(await helper.getPendingInstallInfo()).toMatchObject({ isAdminRightsRequired: false })
       helper = new DownloadedUpdateHelper(cacheDir, log)
@@ -631,7 +631,7 @@ describe("install on next launch", { concurrent: false }, () => {
     })
 
     test("takes isAdminRightsRequired from the latest update info when the pending cache says the install is per-machine", async () => {
-      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
+      const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1", fileName: "TestApp-Setup.exe" })
       helper.markInstallOnNextLaunchSync(log)
       // the pending cache is edited to ask for elevate.exe, which the latest update info does not
       const infoFile = path.join(helper.cacheDirForPendingUpdate, "update-info.json")
@@ -654,6 +654,45 @@ describe("install on next launch", { concurrent: false }, () => {
 
       await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(false)
       expect(doInstall).not.toHaveBeenCalled()
+      expect(await helper.getPendingInstallInfo()).toBeNull()
+    })
+
+    // the update file of the latest update info, cached by an earlier launch under a name that a download of it does not give it
+    test.for([
+      { updater: "NsisUpdater", UpdaterClass: NsisUpdater, updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp Setup 2.0.0.exe." },
+      { updater: "NsisUpdater", UpdaterClass: NsisUpdater, updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp Setup 2.0.0exe" },
+      { updater: "NsisUpdater", UpdaterClass: NsisUpdater, updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp-2.0.0" },
+      { updater: "NsisUpdater", UpdaterClass: NsisUpdater, updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp Setup 1.9.0.exe" },
+      { updater: "AppImageUpdater", UpdaterClass: AppImageUpdater, updateFileName: "TestApp-2.0.0.AppImage", cachedFileName: "TestApp-2.0.0" },
+      { updater: "AppImageUpdater", UpdaterClass: AppImageUpdater, updateFileName: "TestApp-2.0.0.AppImage", cachedFileName: "Other-2.0.0.AppImage" },
+      { updater: "DebUpdater", UpdaterClass: DebUpdater, updateFileName: "TestApp-2.0.0.deb", cachedFileName: "TestApp-2.0.0" },
+    ])("$updater does not install a pending update cached as $cachedFileName, and clears the pending directory", async ({ UpdaterClass, updateFileName, cachedFileName }) => {
+      const seeded = await seedDownloadedUpdate(helper, { version: "2.0.0", fileName: cachedFileName })
+      helper.markInstallOnNextLaunchSync(log)
+      const { updater, doInstall } = createUpdater(makeUpdateInfo("2.0.0", seeded.sha512, updateFileName), UpdaterClass)
+      vi.spyOn(updater as any, "verifyInstallerSignatureOnLaunch").mockResolvedValue({ response: "success" })
+
+      await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(false)
+      expect(doInstall).not.toHaveBeenCalled()
+      expect(await pathExists(seeded.installerPath)).toBe(false)
+      expect(await helper.getPendingInstallInfo()).toBeNull()
+    })
+
+    // a private GitHub release, whose files are downloaded from API URLs that end with the asset id
+    test("NsisUpdater does not install a pending update cached under the asset id that ends the URL of its file, and clears the pending directory", async () => {
+      const seeded = await seedDownloadedUpdate(helper, { version: "2.0.0", fileName: "12345" })
+      helper.markInstallOnNextLaunchSync(log)
+      const latestUpdateInfo = makeUpdateInfo("2.0.0", seeded.sha512, "TestApp-Setup-2.0.0.exe")
+      const { updater, doInstall, getUpdateInfoAndProvider } = createUpdater(latestUpdateInfo, NsisUpdater)
+      getUpdateInfoAndProvider.mockResolvedValue({
+        info: latestUpdateInfo,
+        provider: { resolveFiles: (info: UpdateInfo) => info.files.map(it => ({ url: new URL("https://api.github.com/repos/owner/repo/releases/assets/12345"), info: it })) },
+      })
+      vi.spyOn(updater as any, "verifyInstallerSignatureOnLaunch").mockResolvedValue({ response: "success" })
+
+      await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(false)
+      expect(doInstall).not.toHaveBeenCalled()
+      expect(await pathExists(seeded.installerPath)).toBe(false)
       expect(await helper.getPendingInstallInfo()).toBeNull()
     })
 
@@ -734,7 +773,7 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(await helper.getPendingInstallInfo()).toBeNull()
     })
 
-    test("resets quitAndInstallCalled so a later install is not wedged when the launch-time install fails", async () => {
+    test("returns the install state to idle so a later install is not wedged when the launch-time install fails", async () => {
       const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
       const { updater, doInstall } = createUpdater(seeded.updateInfo)
       helper.markInstallOnNextLaunchSync(log)
@@ -747,7 +786,7 @@ describe("install on next launch", { concurrent: false }, () => {
       await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(false)
       // marker was cleared before the (failed) spawn and the flag must not stay latched
       expect(await helper.getPendingInstallInfo()).toBeNull()
-      expect((updater as any).quitAndInstallCalled).toBe(false)
+      expect((updater as any).installState).toEqual({ kind: "idle" })
 
       // not wedged: a subsequent install of the still-cached update runs to completion
       helper.markInstallOnNextLaunchSync(log)

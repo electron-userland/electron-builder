@@ -229,21 +229,8 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
       await runCorruptedPendingUpdateTest(context, "nsis", "", Arch.x64, toolsets)
     })
 
-    // Full per-machine update cycle: install old → trigger update → verify new version.
-    // Requires native Windows AND the RUN_PER_MACHINE_UPDATE_TEST=true env var because the
-    // detached NSIS update installer needs to write to C:\Program Files, which requires UAC
-    // elevation that most CI runners cannot provide reliably without a pre-elevated session.
-    test.ifEnv(process.env.RUN_PER_MACHINE_UPDATE_TEST === "true")("nsis - per-machine full update cycle", optionsForFlakyE2E, async (context: TestContext) => {
-      if (process.platform !== "win32") {
-        context.skip()
-      }
-      const { expect } = context
-      await runTest(context, "nsis", "", Arch.x64, toolsets, { nsis: { perMachine: true } }, stdout => {
-        // the update info of a per-machine build has isAdminRightsRequired, so the update installer is started through elevate.exe
-        expect(stdout).toContain("isAdminRightsRequired is set to true, run installer using elevate.exe")
-        expect(stdout).toMatch(/Executing: .*\\resources\\elevate\.exe with args: .*\\pending\\TestApp Setup\.exe,--updated,\/S/i)
-      })
-    })
+    // The per-machine update cycle (install, two update hops, HKLM registration) is "nsis - per-machine update cycle with a differential
+    // second update" in blackboxUpdateWinChecksSuite.ts: one generated file, native Windows in an elevated session.
 
     // Same regression test for the per-machine (INSTALL_MODE_PER_ALL_USERS) code path.
     // That path previously used nsProcess::FindProcess which performs prefix/partial matching
@@ -252,7 +239,7 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
     // The installer is run as SYSTEM via vm.spawn (prlctl exec without --current-user).
     // With the old code a MessageBox opens inside Windows Session 0 (non-interactive) and
     // hangs indefinitely — our 180 s PS timeout surfaces this as a failure (RED).
-    // With the new code (findstr /B anchored match) no false positive is generated,
+    // The running-app check does not count the sibling as the app, so no false positive is generated,
     // the installer completes normally, and assertAlive() confirms the sibling survived (GREEN).
     //
     // We bypass the full auto-update cycle here because the detached update installer
@@ -276,7 +263,7 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
       try {
         // installWindowsVm runs the NSIS installer as SYSTEM (vm.spawn).
         // With old code: nsProcess::FindProcess detects sibling → dialog hangs in Session 0 → timeout → throws (RED)
-        // With new code: findstr /B ignores sibling → install completes → assertAlive passes (GREEN)
+        // The running-app check ignores the sibling → install completes → assertAlive passes (GREEN)
         await installWindowsVm(outDirs[0].dir, Arch.x64, vm, true /* perMachine */)
         await assertAlive()
       } finally {

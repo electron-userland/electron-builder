@@ -247,6 +247,39 @@ Deferring the install to the next launch moves the installer out of the session-
 The session-end guard does **not** cover this launch window: it is wired into the on-quit path only, and on a fresh launch the `shutdown` / `session-end` signal generally arrives *after* the startup install has already been spawned, so it cannot reliably win the race. The probability is very low — it requires a deferred update, a launch inside the shutdown window, *and* the OS killing the installer mid-write — and macOS is immune (Squirrel.Mac swaps the app bundle atomically). The only complete fix for NSIS/AppImage is an atomic install, which is out of scope for this feature.
 :::
 
+## macOS: apps the current user cannot replace {#macos-install-access}
+
+On macOS, electron-updater downloads the update and hands it to Squirrel.Mac (Electron's native `autoUpdater`), which replaces the app bundle. What Squirrel.Mac does depends on whether the current user can write to the bundle and to the folder that holds it:
+
+| The app bundle | What happens today | `installAccess().status` |
+| --- | --- | --- |
+| The user can write to the bundle and its folder (an app the user copied to `/Applications` as an administrator, or to `~/Applications`) | The update installs without a prompt | `writable` |
+| The user cannot write to the bundle or its folder: an app that an MDM tool (Jamf, Intune) or an administrator installed, an app installed from a `pkg` (owned by `root`), or any app in `/Applications` for a standard user | When it gets the downloaded update (right after the download, or at `quitAndInstall()` with `autoInstallEvent: "manual"`), Squirrel.Mac shows the macOS authorization dialog ("An update is ready to install.") and asks for an administrator's name and password, then installs with administrator rights. A user who is an administrator can go on. A user who cannot enter an administrator's name and password can only cancel: nothing is installed, and the `error` event carries the authorization error (an `OSStatus` code), which does not say why it was asked | `administrator-required` |
+| The bundle is on a read-only volume: started from the mounted disk image, or run by macOS from a read-only copy (App Translocation) because it was started from the Downloads folder | Squirrel.Mac installs nothing there. electron-updater does not download the update: `downloadUpdate` rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` (see [the migration note](../migration/v27-runtime-changes.md#macos-read-only-volume)) | `read-only-volume` |
+
+The prompt is how administrators update a `pkg`-installed app, so electron-updater keeps it by default and logs a warning before the download. It cannot tell whether the current user is able to answer the prompt. The app decides:
+
+```js
+import { autoUpdater, MacUpdater } from "electron-updater"
+// with CommonJS: const { autoUpdater, MacUpdater } = require("electron-updater")
+
+if (autoUpdater instanceof MacUpdater) {
+  // a build that an MDM tool or an administrator installs and updates: never show the administrator prompt
+  autoUpdater.allowAdministratorPrompt = false
+
+  // or ask first, for example to hide the update UI
+  const { status, reason } = autoUpdater.installAccess()
+  if (status !== "writable") {
+    hideUpdateUi(reason)
+  }
+}
+```
+
+- **`autoUpdater.allowAdministratorPrompt = false`** (defaults to `true`): when the install would need an administrator, `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_MAC_INSTALL_NEEDS_ADMINISTRATOR` and emits `error`, before anything is downloaded or handed to Squirrel.Mac, so no prompt is shown. `update-available` is still emitted, so the app can tell the user that a new version exists and that updates for this install come from whoever installed it. It changes nothing for an install the user can replace.
+- **`autoUpdater.installAccess()`** returns `{ bundlePath, status, reason }` for the running app without downloading or changing anything; it only asks the file system whether the user may write (`access(2)`), after Squirrel.Mac's rule: the user needs write access to the bundle and to its folder. With Squirrel.Mac's `SquirrelMacEnableDirectContentsWrite` user default the folder does not count, in Electron 44 and later only: the Squirrel.Mac of Electron 43 and earlier asks for an administrator for such a folder with the default as well. An answer it cannot get counts as `writable`, as in Squirrel.Mac. An access control list (ACL) that denies `delete_child` on the bundle or its folder is not detected: `installAccess()` reports `writable` there, and Squirrel.Mac can still ask for an administrator.
+
+For such an install, the options are to deliver updates with the tool that installed the app (and set `allowAdministratorPrompt = false`, or not call `checkForUpdates` there), or to reinstall the app where the user can replace it: copied by that user from the disk image, for example to `~/Applications`.
+
 ## Debugging
 
 You don't need to listen to all events to understand what's wrong. Just set `logger`.
@@ -326,7 +359,7 @@ A channel file (`latest*.yml`) larger than 10 MiB fails the update check with `E
 
 On Windows, an update whose manifest signature is not verified against an `updateManifestPublicKey` is installed only when the ProductVersion of its NSIS installer equals the `version` of `latest.yml` (electron-builder writes both from the app version); otherwise it fails with `ERR_UPDATER_INSTALLER_VERSION_MISMATCH`. The comparison is an exact string match: a hand-written `version: v1.2.3` does not match the ProductVersion `1.2.3`. This applies when the installer's signature is verified against a `publisherName` (of `app-update.yml`, else `autoUpdater.publisherName`), also to an update marked for install on next launch before it is installed — see [the v27 migration guide](../migration/v27-runtime-changes.md#nsis-update-installers-must-carry-the-updates-version).
 
-A full download of an update file (installer, zip, Linux package or web package) stops with `ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED` as soon as it receives more bytes than the `size` the manifest declares for that file. A file without a numeric `size` in the manifest is not limited. electron-builder writes the `size` of the files it generates, except for an NSIS installer built with `nsis.differentialPackage: false` and the `nsis-web` installer itself (its package has a `size`).
+A full download of an update file (installer, zip, Linux package or web package) stops with `ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED` as soon as it receives more bytes than the `size` the manifest declares for that file. A file without a numeric `size` in the manifest is not limited. electron-builder writes the `size` of the files it generates, except for an NSIS installer built with `nsis.differentialPackage: false` and the `nsis-web` installer itself (its package has a `size`). A differential download stops once it would write more than the declared `size`, and the update is then downloaded in full.
 
 Changing a signing key or certificate that installs in the field already trust requires a transition release — see [Key Rotation](./key-rotation.md).
 
@@ -538,7 +571,7 @@ For targets that support differential (delta) updates (NSIS on Windows and the m
 
 One `<artifact>.blockmap` is published per artifact. Its format follows [`electronUpdaterCompatibility`](#compatibility), since the map is read by the updater already installed in your users' apps:
 
-* `"v3"` (the default when `electronUpdaterCompatibility` includes only electron-updater versions that read it, 6.9.0 and later, as the default `>=7` and a range such as `>=6.9.0` do): an uncompressed binary map that electron-updater fetches in parts with `Range` requests. It carries the blocks in a three-level layout (a small table of *super-groups*, a table of *groups* of blocks, then one 10-byte record per block), so the updater reads the super-group table, compares it with its cached previous map, fetches only the group entries of the super-groups that changed, compares those, and finally fetches only the records of the groups that changed. The map cost of an update therefore grows with the change, not with the installer size, which is what makes 512 B blocks inside `app.asar` affordable.
+* `"v3"` (the default when `electronUpdaterCompatibility` includes only electron-updater versions that read it, 6.9.0 and later, as the default `>=7` and a range such as `>=6.9.0` do): an uncompressed binary map that electron-updater fetches in parts with `Range` requests. It carries the blocks in a three-level layout (a small table of *super-groups*, a table of *groups* of blocks, then one 10-byte record per block), so the updater reads the super-group table, compares it with its cached previous map, fetches only the group entries of the super-groups that changed, compares those, and finally fetches only the records of the groups that changed. The map cost of an update therefore grows with the change, not with the installer size, which is what makes 512 B blocks inside `app.asar` affordable. The one part that grows with the installer is the first request: to save a round trip it also fetches the group table (16 bytes per group) while the two tables fit in 32 KiB, a map of up to about 2,000 groups.
 * `"v2"` (the default when the range includes electron-updater before 6.9.0, or a 7.0.0 prerelease before 7.0.0-alpha.13): the gzipped JSON map (~16 KiB blocks) every electron-updater release reads. It is downloaded in full on every update, a fixed cost of roughly 20 bytes per block of the installer. The build warns that it writes this format and why.
 
 ![Block map file layout: header, super-group and group tables and 10-byte block records, with content-defined groups](/img/blockmap-v3-format.svg)
@@ -567,7 +600,7 @@ The `"v3"` format pays off most for app-code changes when the asar is stored unc
 }
 ```
 
-`nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about ten kilobytes on the wire.
+`nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about twenty kilobytes on the wire, most of it the first request of the map.
 
 ![What electron-updater fetches for a "v3" block map: header and super-group table, the entries and records of what changed, then the changed data ranges; any failure falls back to a full download](/img/blockmap-v3-update-flow.svg)
 
@@ -578,6 +611,82 @@ How this compares with per-version delta packages (Squirrel, Velopack): those fr
 electron-updater also downloads through small gaps between changed ranges (copy gaps below 8 KiB are fetched rather than copied, saving one request per gap on hosts such as GitHub or S3 that serve a single range per request) and never puts more than 200 ranges into one `multipart/byteranges` request (Apache's default `MaxRanges`).
 
 A block map may be at most 1/16 of the update's size, no less than 8 MiB and no more than 64 MiB (64 MiB when the update's size is not known); a `"v2"` map, or one embedded in an artifact, is measured unzipped, and a block map's download stops as soon as it passes the limit. With a larger map, or a `"v3"` map that describes a file of another size than the update, the update is downloaded in full.
+
+#### Which electron-updater updates differentially from which format {#blockmap-compatibility}
+
+The rows are the electron-updater of the installed app, the one that downloads the update. The columns are the format of the installed release's `.blockmap` and of the update's. *Differential* means only the changed blocks are downloaded; *full download* means the differential attempt is abandoned and the whole update file is downloaded and installed. No combination fails the update. The numbers refer to the notes below the table.
+
+| Installed electron-updater | `"v2"` → `"v2"` | `"v3"` → `"v3"` | `"v2"` → `"v3"` | `"v3"` → `"v2"` |
+| --- | --- | --- | --- | --- |
+| 6.8.x and earlier, and 7.0.0-alpha.0 to 7.0.0-alpha.12 | Differential (5) | Not built (1) | Full download, once (2) | Not built (1) |
+| 6.9.0 and later 6.x, and 7.0.0-alpha.13 | Differential | Differential, the map fetched in parts | Full download, once (3) | Full download, once (3) |
+| 7.0.0-alpha.14 and later | Differential | Differential, the map fetched in parts | Differential (4) | Differential (4) |
+
+1. These versions read only the JSON map, and a build that writes binary `.blockmap` files fails when the app's own electron-updater is older than 6.9.0, or a 7.0.0 prerelease before 7.0.0-alpha.13 (see [Compatibility](#compatibility)), so a release with a `"v3"` map does not ship one of them. The build does not check an electron-updater it cannot find: one that neither the app's package.json nor the development package.json declares (a dependency of a workspace or wrapper package), or one declared as `catalog:` or `workspace:` that cannot be resolved from the project directory (not installed, or its `exports` map hides its package.json). Such an app would download every update in full.
+2. The binary map is not gzipped JSON, so reading it fails and the update is downloaded in full ("Cannot download differentially, fallback to full download"). The release it installs ships an electron-updater that reads the binary map; the paragraph on compatibility above says when the update after it is differential.
+3. 6.9.0 and later 6.x, and 7.0.0-alpha.13, read both formats but compare only maps of one format: `ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED`, logged once at `info`, then a full download. The new map is cached, so the next update is differential.
+4. The blocks are compared by the 8-byte hash both formats carry, and the new map is downloaded whole that once. A `"v2"` map whose checksums are not the blake2b digests electron-builder writes cannot be compared: that update is downloaded in full (`ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED`, at `info`), and the next one is differential. With `nsis.differentialPackage: "store-asar"` the two formats cut the stored asar into different blocks, so that one update downloads the stored asar whole and copies the rest (see above).
+5. On macOS, electron-updater before 6.3.0 (6.2.0 excepted) has no differential download for the update zip and downloads it in full, whatever the format.
+
+The table is about the format only. A *differential* cell still needs what every differential update needs: the previous installer or zip in the updater's cache, a server that answers `Range` requests, and a block map within the size limit above. Two format-specific cases:
+
+* With a cached `"v3"` map, a failed `Range` fetch of the new map (a host or CDN that mishandles `Range`) makes electron-updater download the new map whole, and the update stays differential.
+* Without a cached map (for example the first update after an NSIS install, or the second one on macOS, whose first update is downloaded in full because no `update.zip` is cached yet), both maps are downloaded whole, the new one first, whatever their formats.
+
+The formats above are those of the separate `.blockmap` file of an NSIS installer and of a macOS update zip. A block map embedded in an artifact (AppImage, the NSIS web installer's app package) is always `"v2"`, which every version in the table reads.
+
+Where the boundaries come from: 6.9.0 and 7.0.0-alpha.13 are `BINARY_BLOCK_MAP_MIN_UPDATER` and `BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE` in `packages/app-builder-lib/src/util/electronUpdaterCompatibility.ts`, the releases the build check and `test/src/packageMetadataTest.ts` hold the app's electron-updater to; the 6.9.0 row is the v26 backport of the reader (#10731), which, like 7.0.0-alpha.13, does not compare maps of different formats; the cross-format comparison is in the 7.0.0-alpha.14 entry of the electron-updater changelog. The cells of the electron-updater 7 rows are the cases of `test/src/updater/blockmapFormatTest.ts` (run against the current electron-updater; the 7.0.0-alpha.13 behavior is read from that release's source). The first row is read from the sources of electron-updater 4.6.5, 5.3.0, 6.0.0, 6.6.5, 6.8.12 and 7.0.0-alpha.12, which parse every block map as gzipped JSON; it was not run against those releases. Before 6.2.0 only the NSIS updater reads block maps; the macOS boundary of note 5 is read from `MacUpdater.ts` in 6.1.9, 6.2.0, 6.2.1 and 6.3.0.
+
+#### Measured download sizes {#blockmap-measurements}
+
+What a client downloads for one small change in `app.asar`, per `blockmap` format, package layout and asar layout. Bytes are the changed data ranges plus the block map bytes the updater fetches (the whole map for `"v2"`, the changed parts for `"v3"`), without HTTP headers.
+
+| `blockmap` | `nsis.differentialPackage` | asar layout | One line edited, same length | One line, +7 bytes | One line, +600 bytes | New 2 KB file |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `"v2"` | `true` (compressed) | default | 1,106,667 | 2,866,631 | 2,952,059 | 6,706,425 |
+| `"v3"` | `true` (compressed) | default | 1,099,559 | 2,860,801 | 2,946,273 | 6,701,595 |
+| `"v2"` | `"store-asar"` | default | 100,563 | 413,961 | 450,074 | 444,549 |
+| `"v3"` | `"store-asar"` | default | 21,273 | 342,137 | 342,686 | 367,355 |
+| `"v2"` | `"store-asar"` | `contentAlignment: 512` | 101,304 | 138,585 | 452,450 | 447,004 |
+| `"v3"` | `"store-asar"` | `contentAlignment: 512` | 19,911 | 20,835 | 344,309 | 367,367 |
+| `"v2"` | `"store-asar"` | `stableLayout` + `contentAlignment: 512` | 101,304 | 138,585 | 170,888 | 108,452 |
+| `"v3"` | `"store-asar"` | `stableLayout` + `contentAlignment: 512` | 19,911 | 20,835 | 38,547 | 25,140 |
+
+The block map itself, for the same packages:
+
+| `nsis.differentialPackage` | Package (full download) | `"v2"` map: blocks, file size | `"v3"` map: blocks, file size | `"v3"` map bytes fetched, over the four edits |
+| --- | ---: | ---: | ---: | ---: |
+| `true` (compressed) | 8,328,153 | 395, 9,141 | 396, 4,242 | 3,188 to 4,246 |
+| `"store-asar"` | 36,103,374 | 3,367, 74,103 | 28,148, 294,078 | 18,108 to 19,924 |
+| `"store-asar"`, `contentAlignment: 512` | 36,874,225 | 3,410, 74,714 | 28,363, 296,196 | 17,556 to 20,668 |
+
+The package and the map sizes are those of the first edit's release (one line edited, same length); the last column is the span over all four edits, each fetched from the map of its own release, so its upper end is not a share of the file size shown. Of the bytes fetched from the stored package's `"v3"` map, about 16 KB are the first request: the header, the 41 super-groups and the table of its 740 groups.
+
+Reading the numbers:
+
+* Storing the asar is what makes an app-code update small; the format then decides how small. Compressed, a one-line edit re-downloads 1.1 to 3.0 MB of this 8.3 MB package in either format (6.7 MB when a 2 KB file is added), and the binary format saves 5 to 7 KB.
+* A `"v2"` map is downloaded whole on every update, so the 74 KB map of the stored package is most of the 100 KB a same-length edit costs. The `"v3"` map of the same package is four times larger as a file (294 KB, for 512 B to 2 KiB blocks in the asar), but an update fetches 18 to 21 KB of it.
+* Without `contentAlignment` or `stableLayout`, an edit that changes a file's length moves every later file, and more than 320 KB of the 789 KB asar header is downloaded again in both formats. `contentAlignment: 512` absorbs growth inside a file's padding (+7 bytes); `stableLayout` also keeps the other files in place when a file outgrows its slot or a file is added.
+* The price of `"store-asar"` is the full download: 36.1 MB instead of 8.3 MB here, paid by a new install and by every update that falls back to a full download. `contentAlignment: 512` adds 2.2 % to this asar.
+* An update without a cached map downloads the old and the new map whole: 2 × 294 KB for the stored package with `"v3"`, 2 × 74 KB with `"v2"`.
+
+A second benchmark changes several files at once and measures the stored asar alone with the `"v3"` map (a 25 MB asar with 1,962 files; ten consecutive releases that each grow 5 files, add 4, remove 2 and edit 3, every release laid out against the previous one). Bytes include 120 B per `Range` request:
+
+| asar layout | Mean download per update | Largest update | asar size after 10 releases |
+| --- | ---: | ---: | ---: |
+| default | 572.1 KB | 577.1 KB | +0.09 % |
+| `contentAlignment: 512` | 559.3 KB | 580.4 KB | +2.03 % |
+| `stableLayout` | 98.9 KB | 110.9 KB | +0.87 % |
+| `stableLayout` + `contentAlignment: 512` | 90.2 KB | 99.8 KB | +2.32 % |
+
+Method and input, so the numbers are not read as more than they are:
+
+* Measured on Linux with Node.js 22 at commit `c173e170b` of the repository: electron-updater 7.0.0-alpha.16 plus the change that makes the first `"v3"` request also fetch the group table. An electron-updater up to 7.0.0-alpha.16 fetches about 13 KB less of the stored package's `"v3"` map per update, in more requests (2 to 7 map ranges where this one takes 2 to 4). The benchmarks are deterministic (seeded input), so a rerun gives the same bytes.
+* The input is synthetic: 3,001 generated JavaScript-like text files packed with `@electron/asar` into a 34,433,411 B asar (789,216 B of it the header), plus about 2 MB of other files (a 1.5 MB incompressible stand-in for the executable, a 400 KB and a 64 KB text file). A real installer also carries Electron itself, which this input leaves out: its block map is larger in proportion, which adds to every `"v2"` update; with `"v3"` it adds only to the group table the first request fetches (up to 32 KiB; with a larger group table the first request leaves it out), and its full download is larger.
+* The four edits are made to one mid-sized file in the middle of the asar (`node_modules/ui-kit/entryCallback1255.js`, file 1,781 of 3,001); the new file is added next to it. The benchmark packs the directory with `@electron/asar`, whereas a build packs the dependencies first and the app's own files last, so the default-layout rows describe a length-changing edit to a dependency: the same edit to the app's own code moves fewer files. Nothing else changes between the two releases: a real build also changes the executable's version resource and whatever else the release touches.
+* What is measured is the 7z app package as the NSIS target builds it for a differential installer, which the installer embeds as is, not a finished installer. The package sizes are those of the `"v3"` build; the `"v2"` one is about 150 B smaller. A `"v2"` build compresses the 7z header and cuts the stored asar into 4/8/16 KiB blocks; a `"v3"` build stores the header and cuts the stored asar into 512 B/1 KiB/2 KiB blocks with a boundary at every packed file.
+* Nothing is sent over a network. The download plan is electron-updater's own (`computeOperations` and its gap coalescing), and the `"v3"` map bytes are what its fetcher plans to request (`planSuperStage`, `planRecordStage`) against the cached map of the previous release. The data ranges are planned for a host that answers multi-range requests (the `generic` provider, unless `useMultipleRangeRequest` is `false` or the URL is one known not to support them): gaps under 256 B between changed ranges are downloaded through. With the GitHub, GitLab, Bitbucket and Keygen providers and with S3, Spaces and R2, electron-updater sends every range as its own request and downloads through gaps up to 8 KiB, so there it downloads more, in more requests. The benchmark prints that plan as well: of the first table only the `+7 bytes` and `+600 bytes` cells of the two `"v3"` rows with `contentAlignment: 512` change, to 26,391 and 349,865 without `stableLayout` and to 26,391 and 49,748 with it, and a `"v3"` `"store-asar"` update takes 7 to 9 requests there (a `"v2"` one 5 or 6). Request and response headers are not counted in the first two tables; on a multi-range host the edits take 2 to 7 data ranges and, for `"v3"`, 2 to 4 map ranges.
+* Every row of the first two tables is printed by `BENCH=1 TEST_FILES=differentialOneLineBenchTest pnpm ci:test` (`test/src/differentialOneLineBenchTest.ts`, the test "measures every block map format, package and asar layout a build can produce"; `BENCH_OUT=<dir>` also writes them to `matrix.md`, with the table for a host that serves one range per request). The last table is the release chain of `BENCH=1 TEST_FILES=asarLayoutBenchTest pnpm ci:test` (`test/src/asarLayoutBenchTest.ts`). The other test of the first file sweeps block sizes for the stored asar: it adds 120 B per range and stores the 7z header for both formats, so its `"v2"` rows differ from the `"v2"` rows here, as do the `"v2"` values in the figure above, which also take the best of several block sizes for each edit. The `"v3"` values of the two figures with measured bytes were taken before the first request fetched the group table (a first request of 2,048 B, where this map now takes 16,246 B), so they are about 14 KB below what this benchmark prints now.
 
 ## Private GitHub Update Repo
 
