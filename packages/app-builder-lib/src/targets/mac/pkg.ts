@@ -82,8 +82,9 @@ export class PkgTarget extends Target {
 
     const innerPackageFile = path.join(appOutDir, `${filterCFBundleIdentifier(appInfo.id)}.pkg`)
     const componentPropertyListFile = path.join(appOutDir, `${filterCFBundleIdentifier(appInfo.id)}.plist`)
-    // the installer identity comes from pkg.identity, CSC_NAME or the lookup of findIdentity, never from mac.sign; with a CSC_LINK keychain
-    // the lookup searches only the identities imported into it, and the ad hoc identity "-" names no installer identity
+    // the installer identity comes from pkg.identity, CSC_NAME or the lookup of findIdentity, never from mac.sign; in the temporary keychain of
+    // CSC_LINK the lookup finds only the identities imported from CSC_LINK and CSC_INSTALLER_LINK (a CSC_KEYCHAIN can hold more), and the ad hoc
+    // identity "-" names no installer identity
     const macSign = packager.platformOptions.sign
     const macSignIdentity = macSign != null && typeof macSign === "object" ? macSign.identity : null
     if (
@@ -91,7 +92,7 @@ export class PkgTarget extends Target {
       !isEmptyOrSpaces(macSignIdentity) &&
       macSignIdentity.trim() !== "-" &&
       macSignIdentity.trim() !== process.env.CSC_NAME?.trim() &&
-      keychainFile == null
+      (keychainFile == null || keychainFile === process.env.CSC_KEYCHAIN)
     ) {
       log
         .once("pkg-installer-identity")
