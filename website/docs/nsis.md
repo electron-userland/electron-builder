@@ -132,8 +132,8 @@ NSIS installers now register each `fileAssociations` entry under a unique genera
 - `BUILD_RESOURCES_DIR` and `PROJECT_DIR` are defined.
 - `build` is added as `addincludedir` (i.e. you don't need to use `BUILD_RESOURCES_DIR` to `!include` sibling files from the build resources directory).
 - `build/x86-unicode` and `build/x86-ansi` are added as `addplugindir` (each one only when the directory exists, regardless of the `unicode` option).
-- File associations macro `registerFileAssociations` and `unregisterFileAssociations` are still defined.
-- All other electron-builder specific flags (e.g. `ONE_CLICK`) are still defined.
+- File associations macro `registerFileAssociations` and `unregisterFileAssociations` are defined.
+- All other electron-builder specific flags (e.g. `ONE_CLICK`) are defined.
 
 :::note[Uninstaller lifecycle — `customUnInstall` changes take effect one version later]
 The uninstaller that runs during an uninstall **or during an update** is the `Uninstall <app>.exe` that was written to disk by the **previously installed** version — not the one embedded in the installer that is currently running. So when you add or change `customUnInstall` (or anything else affecting the uninstaller), the change only becomes active after the _next_ install: version N ships the new uninstaller, and it is first executed when version N is uninstalled or updated to N+1. If your `customUnInstall` "does not fire", it is almost always because the machine still runs the old uninstaller from the previous version.
