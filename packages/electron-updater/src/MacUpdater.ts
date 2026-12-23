@@ -255,6 +255,9 @@ export class MacUpdater extends AppUpdater {
 
       server.listen(0, "127.0.0.1", () => {
         this.log.debug(`Proxy server for native Squirrel.Mac is listening (address=${getServerUrl(server)}, ${logContext})`)
+        // setFeedURL gives Squirrel a new updater, which has not staged this download. Cleared before "update-downloaded"
+        // is dispatched, as its handler may call quitAndInstall().
+        this.squirrelDownloadedUpdate = false
         this.nativeUpdater.setFeedURL({
           url: getServerUrl(server),
           headers: {
