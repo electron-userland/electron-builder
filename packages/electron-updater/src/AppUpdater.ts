@@ -879,8 +879,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       stagingPercentage = Number.parseFloat(rawStagingPercentage)
       if (Number.isFinite(stagingPercentage)) {
         this.limitedLogger("staging-percentage-string").warn(
-          `stagingPercentage ${inspect(rawStagingPercentage)} of the update info is not a number: since electron-updater 7 it is read as ${stagingPercentage}%, ` +
-            `where earlier versions offered the update to every user. Write it as a plain number, such as stagingPercentage: ${stagingPercentage}. ${STAGING_PERCENTAGE_DOCS}`
+          `stagingPercentage ${inspect(rawStagingPercentage)} of the update info is not a number: it is read as ${stagingPercentage}%. ` +
+            `Write it as a plain number, such as stagingPercentage: ${stagingPercentage}. ${STAGING_PERCENTAGE_DOCS}`
         )
       }
     }

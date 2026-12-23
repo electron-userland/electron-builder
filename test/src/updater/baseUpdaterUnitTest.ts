@@ -128,7 +128,7 @@ describe("AppUpdater stagingPercentage of latest*.yml", () => {
     expect(await isStagingMatch(USER_AT_12_25_PERCENT, "0x32")).toBe(true)
   })
 
-  // the last two are YAML mappings whose toString key is not a function, on which Number() throws
+  // the last two, a YAML mapping whose toString key is not a function and a list that holds one, make Number() throw; isStagingMatch reads a mapping or a list as NaN without calling Number()
   it.each(["abc", "Infinity", [5], { toString: 1 }, [{ toString: 1 }]])("applies no staging for a stagingPercentage of %j", async stagingPercentage => {
     expect(await isStagingMatch(USER_AT_88_PERCENT, stagingPercentage)).toBe(true)
   })
