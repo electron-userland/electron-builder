@@ -615,7 +615,7 @@ ${body}
         await expect(makeHelper([resourceName], dir).getInheritEntitlements(targetPlatform, undefined, false)).resolves.toBe(path.join(dir, resourceName))
       })
 
-      // without an inherit file, nested binaries get @electron/osx-sign's per-file defaults (renderer and GPU helpers: allow-jit only)
+      // without an inherit file, nested binaries get @electron/osx-sign's per-file defaults (mac: renderer and GPU helpers get allow-jit only; mas: default.mas.child.plist)
       test.for<[PlatformType]>([["mac"], ["mas"]])("%s defers nested binaries to @electron/osx-sign's per-file defaults", async ([targetPlatform]) => {
         await expect(makeHelper().getInheritEntitlements(targetPlatform, undefined, false)).resolves.toBeNull()
       })
