@@ -106,9 +106,7 @@ export class WindowsSignAzureManager implements SignManager {
     const vm = await this.packager.vm.value
     const ps = await vm.powershellCommand.value
 
-    // Validate additionalMetadata keys before embedding as PS parameter names.
-    // Keys flow directly into `-${field} '...'` in the command string; a key
-    // containing semicolons or quotes would be PowerShell injection.
+    // additionalMetadata keys become PowerShell parameter names (`-${field} '...'`): each key must match PS_PARAM_NAME.
     const PS_PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
     for (const key of Object.keys(signing.additionalMetadata ?? {})) {
       if (!PS_PARAM_NAME.test(key)) {

@@ -46,9 +46,8 @@ export class NsisScriptGenerator {
 }
 
 /**
- * Quotes a file path for the generated NSIS script. A double quote, line break or NUL in the path would end the quoted string
- * and the rest of the path would be read as script, so such a path fails the build instead of being escaped. Backticks and
- * single quotes are literal inside a double-quoted NSIS string and are kept.
+ * Quotes a file path for the generated NSIS script as it is, without NSIS escapes: a path that contains a double quote, line break
+ * or NUL fails the build. Backticks and single quotes are literal inside a double-quoted NSIS string and are kept.
  */
 export function nsisQuotePath(file: string): string {
   if (/["\r\n\0]/.test(file)) {

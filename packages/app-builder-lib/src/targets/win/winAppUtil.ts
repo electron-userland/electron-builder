@@ -112,7 +112,7 @@ export async function computeUserAssets(vm: VmManager, vendorPath: string, userA
   } else {
     userAssets = (await readdir(userAssetDir)).filter(it => !it.startsWith(".") && !it.endsWith(".db") && it.includes("."))
     for (const name of userAssets) {
-      // The makeappx mapping file is quote-delimited with no escape mechanism; reject names that would corrupt it / inject extra entries.
+      // The makeappx mapping file is quote-delimited with no escape mechanism: a name it cannot hold fails the build.
       assertSafeMappingPath(name, "Asset file name")
       mappings.push(`"${vm.toVmFile(userAssetDir)}${vm.pathSep}${name}" "assets\\${name}"`)
       allAssets.push(path.join(userAssetDir, name))
@@ -132,9 +132,8 @@ export async function computeUserAssets(vm: VmManager, vendorPath: string, userA
 }
 
 /**
- * The makeappx mapping file (`/f`) is a quote-delimited, newline-separated `[Files]` list with NO escape
- * mechanism. A path component containing a double-quote or CR/LF would corrupt the format or inject an
- * extra mapping entry (remapping/shadowing files in the produced package), so such paths are rejected.
+ * The makeappx mapping file (`/f`) is a quote-delimited, newline-separated `[Files]` list with no escape
+ * mechanism, so a path component that contains a double quote, CR or LF cannot be written to it and fails the build.
  */
 export function assertSafeMappingPath(value: string, kind: string): void {
   if (/["\r\n]/.test(value)) {

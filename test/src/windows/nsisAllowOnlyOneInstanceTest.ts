@@ -1033,7 +1033,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
       expect(killMacro).not.toBeNull()
       const body = killMacro![0]
-      // a bare name is looked up in the installer's directory and the current directory first; $1 holds the image name
+      // taskkill only by absolute path, from $SYSDIR; $1 holds the image name
       expect(withoutComments(body)).not.toMatch(/[`\s]taskkill[\s`]/)
       expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`')
       expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid" /FI "USERNAME eq $processUserName"`')
