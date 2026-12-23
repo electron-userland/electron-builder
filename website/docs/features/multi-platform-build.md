@@ -13,7 +13,8 @@ For CI workflow examples across all platforms, see [GitHub Actions](github-actio
 
 electron-builder downloads the build tools it needs as [toolsets](../toolsets.md). Install these on the Mac yourself:
 
-- Wine, to build Windows targets: `brew install --cask wine-stable`. electron-builder starts the host Wine from its install locations (see [Host Wine](../toolsets.md#host-wine)). `squirrelWindows` also needs Mono (`brew install mono`).
+- Wine, for the `msi`, `msiWrapped` and `squirrel` targets and Azure Trusted Signing: `brew install --cask wine-stable`. electron-builder starts the host Wine from its install locations (see [Host Wine](../toolsets.md#host-wine)). `squirrel` also needs Mono (`brew install mono`). `nsis`, `portable` and the archive targets build without Wine, unless the NSIS uninstaller has to be written by running the installer, which runs in a Parallels Windows VM when there is one, else with Wine.
+- A Parallels Desktop Windows VM, for the `appx` and `msix` targets and certificate-store signing (see [Toolsets](../toolsets.md)).
 - `rpmbuild`, to build `rpm` on an Intel Mac: `brew install rpm`. On Apple silicon the `archive` toolset provides it.
 
 The `archive` toolset (`xz`, `lzip`, GNU `tar` and `ar`, `bsdtar`, and `rpmbuild` on Apple silicon) needs macOS 15 or newer. On an older macOS, set `toolsets.archive: "system"` and install these tools yourself.
