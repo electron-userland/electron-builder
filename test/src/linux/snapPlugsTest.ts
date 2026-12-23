@@ -231,7 +231,7 @@ describe("core24 plug notices", { concurrent: false }, () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  test('announces the plugs that the "default" expansion now adds', ({ expect }) => {
+  test('announces the plugs that the "default" expansion adds', ({ expect }) => {
     warnAboutCore24DefaultPlugsExpansion([], project)
     expect(warn).not.toHaveBeenCalled()
     warnAboutCore24DefaultPlugsExpansion(resolveCore24Plugs(["default", "camera"], "gnome-extension").addedByDefaultExpansion, project)

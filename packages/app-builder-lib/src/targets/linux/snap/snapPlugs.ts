@@ -283,7 +283,7 @@ export function logCore24NoSandboxDefault(scope: object): void {
     )
 }
 
-/** v27 behaviour-change notice: `"default"` in core24 `plugs` now expands to the full default set. */
+/** v27 behaviour-change notice: `"default"` in core24 `plugs` expands to the full default set. */
 export function warnAboutCore24DefaultPlugsExpansion(added: string[], scope: object): void {
   if (added.length === 0) {
     return
@@ -292,7 +292,7 @@ export function warnAboutCore24DefaultPlugsExpansion(added: string[], scope: obj
     `core24-default-plugs:${added.join(",")}`,
     scope,
     { added: added.join(", ") },
-    `"default" in snapcraft.core24.plugs now expands to the full default plug set, so these plugs are added to your snap. ` +
+    `In electron-builder 27, "default" in snapcraft.core24.plugs expands to the full default plug set, so these plugs are added to your snap. ` +
       `electron-builder <= 26 expanded it to the app-level desktop plugs only. ` +
       `See ${CORE24_DEFAULT_PLUGS_MERGE_DOCS}`
   )
