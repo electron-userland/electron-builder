@@ -592,8 +592,8 @@ export async function getPackAppUpdatePublishConfiguration(
  * - if several do, their first providers must be the same feed ({@link appUpdateFeedIdentity}: publish-only options
  *   may differ): one app dir holds one `app-update.yml`, so otherwise some installs would poll a feed that never
  *   receives their manifest. That is a configuration error;
- * - with none (a snap-only pack, or `nsis.publish: null`), it comes from the platform/root settings, as before -
- *   including the GitHub fallback from repository info when no level configures `publish` at all.
+ * - with none (a snap-only pack, or `nsis.publish: null`), it comes from the platform/root settings, including the GitHub fallback
+ *   from repository info when no level configures `publish` at all.
  *
  * `emitsManifest` tells whether any target of the pack emits one, i.e. whether the signing requirement applies, and `manifestTargetNames`
  * which targets do.
