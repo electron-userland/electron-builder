@@ -1305,6 +1305,14 @@ export function retiredAppImagePinDescription(pin: string, retired: { readonly r
 /** The change note for removing `toolsets.linuxToolsMac`; shared with the JS/TS codemod. */
 export const LINUX_TOOLS_MAC_REMOVED = "removed toolsets.linuxToolsMac (replaced by toolsets.archive in v27)"
 
+/** The change note for removing `toolsets.<key>: null`; shared with the JS/TS codemod. */
+export function toolsetNullRemovedDescription(key: string): string {
+  // "latest" of wine is the host Wine; only these toolsets have a "0.0.0" legacy bundle
+  const latest = key === "wine" ? 'the host Wine ("system"), which a macOS build of a Windows target needs installed' : "the newest bundle"
+  const legacyPin = ["appimage", "nsis", "winCodeSign", "wine", "wix"].includes(key) ? ' — pin "0.0.0" to keep the legacy bundle' : ""
+  return `removed toolsets.${key}: null (null is rejected; unset resolves to "latest": ${latest}${legacyPin})`
+}
+
 // Advisory surfaced when toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14) is removed: toolsets.archive replaces its bundle, with other versions and
 // another bundle layout, so the value is not carried over. Shared with the JS/TS codemod.
 export const LINUX_TOOLS_MAC_ADVISORY =
@@ -1328,13 +1336,7 @@ function migrateToolsets(toolsets: Record<string, any>, changes: MigrationChange
     // toolsets.executables is not a bundle, and null is valid for it (the default locations)
     if (value === null && key !== "executables") {
       delete toolsets[key]
-      // "latest" of wine is the host Wine; only these toolsets have a "0.0.0" legacy bundle
-      const latest = key === "wine" ? 'the host Wine ("system"), which a macOS build of a Windows target needs installed' : "the newest bundle"
-      const legacyPin = ["appimage", "nsis", "winCodeSign", "wine", "wix"].includes(key) ? ' — pin "0.0.0" to keep the legacy bundle' : ""
-      changes.push({
-        key: `toolsets.${key}`,
-        description: `removed toolsets.${key}: null (null is rejected; unset resolves to "latest": ${latest}${legacyPin})`,
-      })
+      changes.push({ key: `toolsets.${key}`, description: toolsetNullRemovedDescription(key) })
     }
   }
   const retired = typeof toolsets.appimage === "string" ? RETIRED_APPIMAGE_PINS.get(toolsets.appimage) : undefined
@@ -1342,6 +1344,21 @@ function migrateToolsets(toolsets: Record<string, any>, changes: MigrationChange
     changes.push({ key: "toolsets.appimage", description: retiredAppImagePinDescription(toolsets.appimage, retired) })
     toolsets.appimage = retired.replacement
   }
+}
+
+/** What replaces the electronDownload options electronGet has no key for; shared with the JS/TS codemod. */
+export const ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS =
+  "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
+  "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
+  "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
+  "strictSSL, platform, arch and version have no equivalent."
+
+/** The warning for the electronDownload options `dropped`, which electronGet has no key for; shared with the JS/TS codemod. */
+export function electronDownloadDroppedWarning(dropped: ReadonlyArray<string>): string {
+  return (
+    `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
+    `${ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS} See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget`
+  )
 }
 
 /**
@@ -1377,14 +1394,7 @@ function migrateElectronDownload(c: Record<string, any>, sourceKey: "electronDow
 
   const dropped = ELECTRON_DOWNLOAD_DROPPED.filter(k => k in old)
   if (dropped.length > 0) {
-    warnings.push(
-      `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
-        "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
-        "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
-        "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
-        "strictSSL, platform, arch and version have no equivalent. " +
-        "See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget"
-    )
+    warnings.push(electronDownloadDroppedWarning(dropped))
   }
 
   // An electronGet that already exists is the v27 intent: fold the legacy values in underneath it, never over it.

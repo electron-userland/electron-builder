@@ -6,6 +6,8 @@ import {
   ASAR_PLATFORM_KEYS,
   AZURE_KNOWN_FIELDS,
   ELECTRON_DOWNLOAD_DROPPED,
+  ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS,
+  electronDownloadDroppedWarning,
   excludesPdb,
   FEED_QUERY_ADVISORY,
   INSECURE_FEED_ADVISORY,
@@ -40,6 +42,7 @@ import {
   retiredAppImagePinDescription,
   SNAP_BASES,
   SNAP_CORE24_UNSUPPORTED,
+  toolsetNullRemovedDescription,
   v26IncludePdb,
   WIN_MISSING_PUBLISHER_NAME_ADVISORY,
   WIN_PUBLISHER_NAME_DN_ADVISORY,
@@ -51,13 +54,6 @@ const _require = createRequire(import.meta.url)
 
 /** The snapcraft keys of the bases whose options have a `publish`. */
 const SNAPCRAFT_PUBLISH_BASES = ["core18", "core20", "core22", "core24"]
-
-/** What replaces the electronDownload options electronGet has no key for, as migrateConfig's warning for the options it drops names it. */
-const ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS =
-  "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
-  "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
-  "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
-  "strictSSL, platform, arch and version have no equivalent."
 
 // `typescript` is intentionally NOT a dependency of electron-builder — it is loaded lazily (same
 // pattern as js-yaml/json5/toml) and the feature degrades to manual steps when it is unavailable.
@@ -1055,13 +1051,7 @@ class ConfigCodemod {
       const value = this.unwrap(prop.initializer)
       if (value.kind === ts.SyntaxKind.NullKeyword) {
         this.removeProp(prop)
-        // as migrateConfig notes it: "latest" of wine is the host Wine; only these toolsets have a "0.0.0" legacy bundle
-        const latest = name === "wine" ? 'the host Wine ("system"), which a macOS build of a Windows target needs installed' : "the newest bundle"
-        const legacyPin = ["appimage", "nsis", "winCodeSign", "wine", "wix"].includes(name) ? ' — pin "0.0.0" to keep the legacy bundle' : ""
-        this.changes.push({
-          key: `toolsets.${name}`,
-          description: `removed toolsets.${name}: null (null is rejected; unset resolves to "latest": ${latest}${legacyPin})`,
-        })
+        this.changes.push({ key: `toolsets.${name}`, description: toolsetNullRemovedDescription(name) })
       } else if (name === "appimage" && ts.isStringLiteral(value)) {
         const retired = RETIRED_APPIMAGE_PINS.get(value.text)
         if (retired != null) {
@@ -2522,10 +2512,7 @@ class ConfigCodemod {
     }
 
     if (dropped.length > 0) {
-      this.warnings.push(
-        `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
-          `${ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS} ${link}`
-      )
+      this.warnings.push(electronDownloadDroppedWarning(dropped))
     }
 
     this.removeProp(prop)
