@@ -101,7 +101,7 @@ describe("a Windows build that writes app-update.yml without publisherName fails
     [
       "win.sign.publisherName: null",
       { sign: { type: "signtool", publisherName: null } },
-      "win.sign.publisherName is null, which does not opt out of update signature verification; remove publisherName: null so that electron-builder derives it from the code signing certificate, or set it to a distinguished name.",
+      "win.sign.publisherName is null, which does not opt out of update signature verification; remove publisherName: null so that electron-builder derives it from the code signing certificate (when electron-builder signs with a certificate it can read), or set it to a distinguished name.",
     ],
     [
       "win.sign.publisherName: null with a certificate",

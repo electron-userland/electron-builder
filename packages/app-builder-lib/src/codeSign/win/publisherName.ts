@@ -77,7 +77,7 @@ export function missingUpdatePublisherNameError(options: WindowsConfiguration): 
   } else if (signing?.publisherName === null) {
     reason =
       "win.sign.publisherName is null, which does not opt out of update signature verification; remove publisherName: null so that electron-builder derives it " +
-      "from the code signing certificate, or set it to a distinguished name"
+      "from the code signing certificate (when electron-builder signs with a certificate it can read), or set it to a distinguished name"
   } else {
     reason =
       "no code signing certificate is configured (win.sign.certificateFile, WIN_CSC_LINK / CSC_LINK, win.sign.certificateSubjectName or win.sign.certificateSha1) to derive publisherName from"
