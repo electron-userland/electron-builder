@@ -128,7 +128,7 @@ flatpak remote-info --user flathub org.freedesktop.Platform//26.08
 flatpak remote-info --user flathub org.electronjs.Electron2.BaseApp//26.08
 ```
 
-A runtime version that is end-of-life has an `End-of-life:` line in the output of the first command. As of October 2026, `25.08` and `26.08` are the freedesktop versions without one, and the base app is published for both; `20.08`, the default before v27, has one. The second command also names the runtime the base app was built against (`Runtime: org.freedesktop.Platform/<arch>/26.08`), which is why the two versions are kept the same.
+A runtime version that is end-of-life has an `End-of-life:` line in the output of the first command. As of October 2026, `25.08` and `26.08` are the freedesktop versions without one, and the base app is published for both. The second command also names the runtime the base app was built against (`Runtime: org.freedesktop.Platform/<arch>/26.08`), which is why the two versions are kept the same.
 
 Other runtimes can be used as well:
 
@@ -160,7 +160,7 @@ flatpak:
     - "--share=network"
 ```
 
-With the Electron base app before `23.08` (`baseVersion`), the default list also has `--talk-name=org.freedesktop.Notifications`. Setting `finishArgs` replaces the whole list instead of adding to it, so name every permission the app needs. The default list grants the Downloads folder, not the whole home directory (`--filesystem=home`) — see [Narrowing Permissions](#narrowing-permissions) and the [migration guide](migration/v27-runtime-changes.md#flatpak-default-permissions).
+With the Electron base app before `23.08` (`baseVersion`), the default list also has `--talk-name=org.freedesktop.Notifications`. Setting `finishArgs` replaces the whole list, so name every permission the app needs. For files outside the Downloads folder, see [Files Without Filesystem Permissions](#files-without-filesystem-permissions), [Narrowing Permissions](#narrowing-permissions) and the [migration guide](migration/v27-runtime-changes.md#flatpak-default-permissions).
 
 ### What the Permissions Grant
 
