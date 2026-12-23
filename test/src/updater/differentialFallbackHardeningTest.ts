@@ -187,7 +187,7 @@ function throwingLogger(throwingLevel: Level, match: RegExp): Logger {
   return { info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") }
 }
 
-// a broken download hangs rather than fails, so a short timeout keeps a regression from stalling the suite
+// a short timeout fails a download that does not settle, so a regression cannot stall the suite
 describe("differential download fallback hardening", { concurrent: false, timeout: 20_000 }, () => {
   for (const multiRange of [true, false]) {
     const mode = multiRange ? "multi-range" : "single-range"
@@ -201,8 +201,7 @@ describe("differential download fallback hardening", { concurrent: false, timeou
     })
   }
 
-  // the single-range downloader logs each range from the previous range's (or copy's) callback, where a throw used to escape as
-  // an uncaught exception and leave the download hanging
+  // the single-range downloader logs each range from the previous range's (or copy's) callback
   test("a logger whose debug throws does not stop a differential download", async ({ expect, tmpDir }) => {
     const outcome = await update(tmpDir, { multiRange: false, logger: throwingLogger("debug", /download range/) })
     expect(outcome.error).toBeNull()

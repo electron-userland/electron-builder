@@ -182,8 +182,8 @@ describe.runIf(process.platform === "linux")("download destination is closed whe
 })
 
 describe("a download that fails mid-body", () => {
-  // configurePipes reports a failure of the response itself, after the destination is closed: without it, a connection cut mid-body
-  // would leave the download pending (with no timeout) instead of rejecting it
+  // configurePipes reports a failure of the response itself, after the destination is closed: a connection cut mid-body rejects the
+  // download, also one without a timeout
   test("rejects with the response's error, and the destination is closed by then", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.getTempDir({ prefix: "download-close" })
     await fsExtra.ensureDir(dir)
@@ -247,8 +247,8 @@ describe("a download that fails mid-body", () => {
     }
   })
 
-  // the response is not read on such a failure: an error it emits later (as Electron's net does when the connection is lost) must be
-  // handled, not thrown as an uncaught exception. A plain HttpExecutor over the net fake, which keeps the header's case as given and,
+  // the response is not read on such a failure: an error it emits later (as Electron's net does when the connection is lost) goes to
+  // the error listener the download added to it. A plain HttpExecutor over the net fake, which keeps the header's case as given and,
   // unlike ElectronHttpExecutor, adds no idle timeout (whose listener would handle it)
   test("a response rejected for its X-Checksum-Sha2 header still handles its errors", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.getTempDir({ prefix: "download-close" })
