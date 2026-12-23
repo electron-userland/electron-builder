@@ -147,7 +147,8 @@ export function assertSafeMappingPath(value: string, kind: string): void {
  * by the AppX and MSIX targets. Each relative path is validated via {@link assertSafeMappingPath}.
  */
 export async function buildAppFileMappings(vm: VmManager, appOutDir: string, externalLinks: ExternalLinkPolicy | null = null): Promise<Array<string>> {
-  // makeappx stores what a symlink points to: one that leaves the app would package files from elsewhere on the build machine
+  // makeappx stores what a symlink points to: a symlink that leaves the app fails the package unless
+  // fileOptions.allowExternalLinks allows it
   await assertNoSymlinkLeaves(appOutDir, "the AppX/MSIX package", externalLinks)
   return (await walk(appOutDir)).map(file => {
     let relPath = file.substring(appOutDir.length + 1)

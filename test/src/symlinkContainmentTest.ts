@@ -226,7 +226,7 @@ describe.runIf(process.platform !== "win32")("archives that dereference symlinks
     const error = await rejection(archive("zip", path.join(path.dirname(appOutDir), "app.zip"), appOutDir, { withoutDir: true, preserveSymlinks: false }))
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain('cannot build the zip archive "app.zip"')
-    expect(error.message).toContain("Files from elsewhere on the build machine would be packaged, so this is refused")
+    expect(error.message).toContain('"). Replace the symlink with a copy of what it points to, or exclude it. ')
     expect(error.message).toContain(SYMLINK_DOCS)
   })
 })

@@ -241,8 +241,8 @@ export class ExternalLinkPolicy {
  * the call, following every symlink, also one that does not lead anywhere yet; `dest` itself is not resolved, because what is there
  * is replaced, not followed (see {@link prepareFixedNameWrite}). `root` itself is trusted: it is resolved, wherever it points.
  *
- * Only the build configuration is trusted. A symlink among copied files (the app directory, `extraResources`/`extraFiles` sources,
- * `node_modules`) can make a lexically correct destination land elsewhere on the build machine, which this refuses.
+ * Only the build configuration is trusted: a write whose directory resolves outside `root`, through a symlink among the copied files
+ * (the app directory, `extraResources`/`extraFiles` sources, `node_modules`) or otherwise, is refused.
  *
  * @throws InvalidConfigurationError with code {@link ERR_PATH_OUTSIDE_ROOT}
  */
@@ -253,10 +253,10 @@ export async function assertWritableWithin(root: string, dest: string, what = "f
 /**
  * Makes `dest` ready to be written as a regular file inside `root`: its directory is checked like {@link assertWritableWithin} (and
  * created when it is missing), and
- * whatever is at `dest` that is neither a regular file nor a directory, such as a symlink planted by an earlier copy, is removed so that
- * the write creates a new file instead of following it. A directory is left alone: the write fails on it.
+ * whatever is at `dest` that is neither a regular file nor a directory, such as a symlink, is removed, and the write creates a new
+ * file. A directory is left alone: the write fails on it.
  *
- * Use it before every write to a fixed file name (`app-update.yml`, `elevate.exe`, ...) into a directory that untrusted files were copied into.
+ * Use it before every write to a fixed file name (`app-update.yml`, `elevate.exe`, ...) into a directory that copied files were written to.
  */
 export async function prepareFixedNameWrite(root: string, dest: string, what = "file"): Promise<void> {
   // the directory is created, like outputFile would, but only once it is known to be inside the root
@@ -375,9 +375,8 @@ export async function findEscapingSymlinks(dir: string, allowedRoots: ReadonlyAr
 }
 
 /**
- * For a step that stores what a symlink points to instead of the symlink (a Windows archive or installer, an AppX/MSIX package, a
- * NuGet package): refuses a symlink in `dir` that leads outside it, which would put files from elsewhere on the build machine into
- * the artifact, unless the `fileOptions.allowExternalLinks` build option (`externalLinks`) allows it.
+ * For a step that stores what a symlink points to (a Windows archive or installer, an AppX/MSIX package, a NuGet package): refuses
+ * a symlink in `dir` that leads outside it, unless the `fileOptions.allowExternalLinks` build option (`externalLinks`) allows it.
  *
  * @param consumer what dereferences, for the error message, e.g. "the Windows zip archive"
  * @throws InvalidConfigurationError with code {@link ERR_PATH_OUTSIDE_ROOT}
@@ -395,8 +394,8 @@ export async function assertNoSymlinkLeaves(dir: string, consumer: string, exter
   }
   throw new InvalidConfigurationError(
     `cannot build ${consumer}: it stores the files symlinks point to, and ${escaping.length === 1 ? "a symlink leads" : "symlinks lead"} outside ` +
-      `"${policy.displayPath(dir)}": ${shown.join(", ")}. Files from elsewhere on the build machine would be packaged, so this is refused: ` +
-      `replace the symlink with a copy of what it points to, or exclude it. ${await policy.hint(listed.map(it => it.resolved))} ` +
+      `"${policy.displayPath(dir)}": ${shown.join(", ")}. Replace the symlink with a copy of what it points to, or exclude it. ` +
+      `${await policy.hint(listed.map(it => it.resolved))} ` +
       `See ${SYMLINK_CONTAINMENT_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`,
     ERR_PATH_OUTSIDE_ROOT
   )
