@@ -48,7 +48,7 @@ linux:
 ```
 
 :::note[v27: launcher entrypoint]
-Every Linux target except flatpak (deb/rpm, AppImage, snap) launches the app through a generated `<executableName>-launcher` shell script. `executableArgs` (and `forceX11`) are injected into that launcher, and the generated `.desktop` `Exec` key points at it (e.g. `Exec=/opt/MyApp/MyApp-launcher %U`) without repeating the args. This makes `executableArgs` apply consistently across all Linux targets. If you ship a custom `.desktop` override, an AppArmor/snap profile, or a MIME handler that hard-codes the `Exec` command, point it at the `*-launcher` script. The flatpak target has its own `electron-wrapper` script (`Exec=electron-wrapper %U`), which receives `executableArgs` as well. See [v27 Breaking Changes → Linux launcher entrypoint](./migration/v27-runtime-changes.md#linux-launcher-entrypoint).
+deb, rpm and the other fpm targets (`pacman`, `apk`, `freebsd`, `p5p`, `sh`) launch the app through a generated `<executableName>-launcher` shell script: `executableArgs` are written into that launcher, and the generated `.desktop` `Exec` key points at it (e.g. `Exec=/opt/MyApp/MyApp-launcher %U`). An AppImage passes `executableArgs` through its `AppRun` (`Exec=AppRun %U`), a snap through its `command.sh` (where `snap.forceX11` adds `--ozone-platform=x11`), and the flatpak through its own `electron-wrapper` script (`Exec=electron-wrapper %U`). If you ship a custom `.desktop` override, an AppArmor profile, or a MIME handler that hard-codes the `Exec` command of an fpm package, point it at the `*-launcher` script. See [v27 Breaking Changes → Linux launcher entrypoint](./migration/v27-runtime-changes.md#linux-launcher-entrypoint).
 :::
 
 ## Desktop File Customization
