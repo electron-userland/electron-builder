@@ -46,9 +46,8 @@ export type ExecutableLocation = string | string[]
  */
 export type ExecutablesConfig = { readonly [K in ExecutableName]?: ExecutableLocation | null }
 
-// Host programs are started by absolute path, never by a bare name: a bare name is resolved through PATH (on Windows also the
-// current directory), where package managers prepend directories such as node_modules/.bin that a dependency can write to.
-// Each program comes from its `toolsets.executables` entry when it is set, otherwise from the default install locations below.
+// Host programs are started by absolute path, never by a bare name. Each program comes from its `toolsets.executables` entry when it
+// is set, otherwise from the default install locations below.
 
 type DefaultLocations = Partial<Record<NodeJS.Platform, () => ReadonlyArray<string>>>
 
@@ -449,7 +448,7 @@ export class Executables {
 
   /**
    * notarytool: its `toolsets.executables` entry when it is set, otherwise the notarytool of the selected Xcode, which
-   * `/usr/bin/xcrun --find notarytool` locates, so that notarytool never runs through an `xcrun` looked up on PATH.
+   * `/usr/bin/xcrun --find notarytool` locates.
    */
   static notarytool(): Promise<string> {
     return Executables.xcodeTool("notarytool")
