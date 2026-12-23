@@ -96,6 +96,12 @@ const operations = {
 // refused, so that the export keeps reporting the prototype of the updater
 operations.preventExtensions = [Reflect.preventExtensions(autoUpdater), Object.isExtensible(autoUpdater), autoUpdater instanceof AppUpdater]
 console.log("OPERATIONS=" + JSON.stringify(operations))
+// as documented in "macOS: apps the current user cannot replace" of the auto-update page
+if (autoUpdater instanceof MacUpdater) {
+  autoUpdater.allowAdministratorPrompt = false
+  const { status } = autoUpdater.installAccess()
+  console.log("MAC=" + autoUpdater.allowAdministratorPrompt + " " + ["writable", "administrator-required", "read-only-volume"].includes(status))
+}
 `
 
 // esbuild --format=cjs replaces import.meta with an empty object
@@ -194,6 +200,7 @@ describe("autoUpdater inlined into a bundled main process", () => {
             preventExtensions: [false, true, true],
           },
         })
+        expect({ platform, macBranch: /^MAC=(.*)$/m.exec(result.stdout)?.[1] }).toEqual({ platform, macBranch: platform === "darwin" ? "false true" : undefined })
       }
     })
   }
