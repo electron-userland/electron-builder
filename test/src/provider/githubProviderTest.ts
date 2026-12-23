@@ -315,13 +315,17 @@ test("allowPrerelease=false - resolves update when latest tag is missing from th
   expect(events).toEqual(["checking-for-update", "update-available"])
 })
 
-// a tag with a ".." path segment is refused
-test("a tag with a '..' path segment throws ERR_UPDATER_INVALID_TAG", async ({ expect }) => {
+// a tag with a "." or ".." path segment, split on a slash or a backslash, is refused
+test.for([
+  { name: "a '..' segment before a slash", tag: "../v1.0.0" },
+  { name: "a '.' segment before a slash", tag: "./v1.0.0" },
+  { name: "a '..' segment before a backslash", tag: "..\\v1.0.0" },
+])("a tag with $name throws ERR_UPDATER_INVALID_TAG", async ({ tag }, { expect }) => {
   const requestSpy = createMockRequest()
   const updater = await createPublicUpdater(requestSpy)
   updater.allowPrerelease = false
 
-  requestSpy.mockResolvedValueOnce(mockAtomFeed([{ tag: STABLE_TAG, title: STABLE_TAG }])).mockResolvedValueOnce(mockReleaseJson("../v1.0.0"))
+  requestSpy.mockResolvedValueOnce(mockAtomFeed([{ tag: STABLE_TAG, title: STABLE_TAG }])).mockResolvedValueOnce(mockReleaseJson(tag))
 
   await expect(updater.checkForUpdates()).rejects.toMatchObject({ code: "ERR_UPDATER_INVALID_TAG" })
 })
