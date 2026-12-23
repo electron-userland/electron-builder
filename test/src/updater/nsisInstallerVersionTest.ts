@@ -15,7 +15,7 @@ import { afterEach, describe, test, vi } from "vitest"
 import { createLocalServer } from "../helpers/launchAppCrossPlatform.js"
 import { createNsisUpdater, createTestAppAdapter, trackEvents, tuneTestUpdater, windowsExecutable, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
-// For an update whose manifest is not signed, NsisUpdater requires the ProductVersion of an installer it verifies against a publisherName
+// For an update whose manifest signature is not verified, NsisUpdater requires the ProductVersion of an installer it verifies against a publisherName
 // to be the update version (the version electron-builder writes into both).
 
 const DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#nsis-update-installers-must-carry-the-updates-version"

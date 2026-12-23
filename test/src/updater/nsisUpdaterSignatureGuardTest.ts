@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import { createNsisUpdater, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
 // NsisUpdater.verifySignature guard: an update is verified against the publisherName of the update config, else NsisUpdater.publisherName.
-// Without either it is rejected, and no custom verifyUpdateCodeSignature hook is called, unless the config opts out explicitly with
+// Without either, no custom verifyUpdateCodeSignature hook is called, and the update is rejected unless the config opts out explicitly with
 // `verifyUpdateCodeSignature: false` (written by electron-builder for win.verifyUpdateCodeSignature: false). An unpackaged app (dev mode)
 // without any update config file is not verified. A packaged app whose update config file is missing (e.g. updateConfigPath names a
 // missing file) is verified against NsisUpdater.publisherName, else the update is rejected (ERR_UPDATER_NO_PUBLISHER_NAME) without calling
