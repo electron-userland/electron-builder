@@ -84,7 +84,7 @@ Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pr
 Pinning `"0.0.0"` also changes a few behaviors that are gated on the bundle version — for example, the legacy AppImage bundle (`appimage: "0.0.0"`) is the FUSE2 runtime and re-adds the automatic `--no-sandbox` launch argument, and a `winCodeSign` below `1.3.0` forces the legacy PowerShell path for Azure Trusted Signing (see [Code signing & toolsets](#code-signing-and-toolsets)).
 
 :::warning[Legacy NSIS bundle]
-`nsis: "0.0.0"` is NSIS 3.0.4.1. The installer stubs of NSIS 3.11 and later retry creating the restricted temporary plugins directory (`$PLUGINSDIR`), and those of NSIS 3.12 and later do not use the low-integrity temp directory in an elevated installer; the NSIS 3.0.4.1 stubs do neither. electron-builder's installer scripts extract the app package into `$PLUGINSDIR`, copy the uninstaller of the installed version there and run it, and move the previous installation there during an update. An installer that runs as SYSTEM (for example from a software deployment tool) has `C:\Windows\Temp` as its temp directory. The default bundle (`2.0.4`, NSIS 3.13) and `1.2.1` (NSIS 3.12) have both. Pin `nsis: "0.0.0"` only for compatibility, and move off it once the regression that needed it is fixed.
+`nsis: "0.0.0"` is NSIS 3.0.4.1; the default bundle (`2.0.4`) is NSIS 3.13, and `1.2.1` is NSIS 3.12. Pin `nsis: "0.0.0"` only for compatibility, and move off it once the regression that needed it is fixed.
 :::
 
 ## Custom toolsets
@@ -295,7 +295,7 @@ Plugins are particularly of-note here. NSIS scripts do not offer a lot of functi
 
 ## Host programs — `executables` {#executables}
 
-Besides the bundles above, electron-builder starts a few programs that are installed on the build machine: PowerShell, Wine, Mono, the Parallels Desktop command line tool, the macOS packaging and signing tools, `lzip`, `snapcraft` and `flatpak`. electron-builder starts these programs only from an absolute path, never by looking up a name on `PATH`, so that nothing a dependency puts on `PATH` (such as `node_modules/.bin`) or in the current directory can stand in for them.
+Besides the bundles above, electron-builder starts a few programs that are installed on the build machine: PowerShell, Wine, Mono, the Parallels Desktop command line tool, the macOS packaging and signing tools, `lzip`, `snapcraft` and `flatpak`. electron-builder starts these programs only from an absolute path and does not look them up on `PATH`.
 
 For each program it uses the first location that is an executable file: the locations of its `toolsets.executables` entry when that is set, otherwise the default install locations below. If none is, the build fails with a configuration error that names the locations it tried. An entry **replaces** the default locations of that program; it is not merged with them.
 
@@ -368,7 +368,7 @@ v27 **removes** the toolset environment-variable overrides. Replace each with a 
 :::warning[No env-var replacement for the signing overrides]
 The two signing `USE_SYSTEM_*` variables (`USE_SYSTEM_SIGNCODE`, `USE_SYSTEM_OSSLSIGNCODE`) have **no env-var equivalent** — configure signing through [`win.sign`](./features/code-signing/code-signing-win.md) and the `winCodeSign` toolset instead. `USE_SYSTEM_WINE` is replaced by the config value `toolsets.wine: "system"`.
 
-`USE_SYSTEM_FPM` is likewise removed. On **Windows there is no bundled FPM**, so an FPM-based target now **requires** an explicit custom `toolsets.fpm` (`{ url: "file:///path/to/dir" }`) and otherwise throws a clear configuration error — previously it silently fell back to a host `fpm` on `PATH`.
+`USE_SYSTEM_FPM` is likewise removed. On **Windows there is no bundled FPM**, so an FPM-based target **requires** an explicit custom `toolsets.fpm` (`{ url: "file:///path/to/dir" }`) and otherwise fails with a configuration error.
 :::
 
 See [Toolset env-var overrides removed](./migration/v27-build-changes.md#toolset-env-var-overrides-removed) for the complete rationale.
