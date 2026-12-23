@@ -392,7 +392,7 @@ async function writeOldMacInfo(
 /**
  * The default `electronUpdaterCompatibility` moved to ">=2.16", which is what stops the deprecated
  * top-level path/sha512 descriptor from being written. A range pinned below that keeps emitting it —
- * along with the SHA-256 `sha2` checksum on Windows, which v28 will reject outright. Nothing said so.
+ * along with the SHA-256 `sha2` checksum on Windows, which electron-updater 8 will reject outright.
  */
 function warnAboutLegacyUpdaterCompatibility(electronUpdaterCompatibility: string, needsLegacyPathSha512: boolean): void {
   if (!needsLegacyPathSha512) {
@@ -405,7 +405,7 @@ function warnAboutLegacyUpdaterCompatibility(electronUpdaterCompatibility: strin
       solution: `drop the pin (the default is "${DEFAULT_ELECTRON_UPDATER_COMPATIBILITY}") unless you still ship apps embedding electron-updater 1.x-2.15`,
     },
     "electronUpdaterCompatibility includes electron-updater versions below 2.16.0, so the deprecated top-level path/sha512 descriptor is still written to latest*.yml " +
-      "(and, on Windows, the legacy SHA-256 sha2 checksum). Metadata validated only by sha2 is deprecated and v28 will reject it. " +
+      "(and, on Windows, the legacy SHA-256 sha2 checksum). Metadata validated only by sha2 is deprecated and electron-updater 8 will reject it. " +
       "Every electron-updater since 2.16.0 reads files[] and ignores these fields. " +
       "See https://www.electron.build/docs/migration/v27-build-changes#latestyml-drops-legacy-top-level-pathsha512"
   )
