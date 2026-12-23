@@ -46,7 +46,7 @@ A mismatch, a `--package-file` package that does not exist or cannot be copied, 
 
 An update run (`--updated`, as electron-updater starts the installer) must pass `--package-file`: without it the installer aborts (exit code `2`), and neither looks for a package next to it nor downloads one. electron-updater passes it whenever `latest.yml` lists the web installer's `packages`, as the one electron-builder writes does, and rejects an update whose `packages` have none for the app's arch or `ia32` (`ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH`).
 
-For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). Don't set `updateManifest: false` for `nsis-web` apps: [signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size. Without them, the web installer of an older release can be served to an install that has `allowDowngrade` on (setting `autoUpdater.channel` turns it on), and it runs with whatever package the unsigned `latest.yml` lists for it (see [What a signed manifest does not cover](./features/signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
+For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). [Signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size, so don't set `updateManifest: false` for `nsis-web` apps.
 
 ## Application-running checks
 
@@ -152,7 +152,7 @@ If you want to include additional resources for use during installation, such as
 !macroend
 ```
 
-Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above: Windows looks up a bare program name in the installer's directory and the current directory first.
+Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above.
 
 :::tip[Is there a way to call just when the app is installed (or uninstalled) manually and not on update?]
 Use `${isUpdated}`.
