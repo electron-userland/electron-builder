@@ -117,7 +117,7 @@ Lock your `FROM` to a versioned tag (e.g. `builder:24-wine-27.0.0`) or a digest 
 :::
 
 :::note[v27 requires Node.js &gt;=22.12]
-The images are now published in **Node.js 22 and 24** flavors (e.g. `builder:22`, `builder:24`). The old Node.js 20 tags do not satisfy v27's minimum runtime — use a `22`/`24` tag. See the [tags list](https://github.com/electron-userland/electron-builder/pkgs/container/builder).
+The images are published in **Node.js 22 and 24** flavors (e.g. `builder:22`, `builder:24`). The Node.js 20 tags of the Docker Hub images do not satisfy v27's minimum runtime — use a `22`/`24` tag. See the [tags list](https://github.com/electron-userland/electron-builder/pkgs/container/builder).
 :::
 
 :::note[Flatpak needs a ghcr.io image or a Docker Hub image newer than -05.26]
