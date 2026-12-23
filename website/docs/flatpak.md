@@ -187,7 +187,7 @@ The app always has its own directory, `~/.var/app/<id>`: inside the sandbox `XDG
 
 ### Narrowing Permissions
 
-`--filesystem=home` gives the app read/write access to the whole home directory, dotfiles included: shell startup files such as `~/.bashrc` and `~/.profile`, `~/.config/autostart` and `~/.config/systemd/user`, `~/.ssh` and `~/.gnupg`. Only other apps' data under `~/.var/app` and the flatpak installation are hidden. The desktop and the shell run some of these files outside the sandbox, such as an entry in `~/.config/autostart` at the next login. Grant it only if the app has to open arbitrary paths on its own, and prefer narrower grants:
+`--filesystem=home` gives the app read/write access to the whole home directory, dotfiles included; only other apps' data under `~/.var/app` and the flatpak installation are hidden. Grant it only if the app has to open arbitrary paths on its own, and prefer narrower grants:
 
 | Arg | Grants |
 |---|---|
