@@ -69,7 +69,7 @@ export const NSIS_PER_MACHINE_UPDATE_ADVISORY =
   'with autoInstallEvent "onNextLaunch": call autoUpdater.installPendingUpdateIfAvailable(). ' +
   "See https://www.electron.build/docs/migration/v27-runtime-changes#nsis-per-machine-builds-set-isadminrightsrequired"
 
-// Advisory surfaced when a custom win.sign.sign hook has no publisherName. v27 fails such a build when it writes app-update.yml.
+// Advisory surfaced when a custom win.sign.sign hook has no publisherName. Such a build fails when it writes app-update.yml.
 export const WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY =
   "win.sign.sign (custom signing hook) without win.sign.publisherName detected. A signed build that writes app-update.yml " +
   "(an nsis, nsis-web or electronUpdaterAware appx target with a publish configuration, including one inferred from a GitHub repository) fails with InvalidConfigurationError " +
@@ -77,8 +77,8 @@ export const WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY =
   "Set win.sign.publisherName to the subject of the certificate your hook signs with, or win.verifyUpdateCodeSignature: false only if your updates are not Authenticode-signed. " +
   "See https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-is-validated-against-the-signing-certificate"
 
-// Advisory surfaced when win.sign.publisherName has an entry that is not a distinguished name (DN), e.g. a bare name. v27 fails such a
-// build, because electron-updater 7 never matches such an entry.
+// Advisory surfaced when win.sign.publisherName has an entry that is not a distinguished name (DN), e.g. a bare name. Such a build
+// fails, because electron-updater never matches such an entry.
 export const WIN_PUBLISHER_NAME_DN_ADVISORY =
   "win.sign.publisherName that is not a distinguished name detected. Every publisherName entry must be in distinguished name (DN) " +
   'format, e.g. "CN=My Company, O=My Company, C=US": electron-updater never matches a bare name, so the build fails with InvalidConfigurationError. ' +
@@ -1096,7 +1096,8 @@ function migrateMacSigning(
   const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])]
   if (signIsCustom) {
     keptKeyWarnings.push(
-      `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
+      `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them. ` +
+        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
     )
     return
   }
@@ -1109,7 +1110,8 @@ function migrateMacSigning(
     const kept = fields.filter(f => !dropNullField(platform, f, name, changes))
     keptKeyWarnings.push(
       `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${kept.join(", ")}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
-        `Keep the custom signer and drop the fields, or move them into a ${name}.sign object.`
+        `Keep the custom signer and drop the fields, or move them into a ${name}.sign object. ` +
+        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
     )
     return
   }
