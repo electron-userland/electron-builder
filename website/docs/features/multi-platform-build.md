@@ -103,7 +103,7 @@ If you don't need to build for Windows, use `ghcr.io/electron-userland/builder` 
 ### Provided Docker Images
 
 :::info[The images moved to the GitHub Container Registry]
-The images are published as `ghcr.io/electron-userland/builder`, with the same moving tags as before (`latest`, `22`, `24`, `wine`, …). The dated tags (`-MM.YY`) are replaced by tags with the version of the images (see below). The Docker Hub repository `electronuserland/builder` is no longer updated: its images can still be pulled, but get no Node.js, Wine or security updates, and it will be deleted. Replace `electronuserland/builder` with `ghcr.io/electron-userland/builder` in your `docker run` commands, `FROM` lines and CI configuration — see [Docker images moved to ghcr.io](../migration/v27-build-changes.md#docker-images-moved-to-ghcr).
+The images are published as `ghcr.io/electron-userland/builder`, with the moving tags of the Docker Hub images (`latest`, `22`, `24`, `wine`, …). For pinning, their tags carry the version of the images (see below), where the Docker Hub tags carried a date (`-MM.YY`). The images of the Docker Hub repository `electronuserland/builder` can be pulled, but get no Node.js, Wine or security updates, and the repository will be deleted. Replace `electronuserland/builder` with `ghcr.io/electron-userland/builder` in your `docker run` commands, `FROM` lines and CI configuration — see [Docker images moved to ghcr.io](../migration/v27-build-changes.md#docker-images-moved-to-ghcr).
 
 Each image is published with a signed build provenance attestation. To check that an image was built by electron-builder's release workflow:
 
