@@ -238,10 +238,18 @@ export function namesArchOf(files: Array<ResolvedUpdateFileInfo>): (file: Resolv
   }
 }
 
-// without `not`, the first file is the fallback, and `files` is not empty: a file is always found
-export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string): ResolvedUpdateFileInfo
-export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string, not?: Array<string>): ResolvedUpdateFileInfo | null | undefined
-export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string, not?: Array<string>): ResolvedUpdateFileInfo | null | undefined {
+/** Where the rule that an updater takes only a file of its own type is described. */
+export const UPDATE_FILE_TYPE_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#update-file-type"
+
+/** Ends the errors of an update file that is not of the updater's own type. */
+export const UPDATE_FILE_TYPE_HINT = `An updater downloads only a file of its own type, whose URL path or url in the update info ends with the extension of that type. See ${UPDATE_FILE_TYPE_DOCS}`
+
+/**
+ * The file of `files` that an updater of the type `extension` (such as `exe`) downloads: one whose URL path, or own name in the update info,
+ * ends with `.${extension}`, of the app's arch when there are several. A file of another type, or one named without an extension, is never
+ * taken in its place: an update without a file of the type has none.
+ */
+export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string): ResolvedUpdateFileInfo | null | undefined {
   if (files.length === 0) {
     throw newError("No files provided", "ERR_UPDATER_NO_FILES_PROVIDED")
   }
@@ -255,15 +263,7 @@ export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string
   // Picked by name, not by position: the order of files is not covered by the update manifest signature.
   // The default arch's file has no arch suffix (e.g. `App Setup 1.0.0.exe` next to `App Setup 1.0.0-arm64.exe`), so without a file named for this arch,
   // one that names no other arch is preferred.
-  const result = filteredFiles.find(it => namesArch(it, process.arch)) ?? filteredFiles.find(it => !FILE_NAME_ARCHS.some(arch => namesArch(it, arch))) ?? filteredFiles.shift()
-
-  if (result) {
-    return result
-  } else if (not == null) {
-    return files[0]
-  } else {
-    return files.find(fileInfo => !not.some(ext => hasExtension(fileInfo, ext)))
-  }
+  return filteredFiles.find(it => namesArch(it, process.arch)) ?? filteredFiles.find(it => !FILE_NAME_ARCHS.some(arch => namesArch(it, arch))) ?? filteredFiles.shift()
 }
 
 // The channel file URL as error messages name it: newUrlFromBase copies the feed URL's query (which may carry a token such as `?token=`)

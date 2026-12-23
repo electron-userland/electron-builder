@@ -12,7 +12,7 @@ import { AppAdapter } from "./AppAdapter.js"
 import { AppUpdater, DownloadUpdateOptions } from "./AppUpdater.js"
 import { QuitAndInstallOptions, ResolvedUpdateFileInfo, DownloadExecutorResult } from "./types.js"
 import { UpdateDownloadedEvent } from "./types.js"
-import { findFile, namesArchOf } from "./providers/Provider.js"
+import { findFile, namesArchOf, UPDATE_FILE_TYPE_HINT } from "./providers/Provider.js"
 type AutoUpdater = Electron.AutoUpdater
 import { execFileSync } from "child_process"
 import { randomBytes, timingSafeEqual } from "crypto"
@@ -93,11 +93,14 @@ export class MacUpdater extends AppUpdater {
     // allow arm64 macs to install universal or rosetta2(x64) - https://github.com/electron-userland/electron-builder/pull/5524
     files = MacUpdater.filterFilesForArch(files, isArm64Mac)
 
-    const zipFileInfo = findFile(files, "zip", ["pkg", "dmg"])
+    const zipFileInfo = findFile(files, "zip")
 
     if (zipFileInfo == null) {
       // the file URLs without their query: a pre-signed URL's signature or a feed token is in it
-      throw newError(`ZIP file not provided: ${files.length === 0 ? "no files" : files.map(it => urlWithoutQuery(it.url)).join(", ")}`, "ERR_UPDATER_ZIP_FILE_NOT_FOUND")
+      throw newError(
+        `ZIP file not provided: ${files.length === 0 ? "no files" : files.map(it => urlWithoutQuery(it.url)).join(", ")}. ${UPDATE_FILE_TYPE_HINT}`,
+        "ERR_UPDATER_ZIP_FILE_NOT_FOUND"
+      )
     }
 
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
