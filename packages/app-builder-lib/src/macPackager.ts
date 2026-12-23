@@ -939,7 +939,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     }
 
     // The mas and mas-dev apps take these options from the mac → mas (→ masDev) cascade. electron-builder 26 took minimumSystemVersion, category
-    // and darkModeSupport from `mac` alone, and extendInfo from `mac`, with the mas (and masDev) extendInfo merged into it when `mac` set one,
+    // and darkModeSupport from `mac` alone, and extendInfo from `mac`, with the mas (and masDev) extendInfo merged into it when `mac` set an object,
     // up to a mas or masDev extendInfo of null, which left it as it was.
     // The Info.plist v26 would have written is built on a copy (deepAssign changes nested objects in place) to warn only when it differs.
     const macOptions = this.platformSpecificBuildOptions
@@ -949,14 +949,13 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
         ? null
         : applyOptions(clonePlainObjects(appPlist), {
             ...cascadedOptions,
-            extendInfo:
-              macOptions.extendInfo == null
-                ? undefined
-                : masExtendInfo !== undefined && !isPlainObject(masExtendInfo)
-                  ? clonePlainObjects(macOptions.extendInfo)
-                  : isPlainObject(cascadedOptions.extendInfo)
-                    ? clonePlainObjects(cascadedOptions.extendInfo)
-                    : deepAssign(clonePlainObjects(macOptions.extendInfo), clonePlainObjects(masExtendInfo)),
+            extendInfo: !isPlainObject(macOptions.extendInfo)
+              ? undefined
+              : masExtendInfo !== undefined && !isPlainObject(masExtendInfo)
+                ? clonePlainObjects(macOptions.extendInfo)
+                : isPlainObject(cascadedOptions.extendInfo)
+                  ? clonePlainObjects(cascadedOptions.extendInfo)
+                  : deepAssign(clonePlainObjects(macOptions.extendInfo), clonePlainObjects(masExtendInfo)),
             minimumSystemVersion: macOptions.minimumSystemVersion,
             category: macOptions.category,
             darkModeSupport: macOptions.darkModeSupport,

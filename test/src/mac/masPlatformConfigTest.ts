@@ -99,6 +99,19 @@ describe("applyCommonInfo of the Mac App Store flavors", () => {
     expect(macInfo).not.toHaveProperty("NSMicrophoneUsageDescription")
   })
 
+  // the Info.plist comparison with electron-builder 26 leaves out a mac.extendInfo that is not an object: the build completes, and mac.extendInfo keeps its value
+  test.for([
+    ["a string", "build/Info.plist"],
+    ["an array", ["CFBundleName"]],
+  ])("a mac.extendInfo that is %s next to a mas.extendInfo object", async ([, extendInfo], { expect }) => {
+    const config: Configuration = { mac: { target: ["mas-dev"], extendInfo }, mas: { extendInfo: { ITSAppUsesNonExemptEncryption: false } }, masDev: { extendInfo: null } }
+    const before = structuredClone(extendInfo)
+    const packager = packagerWith(config)
+    await packager.applyCommonInfo({}, "/out/mas-dev/Acme.app/Contents", packager.getPlatformConfig("mas-dev").config)
+    expect(Object.keys(config.mac?.extendInfo)).toEqual(Object.keys(before))
+    expect(config.mac?.extendInfo).toStrictEqual(before)
+  })
+
   test("the mas and mas-dev apps take minimumSystemVersion, category and darkModeSupport from the cascade, the macOS app from mac", async ({ expect }) => {
     const config: Configuration = {
       mac: { target: ["mas-dev", "mas", "dmg"], minimumSystemVersion: "11.0", category: "public.app-category.productivity" },
