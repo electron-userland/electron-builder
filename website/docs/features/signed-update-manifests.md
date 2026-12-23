@@ -202,7 +202,7 @@ A signature proves that a key the install trusts signed the manifest's covered f
 
 Installs without a key verify nothing, and their feed is the trust anchor. These builds embed no key: a build with `updateManifest: false`; a build that needed no signing key and had none, which is one without a publish policy or `forceCodeSigning` (it only warns) or one whose publish providers all set `publishAutoUpdate: false`, unless it sets `updateManifest.publicKey`; and an app with no `app-update.yml` that sets no `updateManifestPublicKey` at runtime.
 
-On Windows, with an unsigned manifest and `allowDowngrade` on, the `nsis-web` installer of an older release can be served too, and it runs with whatever package that manifest lists for it. A signed manifest binds that package by its SHA-512 (see [Web Installer](../nsis.md#web-installer)).
+On Windows, a signed manifest also binds the package that electron-updater passes to an `nsis-web` installer by its path, SHA-512 and size (see [Web Installer](../nsis.md#web-installer)), so don't set `updateManifest: false` for `nsis-web` apps.
 
 ## Re-signing a published manifest {#re-signing-a-published-manifest}
 
