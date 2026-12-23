@@ -747,12 +747,12 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
     test.for([
       ["a single quote", "it's-an-update.exe"],
       ["several single quotes", "it's-really-it's.exe"],
-      ["a typographic apostrophe (U+2019, a PowerShell quote character)", "D’Andre-update.exe"],
+      ["a typographic apostrophe (U+2019)", "D’Andre-update.exe"],
       ["all Unicode single-quote variants (U+2018-U+201B)", "‘a’b‚c‛d.exe"],
-      ["a dollar sign and a subexpression", "$important $(whoami)-update.exe"],
+      ["a dollar sign and a subexpression", "$stable $(beta)-update.exe"],
       ["a backtick", "`update.exe"],
-      ["cmd.exe metacharacters", "AT&T %USERNAME% Updates.exe"],
-      ["PowerShell syntax", "update '; & calc; $(whoami) `x.exe"],
+      ["an ampersand and percent signs", "AT&T %USERNAME% Updates.exe"],
+      ["a single quote, semicolons, an ampersand, a subexpression and a backtick", "update '; & draft; $(beta) `x.exe"],
       ["non-ASCII characters", "üñícodé Pálfi 你好 😀.exe"],
     ])("a path with %s is passed verbatim and leaves the script unchanged", async ([, name], { tmpDir }) => {
       const { defaultFile, logger, makeJson } = await setup(tmpDir)
@@ -1073,13 +1073,13 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
   test.for([
     ["spaces", "path with spaces"],
     ["a single quote", "it's a test"],
-    ["a typographic apostrophe (U+2019, a PowerShell quote character)", "D’Andre"],
+    ["a typographic apostrophe (U+2019)", "D’Andre"],
     ["non-ASCII characters (issue #8162)", "üñícodé-path"],
-    ["& (cmd.exe)", "AT&T Updates"],
-    ["%VAR% (cmd.exe)", "%USERNAME% Updates"],
+    ["an ampersand", "AT&T Updates"],
+    ["percent signs", "%USERNAME% Updates"],
     ["$", "$Updates"],
     ["a backtick", "`Updates"],
-    ["PowerShell syntax", "update '; & calc; $(whoami) `x"],
+    ["a single quote, semicolons, an ampersand, a subexpression and a backtick", "update '; & draft; $(beta) `x"],
   ])("unsigned file in a directory with %s returns a failure", { timeout: UNSIGNED_TIMEOUT }, async ([, directoryName], { tmpDir }) => {
     const { logger } = await setup()
     expectVerificationFailure(await verifySignature(["CN=Any Publisher"], await unsignedFileIn(tmpDir, directoryName), logger))
@@ -1173,7 +1173,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
     // The unsigned-file path tests above only prove "no crash"; these prove a genuine Valid + LiteralPath + DN-match positive.
     test.for([
       ["a smart quote and spaces", "D’Andre’s signed updates"],
-      ["PowerShell syntax (the path is never parsed)", "update '; & calc; $(whoami) `x"],
+      ["a single quote, semicolons, an ampersand, a subexpression and a backtick", "update '; & draft; $(beta) `x"],
       // the LiteralPath guard compares the Path PowerShell reports: it reads back losslessly through the \uXXXX escaping (#8822)
       ["non-ASCII characters", "İlker Pálfi 你好 😀"],
     ])("signed exe inside a directory with %s verifies", { timeout: 120_000 }, async ([, directoryName], context: TestContext) => {
