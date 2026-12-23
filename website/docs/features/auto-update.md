@@ -501,14 +501,14 @@ An app that users extract from a `tar.gz` archive into a folder of their own (su
 linux:
   target: [AppImage, tar.gz]
   tarGzAutoUpdate: true
-  electronUpdaterCompatibility: ">=7.0.0-alpha.17"
+  electronUpdaterCompatibility: ">=7.0.0-alpha.18"
 publish:
   provider: github
 ```
 
 With `linux.tarGzAutoUpdate` and `publish` configured, the `tar.gz` archive contains `resources/app-update.yml` and `resources/package-type` (`tar.gz`), and it is added to `latest-linux.yml` (`latest-linux-arm64.yml`, ...) next to the AppImage, deb, rpm or pacman file of the same build. Each install picks its own file: an AppImage keeps updating from the AppImage, a tar.gz install from the archive. The other targets of the build do not ship this package type. Without the option the archive is built as before.
 
-The option takes effect only when [`electronUpdaterCompatibility`](#compatibility) includes no electron-updater version before 7.0.0-alpha.17, prereleases included, because those have no `TarGzUpdater`: an older one picks the `AppImageUpdater` for such an install and fails. The default `">=7"` does not qualify, since it includes the published 7.0.0 prereleases before alpha.17; set `electronUpdaterCompatibility: ">=7.0.0-alpha.17"` (or `">=7.0.0"` once electron-updater 7.0.0 is released) under `linux` or at the root. With a range that does not qualify, such as `">=7"` or `">=6"`, the build warns and builds the archive without the update files. The range is your declaration: the build does not check which electron-updater version the app actually ships, so the app must use one with the `TarGzUpdater`.
+The option takes effect only when [`electronUpdaterCompatibility`](#compatibility) includes no electron-updater version before 7.0.0-alpha.18, prereleases included, because those have no `TarGzUpdater`: an older one picks the `AppImageUpdater` for such an install and fails. The default `">=7"` does not qualify, since it includes the published 7.0.0 prereleases before alpha.18; set `electronUpdaterCompatibility: ">=7.0.0-alpha.18"` (or `">=7.0.0"` once electron-updater 7.0.0 is released) under `linux` or at the root. With a range that does not qualify, such as `">=7"` or `">=6"`, the build warns and builds the archive without the update files. The range is your declaration: the build does not check which electron-updater version the app actually ships, so the app must use one with the `TarGzUpdater`.
 
 How an update is installed:
 

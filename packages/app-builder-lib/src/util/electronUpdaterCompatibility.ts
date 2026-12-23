@@ -42,12 +42,12 @@ export const ALLOW_UNVERIFIED_LINUX_PACKAGES_MIN_UPDATER_RELEASE = "7.0.0-alpha.
  * The first electron-updater release with the `TarGzUpdater`: an earlier one picks the `AppImageUpdater` for an app installed from a
  * `tar.gz` archive that names its package type, and fails.
  */
-export const TAR_GZ_UPDATER_MIN_UPDATER_RELEASE = "7.0.0-alpha.17"
+export const TAR_GZ_UPDATER_MIN_UPDATER_RELEASE = "7.0.0-alpha.18"
 
 /**
  * Whether the `electronUpdaterCompatibility` range includes only electron-updater versions with the `TarGzUpdater`. With prereleases, unlike
  * the binary block map: the 7.0.0 prereleases before {@link TAR_GZ_UPDATER_MIN_UPDATER_RELEASE} are published and have no `TarGzUpdater`,
- * so `">=7"` (the default) does not qualify, `">=7.0.0"` and `">=7.0.0-alpha.17"` do.
+ * so `">=7"` (the default) does not qualify, `">=7.0.0"` and `">=7.0.0-alpha.18"` do.
  */
 export function isTarGzUpdaterSupported(range: string): boolean {
   return !semver.intersects(range, `<${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}`, { includePrerelease: true })

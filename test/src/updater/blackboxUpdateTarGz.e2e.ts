@@ -36,7 +36,7 @@ async function runTarGzUpdateTest(context: TestContext): Promise<void> {
   const { expect, tmpDir } = context
   const outDirs: Array<ApplicationUpdatePaths> = []
   // the default range (">=7") includes the 7.0.0 prereleases without the TarGzUpdater: the target would be built without it
-  await doBuild(expect, outDirs, "tar.gz", Arch.x64, tmpDir, false, { linux: { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7.0.0-alpha.17" } })
+  await doBuild(expect, outDirs, "tar.gz", Arch.x64, tmpDir, false, { linux: { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7.0.0-alpha.18" } })
   const [oldApp, newApp] = outDirs
 
   const manifest = await readUpdateManifest(newApp.dir)

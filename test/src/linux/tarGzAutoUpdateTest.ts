@@ -101,12 +101,12 @@ describe.ifLinux("tar.gz auto-update target", () => {
 
 describe("linux.tarGzAutoUpdate", () => {
   test.for([
-    // the 7.0.0 prereleases before alpha.17 have no TarGzUpdater
+    // the 7.0.0 prereleases before alpha.18 have no TarGzUpdater
     { range: ">=7", supported: false },
     { range: "^7.0.0", supported: true },
     { range: ">=7.0.0", supported: true },
-    { range: ">=7.0.0-alpha.17", supported: true },
-    { range: ">=7.0.0-alpha.16", supported: false },
+    { range: ">=7.0.0-alpha.18", supported: true },
+    { range: ">=7.0.0-alpha.17", supported: false },
     { range: ">=6", supported: false },
     { range: ">=2.16", supported: false },
   ])("electronUpdaterCompatibility $range: TarGzUpdater supported = $supported", ({ range, supported }, { expect }) => {
@@ -127,7 +127,7 @@ describe("linux.tarGzAutoUpdate", () => {
     {
       name: "opted in, a range with the TarGzUpdater",
       platformOptions: { tarGzAutoUpdate: true },
-      config: { electronUpdaterCompatibility: ">=7.0.0-alpha.17" },
+      config: { electronUpdaterCompatibility: ">=7.0.0-alpha.18" },
       writesUpdateInfo: true,
     },
     { name: "opted in, a range with older updaters", platformOptions: { tarGzAutoUpdate: true }, config: { electronUpdaterCompatibility: ">=6" }, writesUpdateInfo: false },
