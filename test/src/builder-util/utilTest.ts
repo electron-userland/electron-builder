@@ -329,7 +329,7 @@ describe("removePassword: -k / -key single-letter and pkcs11 stems (string form,
 })
 
 describe("removePassword: signtool /kc key container (string form)", () => {
-  test("redacts the `/kc` value, which some CSPs take the token PIN in", ({ expect }) => {
+  test("redacts the `/kc` value", ({ expect }) => {
     const out = removePassword("signtool sign /kc [{{PIN_SECRET}}]=p11#abc a.exe")
     expect(out).not.toContain("PIN_SECRET")
     expect(out).toContain("a.exe")
@@ -363,7 +363,7 @@ describe("removePasswordFromArgs (per-argument redaction)", () => {
     expect(out).toContain("cert.pem")
   })
 
-  test("redacts the signtool `/kc` key container, which some CSPs take the token PIN in", ({ expect }) => {
+  test("redacts the signtool `/kc` key container", ({ expect }) => {
     const out = removePasswordFromArgs(["sign", "/csp", "eToken Base Cryptographic Provider", "/kc", "[{{PIN_SECRET}}]=p11#abc", "a.exe"])
     expect(out).not.toContain("PIN_SECRET")
     expect(out).not.toContain("[{{")
