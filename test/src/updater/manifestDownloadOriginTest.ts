@@ -415,6 +415,50 @@ describe("differential downloads use the per-download headers", () => {
     expect(options.requestHeaders).toStrictEqual({ "X-Tenant": "acme", Empty: "", Zero: 0, List: ["a", "b"] })
   })
 
+  test("filters reserved header names without changing the result prototype", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "generic", url: FEED_URL } as GenericServerOptions)
+    const reservedValues = [{ polluted: true }, ["proto"], null]
+
+    for (const reservedValue of reservedValues) {
+      updater.requestHeaders = Object.fromEntries([
+        ["__proto__", reservedValue],
+        ["constructor", ["c"]],
+        ["prototype", ["p"]],
+        ["toString", "string"],
+        ["hasOwnProperty", "method"],
+        ["X-Tenant", "acme"],
+      ]) as AppUpdater["requestHeaders"]
+      const headers = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe")).requestHeaders
+
+      expect(Object.hasOwn(headers, "__proto__")).toBe(false)
+      expect(Object.hasOwn(headers, "constructor")).toBe(false)
+      expect(Object.hasOwn(headers, "prototype")).toBe(false)
+      expect(Object.getPrototypeOf(headers)).toBe(Object.prototype)
+      expect("polluted" in {}).toBe(false)
+      expect(headers["X-Tenant"]).toBe("acme")
+      expect((headers as Record<string, unknown>).toString).toBe("string")
+      expect((headers as Record<string, unknown>).hasOwnProperty).toBe("method")
+    }
+  })
+
+  test("replaces same-name arrays and omits an undefined application override", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "generic", url: FEED_URL } as GenericServerOptions)
+    const providerValues = ["old"]
+    Object.defineProperty(provider, "fileExtraDownloadHeaders", { value: { "x-list": providerValues, "x-remove": "provider" } })
+    const applicationValues = ["a", "a"]
+    updater.requestHeaders = { "x-list": applicationValues, "x-remove": undefined }
+
+    const options = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe"))
+    applicationValues.push("later")
+    providerValues.push("provider-later")
+
+    expect(options.requestHeaders["x-list"]).toEqual(["a", "a"])
+    expect(options.requestHeaders["x-list"]).not.toBe(applicationValues)
+    expect(options.requestHeaders).not.toHaveProperty("x-remove")
+  })
+
   test("private GitHub: omitted download headers stay omitted on another origin even after requestHeaders changes", async ({ expect }) => {
     const updater = await createNsisUpdater("1.0.0")
     const provider = createProvider(updater, { provider: "github", owner: "owner", repo: "repo", token: "t" } as GithubOptions)

@@ -106,17 +106,18 @@ function noManifestPublicKeyError(where: string, value: unknown): Error {
 }
 
 function mergeRequestHeaders(defaults: OutgoingHttpHeaders, overrides: AppUpdater["requestHeaders"]): OutgoingHttpHeaders {
-  const headers = { ...defaults, ...overrides }
+  const entries: Array<[string, OutgoingHttpHeaders[string]]> = []
   const omitted = new Set<string>()
-  for (const [name, value] of Object.entries(headers)) {
-    if (value == null && Object.hasOwn(overrides ?? {}, name)) {
+  for (const [name, value] of Object.entries({ ...defaults, ...overrides })) {
+    if (value != null) {
+      entries.push([name, Array.isArray(value) ? [...value] : value])
+    } else if (overrides != null && Object.hasOwn(overrides, name)) {
       omitted.add(name.toLowerCase())
-    } else if (Array.isArray(value)) {
-      headers[name] = [...value]
     }
   }
   // Only the app can omit a header. An undefined provider default must not remove an app value with a different spelling.
-  return filterHeaders(headers as OutgoingHttpHeaders, (name, value) => value != null && !omitted.has(name.toLowerCase()))
+  // filterHeaders builds a safe copy and removes reserved property names.
+  return filterHeaders(Object.fromEntries(entries), name => !omitted.has(name.toLowerCase()))
 }
 
 /** `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, for `subject`: what needs `autoUpdater.crossOriginHeaders`. */
