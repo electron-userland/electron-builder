@@ -33,8 +33,7 @@ export function isOfflineModeEnabled() {
 // ─── Publishing ───────────────────────────────────────────────────────────────
 
 /**
- * Only `true` publishes a pull-request build: an empty value, which a CI template that maps an unset variable into the environment
- * exports, leaves the build unpublished, so that it does not publish with the release credentials.
+ * Only `true` (surrounding whitespace ignored) publishes a pull-request build; any other value, an empty one included, leaves it unpublished.
  */
 export function isPublishForPullRequest() {
   return process.env.PUBLISH_FOR_PULL_REQUEST?.trim() === "true"
