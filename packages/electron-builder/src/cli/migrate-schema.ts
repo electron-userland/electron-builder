@@ -665,15 +665,25 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
 
   // ── 13. mac/mas/masDev signing + universal consolidation ──────────────────
   // Signing fields (incl. identity) move into `sign`; mergeASARs/singleArchFiles/x64ArchFiles into `universal`.
-  // The `sign` of mac and mas as the config sets it: migrateMacSigning removes a bare `mas.sign: null`, which in v26 kept a custom mac.sign away from masDev.
-  const configuredSign = new Map<string, unknown>(["mac", "mas"].filter(p => isPlainObject(c[p]) && c[p].sign !== undefined).map(p => [p, c[p].sign] as const))
+  // A masDev that sets an identity and inherits a custom mac.sign through a mas without a sign was signed with that signer in v26, also when mas
+  // set identity: null (masDev's identity replaced it), so mas keeps that identity: null in place, with the warning: a mas.sign object would
+  // replace the signer for masDev.
+  const macSign = isPlainObject(c.mac) ? c.mac.sign : undefined
+  const masPassesSignerToMasDev =
+    (typeof macSign === "string" || typeof macSign === "function") &&
+    isPlainObject(c.mas) &&
+    c.mas.sign === undefined &&
+    isPlainObject(c.masDev) &&
+    c.masDev.sign === undefined &&
+    c.masDev.identity != null
   for (const platform of ["mac", "mas", "masDev"] as const) {
     if (c[platform] != null && typeof c[platform] === "object") {
-      // a section without a `sign` of its own inherits the nearest one the build cascades into it: mac → mas → masDev
-      const parent = (platform === "masDev" ? ["mas", "mac"] : platform === "mas" ? ["mac"] : []).find(p => configuredSign.has(p))
-      const parentSign = parent == null ? undefined : configuredSign.get(parent)
+      // a section without a `sign` of its own inherits the nearest one the build cascades into it: mac → mas → masDev. The sections before it are
+      // migrated, so masDev inherits the sign object that mas gets, also the empty one that replaces a bare mas.sign: null next to a custom mac.sign.
+      const parent = (platform === "masDev" ? ["mas", "mac"] : platform === "mas" ? ["mac"] : []).find(p => isPlainObject(c[p]) && c[p].sign !== undefined)
+      const parentSign = parent == null ? undefined : c[parent].sign
       const inheritedCustomSigner = typeof parentSign === "string" || typeof parentSign === "function" ? parent : undefined
-      migrateMacSigning(c[platform], platform, inheritedCustomSigner, changes, keptKeyWarnings)
+      migrateMacSigning(c[platform], platform, inheritedCustomSigner, platform === "mas" && masPassesSignerToMasDev, changes, keptKeyWarnings)
       migrateMacUniversal(c[platform], platform, changes)
     }
   }
@@ -1046,13 +1056,21 @@ function migrateCustomNsis(c: Record<string, any>, changes: MigrationChange[], w
  * Moves macOS signing fields from a platform config (mac/mas/masDev) into the `sign` bag and
  * renames `signIgnore` → `sign.ignore`. In v26 `sign` was only a custom-signer (string path / module id),
  * so a non-object `sign` cannot absorb these options — that case is warned about, not clobbered.
- * A bare `sign: null` (v26 "no custom signer") is dropped so it does not flip to v27's "skip signing".
+ * A bare `sign: null` (v26 "no custom signer") is rewritten so it does not flip to v27's "skip signing" (see rewriteBareSignNull).
  * A mas / masDev section without a `sign` of its own that inherits a custom signer (`inheritedCustomSigner` names the section that sets it)
  * keeps its fields too, with a warning, since a `sign` object of its own would replace that signer for MAS builds; the nulls that mean "unset"
- * are removed as usual. A section that sets nothing but those nulls and `identity: null` (it skips signing, which v26 did before calling the
- * signer) takes the usual path.
+ * are removed as usual. A section that sets `identity: null` moves its fields into its `sign` as any other section does, since v26 skipped
+ * signing it without calling the signer, unless `passesSignerToMasDev`: masDev sets an identity and inherits the custom signer through this
+ * mas section.
  */
-function migrateMacSigning(platform: Record<string, any>, name: string, inheritedCustomSigner: string | undefined, changes: MigrationChange[], keptKeyWarnings: string[]) {
+function migrateMacSigning(
+  platform: Record<string, any>,
+  name: string,
+  inheritedCustomSigner: string | undefined,
+  passesSignerToMasDev: boolean,
+  changes: MigrationChange[],
+  keptKeyWarnings: string[]
+) {
   const present = MAC_SIGN_FIELDS.filter(f => f in platform)
   const hasSignIgnore = "signIgnore" in platform
   const existingSign = platform.sign
@@ -1070,12 +1088,7 @@ function migrateMacSigning(platform: Record<string, any>, name: string, inherite
   if (present.length === 0 && !hasSignIgnore) {
     // Only thing to fix is a semantically-flipped bare null
     if (existingSign === null) {
-      delete platform.sign
-      changes.push({
-        key: `${name}.sign`,
-        description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`,
-        validInV27: true,
-      })
+      rewriteBareSignNull(platform, name, inheritedCustomSigner, changes)
     }
     return
   }
@@ -1087,9 +1100,10 @@ function migrateMacSigning(platform: Record<string, any>, name: string, inherite
     )
     return
   }
-  // identity: null skips signing (v26 did so before calling the signer) and a null that means "unset" is removed, so neither needs a sign object;
-  // any other field lands in one, which replaces the inherited custom signer
-  const setsSignOption = fields.some(f => platform[f] !== null || (f !== "identity" && !MAC_NULL_MEANS_UNSET_FIELDS.has(f)))
+  // identity: null skips signing whichever signer is set (v26 returned before calling the signer), so the sign object it moves into, with the
+  // other fields of the section, replaces no signer that runs, unless masDev inherits the custom signer through this section. In a section
+  // without identity: null, a null that means "unset" is removed, and any other field lands in a sign object, which replaces the inherited custom signer.
+  const setsSignOption = platform.identity === null ? passesSignerToMasDev : fields.some(f => platform[f] !== null || !MAC_NULL_MEANS_UNSET_FIELDS.has(f))
   if (existingSign === undefined && inheritedCustomSigner != null && setsSignOption) {
     // the nulls that mean "unset" are removed as usual; the other fields are left for the user
     const kept = fields.filter(f => !dropNullField(platform, f, name, changes))
@@ -1118,10 +1132,30 @@ function migrateMacSigning(platform: Record<string, any>, name: string, inherite
   if (Object.keys(signObj).length > 0 || existingSign != null) {
     platform.sign = signObj
   } else if (existingSign === null) {
-    // Every moved field was a dropped null — a bare `sign: null` left behind would now mean "skip signing".
-    delete platform.sign
-    changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)` })
+    // every moved field was a dropped null, which leaves the bare `sign: null`
+    rewriteBareSignNull(platform, name, inheritedCustomSigner, changes)
   }
+}
+
+/**
+ * Rewrites a bare `sign: null`, which v26 read as "no custom signer" and v27 reads as "skip signing". It is removed, so the section is signed
+ * as configured; in a mas / masDev section that would inherit a custom signer, it becomes an empty `sign` object, which replaces that signer
+ * with the standard one, as the null did in v26.
+ */
+function rewriteBareSignNull(platform: Record<string, any>, name: string, inheritedCustomSigner: string | undefined, changes: MigrationChange[]): void {
+  if (inheritedCustomSigner == null) {
+    delete platform.sign
+    changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`, validInV27: true })
+    return
+  }
+  platform.sign = {}
+  changes.push({
+    key: `${name}.sign`,
+    description:
+      `replaced ${name}.sign: null with ${name}.sign: {} (in v26, sign: null replaced the custom signer of ${inheritedCustomSigner}.sign with the standard signer, ` +
+      "as an empty sign object does in v27; sign: null skips signing)",
+    validInV27: true,
+  })
 }
 
 /** Drops a v26 `null` ("unset") for a field whose v27 type has no null branch. Returns true when dropped. */
