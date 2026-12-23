@@ -50,7 +50,7 @@ The changes are split by where you fix them. Each page opens with its own at-a-g
 
 Most v27 breaking changes announce themselves when a build runs into them:
 
-- **Removed or moved config keys** fail the build with one error that lists each key, its replacement and a link to its section.
+- **Removed or moved config keys** fail the build with one error that lists each key, its replacement where it has one and a link to its section.
 - **Most build and publish changes** fail the build or log a warning with a link to their section: missing dependencies, mismatched native binaries, removed environment variables, signing-key and publisher checks, Flatpak and Snap defaults, and more.
 - **Some runtime defaults** are reported by `migrate-schema` (`nsis-web` installers, per-machine NSIS builds, macOS entitlements, feed URLs with a query string, feeds over plain `http`), the build warns when no file of the app mentions `crossOriginHeaders` (in a file that bundles electron-updater, only an assignment counts), and electron-updater logs a warning when app code uses a changed API.
 
@@ -88,7 +88,7 @@ The quickest way through an upgrade is:
 | [Update manifests whose YAML aliases expand too far are rejected](./v27-runtime-changes.md#update-manifest-yaml-aliases-are-limited) | A tool of your own writes `latest*.yml` with YAML aliases | Runtime |
 | [An update manifest key that cannot be read fails the update check](./v27-runtime-changes.md#unreadable-update-manifest-key) | You write `app-update.yml` yourself, set `autoUpdater.updateManifestPublicKey`, or run the updater outside Electron in tests | Runtime |
 | [The `nsis-web` installer verifies its app package](./v27-runtime-changes.md#disablewebinstaller-defaults-to-true) | You run one web installer with a `--package-file` from another build, or start it with a `--package-file` that may not exist (it aborts with exit code `2`) | Runtime |
-| [`verifyUpdateCodeSignature` renamed (shim until v28)](./v27-runtime-changes.md#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Your app sets `verifyUpdateCodeSignature`, or a subclass redeclares `_verifyUpdateCodeSignature` | Runtime |
+| [`verifyUpdateCodeSignature` renamed (shim until electron-updater 8)](./v27-runtime-changes.md#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Your app sets `verifyUpdateCodeSignature`, or a subclass redeclares `_verifyUpdateCodeSignature` | Runtime |
 | [Custom updater subclasses: a `doInstall` override runs only for the install on quit and `install()`](./v27-runtime-changes.md#updater-subclass-protected-members) | Your NSIS, deb, rpm or pacman updater subclass overrides `doInstall` but not `doInstallAsync`, your deb, rpm or pacman updater subclass overrides `runCommandWithSudoIfNeeded` but not `runCommandWithSudoIfNeededAsync`, or a plain JavaScript subclass uses what `spawnSyncLog()` returns | Runtime |
 | [Docker images moved to `ghcr.io/electron-userland/builder`](./v27-build-changes.md#docker-images-moved-to-ghcr) | You use the `electronuserland/builder` images in `docker run`, `FROM` lines or CI | Build |
 | [`latest*.yml` drops the top-level `path` / `sha512`](./v27-build-changes.md#latestyml-drops-legacy-top-level-pathsha512) | App code or tooling reads `info.path` / `info.sha512`, or you still ship electron-updater 2.15 or older | Build |
@@ -99,7 +99,7 @@ The quickest way through an upgrade is:
 
 | Change | Affects you if | Page |
 |---|---|---|
-| [Toolsets resolve to `"latest"`; Wine is the host install](./v27-build-changes.md#toolset-defaults-resolve-to-latest-newest-bundle) | On macOS, you build `msi`, `msiWrapped` or `squirrel` targets or sign with Azure Trusted Signing (install Wine), or build AppX/MSIX or sign from the certificate store without a Parallels VM (install PowerShell 7 and Wine); or you need a legacy bundle | Build |
+| [Toolsets resolve to `"latest"`; Wine is the host install](./v27-build-changes.md#toolset-defaults-resolve-to-latest-newest-bundle) | On macOS, you build `msi`, `msiWrapped` or `squirrel` targets or sign with Azure Trusted Signing (install Wine); or you need a legacy bundle | Build |
 | [RPM builds use a bundled `rpmbuild`](./v27-build-changes.md#rpm-builds-use-a-bundled-rpmbuild) | Your `rpm` build relies on host rpm macros (`~/.rpmmacros`, `/etc/rpm`) | Build |
 | [Azure Trusted Signing uses `signtool /dlib`](./v27-build-changes.md#azure-trusted-signing-signtool-dlib-is-the-default) | You need the legacy PowerShell signing path | Build |
 | [`node_modules` are filtered by `cpu` / `os` (except macOS `universal`)](./v27-build-changes.md#node_modules-are-now-archos-filtered-on-every-build) | You bundle a cross-arch or cross-OS optional binary on purpose | Build |

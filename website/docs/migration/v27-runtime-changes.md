@@ -485,7 +485,7 @@ Reading `versionInfo` returns `undefined`, so code such as `result.versionInfo.v
 
 **How you'll find out:** **Runtime error** (`ERR_UPDATER_INVALID_CHANNEL`) at the assignment.
 
-Assigning `autoUpdater.channel` anything but a non-empty string, `null` or `undefined`, such as `""` or the `false` of `isBeta && "beta"`, throws `ERR_UPDATER_INVALID_CHANNEL`, on the first assignment too. electron-updater 6 checked only later assignments and used the channel of the update configuration for such a value. `null` resets the channel to the one of the update configuration.
+Assigning `autoUpdater.channel` anything but a non-empty string, `null` or `undefined`, such as `""` or the `false` of `isBeta && "beta"`, throws `ERR_UPDATER_INVALID_CHANNEL`, on the first assignment too. electron-updater 6 checked an assignment only once a value other than `null` or `undefined` had been assigned; it used the channel of the update configuration for a falsy value, such as `""` or `false`, and any other value, such as a number, as the channel name. `null` resets the channel to the one of the update configuration.
 
 **Action:** assign a channel name only when the app uses one, e.g. `if (isBeta) autoUpdater.channel = "beta"`.
 
@@ -666,7 +666,7 @@ Also affecting shipped Linux apps, documented elsewhere:
 
 deb, rpm and the other fpm targets launch through a generated `<executableName>-launcher` shell script, which starts the executable; AppImage passes `executableArgs` through `AppRun`, snap through `command.sh`. Two things change in the built artifact:
 
-- deb, rpm and the other fpm packages ship a **new file** — `<executableName>-launcher` (e.g. `/opt/<app>/MyApp-launcher`).
+- deb, rpm and the other fpm packages ship a **new file** — `<executableName>-launcher` (e.g. `/opt/MyApp/MyApp-launcher`).
 - Their generated `.desktop` **`Exec` key points at the launcher**, not at the executable (e.g. `Exec=/opt/MyApp/MyApp-launcher %U`), and `executableArgs` are written into the launcher, not into `Exec`, as they are into `AppRun` for an AppImage (`Exec=AppRun %U`).
 
 The `.desktop` `Exec` holds a plain command. `executableArgs` reach every launch of an AppImage (through `AppRun`), a snap and a flatpak, and the launches of a deb, rpm or pacman app through its `.desktop` entry; electron-builder 26 wrote an AppImage's `executableArgs` into its desktop entry only, so starting the `.AppImage` file itself passed none. `/usr/bin/<executableName>` links to the executable, so a start from a terminal gets no `executableArgs`: run `/opt/<sanitizedProductName>/<executableName>-launcher` there.
