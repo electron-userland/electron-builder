@@ -125,9 +125,8 @@ describe("extractArchive ZIP security guards", () => {
     await expect(extractArchive(zipPath, extractDir)).rejects.toThrow("Symlink target escapes extraction dir")
   })
 
-  // Each symlink below passes a purely lexical check against the extraction dir, but together they
-  // point outside it once the earlier links are followed. The archive sits in its own parent dir so
-  // anything that escapes "out.tmp" lands in "root" where the test can see it.
+  // The symlinks below lead outside the extraction dir through one another. The archive sits in its own parent
+  // dir, so anything written outside "out.tmp" lands in "root", where the test can see it.
   async function extractChained(tmpDir: TmpDir, entries: ZipEntrySpec[]) {
     const root = await tmpDir.getTempDir({ prefix: "zip-chained-symlinks" })
     await fs.mkdir(root, { recursive: true })
@@ -137,15 +136,15 @@ describe("extractArchive ZIP security guards", () => {
   }
 
   test.skipIf(process.platform === "win32")("blocks a symlink whose target escapes once an earlier symlink in its path is followed", async ({ expect, tmpDir }) => {
-    // "a" -> "." makes "a/b" really "b"; lexically "a/b" -> ".." is the extraction dir, really its parent
+    // "a" -> "." makes "a/b" the link "b", whose target ".." is the parent of the extraction dir
     const { root, promise } = await extractChained(tmpDir, [symlinkEntry("a", "."), symlinkEntry("a/b", ".."), { name: "b/escaped.txt", content: Buffer.from("outside") }])
     await expect(promise).rejects.toThrow("Symlink target escapes extraction dir")
     await expect(fs.access(path.join(root, "escaped.txt"))).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   test.skipIf(process.platform === "win32")("blocks a symlink whose target passes through an earlier symlink to outside the extraction dir", async ({ expect, tmpDir }) => {
-    // lexically "a/.." is the extraction dir; really it is the parent because "a" -> ".". The link is refused when it is
-    // created, before any entry (or the build, which writes into the extracted tree afterwards) can write through it.
+    // "a" -> "." makes "a/.." the parent of the extraction dir. The link is refused when it is created, before any
+    // entry (or the build, which writes into the extracted tree afterwards) can write through it.
     const { root, promise } = await extractChained(tmpDir, [
       symlinkEntry("a", "."),
       symlinkEntry("resources", "a/.."),
@@ -156,25 +155,25 @@ describe("extractArchive ZIP security guards", () => {
   })
 
   test.skipIf(process.platform === "win32")("blocks a symlink that a later entry redirects outside the extraction dir", async ({ expect, tmpDir }) => {
-    // when "c" is created "x" does not exist yet, so "x/y/../.." is the extraction dir; once "x" -> "." it is the parent
+    // "x" -> "." comes after "c" and makes the target "x/y/../.." of "c" the parent of the extraction dir
     const { promise } = await extractChained(tmpDir, [{ name: "y/", mode: 0o40755 }, symlinkEntry("c", "x/y/../.."), symlinkEntry("x", ".")])
     await expect(promise).rejects.toThrow("Symlink target escapes extraction dir: x/y/../..")
   })
 
   test.skipIf(process.platform === "win32")("blocks a symlink target that steps outside the extraction dir and back in", async ({ expect, tmpDir }) => {
-    // "../out.tmp/x" ends inside the temporary extraction dir, but after the move to "out" it would point at a sibling dir
+    // "../out.tmp/x" leaves the extraction dir and comes back in; after the move to "out" it names a sibling dir
     const { promise } = await extractChained(tmpDir, [symlinkEntry("link", "../out.tmp/x")])
     await expect(promise).rejects.toThrow("Symlink target escapes extraction dir: ../out.tmp/x")
   })
 
   test.skipIf(process.platform === "win32")("blocks a symlink target that walks through a dangling symlink", async ({ expect, tmpDir }) => {
-    // "sub/d" dangles; lexically "sub/d/../../w" is inside, but once "q" exists it would resolve to the parent dir
+    // "sub/d" -> "../q" dangles; once "q" exists, "sub/d/../../w" is in the parent dir
     const { promise } = await extractChained(tmpDir, [{ name: "sub/", mode: 0o40755 }, symlinkEntry("sub/d", "../q"), symlinkEntry("sub/e", "d/../../w")])
     await expect(promise).rejects.toThrow("Symlink target escapes extraction dir: d/../../w")
   })
 
   test.skipIf(process.platform === "win32")("blocks a write through a symlink chain that resolves outside the extraction dir", async ({ expect, tmpDir }) => {
-    // "c" is created before "x" -> "." turns its target "x/y/../.." into the parent dir; the write through it must still fail
+    // "x" -> "." comes after "c" and makes its target "x/y/../.." the parent dir; the write through "c" fails
     const { root, promise } = await extractChained(tmpDir, [
       { name: "y/", mode: 0o40755 },
       symlinkEntry("c", "x/y/../.."),
@@ -186,7 +185,7 @@ describe("extractArchive ZIP security guards", () => {
   })
 
   test.skipIf(process.platform === "win32")("does not follow a symlink already at a file entry's destination", async ({ expect, tmpDir }) => {
-    // "./link" names the same destination as the symlink "link", which really points at the parent dir once "x" -> "."
+    // "./link" names the same destination as the symlink "link", whose target is in the parent dir once "x" -> "." exists
     const { root, promise } = await extractChained(tmpDir, [
       { name: "y/", mode: 0o40755 },
       symlinkEntry("link", "x/y/../../escaped.txt"),
@@ -226,7 +225,7 @@ describe("extractArchive ZIP security guards", () => {
   test.skipIf(process.platform === "win32")(
     "blocks a symlink target that leaves the extraction dir through an in-tree link after a missing component",
     async ({ expect, tmpDir }) => {
-      // "m" is missing, so "m/.." is the link's dir; "a/b/c/L" really is the extraction dir, so the final ".." is its parent
+      // "m" is missing; "a/b/c/L" -> "../../.." is the extraction dir, so "m/../a/b/c/L/.." ends in its parent
       const { promise } = await extractChained(tmpDir, [{ name: "a/b/c/", mode: 0o40755 }, symlinkEntry("a/b/c/L", "../../.."), symlinkEntry("X", "m/../a/b/c/L/..")])
       await expect(promise).rejects.toThrow("Symlink target escapes extraction dir: m/../a/b/c/L/..")
     }
@@ -261,7 +260,7 @@ describe("extractArchive ZIP security guards", () => {
     }
 
     test("blocks a drive-relative symlink target", async ({ expect, tmpDir }) => {
-      // not absolute, but Windows resolves it against drive C's current directory instead of the link's dir
+      // on Windows a target that contains ":", such as this drive-relative one, is refused like an absolute one
       await expect(extractAsWin32(tmpDir, [symlinkEntry("link", "C:..\\..\\Users\\Public")])).rejects.toThrow("Absolute symlink target blocked: C:..\\..\\Users\\Public")
     })
 

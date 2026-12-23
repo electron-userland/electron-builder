@@ -106,7 +106,7 @@ describe("loadCscLink", () => {
     await expect(loadCscLink("login.txt", dir)).resolves.toBe("store credentials")
   })
 
-  // a value that is not read as base64 is read as a path, and can be a credential (a Snap Store login that is not base64)
+  // a value that is not read as base64 is read as a path; no error shows the value
   test("rejects a path that is missing, a directory or relative without a base directory, without showing the value", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.getTempDir({ prefix: "csc" })
     await fs.mkdir(dir, { recursive: true })
