@@ -513,7 +513,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -638,7 +638,7 @@
       "properties": {
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2331,7 +2331,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2443,7 +2443,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2612,7 +2612,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2763,7 +2763,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -6754,7 +6754,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -7367,7 +7367,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -8286,7 +8286,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -8787,7 +8787,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"

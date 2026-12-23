@@ -133,9 +133,9 @@ export interface RequestHeaders extends OutgoingHttpHeaders {
 /** The options of an API request, see {@link HttpExecutor.request}. */
 export interface ApiRequestOptions extends RequestOptions {
   /**
-   * The largest body, in bytes, read into memory (set by electron-updater for update info, which is parsed before it is verified):
-   * a larger response fails the request with `ERR_UPDATER_RESPONSE_TOO_LARGE` and aborts it. Applies when it is a finite number of at
-   * least 0, and is kept on redirects, whose options are copied from these.
+   * The largest body, in bytes, read into memory (electron-updater sets it for update info): a larger response fails the request with
+   * `ERR_UPDATER_RESPONSE_TOO_LARGE` and aborts it. Applies when it is a finite number of at least 0, and is kept on redirects, whose
+   * options are copied from these.
    */
   maxResponseSize?: number
 
@@ -373,7 +373,7 @@ Please double check that your authentication token is correct. Due to security r
           data = ""
           reject(
             newError(
-              // the path without its query, which can carry credentials
+              // the path without its query
               `Response from ${options.protocol || "https:"}//${options.hostname}${options.port ? `:${options.port}` : ""}${(options.path ?? "").replace(/[?#].*$/s, "")} exceeds the maximum allowed size of ${maxResponseSize} bytes`,
               "ERR_UPDATER_RESPONSE_TOO_LARGE"
             )
@@ -493,7 +493,7 @@ Please double check that your authentication token is correct. Due to security r
       if (code >= 400) {
         // the body is not used: drain it, so the response ends and releases its socket (see the redirect below)
         response.resume()
-        // the path without its query, which can carry credentials (e.g. a signed release asset link)
+        // the path without its query
         const url = `${requestOptions.protocol || "https:"}//${requestOptions.hostname}${urlWithoutQuery(requestOptions.path ?? "")}`
         options.callback(new HttpError(code, `Cannot download "${url}", status ${code}: ${response.statusMessage}`))
         return
@@ -514,8 +514,7 @@ Please double check that your authentication token is correct. Due to security r
           options.callback(this.createMaxRedirectError())
           return
         }
-        // a response listener: a throw (from preparing the options, or from sending the new request) would escape as an uncaught
-        // exception and the download would never settle
+        // a response listener: a throw (from preparing the options, or from sending the new request) fails the download through the callback
         try {
           const redirectOptions = HttpExecutor.prepareRedirectUrlOptions(redirectUrl, requestOptions, this.crossOriginHeaderPolicy)
           if (redirectOptions.protocol !== "http:" && redirectOptions.protocol !== "https:") {
@@ -712,9 +711,8 @@ export interface DownloadCallOptions {
 }
 
 /**
- * `url` as logs and error messages name it: without its query and fragment, which can carry a credential (such as the signature of a
- * pre-signed URL or a feed token), nor its user info. A relative URL or a request path (such as a `files[].url` of `latest*.yml`) keeps its
- * path.
+ * `url` as logs and error messages name it: without its query, fragment and user info. A relative URL or a request path (such as a
+ * `files[].url` of `latest*.yml`) keeps its path.
  */
 export function urlWithoutQuery(url: URL | string): string {
   if (url instanceof URL) {
@@ -1036,11 +1034,10 @@ export const REDACTED_VALUE = "<redacted>"
 const MAX_FINGERPRINTS_PER_CALL = 16
 
 /**
- * Stands in for a secret (a password, token or key) in logs and error messages: a fingerprint that is the same for the same
- * value within this process, so log lines can be compared, but that cannot be checked against guesses offline, since it is
- * keyed with a random secret of this process. Derived with scrypt at a low cost: it runs whenever a secret is logged, and
- * {@link safeStringifyJson} computes at most 16 fingerprints per call by default, logging the other values
- * as {@link REDACTED_VALUE}. Never throws: it returns {@link REDACTED_VALUE} when the fingerprint cannot be computed.
+ * Stands in for a secret (a password, token or key) in logs and error messages: a fingerprint keyed with a random secret of this
+ * process, the same for the same value within this process, so log lines can be compared. Derived with scrypt at a low cost: it runs
+ * whenever a secret is logged, and {@link safeStringifyJson} computes at most 16 fingerprints per call by default, logging the other
+ * values as {@link REDACTED_VALUE}. Never throws: it returns {@link REDACTED_VALUE} when the fingerprint cannot be computed.
  */
 export function hashSensitiveValue(value: string): string {
   try {

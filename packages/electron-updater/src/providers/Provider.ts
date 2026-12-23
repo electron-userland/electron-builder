@@ -147,9 +147,9 @@ export abstract class Provider<T extends UpdateInfo> {
   }
 
   /**
-   * {@link httpRequest} for a channel file (`latest*.yml`), which is read into memory and parsed before anything verifies it: a response
-   * larger than `maxUpdateInfoSize` fails with `ERR_UPDATER_RESPONSE_TOO_LARGE` (see ApiRequestOptions.maxResponseSize). Channel files are
-   * a few KB. Release feeds and API responses (release listings and lookups) are not limited: their size depends on the release history.
+   * {@link httpRequest} for a channel file (`latest*.yml`): a response larger than `maxUpdateInfoSize` fails with
+   * `ERR_UPDATER_RESPONSE_TOO_LARGE` (see ApiRequestOptions.maxResponseSize). Channel files are a few KB. Release feeds and API responses
+   * (release listings and lookups) are not limited: their size depends on the release history.
    */
   protected async channelFileRequest(url: URL, headers?: OutgoingHttpHeaders | null, cancellationToken?: CancellationToken): Promise<string | null> {
     const options: ApiRequestOptions = this.createRequestOptions(url, headers)
