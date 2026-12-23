@@ -15,9 +15,11 @@ For standard consumer app distribution, [DMG](dmg.md) is the conventional choice
 
 Signing a PKG file requires a **Developer ID Installer** certificate — this is a different certificate from the **Developer ID Application** certificate used to sign the app bundle inside the PKG.
 
+Name it in `pkg.identity` without the `Developer ID Installer:` prefix: electron-builder picks the installer certificate of that name, and a name with the prefix fails the build.
+
 ```yaml
 pkg:
-  identity: "Developer ID Installer: My Company (TEAM1234AB)"
+  identity: "My Company (TEAM1234AB)"
 ```
 
 Or use the `CSC_INSTALLER_LINK` and `CSC_INSTALLER_KEY_PASSWORD` environment variables in CI.
@@ -27,7 +29,7 @@ You can have both `Developer ID Application` and `Developer ID Installer` certif
 :::
 
 :::note[v27: pkg.identity is not inherited]
-The `.pkg` installer identity comes from `pkg.identity` (or `CSC_INSTALLER_LINK`), not from the mac-level signing identity (`mac.sign.identity`, see [v27 Breaking Changes → macOS signing](./migration/v27-config-changes.md#macos-signing-macsign)). To sign the `.pkg` with an identity that the configuration names only at the mac level, set it in `pkg.identity` too.
+The `.pkg` installer identity comes from `pkg.identity` (or `CSC_INSTALLER_LINK`), not from the mac-level signing identity (`mac.sign.identity`, see [v27 Build Changes → `.pkg` installer identity](./migration/v27-build-changes.md#pkg-installer-identity)). To sign the `.pkg` with an identity that the configuration names only at the mac level, set it in `pkg.identity` too.
 :::
 
 ## Installation Location
@@ -147,7 +149,7 @@ All `.pkg` files in this directory will be included as additional components in 
 
 ```yaml
 pkg:
-  identity: "Developer ID Installer: My Company (TEAM1234AB)"
+  identity: "My Company (TEAM1234AB)"
   installLocation: "/Applications"
   scripts: build/pkg-scripts
   welcome: build/welcome.html
