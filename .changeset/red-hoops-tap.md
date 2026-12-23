@@ -4,7 +4,7 @@
 "app-builder-lib": major
 ---
 
-feat(s3)!: explicit AWS credential sources for S3 publishing via the new `awsCredentials` option (restores shared config / IAM Identity Center profiles, #10054)
+feat(s3)!: explicit AWS credential sources for S3 publishing via the new `awsCredentials` option, which reads credentials from environment variables or from a named profile of the shared config and credentials files, IAM Identity Center (SSO) profiles included (#10054)
 
 - `awsCredentials.source` is required to publish (no default, no implicit credentials).
 - `awsCredentials.source: "env"` reads only `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, or the variable names given in `awsCredentials.env`.
