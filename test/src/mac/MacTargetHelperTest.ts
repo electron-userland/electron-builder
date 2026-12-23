@@ -552,7 +552,6 @@ ${body}
         expect(await keysOf(file)).toEqual(["com.apple.security.cs.allow-jit"])
       })
 
-      // regression guard for the historical default that weakened every app built by electron-builder
       test.each(LOOSE_ENTITLEMENTS)("the default mac template does not grant %s", async key => {
         const file = await makeHelper().getAppEntitlements("mac", undefined, false)
         expect(await keysOf(file)).not.toContain(key)
@@ -616,8 +615,7 @@ ${body}
         await expect(makeHelper([resourceName], dir).getInheritEntitlements(targetPlatform, undefined, false)).resolves.toBe(path.join(dir, resourceName))
       })
 
-      // the helpers are where the blanket plist did the most damage: renderer/GPU processes were handed
-      // entitlements Chromium only grants to the plugin helper
+      // without an inherit file, nested binaries get @electron/osx-sign's per-file defaults (renderer and GPU helpers: allow-jit only)
       test.for<[PlatformType]>([["mac"], ["mas"]])("%s defers nested binaries to @electron/osx-sign's per-file defaults", async ([targetPlatform]) => {
         await expect(makeHelper().getInheritEntitlements(targetPlatform, undefined, false)).resolves.toBeNull()
       })

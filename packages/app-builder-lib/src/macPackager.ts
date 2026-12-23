@@ -937,7 +937,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       return plist
     }
 
-    // v26 took these options from `mac` alone; the mas and mas-dev apps now take them from the mac → mas (→ masDev) cascade.
+    // v26 took these options from `mac` alone; the mas and mas-dev apps take them from the mac → mas (→ masDev) cascade.
     // The Info.plist v26 would have written is built on a copy (deepAssign changes nested objects in place) to warn only when it differs.
     const macOptions = this.platformSpecificBuildOptions
     const v26Plist =
