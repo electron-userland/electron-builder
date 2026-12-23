@@ -425,7 +425,7 @@ When a `flatpak` or `flatpak-builder` command fails, that tool's own output is p
 env DEBUG=electron-builder electron-builder build --linux flatpak
 ```
 
-Debug logging also keeps the staging directory `dist/__flatpak-<arch>` (wrapper script, desktop entry, MIME types, license, icons), which is otherwise removed when the target finishes. `DEBUG="@malept/flatpak-bundler"`, which earlier versions used, no longer has any effect.
+Debug logging also keeps the staging directory `dist/__flatpak-<arch>` (wrapper script, desktop entry, MIME types, license, icons), which is otherwise removed when the target finishes. `DEBUG="@malept/flatpak-bundler"` has no effect (see the [v27 migration notes](migration/v27-build-changes.md#flatpak-tooling-requirements)).
 
 **`cannot run flatpak` or `... is not supported - version ... or newer is required`:** A tool is missing or too old — see [Build Requirements](#build-requirements).
 
