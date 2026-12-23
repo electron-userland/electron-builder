@@ -118,8 +118,8 @@ describe("AppUpdater stagingPercentage of latest*.yml", () => {
     expect(await isStagingMatch(USER_AT_12_25_PERCENT, "12.5")).toBe(true)
   })
 
-  // as earlier versions did, through Number(): "" and " " are 0, true is 1 and "0x32" is 50, where parseFloat would read NaN, NaN and 0
-  it("reads a value that Number() converts as before", async () => {
+  // through Number(): "" and " " are 0, true is 1 and "0x32" is 50, where parseFloat would read NaN, NaN and 0
+  it("reads a value that Number() converts with Number()", async () => {
     expect(await isStagingMatch(USER_AT_0_39_PERCENT, "")).toBe(false)
     expect(await isStagingMatch(USER_AT_0_39_PERCENT, " ")).toBe(false)
     expect(await isStagingMatch(USER_AT_0_39_PERCENT, false)).toBe(false)

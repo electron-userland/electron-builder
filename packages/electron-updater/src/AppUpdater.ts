@@ -864,7 +864,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   private async isStagingMatch(updateInfo: UpdateInfo): Promise<boolean> {
-    // latest*.yml is parsed without a schema, so the value can be of any type. A primitive goes through Number() as before; a string
+    // latest*.yml is parsed without a schema, so the value can be of any type. A primitive goes through Number(); a string
     // it cannot read ("10%") is read with parseFloat; a mapping or a list, whose conversion can throw, is NaN
     const rawStagingPercentage: unknown = updateInfo.stagingPercentage
     if (rawStagingPercentage == null) {
