@@ -498,7 +498,7 @@ A few of these accepted `null` in v26 as "unset" but do not in v27 (`type`, `pro
 :::warning[Custom signing functions]
 If you used `mac.sign` as a **custom signing function or module path** (`sign: "./customSign.js"`) together with sibling fields like `identity`, the two cannot be combined — `sign` is a single union. `migrate-schema` leaves your custom signer untouched and prints a warning so you can decide whether to keep the custom function or switch to an `ElectronSignOptions` object.
 
-The same applies to the signing options of a `mas` or `masDev` section that inherits a custom signer: a `sign` object of its own replaces that signer for MAS builds, so `migrate-schema` leaves the options in place with a warning, and removes the `null`s that mean "unset". A section that sets `identity: null` is not signed by any signer, so its options move into its `sign`, except in a `mas` section through which a `masDev` with an `identity` other than `null` inherits the custom signer: that `mas` section keeps its options in place with the warning.
+The same applies to the signing options of a `mas` or `masDev` section that inherits a custom signer: a `sign` object of its own replaces that signer for MAS builds, so `migrate-schema` leaves the options in place with a warning, and removes the `null`s that mean "unset". A section that sets `identity: null` is not signed by any signer, so its options move into its `sign`, except in a `mas` section through which a `masDev` that sets an `identity` other than `null` inherits the custom signer: that `mas` section keeps its options in place with the warning.
 :::
 
 <details>
