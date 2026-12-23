@@ -319,30 +319,106 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
-  // The directory of the app is the public property APPLICATIONFOLDER (the Directory/@Id of template.xml).
-  test("per-machine: APPLICATIONFOLDER sets the install directory", options, ({ expect, tmpDir }) =>
+  // The directory of the app is the public property APPLICATIONFOLDER (the Directory/@Id of template.xml); INSTALLDIR, which msi.md
+  // documents, sets it too and wins over it. The second installation reuses the build, so it needs no snapshot entry.
+  test("per-machine: APPLICATIONFOLDER and INSTALLDIR set the install directory, INSTALLDIR wins", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const customDir = path.join(await tmpDir.getTempDir({ prefix: "msi-custom-dir" }), "CustomApp")
+      const installDir = path.join(await tmpDir.getTempDir({ prefix: "msi-installdir" }), "InstallDirApp")
       // child_process quotes an argument with a space as a whole, and msiexec does not read "PROPERTY=a b" as a property
-      expect(customDir).not.toMatch(/\s/)
-      const layout = perMachineLayout(PER_MACHINE, customDir)
+      expect(`${customDir}${installDir}`).not.toMatch(/\s/)
+      const defaultDir = perMachineLayout(PER_MACHINE).installDir
       const msi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
 
       await msiexec(expect, tmpDir, "install", ["/i", msi.file, `APPLICATIONFOLDER=${customDir}`])
-      await expectInstalled(expect, layout, msi)
-      expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, customDir), msi)
+      expect(existsSync(defaultDir)).toBe(false)
       expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
 
       await msiexec(expect, tmpDir, "uninstall", ["/x", msi.file])
-      expectRemoved(expect, PER_MACHINE, layout)
+      expectRemoved(expect, PER_MACHINE, perMachineLayout(PER_MACHINE, customDir))
+
+      await msiexec(expect, tmpDir, "install-installdir", ["/i", msi.file, `APPLICATIONFOLDER=${customDir}`, `INSTALLDIR=${installDir}`])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, installDir), msi)
+      expect(existsSync(customDir), `nothing is installed in ${customDir}`).toBe(false)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+      expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
+
+      await msiexec(expect, tmpDir, "uninstall-installdir", ["/x", msi.file])
+      expectRemoved(expect, PER_MACHINE, perMachineLayout(PER_MACHINE, installDir))
     })
   )
 
-  // website/docs/msi.md documents `INSTALLDIR="C:\..."`, but template.xml on master defines APPLICATIONFOLDER only, so INSTALLDIR
-  // is ignored. #10735 makes the documented property work. Whichever of the two lands second turns this into a real check: in
-  // the test above, after its `msiexec /x`, install the same MSI with `INSTALLDIR=<another directory without spaces>`, check
-  // the files and the registration, and uninstall. That needs no build of its own, so no snapshot entry either.
-  test.todo("per-machine: INSTALLDIR sets the install directory (pending #10735)")
+  // The install directory is written to the registry, so an upgrade that names no directory stays where the product is; one that names
+  // a directory moves it there.
+  test("per-machine: an upgrade keeps a custom install directory, unless it names another", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const firstDir = path.join(await tmpDir.getTempDir({ prefix: "msi-remembered-dir" }), "CustomApp")
+      const secondDir = path.join(await tmpDir.getTempDir({ prefix: "msi-moved-dir" }), "MovedApp")
+      expect(`${firstDir}${secondDir}`).not.toMatch(/\s/)
+      const defaultDir = perMachineLayout(PER_MACHINE).installDir
+      const v1 = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
+      const v2 = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1")
+      const v3 = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.2")
+
+      await msiexec(expect, tmpDir, "install", ["/i", v1.file, `INSTALLDIR=${firstDir}`])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, firstDir), v1)
+
+      await msiexec(expect, tmpDir, "upgrade-remembered", ["/i", v2.file])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, firstDir), v2)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+      expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
+
+      await msiexec(expect, tmpDir, "upgrade-moved", ["/i", v3.file, `INSTALLDIR=${secondDir}`])
+      await expectInstalled(expect, perMachineLayout(PER_MACHINE, secondDir), v3)
+      expect(existsSync(firstDir), `${firstDir} is removed`).toBe(false)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+
+      await msiexec(expect, tmpDir, "uninstall", ["/x", v3.file])
+      expectRemoved(expect, PER_MACHINE, perMachineLayout(PER_MACHINE, secondDir))
+    })
+  )
+
+  // The scope at install time differs from the built one: a perMachine: false build (ALLUSERS=2) installed with ALLUSERS=1 on the
+  // command line, which msi.md recommends, writes the directory to HKLM through HKMU. The upgrade has to find it there, and the
+  // build does not know which hive was written. The shortcuts of all users (perMachineLayout) show that ALLUSERS=1 overrides
+  // MSIINSTALLPERUSER=1; the hive of the Uninstall entry does not tell the scopes apart (see the per-user test).
+  // Then a per-user installation of the next version, which does not detect the per-machine product (FindRelatedProducts only looks
+  // in the scope of the installation), is not an upgrade: it goes to the per-user directory, not into the remembered one.
+  test("per-machine: a per-user build installed with ALLUSERS=1 keeps a custom install directory on upgrade", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_USER, async () => {
+      const dir = path.join(await tmpDir.getTempDir({ prefix: "msi-scope-dir" }), "CustomApp")
+      expect(dir).not.toMatch(/\s/)
+      const defaultDir = perMachineLayout(PER_USER).installDir
+      const v1 = await buildMsi(expect, tmpDir, PER_USER, "1.0.0")
+      const v2 = await buildMsi(expect, tmpDir, PER_USER, "1.0.1")
+      const v3 = await buildMsi(expect, tmpDir, PER_USER, "1.0.2")
+
+      await msiexec(expect, tmpDir, "install", ["/i", v1.file, "ALLUSERS=1", `INSTALLDIR=${dir}`])
+      await expectInstalled(expect, perMachineLayout(PER_USER, dir), v1)
+
+      await msiexec(expect, tmpDir, "upgrade-remembered", ["/i", v2.file, "ALLUSERS=1"])
+      await expectInstalled(expect, perMachineLayout(PER_USER, dir), v2)
+      expect(existsSync(defaultDir), `nothing is installed in ${defaultDir}`).toBe(false)
+      expect(existsSync(perUserLayout(PER_USER).installDir), "nothing is installed in the per-user directory").toBe(false)
+      expectRegistered(expect, PER_USER, null, "1.0.1")
+
+      await msiexec(expect, tmpDir, "install-per-user", ["/i", v3.file])
+      await expectInstalled(expect, perUserLayout(PER_USER), v3)
+      // the per-machine product is untouched
+      await expectInstalled(expect, perMachineLayout(PER_USER, dir), v2)
+      expect(
+        queryMsiUninstallEntries(PER_USER.productName)
+          .map(it => it.displayVersion)
+          .sort()
+      ).toEqual(["1.0.1.0", "1.0.2.0"])
+
+      await msiexec(expect, tmpDir, "uninstall-per-user", ["/x", v3.file])
+      expect(existsSync(perUserLayout(PER_USER).installDir), "the per-user directory is removed").toBe(false)
+      await msiexec(expect, tmpDir, "uninstall", ["/x", v2.file])
+      expectRemoved(expect, PER_USER, perMachineLayout(PER_USER, dir))
+    })
+  )
 
   // The default scope. In the elevated session of the runner it still installs per-user: MSIINSTALLPERUSER=1 with ALLUSERS=2
   // selects the per-user context whatever the privileges of the user are.
