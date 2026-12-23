@@ -43,7 +43,7 @@ Module._load = function (request, ...args) {
 const ENTRY = `
 import { EventEmitter } from "node:events"
 import { inspect } from "node:util"
-import { AppImageUpdater, AppUpdater, autoUpdater, BaseUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater } from ${JSON.stringify(
+import { AppImageUpdater, AppUpdater, autoUpdater, BaseUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, TarGzUpdater } from ${JSON.stringify(
   toPosix(path.join(PACKAGES_DIR, "electron-updater/src/index.ts"))
 )}
 
@@ -51,7 +51,7 @@ const getVersionCallsBeforeFirstAccess = globalThis.getVersionCalls
 console.log("UPDATER=" + autoUpdater.constructor.name)
 const createdOnFirstAccess = globalThis.getVersionCalls > getVersionCallsBeforeFirstAccess
 
-const classes = { EventEmitter, AppUpdater, BaseUpdater, AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater }
+const classes = { EventEmitter, AppUpdater, BaseUpdater, AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, TarGzUpdater }
 const classNamesWhere = predicate => Object.keys(classes).filter(name => predicate(classes[name]))
 const emitter = new EventEmitter()
 emitter.on("check", autoUpdater.checkForUpdates)
