@@ -27,7 +27,7 @@ You can have both `Developer ID Application` and `Developer ID Installer` certif
 :::
 
 :::note[v27: pkg.identity is not inherited]
-The `.pkg` installer identity comes from `pkg.identity` (or `CSC_INSTALLER_LINK`), not from the mac-level signing identity (`mac.sign.identity`, which v27 moved from `mac.identity`). To sign the `.pkg` with an identity that the configuration names only at the mac level, set it in `pkg.identity` too.
+The `.pkg` installer identity comes from `pkg.identity` (or `CSC_INSTALLER_LINK`), not from the mac-level signing identity (`mac.sign.identity`, see [v27 Breaking Changes → macOS signing](./migration/v27-config-changes.md#macos-signing-macsign)). To sign the `.pkg` with an identity that the configuration names only at the mac level, set it in `pkg.identity` too.
 :::
 
 ## Installation Location
