@@ -1957,6 +1957,7 @@ describe("migrateProgrammaticSource — mas / masDev signing options next to a c
     ["a bare mas.sign: null next to an inherited sign object", { mac: { sign: { identity: "X" } }, mas: { sign: null } }],
     ["a mas.sign: null next to a null that means unset, without a custom signer", { mas: { sign: null, type: null } }],
     ["a bare sign: null in mas and masDev", { mac: customSigner, mas: { sign: null }, masDev: { sign: null } }],
+    ["a custom signer next to signing options of its own", { mac: { sign: "./sign.js", identity: "M" }, mas: { identity: "X" }, masDev: { sign: null } }],
     ["identity: null with nulls and options", { mac: customSigner, mas: { identity: null, hardenedRuntime: null, entitlements: "e.plist", provisioningProfile: null } }],
     [
       "a mas.sign: null with a null that means unset, and masDev options",
@@ -2007,6 +2008,17 @@ describe("migrateProgrammaticSource — mas / masDev signing options next to a c
     expect(result.warnings).toEqual(expected.warnings)
     expect(result.changes).toEqual(expected.changes)
     expect(result.code).toBe(src.replace("masDev: { sign: null }", "masDev: { sign: {} }"))
+  })
+
+  // the options of mac stay next to a sign the codemod cannot read, and mas and masDev inherit that sign as a custom signer
+  test("a shorthand mac.sign next to signing options of its own is a custom signer that mas and masDev inherit", () => {
+    const src = `const sign = async () => {}\nmodule.exports = { mac: { sign, identity: "M" }, mas: { identity: "X" }, masDev: { sign: null } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src.replace("masDev: { sign: null }", "masDev: { sign: {} }"))
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^mac\.sign is not an object literal/),
+      expect.stringMatching(/^mac\.sign is a custom signer and mas sets \[identity\]: /),
+    ])
   })
 })
 
