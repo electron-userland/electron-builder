@@ -2053,12 +2053,29 @@ describe("migrateConfig — mac default entitlements advisory", () => {
     expect(advisory).toContain("without sign.entitlementsInherit or build/entitlements.")
   })
 
-  // the build passes a custom signer the default entitlements in optionsForFile
+  // the build passes a custom signer build/entitlements.mac.plist or the bundled default for the app, and build/entitlements.mac.inherit.plist
+  // or no entitlements file for its nested code (getAppEntitlements / getInheritEntitlements)
   test("a custom signer gets the advisory", () => {
     const result = migrateConfig({ mac: { sign: "./customSign.js" } })
     expect(result.advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
     expect(result.modified).toBe(false)
-    expect(MAC_ENTITLEMENTS_ADVISORY).toContain("A custom mac.sign signer receives the same defaults in optionsForFile.")
+    expect(MAC_ENTITLEMENTS_ADVISORY).toContain(
+      "In optionsForFile, a custom mac.sign signer receives build/entitlements.mac.plist or the bundled default for the app, " +
+        "and build/entitlements.mac.inherit.plist or no entitlements file for its nested code."
+    )
+  })
+
+  // the build reads an empty file name as unset (getAppEntitlements / getInheritEntitlements), also where it replaces the one of mac
+  test.each<[string, Record<string, any>, string[]]>([
+    ["an empty mac.entitlements", { mac: { entitlements: "", entitlementsInherit: "build/ei.plist" } }, [MAC_ENTITLEMENTS_ADVISORY]],
+    ["an empty mac.sign.entitlementsInherit", { mac: { sign: { entitlements: "build/e.plist", entitlementsInherit: "" } } }, [MAC_ENTITLEMENTS_ADVISORY]],
+    [
+      "an empty mas.entitlementsInherit next to both files in mac",
+      { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: "" } },
+      [MAS_ENTITLEMENTS_ADVISORY],
+    ],
+  ])("%s names no file", (_name, input, advisories) => {
+    expect(migrateConfig(input).advisories).toEqual(advisories)
   })
 
   test("no advisory when signing is skipped (identity: null)", () => {

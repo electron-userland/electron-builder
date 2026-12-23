@@ -981,7 +981,7 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
   test("mac config without entitlements emits the entitlements advisory", () => {
     expect(run(`module.exports = { mac: { target: "dmg" } }\n`).advisories.some(a => a.includes("allow-jit"))).toBe(true)
     expect(run(`module.exports = { mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } }\n`).advisories).toHaveLength(0)
-    // nested code is signed with the default inherit entitlements, and a custom signer receives the defaults in optionsForFile
+    // nested code is signed with the default inherit entitlements, and a custom signer names no entitlements file
     expect(run(`module.exports = { mac: { entitlements: "build/e.plist" } }\n`).advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
     expect(run(`module.exports = { mac: { sign: "./customSign.js" } }\n`).advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
     expect(run(`module.exports = { mac: { identity: null } }\n`).advisories).toHaveLength(0)
@@ -1433,7 +1433,7 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     macV26EntitlementsInheritNullOverSign: { mac: { entitlementsInherit: null, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
     macIdentityNull: { masDev: { identity: null } },
     macIdentityOverSignIdentityNull: { mac: { identity: "Developer ID Application: X", sign: { identity: null } } },
-    // a custom signer receives the defaults in optionsForFile; sign: null and sign: undefined set none
+    // a custom signer names no entitlements file; sign: null and sign: undefined set no custom signer
     macCustomSigner: { mac: { sign: "./sign.js" } },
     macSignNullNextToBothFiles: { mac: { sign: null, entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
     macSignUndefinedNextToBothFiles: { mac: { sign: undefined, entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
@@ -1447,6 +1447,13 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     masCascadeCustomSignerReplacesMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { sign: "./sign.js" } },
     masCascadeObjectReplacesMacSigner: { mac: { sign: "./sign.js" }, mas: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
     masDevCascadeInheritNull: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, masDev: { entitlementsInherit: null } },
+    // the build reads undefined and "" as unset: deepAssign skips undefined, and "" replaces the file before it
+    macEntitlementsUndefined: { mac: { entitlements: undefined, entitlementsInherit: "ei.plist" } },
+    macV26EntitlementsUndefinedNextToSign: { mac: { entitlements: undefined, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
+    masEntitlementsInheritUndefinedKeepsMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: undefined } },
+    masIdentityUndefinedKeepsMacIdentityNull: { mac: { identity: null }, mas: { identity: undefined } },
+    macEntitlementsEmpty: { mac: { entitlements: "", entitlementsInherit: "ei.plist" } },
+    masEntitlementsInheritEmptyOverMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: "" } },
     nsisPerMachine: { win: { target: "nsis" }, nsis: { perMachine: true } },
     nsisWebPerMachine: { nsisWeb: { perMachine: true } },
     perMachineFalse: { nsis: { perMachine: false }, nsisWeb: { perMachine: false } },
@@ -1668,7 +1675,7 @@ describe("migrateProgrammaticSource — mac.notarize: true advisory", () => {
 })
 
 describe("migrateProgrammaticSource — default-entitlements advisory", () => {
-  // a custom signer receives the defaults in optionsForFile; a JS config usually passes a function or an imported module
+  // a custom signer names no entitlements file; a JS config usually passes a function or an imported module
   test.each([
     "{ mac: { sign: customSign } }",
     '{ mac: { sign: require("./sign.js") } }',

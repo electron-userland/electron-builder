@@ -107,7 +107,7 @@ export function hasInvalidPublisherNameDn(publisherName: unknown): boolean {
 }
 
 // Advisory surfaced when a mac config does not name both its entitlements files (the app's, and the inherit one of its nested code), also for a
-// custom signer, which receives the defaults. Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant
+// custom signer, which names neither. Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant
 // allow-unsigned-executable-memory or disable-library-validation, which only fails at runtime.
 export const MAC_ENTITLEMENTS_ADVISORY =
   "Without sign.entitlements or build/entitlements.mac.plist, a mac build signs the app with the bundled default entitlements, which grant com.apple.security.cs.allow-jit only, " +
@@ -115,7 +115,8 @@ export const MAC_ENTITLEMENTS_ADVISORY =
   "which grant neither allow-unsigned-executable-memory nor disable-library-validation (except the plugin helper). " +
   "If your app loads native modules, frameworks or plugins signed by another Team ID (or unsigned), grant those entitlements in build/entitlements.mac.plist, " +
   "and in build/entitlements.mac.inherit.plist (or sign.entitlementsInherit) when a helper process such as a utilityProcess or a nodeIntegration renderer loads them. " +
-  "A custom mac.sign signer receives the same defaults in optionsForFile. " +
+  "In optionsForFile, a custom mac.sign signer receives build/entitlements.mac.plist or the bundled default for the app, " +
+  "and build/entitlements.mac.inherit.plist or no entitlements file for its nested code. " +
   "See https://www.electron.build/docs/migration/v27-runtime-changes#macos-default-entitlements-tightened"
 
 // Advisory surfaced when a mas/masDev config does not name both its entitlements files, also for a custom signer: a MAS build has no bundled default
@@ -283,10 +284,11 @@ const MAC_SIGN_CASCADE = ["mac", "mas", "masDev"] as const
 /**
  * True when one of the `platforms` sections signs the app or its nested code with electron-builder's defaults: the `sign` its build reads (the
  * `sign` of each section of {@link MAC_SIGN_CASCADE} up to it, where an object merges into an object and replaces any other value) names no
- * `entitlements` or no `entitlementsInherit` file. `sign.identity: null` (skip signing) bypasses the defaults; a custom signer receives them
- * in optionsForFile.
+ * `entitlements` or no `entitlementsInherit` file (null and "" are unset, as in the build). `sign.identity: null` (skip signing) bypasses the
+ * defaults; a custom signer names no file.
  */
 function detectDefaultMacEntitlements(config: Record<string, any>, platforms: ReadonlyArray<(typeof MAC_SIGN_CASCADE)[number]>): boolean {
+  const namesFile = (file: unknown) => file != null && file !== ""
   return platforms.some(p => {
     if (!isPlainObject(config[p])) {
       return false
@@ -298,7 +300,7 @@ function detectDefaultMacEntitlements(config: Record<string, any>, platforms: Re
         sign = isPlainObject(sign) && isPlainObject(own) ? { ...sign, ...own } : own
       }
     }
-    return !(isPlainObject(sign) && (sign.identity === null || (sign.entitlements != null && sign.entitlementsInherit != null)))
+    return !(isPlainObject(sign) && (sign.identity === null || (namesFile(sign.entitlements) && namesFile(sign.entitlementsInherit))))
   })
 }
 

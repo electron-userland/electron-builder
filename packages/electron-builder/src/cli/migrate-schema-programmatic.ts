@@ -720,19 +720,26 @@ class ConfigCodemod {
   }
 
   // Advisory only. Mirrors migrateConfig: MAC_ENTITLEMENTS_ADVISORY for a mac section and MAS_ENTITLEMENTS_ADVISORY for a mas or masDev
-  // section whose build signs the app or its nested code with electron-builder's defaults: the sign it reads (the build merges the sign of mac,
-  // mas and masDev in this order, up to it) names no entitlements or no entitlementsInherit file, and its identity is not null (skip signing). A
-  // member at the v26 location goes over the one under `sign`, as the migration moves it there. A sign that is not an object literal, null or
-  // undefined is a custom signer (a JS config usually passes a function or an imported module), which receives the defaults in optionsForFile.
+  // section whose build signs the app or its nested code with electron-builder's defaults: the sign it reads names no entitlements or no
+  // entitlementsInherit file (null and "" are unset, as in the build), and its identity is not null (skip signing). That sign follows
+  // mergeMasConfig, which merges the sign of mac, mas and masDev in this order, up to the section: a sign object merges into the sign object
+  // before it, a custom signer (a string or a function) replaces the sign before it, and a later sign replaces the custom signer. A member at
+  // the v26 location goes over the one under `sign`, as the migration moves it there, and a member set to undefined is unset, as deepAssign
+  // skips it. A sign that is not an object literal, null or undefined is a custom signer (a JS config usually passes a function or an imported
+  // module), which names no entitlements file.
   private ruleMacEntitlementsAdvisory(root: any): void {
     const ts = this.ts
-    const isNullLiteral = (prop: any) => prop != null && ts.isPropertyAssignment(prop) && this.unwrap(prop.initializer).kind === ts.SyntaxKind.NullKeyword
     const cascade = ["mac", "mas", "masDev"]
+    const member = (holder: any, name: string) => {
+      const prop = holder == null ? null : this.getProp(holder, name)
+      return prop == null || this.isUndefinedMember(prop) ? null : prop
+    }
     const usesDefaults = (platform: string): boolean => {
       if (this.getObjectProp(root, platform) == null) {
         return false
       }
-      // the members of the sign its build reads: the members a section sets go over the ones before them, and a custom signer sets none
+      // the members of the sign its build reads: a custom signer replaces the members before it and sets none, and the members a later
+      // section sets go over the ones before them
       const members = new Map<string, any>()
       for (const name of cascade.slice(0, cascade.indexOf(platform) + 1)) {
         const section = this.getObjectProp(root, name)
@@ -746,15 +753,18 @@ class ConfigCodemod {
           continue
         }
         const sign = this.objectLiteral(signValue)
-        for (const member of ["identity", "entitlements", "entitlementsInherit"]) {
-          const prop = this.getProp(section, member) ?? (sign == null ? null : this.getProp(sign, member))
+        for (const key of ["identity", "entitlements", "entitlementsInherit"]) {
+          const prop = member(section, key) ?? member(sign, key)
           if (prop != null) {
-            members.set(member, prop)
+            members.set(key, prop)
           }
         }
       }
-      const names = (member: string) => members.get(member) != null && !isNullLiteral(members.get(member))
-      return !isNullLiteral(members.get("identity")) && !(names("entitlements") && names("entitlementsInherit"))
+      const names = (key: string) => {
+        const value = members.has(key) ? this.memberValue(members.get(key)) : null
+        return members.has(key) && !(value != null && (value.kind === ts.SyntaxKind.NullKeyword || this.scalarLiteral(value) === ""))
+      }
+      return !this.isNullMember(members.get("identity")) && !(names("entitlements") && names("entitlementsInherit"))
     }
     if (usesDefaults("mac")) {
       this.advisories.push(MAC_ENTITLEMENTS_ADVISORY)
@@ -2801,6 +2811,17 @@ class ConfigCodemod {
   /** True for `null` and `undefined`. */
   private isNullish(node: any): boolean {
     return node.kind === this.ts.SyntaxKind.NullKeyword || (this.ts.isIdentifier(node) && node.text === "undefined")
+  }
+
+  /** True for a `name: null` member. */
+  private isNullMember(prop: any): boolean {
+    return prop != null && this.ts.isPropertyAssignment(prop) && this.unwrap(prop.initializer).kind === this.ts.SyntaxKind.NullKeyword
+  }
+
+  /** True for a `name: undefined` member, which deepAssign skips and the JSON copy migrateConfig reads does not have. */
+  private isUndefinedMember(prop: any): boolean {
+    const value = this.ts.isPropertyAssignment(prop) ? this.unwrap(prop.initializer) : null
+    return value != null && this.ts.isIdentifier(value) && value.text === "undefined"
   }
 
   /** True for a value the AST reads like JSON: a string, number, boolean, null, or an object / array literal. */
