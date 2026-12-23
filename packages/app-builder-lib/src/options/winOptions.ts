@@ -145,11 +145,11 @@ interface WindowsSigningSharedOptions {
    * The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code
    * signing certificate's subject, written with the attribute names Windows uses (e.g.
    * `CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;
-   * attributes you leave out are not compared. A bare name (`My Company`) fails the build since v27,
-   * because electron-updater 7 never matches it — see
+   * attributes you leave out are not compared. A bare name (`My Company`) fails the build,
+   * because electron-updater never matches it — see
    * [the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).
    * May be a single string or an array — an array is useful when rotating certificates, so updates
-   * signed by either the old or the new certificate still verify.
+   * signed by either the old or the new certificate verify.
    *
    * This value is not a `signtool` argument; it is consumed in two places:
    * - **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is

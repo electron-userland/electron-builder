@@ -141,7 +141,7 @@ describe("PowerShell script construction", () => {
     expect(decodeScript(args)).toContain("Write-Output 1")
     expect(options).toMatchObject({ shell: false, timeout: 1234, windowsHide: true })
     expect(prepareAuthenticodeSignatureExec("C:\\update.exe", 1, "D:\\Tools\\powershell.exe")[0]).toBe("D:\\Tools\\powershell.exe")
-    // without one, the absolute path still comes from SystemRoot
+    // without one, the absolute path comes from SystemRoot
     expect(() => prepareAuthenticodeSignatureExec("C:\\update.exe", 1)).toThrow("SystemRoot is not set")
   })
 
@@ -159,7 +159,7 @@ describe("PowerShell script construction", () => {
   // One casing per test: on Windows process.env is case-insensitive, so two casings stubbed together collapse into one variable.
   for (const key of [FILE_ENV, FILE_ENV.toLowerCase(), "Electron_Builder_Authenticode_File"]) {
     test(`an inherited ${key} is replaced, not duplicated in another casing`, ({ expect }) => {
-      vi.stubEnv(key, "C:\\attacker.exe")
+      vi.stubEnv(key, "C:\\inherited.exe")
       const [, , options] = prepareAuthenticodeSignatureExec("C:\\update.exe", 1)
       const keys = Object.keys(options.env ?? {}).filter(it => it.toLowerCase() === FILE_ENV.toLowerCase())
       expect(keys).toEqual([FILE_ENV])
