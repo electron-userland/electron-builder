@@ -227,7 +227,7 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
           ? `updateManifest is set to false${this.forceCodeSigning ? " (forceCodeSigning does not cover update manifests while updateManifest is false)" : ""}`
           : "no Ed25519 signing key is configured",
       },
-      "auto-update manifests will be unsigned: installs without a trusted key install the file that latest*.yml on your update server names, checked only against the sha512 listed there. " +
+      "auto-update manifests will be unsigned: installs without a trusted key install the file that latest*.yml on your update server names once its download matches the sha512 listed there, and on Windows and macOS a code-signed app also checks the update's code signature. " +
         "Note that installs which already embed a public key reject unsigned manifests (ERR_UPDATER_MANIFEST_NOT_SIGNED). " +
         (optedOut
           ? "Remove `updateManifest: false` and provide a key with `electron-builder create-update-key` to enable signing. " +
