@@ -1134,11 +1134,7 @@ function migrateMacSigning(
   if (existingSign === undefined && inheritedCustomSigner != null && setsSignOption) {
     // the nulls that mean "unset" are removed as usual; the other fields are left for the user
     const kept = fields.filter(f => !dropNullField(platform, f, name, changes))
-    keptKeyWarnings.push(
-      `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${kept.join(", ")}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
-        `Keep the custom signer and drop the fields, or move them into a ${name}.sign object. ` +
-        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
-    )
+    keptKeyWarnings.push(inheritedCustomSignerWarning(inheritedCustomSigner, name, kept))
     return
   }
 
@@ -1173,17 +1169,36 @@ function migrateMacSigning(
 function rewriteBareSignNull(platform: Record<string, any>, name: string, inheritedCustomSigner: string | undefined, changes: MigrationChange[]): void {
   if (inheritedCustomSigner == null) {
     delete platform.sign
-    changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`, validInV27: true })
-    return
+  } else {
+    platform.sign = {}
   }
-  platform.sign = {}
-  changes.push({
+  changes.push(bareSignNullChange(name, inheritedCustomSigner))
+}
+
+/** The change for a bare `sign: null` of the section `name` that rewriteBareSignNull removes, or replaces next to an inherited custom signer; shared with the JS/TS codemod. */
+export function bareSignNullChange(name: string, inheritedCustomSigner: string | undefined): MigrationChange {
+  if (inheritedCustomSigner == null) {
+    return { key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`, validInV27: true }
+  }
+  return {
     key: `${name}.sign`,
     description:
       `replaced ${name}.sign: null with ${name}.sign: {} (in v26, sign: null replaced the custom signer of ${inheritedCustomSigner}.sign with the standard signer, ` +
       "as an empty sign object does in v27; sign: null skips signing)",
     validInV27: true,
-  })
+  }
+}
+
+/**
+ * The warning for the signing fields `fields` that the mas / masDev section `name` sets next to the custom signer of `<inheritedCustomSigner>.sign`,
+ * which it inherits; shared with the JS/TS codemod.
+ */
+export function inheritedCustomSignerWarning(inheritedCustomSigner: string, name: string, fields: ReadonlyArray<string>): string {
+  return (
+    `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${fields.join(", ")}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
+    `Keep the custom signer and drop the fields, or move them into a ${name}.sign object. ` +
+    "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
+  )
 }
 
 /** Drops a v26 `null` ("unset") for a field whose v27 type has no null branch. Returns true when dropped. */
@@ -1961,7 +1976,8 @@ export const MANUAL_STEPS: ReadonlyArray<string> = [
   "• Replace squirrelWindows.customSquirrelVendorDir with a toolsets.squirrel custom bundle (it must contain an electron-winstaller/vendor/ subtree)",
   "• Move nsis/nsisWeb customNsisBinary.debugLogging → installerDebugLogging (it needs a log-enabled NSIS: the default toolsets.nsis or a log-enabled custom bundle); remove customNsisBinary and customNsisResources; for a custom NSIS, set toolsets.nsis to a custom bundle built from the default NSIS bundle (makensis, the NSIS plugins under plugins/ or windows/Plugins/, and elevate.exe at the bundle root), with the checksum of that bundle archive (SHA-256 hex or base64 SHA-512): https://www.electron.build/docs/migration/v26-to-v27#step-4-custom-nsis-migration-guide",
   "• Move mac/mas/masDev signing fields (identity, entitlements, entitlementsInherit, entitlementsLoginHelper, hardenedRuntime, type, requirements, timestamp, binaries, strictVerify, preAutoEntitlements, provisioningProfile, additionalArguments) into the `sign` object; rename signIgnore → sign.ignore; remove gatekeeperAssess",
-  "• Remove mac/mas/masDev sign: null (in v27 it skips signing) and the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+  "• In a mas/masDev section without a sign of its own that inherits a custom signer (a string or function mac.sign, or mas.sign for masDev), a sign object replaces that signer for MAS builds: drop the signing fields of the section to keep the custom signer, or move them into its sign to sign with the standard signer",
+  "• Remove mac/mas/masDev sign: null (in v27 it skips signing), except in a mas/masDev section that inherits a custom signer: there, replace it with sign: {}, which signs with the standard signer; remove the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
   "• Move mac/mas/masDev mergeASARs / singleArchFiles / x64ArchFiles into the `universal` object",
   "• Rename electronDownload → electronGet (mirror → mirrorOptions.mirror; isVerifyChecksum:false → unsafelyDisableChecksums:true; drop cache/customDir/customFilename/strictSSL/platform/arch/version/force)",
   '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"; remove toolsets.linuxToolsMac (replaced by toolsets.archive)',

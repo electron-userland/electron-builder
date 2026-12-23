@@ -48,7 +48,9 @@ test("the manual steps invert npmSkipBuildFromSource and list every key the migr
       "• Replace npmSkipBuildFromSource with buildDependenciesFromSource, inverting the value (npmSkipBuildFromSource: true → buildDependenciesFromSource: false)",
       "• Remove win.signExecutable and win.signAndEditExecutable; where either was false, set win.sign: false (resource editing always runs in v27)",
       "• Remove disableDefaultIgnoredFiles (root and mac/mas/masDev/win/linux); include a default-excluded file with an explicit fileOptions.files glob instead",
-      "• Remove mac/mas/masDev sign: null (in v27 it skips signing) and the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+      "• Remove mac/mas/masDev sign: null (in v27 it skips signing), except in a mas/masDev section that inherits a custom signer: there, replace it with sign: {}, which signs with the standard signer; remove the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+      // a sign object of a mas / masDev section replaces the custom signer it inherits
+      "• In a mas/masDev section without a sign of its own that inherits a custom signer (a string or function mac.sign, or mas.sign for masDev), a sign object replaces that signer for MAS builds: drop the signing fields of the section to keep the custom signer, or move them into its sign to sign with the standard signer",
       // as migrate-schema rewrites them: a non-empty tagNamePrefix is kept, and an empty one takes the choice of vPrefixedTagName
       '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and vPrefixedTagName: true with tagNamePrefix: "v" (the default), and where the entry sets a non-empty tagNamePrefix, keep it and remove vPrefixedTagName; an empty tagNamePrefix tags releases without a prefix',
       // a platform asar: true next to a root asarUnpack, without an asarUnpack of its own, needs the copy as well

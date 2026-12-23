@@ -5,6 +5,7 @@ import * as path from "path"
 import {
   ASAR_PLATFORM_KEYS,
   AZURE_KNOWN_FIELDS,
+  bareSignNullChange,
   ELECTRON_DOWNLOAD_DROPPED,
   ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS,
   electronDownloadDroppedWarning,
@@ -19,6 +20,7 @@ import {
   INCLUDE_PDB_CHANGES,
   INCLUDE_PDB_NOT_BOOLEAN,
   includePdbManualStep,
+  inheritedCustomSignerWarning,
   isAppDirFrom,
   isLegacyElectronDownloadKey,
   legacyKeyMessage,
@@ -179,6 +181,8 @@ class ConfigCodemod {
   readonly warnings: string[] = []
   readonly advisories: string[] = []
   readonly extendsSpecs: string[] = []
+  /** The mas / masDev object literals whose signing fields ruleMacSigning leaves in place next to a custom signer they inherit. */
+  private readonly signingFieldsLeftNextToInheritedSigner = new Set<any>()
   private indentUnit = "  "
 
   constructor(
@@ -582,10 +586,24 @@ class ConfigCodemod {
     this.ruleSquirrelNoMsi(root)
     this.ruleCustomNsis(root)
     this.ruleWinSign(root)
+    // As in migrateConfig: a masDev that sets an identity and inherits the custom signer of mac through a mas without a sign was signed with that
+    // signer in v26, also when mas set identity: null, which the identity of masDev replaced (ruleMacSigning reads passesSignerToMasDev only for a
+    // mas without a sign that inherits the custom signer of mac).
+    const masDev = this.getObjectProp(root, "masDev")
+    const masDevIdentity = masDev == null ? null : this.getProp(masDev, "identity")
+    const masDevSetsIdentity = masDev != null && this.hasNoSign(masDev) && masDevIdentity != null && !this.isNullMember(masDevIdentity) && !this.isUndefinedMember(masDevIdentity)
+    // the sign of each section after ruleMacSigning: a mas / masDev section without a sign of its own inherits the nearest one before it (mac →
+    // mas → masDev), as migrateConfig reads it after migrating the sections before it
+    const migratedSigns = new Map<string, "custom" | "other">()
     for (const platform of ["mac", "mas", "masDev"]) {
       const p = this.getObjectProp(root, platform)
       if (p != null) {
-        this.ruleMacSigning(p, platform)
+        const parent = (platform === "masDev" ? ["mas", "mac"] : platform === "mas" ? ["mac"] : []).find(it => migratedSigns.has(it))
+        const inheritedCustomSigner = parent != null && migratedSigns.get(parent) === "custom" ? parent : undefined
+        const sign = this.ruleMacSigning(p, platform, inheritedCustomSigner, platform === "mas" && masDevSetsIdentity)
+        if (sign != null) {
+          migratedSigns.set(platform, sign)
+        }
         this.ruleMacUniversal(p, platform)
       }
     }
@@ -724,9 +742,9 @@ class ConfigCodemod {
   // entitlementsInherit file (null and "" are unset, as in the build), and its identity is not null (skip signing). That sign follows
   // mergeMasConfig, which merges the sign of mac, mas and masDev in this order, up to the section: a sign object merges into the sign object
   // before it, a custom signer (a string or a function) replaces the sign before it, and a later sign replaces the custom signer. A member at
-  // the v26 location goes over the one under `sign`, as the migration moves it there, and a member set to undefined is unset, as deepAssign
-  // skips it. A sign that is not an object literal, null or undefined is a custom signer (a JS config usually passes a function or an imported
-  // module), which names no entitlements file.
+  // the v26 location goes over the one under `sign`, as the migration moves it there, unless ruleMacSigning leaves it in place next to an
+  // inherited custom signer, and a member set to undefined is unset, as deepAssign skips it. A sign that is not an object literal, null or
+  // undefined is a custom signer (a JS config usually passes a function or an imported module), which names no entitlements file.
   private ruleMacEntitlementsAdvisory(root: any): void {
     const ts = this.ts
     const cascade = ["mac", "mas", "masDev"]
@@ -743,7 +761,7 @@ class ConfigCodemod {
       const members = new Map<string, any>()
       for (const name of cascade.slice(0, cascade.indexOf(platform) + 1)) {
         const section = this.getObjectProp(root, name)
-        if (section == null) {
+        if (section == null || this.signingFieldsLeftNextToInheritedSigner.has(section)) {
           continue
         }
         const signProp = this.getProp(section, "sign")
@@ -2103,7 +2121,14 @@ class ConfigCodemod {
     this.createChild(win, "sign", signEntries)
   }
 
-  private ruleMacSigning(platform: any, name: string): void {
+  /**
+   * Mirrors migrateConfig's migrateMacSigning. `inheritedCustomSigner` names the section whose custom signer a mas / masDev section without a
+   * sign of its own inherits, and `passesSignerToMasDev` is set for a mas section through which a masDev with an identity of its own inherits
+   * the custom signer of mac (see run). Returns the sign the section has after the migration, which a mas or masDev section after it inherits:
+   * "custom" for a custom signer (a sign that is not an object literal, null or undefined: a string, a template literal, a function, a method,
+   * a variable, a call, require(), …), "other" for a sign object or null, and undefined for none.
+   */
+  private ruleMacSigning(platform: any, name: string, inheritedCustomSigner: string | undefined, passesSignerToMasDev: boolean): "custom" | "other" | undefined {
     const ts = this.ts
 
     // Removed outright, not moved: ElectronSignOptions omits these and the schema rejects them.
@@ -2130,33 +2155,51 @@ class ConfigCodemod {
         ? !ts.isShorthandPropertyAssignment(existingSignProp)
         : ts.isStringLiteralLike(existingSign) || ts.isTemplateExpression(existingSign) || ts.isArrowFunction(existingSign) || ts.isFunctionExpression(existingSign))
     const signIsNull = existingSign != null && existingSign.kind === ts.SyntaxKind.NullKeyword
-
-    if (present.length === 0 && !hasSignIgnore) {
-      if (signIsNull) {
+    const signIsUnset = this.hasNoSign(platform)
+    // the sign of the section where the migration sets none
+    const keptSign = signIsUnset ? undefined : signIsNull || (existingSign != null && ts.isObjectLiteralExpression(existingSign)) ? "other" : "custom"
+    // a bare `sign: null` is removed, or replaced with an empty sign object next to an inherited custom signer, as migrateConfig rewrites it
+    const rewriteBareSignNull = (): "other" | undefined => {
+      this.changes.push(bareSignNullChange(name, inheritedCustomSigner))
+      if (inheritedCustomSigner == null) {
         this.removeProp(existingSignProp)
-        this.changes.push({
-          key: `${name}.sign`,
-          description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`,
-          validInV27: true,
-        })
+        return undefined
       }
-      return
+      this.replaceValue(existingSignProp.initializer, "{}")
+      return "other"
     }
 
-    const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])].join(", ")
+    if (present.length === 0 && !hasSignIgnore) {
+      return signIsNull ? rewriteBareSignNull() : keptSign
+    }
+
+    const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])]
     if (signIsCustom) {
       this.warnings.push(
-        `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
+        `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
       )
-      return
+      return "custom"
     }
     // Any other sign that is not an object literal, null or undefined (a shorthand, a call, a variable, a condition, …) may be either
     if (this.childState(platform, "sign") === "unreadable") {
       this.warnings.push(
-        `${name}.sign is not an object literal, or a spread or computed key may set it, so [${fields}] were left in place: move them into ${name}.sign if it holds signing options, ` +
+        `${name}.sign is not an object literal, or a spread or computed key may set it, so [${fields.join(", ")}] were left in place: move them into ${name}.sign if it holds signing options, ` +
           "or drop them if it is a custom signer. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
       )
-      return
+      return keptSign
+    }
+    // As in migrateConfig: identity: null skips signing whichever signer is set, so the sign object it moves into, with the other fields of the
+    // section, replaces no signer that runs, unless masDev inherits the custom signer through this section. In a section without identity: null,
+    // a null that means "unset" is removed, and any other field lands in a sign object, which replaces the inherited custom signer.
+    const setsSignOption = this.isNullMember(this.getProp(platform, "identity"))
+      ? passesSignerToMasDev
+      : fields.some(f => !this.isNullMember(this.getProp(platform, f)) || !MAC_NULL_MEANS_UNSET_FIELDS.has(f))
+    if (signIsUnset && inheritedCustomSigner != null && setsSignOption) {
+      // the nulls that mean "unset" are removed as usual; the other fields are left for the user
+      const kept = fields.filter(f => !this.dropNullField(this.getProp(platform, f), f, name))
+      this.warnings.push(inheritedCustomSignerWarning(inheritedCustomSigner, name, kept))
+      this.signingFieldsLeftNextToInheritedSigner.add(platform)
+      return undefined
     }
 
     const sources: { prop: any; renameTo?: string }[] = []
@@ -2173,13 +2216,18 @@ class ConfigCodemod {
       this.changes.push({ key: `${name}.signIgnore`, description: `renamed ${name}.signIgnore → ${name}.sign.ignore` })
     }
 
-    // A bare `sign: null` is replaced by the options object, or dropped when every moved field was a dropped null.
+    // A bare `sign: null` is replaced by the options object, or rewritten when every moved field was a dropped null.
     if (sources.length > 0) {
       this.moveInto(platform, "sign", sources, [], /* treatNullAsAbsent */ true)
-    } else if (signIsNull) {
-      this.removeProp(existingSignProp)
-      this.changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)` })
+      return "other"
     }
+    return signIsNull ? rewriteBareSignNull() : keptSign
+  }
+
+  /** True when `section` sets no `sign`, or `sign: undefined`, which deepAssign skips. */
+  private hasNoSign(section: any): boolean {
+    const prop = this.getProp(section, "sign")
+    return prop == null || this.isUndefinedMember(prop)
   }
 
   /** Drops a v26 `null` ("unset") for a field whose v27 type has no null branch. Returns true when dropped. */

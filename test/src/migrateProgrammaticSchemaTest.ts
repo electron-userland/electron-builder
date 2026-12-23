@@ -1454,6 +1454,12 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     masIdentityUndefinedKeepsMacIdentityNull: { mac: { identity: null }, mas: { identity: undefined } },
     macEntitlementsEmpty: { mac: { entitlements: "", entitlementsInherit: "ei.plist" } },
     masEntitlementsInheritEmptyOverMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: "" } },
+    // the signing options of a mas / masDev section next to a custom signer it inherits stay in place, outside the sign its build reads
+    masFieldsNextToInheritedCustomSigner: { mac: { sign: "./sign.js" }, mas: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    masDevFieldsNextToMasCustomSigner: { mas: { sign: "./mas-sign.js" }, masDev: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    masIdentityNullNextToInheritedCustomSigner: { mac: { sign: "./sign.js" }, mas: { identity: null } },
+    masIdentityNullPassesCustomSignerToMasDev: { mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: "Dev ID" } },
+    masSignNullNextToInheritedCustomSigner: { mac: { sign: "./sign.js" }, mas: { sign: null } },
     nsisPerMachine: { win: { target: "nsis" }, nsis: { perMachine: true } },
     nsisWebPerMachine: { nsisWeb: { perMachine: true } },
     perMachineFalse: { nsis: { perMachine: false }, nsisWeb: { perMachine: false } },
@@ -1906,6 +1912,101 @@ describe("migrateProgrammaticSource — moves into an object that cannot be read
   test("a mac.sign: undefined takes the moved fields, as no custom signer", () => {
     const result = run(`module.exports = { mac: { sign: undefined, identity: "Developer ID Application: X" } }\n`, "electron-builder.cjs")
     expect(objFromCjs(result.code)).toEqual({ mac: { sign: { identity: "Developer ID Application: X" } } })
+  })
+})
+
+// mas inherits mac.sign, and masDev mas.sign, then mac.sign, when it sets none: a sign object of its own replaces an inherited custom signer
+describe("migrateProgrammaticSource — mas / masDev signing options next to a custom signer they inherit", () => {
+  const customSigner = { sign: "./sign.js" }
+  test.each<[string, Record<string, any>]>([
+    [
+      "options kept with the warning",
+      { mac: customSigner, mas: { identity: "Apple Distribution: Acme (TEAM)", provisioningProfile: "build/mas.provisionprofile" }, masDev: { signIgnore: ["x"] } },
+    ],
+    [
+      "a masDev next to the custom signer of mas",
+      { mac: { sign: { identity: "Developer ID Application: Acme (TEAM)" } }, mas: { sign: "./mas-sign.js" }, masDev: { identity: "Apple Development: Acme (TEAM)" } },
+    ],
+    ["a sign object of its own", { mac: customSigner, mas: { sign: { hardenedRuntime: false }, identity: "X" } }],
+    ["a sign: null of its own", { mac: customSigner, mas: { sign: null, identity: "X" } }],
+    ["an inherited sign object", { mac: { sign: { identity: "M" } }, mas: { identity: "X" } }],
+    ["identity: null alone", { mac: customSigner, mas: { identity: null } }],
+    ["a null that means unset alone", { mac: customSigner, mas: { provisioningProfile: null } }],
+    ["a null that means unset next to an option", { mac: customSigner, mas: { entitlements: "build/mas.plist", provisioningProfile: null } }],
+    ["identity: null next to a null option", { mac: customSigner, mas: { identity: null, hardenedRuntime: null } }],
+    ["identity: null next to an option", { mac: customSigner, mas: { identity: null, entitlements: "e.plist" } }],
+    ["identity: null next to an option and a null that means unset", { mac: customSigner, mas: { identity: null, entitlements: "e.plist", provisioningProfile: null } }],
+    [
+      "a masDev identity: null next to the custom signer of mas",
+      { mas: { sign: "./mas-sign.js" }, masDev: { identity: null, entitlements: "e.plist", provisioningProfile: null } },
+    ],
+    ["a mas identity: null through which masDev, with an identity, inherits the custom signer", { mac: customSigner, mas: { identity: null }, masDev: { identity: "Dev ID" } }],
+    [
+      "a mas identity: null with options through which masDev, with an identity, inherits the custom signer",
+      { mac: customSigner, mas: { identity: null, entitlements: "e.plist", type: null }, masDev: { identity: "Dev ID" } },
+    ],
+    ["a mas identity: null next to a masDev with a sign: null of its own", { mac: customSigner, mas: { identity: null }, masDev: { sign: null, identity: "Dev ID" } }],
+    ["a mas identity: null next to a masDev identity: null", { mac: customSigner, mas: { identity: null }, masDev: { identity: null } }],
+    ["a mas identity: null whose sign object masDev inherits", { mac: customSigner, mas: { identity: null }, masDev: { entitlements: "dev.plist", hardenedRuntime: null } }],
+    ["another null field", { mac: customSigner, mas: { entitlements: null } }],
+    ["a masDev next to a mas.sign: null", { mac: customSigner, mas: { sign: null }, masDev: { provisioningProfile: "build/dev.provisionprofile" } }],
+    ["a bare mas.sign: null", { mac: customSigner, mas: { sign: null } }],
+    ["a bare masDev.sign: null next to the custom signer of mas", { mas: { sign: "./mas-sign.js" }, masDev: { sign: null } }],
+    ["a bare masDev.sign: null next to the custom signer of mac, through a mas without a sign", { mac: customSigner, mas: { target: "mas" }, masDev: { sign: null } }],
+    ["a mas.sign: null next to a null that means unset", { mac: customSigner, mas: { sign: null, type: null } }],
+    ["a bare mas.sign: null next to an inherited sign object", { mac: { sign: { identity: "X" } }, mas: { sign: null } }],
+    ["a mas.sign: null next to a null that means unset, without a custom signer", { mas: { sign: null, type: null } }],
+    ["a bare sign: null in mas and masDev", { mac: customSigner, mas: { sign: null }, masDev: { sign: null } }],
+    ["identity: null with nulls and options", { mac: customSigner, mas: { identity: null, hardenedRuntime: null, entitlements: "e.plist", provisioningProfile: null } }],
+    [
+      "a mas.sign: null with a null that means unset, and masDev options",
+      { mac: customSigner, mas: { sign: null, type: null }, masDev: { identity: null, entitlements: "dev.plist", hardenedRuntime: null } },
+    ],
+  ])("%s migrates as migrateConfig migrates it", (_name, config) => {
+    const result = run(`module.exports = ${JSON.stringify(config)}\n`, "electron-builder.cjs")
+    const expected = migrateConfig(config)
+    expect(evalCjs(result.code)).toEqual(expected.migrated)
+    expect(result.changes).toEqual(expected.changes)
+    expect(result.warnings).toEqual(expected.warnings)
+  })
+
+  // deepAssign skips undefined, so a section with sign: undefined inherits the custom signer as one without a sign does
+  test("a mas.sign: undefined sets no sign", () => {
+    const src = `module.exports = { mac: { sign: "./sign.js" }, mas: { sign: undefined, identity: "X" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual(migrateConfig(evalCjs(src)).warnings)
+    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.sign is a custom signer and mas sets \[identity\]: /)])
+  })
+
+  // deepAssign skips undefined, so masDev takes the identity: null of mas and is not signed, and the mas.sign object replaces no signer that runs
+  test("a masDev identity: undefined sets no identity", () => {
+    const src = `module.exports = { mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: undefined, entitlements: "dev.plist" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    const expected = migrateConfig(evalCjs(src))
+    expect(evalCjs(result.code)).toEqual(expected.migrated)
+    expect(evalCjs(result.code).mas).toEqual({ sign: { identity: null } })
+    expect(result.warnings).toEqual(expected.warnings)
+  })
+
+  // a JS config usually passes a function or an imported module
+  test.each([
+    "sign: `./sign-${process.platform}.js`",
+    "sign: async configuration => {}",
+    "sign: function (configuration) {}",
+    "async sign(configuration) {}",
+    "sign: customSign",
+    "sign",
+    "sign: makeSign()",
+    'sign: require("./sign")',
+    'sign: process.env.CI ? "./sign.js" : undefined',
+  ])("a mac.sign written as %s is a custom signer that mas and masDev inherit", sign => {
+    const src = `const customSign = async () => {}\nconst sign = customSign\nconst makeSign = () => customSign\nmodule.exports = { mac: { ${sign} }, mas: { identity: "X" }, masDev: { sign: null } }\n`
+    const result = run(src, "electron-builder.cjs")
+    const expected = migrateConfig({ mac: customSigner, mas: { identity: "X" }, masDev: { sign: null } })
+    expect(result.warnings).toEqual(expected.warnings)
+    expect(result.changes).toEqual(expected.changes)
+    expect(result.code).toBe(src.replace("masDev: { sign: null }", "masDev: { sign: {} }"))
   })
 })
 
