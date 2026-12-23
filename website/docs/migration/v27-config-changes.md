@@ -491,12 +491,14 @@ All macOS code-signing options live inside a single `sign` object on `mac` (and 
 
 To skip signing, use `mac.sign.identity: null` (or `mac.sign: null`); on the command line, `-c.mac.sign.identity=null`. The same structure applies to `mas` and `masDev`.
 
-In v26, `mac.sign: null` meant "no custom signer" and the app was still signed; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev` in the config it rewrites, but does not name a file your config `extends` for one, because a v27 file can set it to skip signing. A build whose configuration has it skips signing with a warning that links here.
+In v26, `mac.sign: null` meant "no custom signer" and the app was signed with the standard signer; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev` in the config it rewrites, except in a `mas` or `masDev` section that would inherit a custom signer (a `mas` section without a `sign` of its own inherits `mac.sign`, and `masDev` inherits `mas.sign`, or `mac.sign` when `mas` sets none): there it writes `sign: {}`, which signs that section with the standard signer, as the `null` did in v26. It does not name a file your config `extends` for a bare `sign: null`, because a v27 file can set it to skip signing. A build whose configuration has it skips signing with a warning that links here.
 
 A few of these accepted `null` in v26 as "unset" but do not in v27 (`type`, `provisioningProfile`, `binaries`, `signIgnore`, `singleArchFiles`, `x64ArchFiles`); `migrate-schema` drops those `null`s and does not move them. `identity: null` is kept — it means "skip signing".
 
 :::warning[Custom signing functions]
 If you used `mac.sign` as a **custom signing function or module path** (`sign: "./customSign.js"`) together with sibling fields like `identity`, the two cannot be combined — `sign` is a single union. `migrate-schema` leaves your custom signer untouched and prints a warning so you can decide whether to keep the custom function or switch to an `ElectronSignOptions` object.
+
+The same applies to the signing options of a `mas` or `masDev` section that inherits a custom signer: a `sign` object of its own replaces that signer for MAS builds, so `migrate-schema` leaves the options in place with a warning, and removes the `null`s that mean "unset". A section that sets `identity: null` is not signed by any signer, so its options move into its `sign`, except in a `mas` section through which a `masDev` with an `identity` other than `null` inherits the custom signer: that `mas` section keeps its options in place with the warning.
 :::
 
 <details>
