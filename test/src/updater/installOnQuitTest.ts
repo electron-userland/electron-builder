@@ -1088,7 +1088,7 @@ describe("install on quit", { concurrent: false }, () => {
     expect(doInstall).toHaveBeenCalledTimes(1)
   })
 
-  // the downloaded update sits in the pending directory, which the user can write to, until it is installed
+  // the downloaded update sits in the pending directory until it is installed
   describe("the downloaded update is hashed again right before it is installed", () => {
     const debInstaller = () => path.join(helper.cacheDirForPendingUpdate, "TestApp-1.0.1.deb")
     const nsisInstaller = () => path.join(helper.cacheDirForPendingUpdate, "TestApp-Setup-1.0.1.exe")

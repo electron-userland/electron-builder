@@ -4,12 +4,12 @@ import { legacyVerifyUpdateFileResult } from "electron-updater/src/NsisUpdater"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { createNsisUpdater, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
-// NsisUpdater.verifySignature guard: an app-update.yml without publisherName used to skip verification (including custom
-// verifyUpdateCodeSignature hooks), first silently, then with a deprecation warning. Since electron-updater 7 it fails closed:
-// the update is rejected unless the config opts out explicitly with `verifyUpdateCodeSignature: false` (written by electron-builder
-// for win.verifyUpdateCodeSignature: false), or the app sets NsisUpdater.publisherName. An unpackaged app (dev mode) without any update
-// config file is not verified. A packaged app whose update config file is missing (e.g. updateConfigPath names a missing file) is verified
-// against NsisUpdater.publisherName, else the update is rejected (ERR_UPDATER_NO_PUBLISHER_NAME) without calling a custom verifier.
+// NsisUpdater.verifySignature guard: an update is verified against the publisherName of the update config, else NsisUpdater.publisherName.
+// Without either it is rejected, and no custom verifyUpdateCodeSignature hook is called, unless the config opts out explicitly with
+// `verifyUpdateCodeSignature: false` (written by electron-builder for win.verifyUpdateCodeSignature: false). An unpackaged app (dev mode)
+// without any update config file is not verified. A packaged app whose update config file is missing (e.g. updateConfigPath names a
+// missing file) is verified against NsisUpdater.publisherName, else the update is rejected (ERR_UPDATER_NO_PUBLISHER_NAME) without calling
+// a custom verifier.
 
 const MISSING_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#missing-publishername-fails-update-verification"
 const DISABLED_FRAGMENT = "disabled by configuration"
@@ -329,8 +329,8 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
     expect(verifyHook).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
   })
 
-  // electron-updater 7 matches a publisherName only when it is a distinguished name. An app-update.yml written by electron-builder v26
-  // (the certificate's CN), a dev-app-update.yml or a publisherName passed to the verifier may still carry other entries.
+  // The default verifier matches a publisherName only when it is a distinguished name. An app-update.yml, a dev-app-update.yml or a
+  // publisherName passed to the verifier can carry other entries, such as a bare name.
   describe("default verifier: publisherName that is not a distinguished name", () => {
     const DN_WARNING = "only when it is in distinguished name (DN) format"
     const DOCS = "https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name"
@@ -418,8 +418,8 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
       updater.verifyUpdateCodeSignature = verifyHook
 
       // Assert the CALL COUNT after each hop, not just toHaveBeenCalledWith: toHaveBeenCalledWith matches any
-      // recorded call, so repeating it proves nothing after the first hop. (Before v27 the built-in verifier also
-      // failed open off Windows to exactly the values asserted below; it now rejects when PowerShell cannot run.)
+      // recorded call, so repeating it proves nothing after the first hop. The built-in verifier cannot verify this
+      // missing file, so the success results asserted below come from the hook.
       // @ts-expect-error accessing a private method
       const innerMethodResult = await updater.verifySignature("/path/to/installer.exe")
       expect(innerMethodResult).toEqual({ response: "success" }) // private method uses new interface internally

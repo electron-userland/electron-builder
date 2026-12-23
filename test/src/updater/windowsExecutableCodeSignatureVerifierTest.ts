@@ -236,7 +236,6 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       mockPsSuccess(makeJson())
       await verifySignature([DEFAULT_SUBJECT], defaultFile, logger)
       const { exe, options } = lastCall()
-      // a bare powershell.exe would be searched for in the current directory first
       expect(exe).toBe(POWERSHELL)
       expect(options.shell).toBe(false)
       expect(options.windowsHide).toBe(true)
@@ -357,7 +356,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       expect(message).not.toContain(DN_DOCS)
     })
 
-    test("a Valid signature without a signer certificate subject cannot be verified, without a fail-open probe", async ({ tmpDir }) => {
+    test("a Valid signature without a signer certificate subject cannot be verified, and no other PowerShell command runs", async ({ tmpDir }) => {
       const { defaultFile, logger } = await setup(tmpDir)
       for (const signerCertificate of [null, {}, { Subject: 42 }]) {
         mockPsSuccess(JSON.stringify({ SignerCertificate: signerCertificate, Status: 0, Path: defaultFile }))
@@ -659,12 +658,11 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
   })
 
   // ---------------------------------------------------------------------------
-  // An update is installed only when PowerShell positively verifies it: before v27, a failure on old Windows
-  // or with a failing "ConvertTo-Json test" probe accepted the update unverified.
+  // An update is installed only when PowerShell positively verifies it: any failure rejects it, and no other PowerShell command runs.
   describe("fail-closed error handling", () => {
     const CUSTOM_VERIFIER_HINT = /verifyUpdateFileAuthenticodeSignature/
 
-    test("a PowerShell failure rejects, naming the exit code and stderr; no fallback probe runs", async ({ tmpDir }) => {
+    test("a PowerShell failure rejects, naming the exit code and stderr, and no other PowerShell command runs", async ({ tmpDir }) => {
       const { defaultFile, logger } = await setup(tmpDir)
       const error = execError("Command failed: powershell.exe ...", { code: 1, killed: false, signal: null })
       mockPsError(error, "Get-AuthenticodeSignature : boom\r\n")
@@ -744,7 +742,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
   })
 
   // ---------------------------------------------------------------------------
-  // The path travels in an environment variable, so no character of it can end the -LiteralPath argument or run as code.
+  // The path reaches PowerShell verbatim in an environment variable: the script is the same for every path.
   describe("path passing", () => {
     test.for([
       ["a single quote", "it's-an-update.exe"],
@@ -1071,8 +1069,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
     expectVerificationFailure(await verifySignature(["CN=Any Publisher"], p, logger))
   })
 
-  // Each of these paths broke the old invocations (embedded in the command; before that, run through cmd.exe): now the path is
-  // read from an environment variable, so the unsigned file just verifies as unsigned instead of crashing or rejecting.
+  // Paths with these characters reach PowerShell unchanged in an environment variable: the unsigned file verifies as unsigned.
   test.for([
     ["spaces", "path with spaces"],
     ["a single quote", "it's a test"],
