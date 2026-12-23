@@ -971,7 +971,16 @@ describe("migrateConfig — mac signing consolidation", () => {
     const result = migrateConfig({ mac: { sign: "./customSign.js", identity: "X" } })
     expect(result.migrated.mac.sign).toBe("./customSign.js")
     expect("identity" in result.migrated.mac).toBe(true) // left for manual resolution
-    expect(result.warnings.some(w => w.includes("custom signing"))).toBe(true)
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signing function/path, which cannot hold options. Move [identity] into an ElectronSignOptions object manually, or keep the custom signer and drop them. " +
+        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+  })
+
+  // the warnings for a custom signer next to signing options, of its own section or of a mas / masDev section that inherits it, link this section
+  test("the config page has the macOS signing section that the custom signer warnings link", () => {
+    const doc = readFileSync(path.join(import.meta.dirname, "../../website/docs/migration/v27-config-changes.md"), "utf8")
+    expect(doc).toContain("{#macos-signing-macsign}")
   })
 
   test("drops a bare sign: null so it does not flip to skip-signing", () => {
@@ -1001,9 +1010,9 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(result.modified).toBe(false)
     expect(result.warnings).toEqual([
       "mac.sign is a custom signer and mas sets [identity, provisioningProfile]: a mas.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a mas.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
       "mac.sign is a custom signer and masDev sets [signIgnore]: a masDev.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a masDev.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a masDev.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
     ])
   })
 
@@ -1016,7 +1025,7 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(result.migrated.masDev).toEqual({ identity: "Apple Development: Acme (TEAM)" })
     expect(result.warnings).toEqual([
       "mas.sign is a custom signer and masDev sets [identity]: a masDev.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a masDev.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a masDev.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
     ])
   })
 
@@ -1050,7 +1059,7 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(result.changes.map(c => c.key)).toEqual(["mas.provisioningProfile"])
     expect(result.warnings).toEqual([
       "mac.sign is a custom signer and mas sets [entitlements]: a mas.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a mas.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
     ])
   })
 
@@ -1077,9 +1086,9 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(result.changes).toEqual([])
     expect(result.warnings).toEqual([
       "mac.sign is a custom signer and mas sets [identity]: a mas.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a mas.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
       "mac.sign is a custom signer and masDev sets [identity]: a masDev.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a masDev.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a masDev.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
     ])
 
     const withOptions = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null, entitlements: "e.plist", type: null }, masDev: { identity: "Dev ID" } })
@@ -1115,7 +1124,7 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(result.migrated.mas).toEqual({ entitlements: null })
     expect(result.warnings).toEqual([
       "mac.sign is a custom signer and mas sets [entitlements]: a mas.sign object replaces the custom signer for MAS builds. " +
-        "Keep the custom signer and drop the fields, or move them into a mas.sign object.",
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
     ])
   })
 
