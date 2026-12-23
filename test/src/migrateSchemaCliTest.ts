@@ -161,12 +161,12 @@ test("electron-builder.json with comments and a trailing comma is migrated and w
 describe("parentConfigWarnings", () => {
   const link = "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator"
 
-  test("names a parent config that still uses v26 options, with the command that migrates it", async ({ expect, tmpDir }) => {
+  test("names a parent config that uses v26 options, with the command that migrates it", async ({ expect, tmpDir }) => {
     const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
     await fs.writeFile(path.join(projectDir, "electron-builder.base.yml"), "mac:\n  identity: Dev\n")
     // the temp directory has no space on CI, but may have one elsewhere
     const command = `electron-builder migrate-schema --config ./electron-builder.base.yml --project-dir ${quoteShellArgument(projectDir)}`
-    const expected = `electron-builder.yml extends ./electron-builder.base.yml, which still uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`
+    const expected = `electron-builder.yml extends ./electron-builder.base.yml, which uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", "./electron-builder.base.yml", new Set())).toEqual([expected])
     // a file: entry is the same file
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["file:./electron-builder.base.yml"], new Set())).toEqual([expected])
@@ -179,7 +179,7 @@ describe("parentConfigWarnings", () => {
     const quote = (arg: string) => (process.platform === "win32" ? `"${arg}"` : `'${arg}'`)
     const command = `electron-builder migrate-schema --config ${quote("./my base.yml")} --project-dir ${quote(projectDir)}`
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", "./my base.yml", new Set())).toEqual([
-      `electron-builder.yml extends ./my base.yml, which still uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`,
+      `electron-builder.yml extends ./my base.yml, which uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`,
     ])
   })
 
@@ -212,7 +212,7 @@ describe("parentConfigWarnings", () => {
     await fs.writeFile(path.join(projectDir, "b.yml"), "extends:\n  - ./a.yml\n  - ./electron-builder.yml\nnpmRebuild: false\n")
     const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", "./a.yml", new Set([child]))
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toMatch(/^\.\/a\.yml extends \.\/b\.yml, which still uses v26 options: migrate-schema rewrites only \.\/a\.yml\./)
+    expect(warnings[0]).toMatch(/^\.\/a\.yml extends \.\/b\.yml, which uses v26 options: migrate-schema rewrites only \.\/a\.yml\./)
   })
 
   test("a JS/TS parent is checked with the codemod", async ({ expect, tmpDir }) => {
@@ -221,7 +221,7 @@ describe("parentConfigWarnings", () => {
     await fs.writeFile(path.join(projectDir, "current.cjs"), `module.exports = { mac: { sign: { hardenedRuntime: true } } }\n`)
     const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", ["./base.cjs", "./current.cjs"], new Set())
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain("electron-builder.yml extends ./base.cjs, which still uses v26 options")
+    expect(warnings[0]).toContain("electron-builder.yml extends ./base.cjs, which uses v26 options")
   })
 
   // migrate-schema leaves the value as it is, so following the advice would change nothing

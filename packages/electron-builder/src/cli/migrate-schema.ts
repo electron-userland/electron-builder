@@ -107,8 +107,8 @@ export function hasInvalidPublisherNameDn(publisherName: unknown): boolean {
 }
 
 // Advisory surfaced when a mac/mas/masDev config does not name its own entitlements file, also for a custom signer, which receives the defaults.
-// Neither the bundled default nor the per-file defaults of nested code grant allow-unsigned-executable-memory or disable-library-validation,
-// which only fails at runtime.
+// Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant allow-unsigned-executable-memory or
+// disable-library-validation, which only fails at runtime.
 export const MAC_ENTITLEMENTS_ADVISORY =
   "The bundled default macOS entitlements grant com.apple.security.cs.allow-jit only, and nested code gets @electron/osx-sign's per-file defaults, " +
   "which grant neither allow-unsigned-executable-memory nor disable-library-validation (except the plugin helper). " +
@@ -1710,7 +1710,7 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
       continue
     }
     if (needsMigration) {
-      warnings.push(`${child} extends ${file}, which still uses v26 options: migrate-schema rewrites only ${child}. Run \`${command}\` as well. ${link}`)
+      warnings.push(`${child} extends ${file}, which uses v26 options: migrate-schema rewrites only ${child}. Run \`${command}\` as well. ${link}`)
     }
     if (isPlainObject(parsed)) {
       warnings.push(...(await parentConfigWarnings(projectDir, file, parsed.extends, seen)))
