@@ -1334,7 +1334,7 @@ describe("migrateProgrammaticSource — updater advisories", () => {
       `{ publish: ["github", "generic"] }`,
       `{ publish: null, win: { publish: [null] } }`,
       `{ publish: [{ provider: "s3", bucket: "b", endpoint: "https://s3.example.com/?x=1" }, { provider: "custom", url: "https://u.example.com/?t=1" }] }`,
-      // snapcraft.<base>.publish is not read by the snap target, nor by migrateConfig
+      // snapcraft.<base>.publish is not read by the snap target, nor by migrateConfig's feed-query check
       `{ snapcraft: { base: "core22", core22: { publish: { provider: "generic", url: "https://u.example.com/?key=k" } } } }`,
     ])("%s emits nothing", body => expectAdvisories(body, []))
 
@@ -2238,7 +2238,7 @@ describe("migrateProgrammaticSource — values that are not literals", () => {
   })
 })
 
-// The build rejects the v26 options a section holds; one the codemod cannot read is reported instead of "already up to date".
+// The build rejects the v26 options a section holds; a section the codemod cannot read gets a warning, so migrate-schema does not call the config "already up to date".
 describe("migrateProgrammaticSource — sections the codemod cannot read", () => {
   test.each<[string, string, string]>([
     ["a shorthand mac", `const mac = { identity: "X", hardenedRuntime: true }\nmodule.exports = { appId: "a", mac }\n`, "mac is not an object literal"],

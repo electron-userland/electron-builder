@@ -277,7 +277,7 @@ describe("parentConfigWarnings", () => {
     await fs.writeFile(path.join(projectDir, "shared.yml"), "mac:\n  identity: Dev\n")
     const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", "./base.cjs", new Set())
     expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toMatch(/^\.\/base\.cjs extends \.\/shared\.yml, which still uses v26 options/)
+    expect(warnings[0]).toMatch(/^\.\/base\.cjs extends \.\/shared\.yml, which uses v26 options/)
   })
 
   test("a JS/TS parent is checked with the codemod", async ({ expect, tmpDir }) => {
