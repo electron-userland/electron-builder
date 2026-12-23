@@ -35,7 +35,7 @@ electronFuses: {
 ```
 
 :::note
-On macOS with Electron 41 and later, `enableEmbeddedAsarIntegrityValidation` also checks the `ElectronAsarIntegrity` hashes in `Info.plist` against the digest electron-builder embeds into the Electron Framework (`mac.asarIntegrityDigest`, on by default), so they can't be changed to match a modified `app.asar`.
+On macOS with Electron 41 and later, `enableEmbeddedAsarIntegrityValidation` also checks the `ElectronAsarIntegrity` hashes in `Info.plist` against the digest electron-builder embeds into the Electron Framework (`mac.asarIntegrityDigest`, on by default): Electron refuses to start an app whose hashes do not match the digest.
 :::
 
 It is also still possible to continue to keep your current logic in the `afterPack` hook, so a convenience method has been exposed in the `PlatformPackager` for easy customization of the flags on your own. It directly accepts an `AfterPackContext` and a `FuseConfig` object of [type](https://github.com/electron/fuses/blob/main/src/config.ts).
