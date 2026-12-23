@@ -3,4 +3,4 @@
 "electron-updater": patch
 ---
 
-docs: the auto-update, security, key rotation, publishing, symbolic link, Flatpak permission and macOS entitlement docs, the `allowInsecureFeed`, `fileOptions.allowExternalLinks` and `flatpak.finishArgs` descriptions and the unsigned update manifest build warning state what a build and an installed app check and accept
+docs: the auto-update, security, signed update manifest, NSIS, toolset, key rotation, publishing, symbolic link, Flatpak and macOS entitlement docs, the `allowInsecureFeed`, `fileOptions.allowExternalLinks` and `flatpak.finishArgs` descriptions and the unsigned update manifest build warning state what a build and an installed app check and accept; the docs name electron-updater 8 for the planned updater removals and default change
