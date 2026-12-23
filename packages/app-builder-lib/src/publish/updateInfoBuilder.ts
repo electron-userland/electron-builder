@@ -69,7 +69,7 @@ function computeChannelNames(packager: PlatformPackager<any>, publishConfig: Pub
 /**
  * v26 only expanded a channel to its lower channels when the name was exactly alpha/beta/latest, so a
  * suffixed channel (the per-arch `${channel}-${arch}` pattern) published a single file. v27 reads the
- * base channel off the front and reattaches the suffix, which means a `latest-x64` publish now
+ * base channel off the front and reattaches the suffix, which means a `latest-x64` publish
  * overwrites `beta-x64.yml` in the same bucket — changing what live beta-x64 users are offered.
  */
 function warnAboutSuffixedChannelExpansion(currentChannel: string, suffix: string, channels: Array<string>): Array<string> {
