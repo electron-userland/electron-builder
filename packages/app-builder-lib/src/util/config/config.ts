@@ -244,10 +244,10 @@ function getDefaultConfig(): Configuration {
 }
 
 /**
- * Configuration fields that hold a credential but match none of the sensitive-name patterns of safeStringifyJson (password, token,
- * secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a base64 value or a link to one, a
- * PKCS#11 key URI, which can carry the token PIN (`pin-value=`), an HSM key container name, which some CSPs take the token PIN in, and the
- * publish `requestHeaders`, whose names (such as `Cookie`) need not look sensitive (an object, so written as a whole as `<stripped sensitive data>`).
+ * Configuration fields that hold a credential, masked in addition to every field that matches the sensitive-name patterns of
+ * safeStringifyJson (password, token, secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a
+ * base64 value or a link to one, a PKCS#11 key URI, which can carry the token PIN (`pin-value=`), an HSM key container name, which
+ * some CSPs take the token PIN in, and the publish `requestHeaders` (an object, so written as a whole as `<stripped sensitive data>`).
  */
 const CONFIG_SECRET_FIELD_NAMES = ["cscLink", "cscInstallerLink", "pkcs11KeyUri", "keyContainer", "requestHeaders"]
 
