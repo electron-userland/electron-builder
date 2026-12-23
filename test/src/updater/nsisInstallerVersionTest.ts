@@ -473,8 +473,8 @@ describe("NsisUpdater installer version check", () => {
       expect(errors).toEqual([])
     })
 
-    // the pending installer is matched to the latest update info by sha512 only, so a manifest of a newer version could otherwise install it
-    test("a pending installer is not installed on the next launch when the manifest announces it under a newer version", async ({ expect, tmpDir }) => {
+    // a pending installer is verified before it is installed on the next launch: its ProductVersion must be the version of the update
+    test("a pending installer whose ProductVersion is not the update version is not installed on the next launch", async ({ expect, tmpDir }) => {
       const root = await tmpDir.getTempDir({ prefix: "installer-version-server" })
       const installer = windowsExecutable(["1.1.0"])
       const sha512 = createHash("sha512").update(installer).digest("base64")

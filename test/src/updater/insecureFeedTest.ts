@@ -22,7 +22,7 @@ const HTTPS_TARGET_URL = "https://bucket.example.net/app-1.1.0.exe"
 const HTTP_TARGET_URL = "http://bucket.example.net/app-1.1.0.exe"
 const BODY = Buffer.from("update")
 const DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#update-requests-require-https"
-// without the fix, a request that cannot be created from a callback leaves the download pending forever: fail fast instead
+// the longest a test waits for a download to settle
 const GUARD_TIMEOUT = 10_000
 
 const INSECURE_FEED = { code: "ERR_UPDATER_INSECURE_FEED" }
