@@ -148,7 +148,16 @@ function checkSnapcraftShape(config: Record<string, any>, errors: string[]): voi
     return
   }
   const flatKeys = Object.keys(snapcraft).filter(k => SNAPCRAFT_BASE_LEVEL_KEYS.has(k))
-  if (flatKeys.length > 0) {
+  if (flatKeys.length > 0 && snapcraft.base === "custom") {
+    // the pass-through snap takes only SnapOptionsCustom.yaml, which electron-builder passes to snapcraft unchanged
+    errors.push(
+      `\`snapcraft\` sets [${flatKeys.join(", ")}] directly, which a \`base: "custom"\` snap does not take.\n` +
+        "  `snapcraft.custom` takes only `yaml`: the path of a snapcraft.yaml, relative to the build resources directory, or the snapcraft.yaml content as an object, " +
+        "which electron-builder passes to snapcraft unchanged. Write their snapcraft.yaml equivalents there, " +
+        'e.g. `{ "snapcraft": { "base": "custom", "custom": { "yaml": "snapcraft.yaml" } } }`.\n' +
+        docLink("snap-snapcraft")
+    )
+  } else if (flatKeys.length > 0) {
     errors.push(
       `\`snapcraft\` sets [${flatKeys.join(", ")}] directly, but in v27 those belong under the base-named sub-key.\n` +
         `  Move them under \`snapcraft.${snapcraft.base}\`, e.g. \`{ "snapcraft": { "base": "${snapcraft.base}", "${snapcraft.base}": { "${flatKeys[0]}": … } } }\`.\n` +
