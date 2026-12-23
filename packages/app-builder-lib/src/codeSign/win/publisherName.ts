@@ -7,7 +7,7 @@ export const PUBLISHER_NAME_DN_DOCS_URL = "https://www.electron.build/docs/migra
 
 export const MISSING_PUBLISHER_NAME_DOCS_URL = "https://www.electron.build/docs/migration/v27-build-changes#missing-publishername-fails-update-verification"
 
-/** What electron-updater 7 requires of a publisher name, for the error messages of the build. */
+/** What electron-updater requires of a publisher name, for the error messages of the build. */
 export const PUBLISHER_NAME_DN_REQUIREMENT =
   'Since electron-builder v27, each publisherName entry must be in distinguished name (DN) format, e.g. "CN=My Company, O=My Company, C=US" ' +
   "(the subject of the code signing certificate, or the attributes of it to compare) — electron-updater 7 never matches a bare name"
@@ -25,7 +25,7 @@ function formatPublisherNames(names: ReadonlyArray<unknown>): string {
 
 /**
  * Throws an {@link InvalidConfigurationError} when an explicitly configured publisherName has an entry that is not a
- * distinguished name ({@link isValidPublisherNameDn}), which electron-updater 7 could never match. `null` / `undefined` (none /
+ * distinguished name ({@link isValidPublisherNameDn}), which electron-updater never matches. `null` / `undefined` (none /
  * derive from the certificate) are not validated: a build that writes `app-update.yml` without a publisherName fails elsewhere
  * ({@link missingUpdatePublisherNameError}).
  */

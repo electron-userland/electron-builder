@@ -145,7 +145,7 @@ export abstract class SigntoolBaseSignManager implements SignManager {
 
     const certInfo = await this.lazyCertInfo.value
     if (certInfo?.commonName) {
-      // `CN=<common name>`, quoted as Windows reports the signer subject (which electron-updater 7 matches against): pinning only the CN
+      // `CN=<common name>`, quoted as Windows reports the signer subject (which electron-updater matches against): pinning only the CN
       // keeps updates working across a certificate renewal that changes other subject attributes. A stricter pin is an explicit publisherName.
       return [derivePublisherName(certInfo.commonName)]
     }
@@ -201,7 +201,7 @@ export abstract class SigntoolBaseSignManager implements SignManager {
 
   /**
    * When `publisherName` is explicitly configured, fail the build if an entry is not a distinguished name
-   * (electron-updater 7 never matches one), whatever the signing route. Then, when the subject of the local code
+   * (electron-updater never matches one), whatever the signing route. Then, when the subject of the local code
    * signing certificate is known, fail the build if none of the configured names match the certificate.
    * This catches signing with the wrong certificate at build time — otherwise the mismatch only
    * surfaces at update time, when electron-updater rejects every update signed with that
