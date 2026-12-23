@@ -9,23 +9,25 @@ electron-builder
 Build
 
 Commands:
-  electron-builder build                    Build                                [default]
-  electron-builder install-app-deps         Install app deps
-  electron-builder node-gyp-rebuild         Rebuild own native code
-  electron-builder publish                  Publish a list of artifacts
-  electron-builder create-self-signed-cert  Create self-signed code signing cert for Windo
-                                  ws apps
-  electron-builder start                    Run application in a development mode using el
-                                  ectron-webpack
-  electron-builder clear-cache              Clear the electron-builder default cache direc
-                                  tory
-  electron-builder create-update-key        Generate an Ed25519 keypair for signing auto-u
-                                  pdate manifests
+  electron-builder build                           Build                         [default]
+  electron-builder install-app-deps                Install app deps
+  electron-builder node-gyp-rebuild                Rebuild own native code
+  electron-builder publish                         Publish a list of artifacts
+  electron-builder create-self-signed-cert         Create self-signed code signing cert fo
+                                         r Windows apps
+  electron-builder start                           Run application in a development mode u
+                                         sing electron-webpack
+  electron-builder clear-cache                     Clear the electron-builder default cach
+                                         e directory
+  electron-builder create-update-key               Generate an Ed25519 keypair for signing
+                                          auto-update manifests
   electron-builder sign-update-manifest <files..>  Re-sign edited auto-update manifests (l
-                                  atest*.yml) in place, or verify them
-  electron-builder migrate-schema           Migrate build config from v26 to v27 format
-  electron-builder verify [dir]             Verify code signatures, notarization and updat
-                                  e-manifest signatures of built artifacts
+                                         atest*.yml) in place, or verify them
+  electron-builder migrate-schema                  Migrate build config from v26 to v27 fo
+                                         rmat
+  electron-builder verify [dir]                    Verify code signatures, notarization an
+                                         d update-manifest signatures of built a
+                                         rtifacts
 
 Building:
   -m, -o, --mac, --macos       Build for macOS, accepts target list (see https:/
@@ -128,7 +130,7 @@ electron-builder verify --allow-unverified # only warn about checks that cannot 
 
 What it checks:
 
-- **Update manifests** — every `latest*.yml` (found by its content, also a further provider's in a subdirectory, such as `nsis-web/<provider>/latest.yml`; symlinks in the output are not followed) must be signed by a key in the trust list (`updateManifestPublicKey`) that each packaged app of its platform embeds in `app-update.yml`, the check electron-updater makes. Without a packaged app in the directory, it uses `updateManifest.publicKey` instead, and without that the manifest cannot be verified. `verify` uses public keys only: it never loads a signing key, from the configuration or `ELECTRON_BUILDER_UPDATE_SIGN_KEY` / `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE`, so a cutover release signed outside its embedded trust list (`allowSigningKeyOutsideTrustList`) is reported as skipped. Every file a manifest lists, `nsis-web` packages included, must match an artifact by sha512 and size, which catches an artifact changed after the manifest was written; when a file of the listed name is there, the result says whether only its size is stale or the file itself changed. A manifest that uses YAML aliases, and a `.yml` that is not valid YAML, fail, as electron-updater rejects them. `electron-builder publish -f` shares these file checks, but only warns.
+- **Update manifests** — every `latest*.yml` (found by its content, also a further provider's in a subdirectory, such as `nsis-web/<provider>/latest.yml`; symlinks in the output are not followed) must be signed by a key in the trust list (`updateManifestPublicKey`) that each packaged app of its platform embeds in `app-update.yml`, the check electron-updater makes; every entry of that trust list must be an Ed25519 public key, as electron-updater requires, and a trust list that electron-updater refuses fails the check, also for a cutover release. Without a packaged app in the directory, it uses `updateManifest.publicKey` instead, and without that the manifest cannot be verified. `verify` uses public keys only: it never loads a signing key, from the configuration or `ELECTRON_BUILDER_UPDATE_SIGN_KEY` / `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE`, so a cutover release signed outside its embedded trust list (`allowSigningKeyOutsideTrustList`) is reported as skipped. Every file a manifest lists, `nsis-web` packages included, must match an artifact by sha512 and size, which catches an artifact changed after the manifest was written; when a file of the listed name is there, the result says whether only its size is stale or the file itself changed. A manifest that uses YAML aliases, and a `.yml` that is not valid YAML, fail, as electron-updater rejects them. `electron-builder publish -f` shares these file checks, but only warns.
 - **macOS** — every `.app` must have a valid code signature (`codesign --verify --deep --strict`) and, outside the Mac App Store, a stapled notarization ticket (`stapler validate`). A `.pkg` must be signed (`pkgutil --check-signature`) and notarized, and a DMG with `dmg.sign: true` must be signed. Any valid signature counts.
 - **Windows** — installers, `.msi` / AppX / MSIX packages and the app executable must carry a valid Authenticode signature, and the update installers must match the `publisherName` electron-updater verifies them against.
 
@@ -147,6 +149,8 @@ electron-builder publish -f dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-ma
 ```
 
 `electron-builder publish -f` checks an update manifest before it uploads anything: it must be signed, and, when `updateManifest.publicKey` is set, signed by one of those keys. See [Signed update manifests are required](./migration/v27-build-changes.md#signed-update-manifests-are-required).
+
+It exits with code 1 when publishing fails, for example when a publisher cannot be loaded or an upload fails, so the CI step fails too. See [`electron-builder publish` exits with code 1 when publishing fails](./migration/v27-build-changes.md#publish-command-exits-with-code-1).
 
 When it uploads update info (`latest*.yml` or a channel's `.yml`) or a file that update info lists (an installer or package, a macOS zip, an `nsis-web` package or a `.blockmap`), it also warns, without failing the upload: once with the rules electron-updater applies to these files, then for each uploaded file whose `size` or `sha512` differs from what the uploaded update info declares for it (matched by file name), and for update info that uses YAML aliases. A file changed after the build, for example an installer signed again by a release script, needs update info regenerated with it and signed again; see [Full downloads stop at the declared size](./migration/v27-runtime-changes.md#full-downloads-stop-at-the-declared-size) and [Update manifests whose YAML aliases expand too far are rejected](./migration/v27-runtime-changes.md#update-manifest-yaml-aliases-are-limited).
 

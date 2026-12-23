@@ -1,5 +1,72 @@
 # electron-builder
 
+## 27.0.0-alpha.18
+### Patch Changes
+
+
+<details><summary>Updated 5 dependencies</summary>
+
+<small>
+
+[`2882e00`](https://github.com/electron-userland/electron-builder/commit/2882e00a0daabffab5c69ae7aff4387c50507149) [`aa0c76f`](https://github.com/electron-userland/electron-builder/commit/aa0c76f785b369faaf3b9681ed98b098afb2ecbe) [`48e86c0`](https://github.com/electron-userland/electron-builder/commit/48e86c01640dc7fca5e7a7d7fe0d06dc639812d4) [`86ffee8`](https://github.com/electron-userland/electron-builder/commit/86ffee83e27077bfd5aecc62d227faebbec9382d) [`a2e8bdb`](https://github.com/electron-userland/electron-builder/commit/a2e8bdb1df7720cd9f01fa507192865280eafed6) [`a2e8bdb`](https://github.com/electron-userland/electron-builder/commit/a2e8bdb1df7720cd9f01fa507192865280eafed6) [`f7815ba`](https://github.com/electron-userland/electron-builder/commit/f7815bab0f02f5e5b4c7149abac438086c34d5f7) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791) [`77357aa`](https://github.com/electron-userland/electron-builder/commit/77357aa1357e1bd918d381b7d9eaa689cc45ed0f) [`cee96e5`](https://github.com/electron-userland/electron-builder/commit/cee96e5ebf3a17a3ff78be74e24ca1179f5cef6b) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9) [`28421d3`](https://github.com/electron-userland/electron-builder/commit/28421d358eb68f89e5c32140a13a9dab42bda31c) [`0a27562`](https://github.com/electron-userland/electron-builder/commit/0a27562a4b711a6348d36fd020dfa116a69898ec) [`d8a892a`](https://github.com/electron-userland/electron-builder/commit/d8a892a975fb8be3df1351fb3ef228dd1b89bfc1)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.18`
+- `builder-util-runtime@10.0.0-alpha.17`
+- `builder-util@27.0.0-alpha.18`
+- `dmg-builder@27.0.0-alpha.18`
+- `electron-publish@27.0.0-alpha.18`
+
+</details>
+
+## 27.0.0-alpha.17
+### Major Changes
+
+- Fix(publish)!: `electron-builder publish` exits with code 1 when publishing fails, so a CI step no longer passes although publishing failed, while the `publish()` and `publishArtifactsWithOptions()` API functions still resolve `null` and leave the exit code of their host process alone. See https://www.electron.build/docs/migration/v27-build-changes#publish-command-exits-with-code-1 _[`#10695`](https://github.com/electron-userland/electron-builder/pull/10695) [`9983a2b`](https://github.com/electron-userland/electron-builder/commit/9983a2bb1ccb71ed3c3e34d60906b4eb6598feb0)_
+
+### Patch Changes
+
+- Fix(migrate-schema): remove a leftover `toolsets.linuxToolsMac` (a key of the v27 prereleases, replaced by `toolsets.archive`) whatever its value, in static and JS/TS configs, with a notice naming `toolsets.archive`, and fail a build that still sets it with a message naming `toolsets.archive` instead of a bare unknown-property error; both link https://www.electron.build/docs/migration/v27-config-changes#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive _[`#10706`](https://github.com/electron-userland/electron-builder/pull/10706) [`605b122`](https://github.com/electron-userland/electron-builder/commit/605b1222652930119b6a4a2d4fe4b698a72d418f)_
+- Fix(publish): `electron-builder publish -f` and the `publish()` / `publishArtifactsWithOptions()` API upload with a `custom` publish provider instead of failing with "Cannot read properties of null (reading 'type')" and uploading nothing for every entry of the `publish` list, and a custom publisher that reads the packager's app info gets the app's info, including the `-v` build version _[`#10694`](https://github.com/electron-userland/electron-builder/pull/10694) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7)_
+
+<details><summary>Updated 5 dependencies</summary>
+
+<small>
+
+[`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0) [`605b122`](https://github.com/electron-userland/electron-builder/commit/605b1222652930119b6a4a2d4fe4b698a72d418f) [`a60ad40`](https://github.com/electron-userland/electron-builder/commit/a60ad40e5e5ff0648eac0da5f57667b5bc853826) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7) [`b25f1a7`](https://github.com/electron-userland/electron-builder/commit/b25f1a75de91395ae39f3acbca915034ff946a4c) [`302a9c9`](https://github.com/electron-userland/electron-builder/commit/302a9c94435b203e0fecd4d01e1a69dbd3d9c8fe)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.17`
+- `builder-util-runtime@10.0.0-alpha.16`
+- `dmg-builder@27.0.0-alpha.17`
+- `builder-util@27.0.0-alpha.17`
+- `electron-publish@27.0.0-alpha.17`
+
+</details>
+
+## 27.0.0-alpha.16
+### Patch Changes
+
+- Fix(publish): `electron-builder publish -f` works with a configuration that has a `publish` list: it loaded the configuration and then had it merged into the same file again, which failed validation (JSON, YAML) or crashed with "Converting circular structure to JSON" (a JS config). A `-c` path without a dot (`-c ci/ebconfig`) is read as the configuration file, and an absolute `extends` path without a dot given in the options is too, as one with a dot already was _[`#10630`](https://github.com/electron-userland/electron-builder/pull/10630) [`7fc52ed`](https://github.com/electron-userland/electron-builder/commit/7fc52edab86fada2876e6c0e8879778902f32cac)_
+
+<details><summary>Updated 5 dependencies</summary>
+
+<small>
+
+[`072f05f`](https://github.com/electron-userland/electron-builder/commit/072f05ff4b67f422e8d8d274a199e0072e9e7fe3) [`072f05f`](https://github.com/electron-userland/electron-builder/commit/072f05ff4b67f422e8d8d274a199e0072e9e7fe3) [`0c8138c`](https://github.com/electron-userland/electron-builder/commit/0c8138c578858751263fe0f64a60b421324e06e6) [`d0d4046`](https://github.com/electron-userland/electron-builder/commit/d0d4046bd2a30f57150ecfa2ef615315dcb96619) [`ecf9cd9`](https://github.com/electron-userland/electron-builder/commit/ecf9cd91043a302e2edb173b3afdad93cfb07161) [`d0741a6`](https://github.com/electron-userland/electron-builder/commit/d0741a6b18648ef65ddc579bbb0271621b840a6a) [`18720c1`](https://github.com/electron-userland/electron-builder/commit/18720c18b43880291fcc27af4b1394db710cdacd) [`b7f3480`](https://github.com/electron-userland/electron-builder/commit/b7f3480f28a7d383485332db4320860c9ff8c2ae) [`dbc5014`](https://github.com/electron-userland/electron-builder/commit/dbc5014658d35c93fd0d215091067ce8ea174993) [`7fc52ed`](https://github.com/electron-userland/electron-builder/commit/7fc52edab86fada2876e6c0e8879778902f32cac) [`027550d`](https://github.com/electron-userland/electron-builder/commit/027550d128b5ecba362de994d1539a80441784cc) [`027550d`](https://github.com/electron-userland/electron-builder/commit/027550d128b5ecba362de994d1539a80441784cc) [`afde5b3`](https://github.com/electron-userland/electron-builder/commit/afde5b382c865a9a7ffe238b70ffbc303c6ec982) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8) [`100cf40`](https://github.com/electron-userland/electron-builder/commit/100cf40d45310bff0fc6bf1d52be8136093eb22c) [`476dd91`](https://github.com/electron-userland/electron-builder/commit/476dd91424987f1c603db60cca5466fd8c8a0e4d) [`e9481ec`](https://github.com/electron-userland/electron-builder/commit/e9481ec94b213c48a2d08e07f69edd1faa8e727e)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.16`
+- `builder-util-runtime@10.0.0-alpha.15`
+- `builder-util@27.0.0-alpha.16`
+- `electron-publish@27.0.0-alpha.16`
+- `dmg-builder@27.0.0-alpha.16`
+
+</details>
+
 ## 27.0.0-alpha.15
 ### Minor Changes
 

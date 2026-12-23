@@ -115,10 +115,12 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
 
   /**
    * Merge platform-level options with target-specific config under `key`.
-   * Replaces the manual `deepAssign({}, packager.platformSpecificBuildOptions, config.X)` pattern.
+   * The target-specific config is merged into a copy of the platform-level options (see {@link clonePlainObjects}), so `config.mac`,
+   * `config.win` and `config.linux` keep their values for the other targets of the platform: `pkg.publish` does not change the
+   * `mac.publish` of dmg and zip.
    */
   getOptionsForTarget<T>(key: string): T {
-    return mergeTargetOptions<T>(this.platformSpecificBuildOptions, (this.config as any)[key])
+    return deepAssign({}, clonePlainObjects(this.platformSpecificBuildOptions), (this.config as any)[key] ?? {}) as T
   }
 
   private externalLinkPolicy: Promise<ExternalLinkPolicy> | null = null
@@ -1210,27 +1212,18 @@ export function chooseNotNull<T>(v1: T | Nullish, v2: T | Nullish): T | Nullish 
 }
 
 /**
- * Merge platform-level options (e.g. `config.linux`) with the target-specific overrides (e.g. `config.flatpak`)
- * into a fresh object graph — what {@link PlatformPackager.getOptionsForTarget} does for each target.
- *
- * deepAssign stores a plain object taken from a source into the target by reference, and merging a later source into
- * such a key mutates the stored object itself: without the clone, `flatpak: { metainfo: { validate: false } }` would be
- * merged into `config.linux.metainfo` and leak into every other Linux target. Cloning the platform options first keeps
- * the merge inside objects the result owns. Arrays, class instances and functions are kept by reference, like deepAssign
- * itself keeps them; deepAssign's own aliasing behaviour is unchanged because other callers (e.g. the snap targets)
- * mutate a source object after merging it and rely on the target reflecting that.
+ * Copies the plain objects of `value` recursively, so that a deepAssign merge of the copy with later sources leaves `value` unchanged:
+ * deepAssign stores a plain object taken from a source by reference, and merges a later source into that stored object in place
+ * (other deepAssign callers rely on that, e.g. the snap targets change a source object after merging it). Arrays, class instances
+ * (RegExp, Date, ...), functions and primitives are kept as they are; keys isValidKey rejects and undefined values are left out, as
+ * deepAssign leaves them out.
  */
-export function mergeTargetOptions<T>(platformOptions: any, targetOptions: any): T {
-  return deepAssign({}, clonePlainObjects(platformOptions), targetOptions ?? {}) as T
-}
-
-function clonePlainObjects(value: any): any {
-  if (value == null || typeof value !== "object" || Array.isArray(value)) {
+export function clonePlainObjects(value: any): any {
+  if (value == null) {
     return value
   }
   const proto = Object.getPrototypeOf(value)
   if (proto !== Object.prototype && proto !== null) {
-    // class instance (RegExp, Date, ...) — keep by reference
     return value
   }
   const clone: any = {}

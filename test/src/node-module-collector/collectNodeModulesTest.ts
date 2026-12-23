@@ -1,12 +1,12 @@
 import { afterEach, describe, test, vi } from "vitest"
-import { log } from "builder-util"
+import { InvalidConfigurationError, log } from "builder-util"
 import { TmpDir } from "temp-file"
 import * as fse from "fs-extra"
 import * as path from "path"
 import { collectionMatchesAppDependencies, collectNodeModulesWithLogging, resolveFirstMatchingCollection } from "app-builder-lib/src/util/appFileCopier"
 import { PM } from "app-builder-lib/src/node-module-collector/packageManager"
 import type { NodeModuleInfo } from "app-builder-lib/src/node-module-collector/types"
-import { LogMessageByKey, type ModuleManager } from "app-builder-lib/src/node-module-collector/moduleManager"
+import { assertValidDependencyName, LogMessageByKey, type ModuleManager } from "app-builder-lib/src/node-module-collector/moduleManager"
 import type { PlatformPackager } from "app-builder-lib"
 
 // ---------------------------------------------------------------------------
@@ -341,6 +341,45 @@ describe("resolveFirstMatchingCollection", () => {
     })
     expect(result?.nodeModules.map(m => m.name)).toEqual(NPM_INTERNALS)
     warnSpy.mockRestore()
+  })
+
+  for (const [kind, names] of Object.entries({ matching: ["minimist", "fs-extra"], mismatched: NPM_INTERNALS })) {
+    test(`an invalid dependency name fails the collection at once, though the next search directory returns a ${kind} tree`, async ({ expect }) => {
+      const calls: Array<{ pm: PM; dir: string }> = []
+      const promise = resolveFirstMatchingCollection({
+        pmApproaches: [PM.NPM, PM.TRAVERSAL],
+        searchDirectories: ["/app", "/workspace-root"],
+        dependencies: appDeps,
+        run: async (pm, dir) => {
+          calls.push({ pm, dir })
+          if (dir === "/app") {
+            assertValidDependencyName("../sub", "lib")
+          }
+          return collection(names)
+        },
+      })
+      await expect(promise).rejects.toBeInstanceOf(InvalidConfigurationError)
+      await expect(promise).rejects.toThrow(`Dependency name "../sub" of lib is not a valid package name`)
+      expect(calls).toEqual([{ pm: PM.NPM, dir: "/app" }])
+    })
+  }
+
+  test("a collector's other InvalidConfigurationError is skipped like any collector failure", async ({ expect }) => {
+    // e.g. on Windows, where the package manager is started through PowerShell, PowerShell is not found; TRAVERSAL starts no program
+    const calls: PM[] = []
+    const result = await resolveFirstMatchingCollection({
+      pmApproaches: [PM.NPM, PM.TRAVERSAL],
+      searchDirectories: ["/app"],
+      dependencies: appDeps,
+      run: pm => {
+        calls.push(pm)
+        return pm === PM.NPM
+          ? Promise.reject(new InvalidConfigurationError("powershell is not installed at its default install locations"))
+          : Promise.resolve(collection(["minimist", "fs-extra"]))
+      },
+    })
+    expect(result?.nodeModules.map(m => m.name)).toEqual(["minimist", "fs-extra"])
+    expect(calls).toEqual([PM.NPM, PM.TRAVERSAL])
   })
 
   test("prefers a matching collection over an earlier mismatched fallback across directories", async ({ expect }) => {

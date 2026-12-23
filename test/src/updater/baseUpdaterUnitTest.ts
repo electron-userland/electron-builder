@@ -1,12 +1,14 @@
+import { createHash } from "crypto"
 import * as path from "path"
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest"
 import { CancellationToken } from "electron-updater"
-import { AppImageUpdater, DebUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, type BaseUpdater, type VerifyUpdateFile } from "electron-updater"
+import { AppImageUpdater, AppUpdater, DebUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, type BaseUpdater, type VerifyUpdateFile } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
-import type { InstallOptions } from "electron-updater/src/BaseUpdater"
+import { appImageFileError } from "electron-updater/src/AppImageUpdater"
+import { loggedArgs, type InstallOptions } from "electron-updater/src/BaseUpdater"
 import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
 import type { DownloadExecutorTask } from "electron-updater/src/AppUpdater"
-import { outputFile, pathExists, readFile, stat } from "fs-extra"
+import { chmod, mkdir, outputFile, pathExists, readFile, stat } from "fs-extra"
 import { createVerifyUpdateFileMock, expectVerifyUpdateFileFailure, makeLogger } from "../helpers/updaterTestUtil.js"
 import { CancellationError, hashFile } from "builder-util-runtime"
 
@@ -24,6 +26,42 @@ const stubApp: AppAdapter = {
 }
 
 const installOpts: InstallOptions = { isSilent: false, isForceRunAfter: false, isAdminRightsRequired: false }
+
+// the ELF machines (e_machine) of x64 and arm64 executables
+const EM_X86_64 = 62
+const EM_AARCH64 = 183
+
+/**
+ * An ELF executable of the ELF machine `machine`, as far as the AppImage updater reads it: the ELF magic, the class, the byte order of the
+ * header fields (EI_DATA: 1 little-endian, 2 big-endian) and e_machine at byte 18, then `content`.
+ */
+function elfExecutable(machine: number, byteOrder = 1, content = "AppImage"): Buffer {
+  const header = Buffer.alloc(64)
+  header.write("\x7fELF", 0, "latin1")
+  header.writeUInt8(2, 4)
+  header.writeUInt8(byteOrder, 5)
+  header.writeUInt8(1, 6)
+  if (byteOrder === 2) {
+    header.writeUInt16BE(machine, 18)
+  } else {
+    header.writeUInt16LE(machine, 18)
+  }
+  return Buffer.concat([header, Buffer.from(content)])
+}
+
+// an AppImage the test host runs: of the ELF machine of its arch (the updater compares no machine on other arches)
+const HOST_MACHINE = ({ x64: EM_X86_64, arm64: EM_AARCH64, ia32: 3, arm: 40 } as Record<string, number | undefined>)[process.arch] ?? EM_X86_64
+
+/** Runs the rest of the test as a process of `arch`. */
+function stubProcessArch(arch: string): void {
+  const realArch = Object.getOwnPropertyDescriptor(process, "arch")
+  Object.defineProperty(process, "arch", { ...realArch, value: arch })
+  onTestFinished(() => {
+    if (realArch != null) {
+      Object.defineProperty(process, "arch", realArch)
+    }
+  })
+}
 
 it("handles a failed checkForUpdatesAndNotify background download", async () => {
   const updater = new DebUpdater(null, stubApp)
@@ -167,12 +205,14 @@ describe("AppImageUpdater doInstall APPIMAGE env handling", () => {
 describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  async function setup(dir: string, downloaded: boolean, appImageName = "TestApp.AppImage") {
+  const NEW_APPIMAGE = elfExecutable(HOST_MACHINE, 1, "new")
+
+  async function setup(dir: string, downloaded: boolean, appImageName = "TestApp.AppImage", installer: { name?: string; content?: Buffer } = {}) {
     const appImageFile = path.join(dir, appImageName)
-    const installerPath = path.join(dir, "pending", "TestApp-2.0.0.AppImage")
+    const installerPath = path.join(dir, "pending", installer.name ?? "TestApp-2.0.0.AppImage")
     await outputFile(appImageFile, "old")
     if (downloaded) {
-      await outputFile(installerPath, "new")
+      await outputFile(installerPath, installer.content ?? NEW_APPIMAGE)
     }
     vi.stubEnv("APPIMAGE", appImageFile)
     // a dead AppImage FUSE mount on PATH fails every PATH lookup, as an empty PATH does
@@ -188,7 +228,7 @@ describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
     const dir = await context.tmpDir.createTempDir()
     const { appImageFile, installerPath, install } = await setup(dir, true)
     expect(install()).toBe(true)
-    expect(await readFile(appImageFile, "utf8")).toBe("new")
+    expect(await readFile(appImageFile)).toEqual(NEW_APPIMAGE)
     expect(await pathExists(installerPath)).toBe(false)
     expect(await pathExists(path.join(dir, ".TestApp.AppImage.update"))).toBe(false)
   })
@@ -200,7 +240,7 @@ describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
     updater.on("appimage-filename-updated", renamed)
     expect(install()).toBe(true)
     const newFile = path.join(dir, "TestApp-2.0.0.AppImage")
-    expect(await readFile(newFile, "utf8")).toBe("new")
+    expect(await readFile(newFile)).toEqual(NEW_APPIMAGE)
     expect(await pathExists(appImageFile)).toBe(false)
     expect(renamed).toHaveBeenCalledWith(newFile)
   })
@@ -222,7 +262,7 @@ describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
     const { appImageFile, installerPath, updater, install } = await setup(dir, true)
     const errors = await seedVerifiedDownload(dir, updater, installerPath)
     expect(install()).toBe(true)
-    expect(await readFile(appImageFile, "utf8")).toBe("new")
+    expect(await readFile(appImageFile)).toEqual(NEW_APPIMAGE)
     expect(errors).toEqual([])
   })
 
@@ -239,9 +279,59 @@ describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
   })
 
   it("keeps the installed AppImage when the swap fails", async context => {
-    const { appImageFile, install } = await setup(await context.tmpDir.createTempDir(), false)
+    const dir = await context.tmpDir.getTempDir({ prefix: "appimage-swap" })
+    const { appImageFile, install } = await setup(dir, true, "TestApp-1.0.0.AppImage")
+    // a directory where the new AppImage goes: the rename fails
+    await mkdir(path.join(dir, "TestApp-2.0.0.AppImage"))
     expect(install).toThrow()
     expect(await readFile(appImageFile, "utf8")).toBe("old")
+    expect(await pathExists(path.join(dir, ".TestApp-1.0.0.AppImage.update"))).toBe(false)
+  })
+
+  it.for([
+    { name: "a Windows installer", content: Buffer.from("MZ\x90\x00\x03\x00\x00\x00 TestApp Setup 2.0.0.exe", "latin1") },
+    { name: "an arm64 AppImage", content: elfExecutable(EM_AARCH64) },
+  ])("keeps the installed AppImage of an x64 app when the update is $name, and removes the update", async ({ content }, context) => {
+    stubProcessArch("x64")
+    const dir = await context.tmpDir.getTempDir({ prefix: "appimage-other-arch" })
+    const { appImageFile, installerPath, updater, install } = await setup(dir, true, "TestApp-1.0.0.AppImage", { content })
+    const errors = await seedVerifiedDownload(dir, updater, installerPath)
+    expect(install()).toBe(false)
+    expect(await readFile(appImageFile, "utf8")).toBe("old")
+    expect(await pathExists(path.join(dir, "TestApp-2.0.0.AppImage"))).toBe(false)
+    expect(errors.map(it => (it as any).code)).toEqual(["ERR_UPDATER_INVALID_UPDATE_FILE"])
+    // removed, so that a later install does not try it again
+    expect(await pathExists(installerPath)).toBe(false)
+  })
+
+  it("installs the AppImage executable whatever the mode of the downloaded file", async context => {
+    const dir = await context.tmpDir.getTempDir({ prefix: "appimage-mode" })
+    const { appImageFile, installerPath, install } = await setup(dir, true)
+    // a pending update cached by an earlier launch that lost its executable bit
+    await chmod(installerPath, 0o644)
+    expect(install()).toBe(true)
+    expect((await stat(appImageFile)).mode & 0o777).toBe(0o755)
+  })
+
+  // the name of the update file comes from the update info, or from the update cache for a pending update: the installed AppImage takes it
+  // only when it is the name of an AppImage that is not hidden
+  it.for([".TestApp-2.0.0.AppImage", "TestApp-2.0.0", ".profile"])("installs an update named %j under the name of the installed AppImage", async (installerName, context) => {
+    const dir = await context.tmpDir.getTempDir({ prefix: "appimage-name" })
+    const { appImageFile, install } = await setup(dir, true, "TestApp-1.0.0.AppImage", { name: installerName })
+    expect(install()).toBe(true)
+    expect(await readFile(appImageFile)).toEqual(NEW_APPIMAGE)
+    expect(await pathExists(path.join(dir, installerName))).toBe(false)
+  })
+
+  it("emits an error when the installed AppImage does not start", async context => {
+    const { updater, install } = await setup(await context.tmpDir.getTempDir({ prefix: "appimage-relaunch" }), true)
+    const startError = new Error("spawn ENOEXEC")
+    vi.spyOn(updater as any, "spawnLog").mockRejectedValue(startError)
+    const errors: Array<Error> = []
+    updater.on("error", (error: Error) => errors.push(error))
+    expect(install()).toBe(true)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(errors).toEqual([startError])
   })
 })
 
@@ -414,7 +504,7 @@ describe("BaseUpdater verifyUpdateFile integration", () => {
         captured = taskOptions
         return { updateFile: "" }
       }
-      ;(updater as any).httpExecutor = { download: async (_url: URL, destination: string) => outputFile(destination, "new AppImage bytes") }
+      ;(updater as any).httpExecutor = { download: async (_url: URL, destination: string) => outputFile(destination, elfExecutable(HOST_MACHINE)) }
 
       // @ts-expect-error accessing a protected method
       await updater.doDownloadUpdate({
@@ -474,19 +564,13 @@ describe("BaseUpdater verifyUpdateFile integration", () => {
 })
 
 describe("doDownloadUpdate when the update info has no file for the target", () => {
-  /** NsisUpdater's own rule always picks a file (the first one when there is no .exe), so only a subclass's rule can find none. */
-  class NsisUpdaterWithoutFile extends NsisUpdater {
-    protected findUpdateFile(): null {
-      return null
-    }
-  }
-
+  // each updater takes only a file of its own type: not one of another Linux package type, of another platform, or named without an extension
   const targets: Array<{ extension: string; UpdaterClass: new (options: null, app: AppAdapter) => BaseUpdater; urls: Array<string> }> = [
-    { extension: "AppImage", UpdaterClass: AppImageUpdater, urls: ["TestApp-2.0.0.deb", "TestApp-2.0.0.rpm", "TestApp-2.0.0.pacman"] },
-    { extension: "deb", UpdaterClass: DebUpdater, urls: ["TestApp-2.0.0.AppImage", "TestApp-2.0.0.rpm", "TestApp-2.0.0.pacman"] },
-    { extension: "rpm", UpdaterClass: RpmUpdater, urls: ["TestApp-2.0.0.AppImage", "TestApp-2.0.0.deb", "TestApp-2.0.0.pacman"] },
-    { extension: "pacman", UpdaterClass: PacmanUpdater, urls: ["TestApp-2.0.0.AppImage", "TestApp-2.0.0.deb", "TestApp-2.0.0.rpm"] },
-    { extension: "exe", UpdaterClass: NsisUpdaterWithoutFile, urls: ["TestApp-Setup-2.0.0.exe"] },
+    { extension: "AppImage", UpdaterClass: AppImageUpdater, urls: ["TestApp-2.0.0.deb", "TestApp-2.0.0.rpm", "TestApp-2.0.0.pacman", "TestApp Setup 2.0.0.exe", "TestApp-2.0.0"] },
+    { extension: "deb", UpdaterClass: DebUpdater, urls: ["TestApp-2.0.0.AppImage", "TestApp-2.0.0.rpm", "TestApp-2.0.0.pacman", "TestApp Setup 2.0.0.exe"] },
+    { extension: "rpm", UpdaterClass: RpmUpdater, urls: ["TestApp-2.0.0.AppImage", "TestApp-2.0.0.deb", "TestApp-2.0.0.pacman", "TestApp-2.0.0-mac.zip"] },
+    { extension: "pacman", UpdaterClass: PacmanUpdater, urls: ["TestApp-2.0.0.AppImage", "TestApp-2.0.0.deb", "TestApp-2.0.0.rpm", "TestApp-2.0.0.tar.gz"] },
+    { extension: "exe", UpdaterClass: NsisUpdater, urls: ["TestApp-2.0.0.msi", "TestApp-2.0.0-win.zip"] },
   ]
 
   it.each(targets)(".$extension: rejects with ERR_UPDATER_UPDATE_FILE_NOT_FOUND and downloads nothing", async ({ extension, UpdaterClass, urls }) => {
@@ -495,14 +579,172 @@ describe("doDownloadUpdate when the update info has no file for the target", () 
     const executeDownload = vi.spyOn(updater as any, "executeDownload").mockResolvedValue({ updateFile: "" })
     const files = urls.map(url => ({ url: new URL(`https://example.com/${url}`), info: { url, sha512: `sha512-of-${url}`, size: 1024 } }))
 
-    await expect(
-      (updater as any).doDownloadUpdate({
+    const error = await (updater as any)
+      .doDownloadUpdate({
         updateInfoAndProvider: { info: { version: "2.0.0", files: files.map(it => it.info), path: "", sha512: "", releaseDate: "" }, provider: { resolveFiles: () => files } },
         requestHeaders: {},
         cancellationToken: new CancellationToken(),
         disableDifferentialDownload: true,
       })
-    ).rejects.toMatchObject({ code: "ERR_UPDATER_UPDATE_FILE_NOT_FOUND", message: `No .${extension} file in the files of update 2.0.0` })
+      .then(
+        () => null,
+        (e: Error) => e
+      )
+    expect(error).toMatchObject({ code: "ERR_UPDATER_UPDATE_FILE_NOT_FOUND" })
+    expect(error.message).toMatch(new RegExp(`^No \\.${extension} file in the files of update 2\\.0\\.0`))
+    expect(error.message).toMatch(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#update-file-type$/)
     expect(executeDownload).not.toHaveBeenCalled()
+  })
+})
+
+// An AppImage update replaces the installed AppImage: it is an ELF executable of the machine of the running app (process.arch)
+describe("appImageFileError", () => {
+  const withByte = (file: Buffer, offset: number, value: number) => {
+    const result = Buffer.from(file)
+    result.writeUInt8(value, offset)
+    return result
+  }
+
+  it.for([
+    { name: "an x64 AppImage on x64", arch: "x64", file: elfExecutable(EM_X86_64), isAppImage: true },
+    { name: "an arm64 AppImage on arm64", arch: "arm64", file: elfExecutable(EM_AARCH64), isAppImage: true },
+    { name: "an x64 AppImage whose ELF header is big-endian, on x64", arch: "x64", file: elfExecutable(EM_X86_64, 2), isAppImage: true },
+    { name: "any ELF executable on an arch whose ELF machine is not compared", arch: "riscv64", file: elfExecutable(EM_X86_64), isAppImage: true },
+    { name: "an arm64 AppImage on x64", arch: "x64", file: elfExecutable(EM_AARCH64), isAppImage: false },
+    { name: "an x64 AppImage on arm64", arch: "arm64", file: elfExecutable(EM_X86_64), isAppImage: false },
+    { name: "a Windows installer", arch: "x64", file: Buffer.from("MZ\x90\x00\x03\x00\x00\x00 TestApp Setup 2.0.0.exe", "latin1"), isAppImage: false },
+    { name: "an x64 ELF header without the ELF magic", arch: "x64", file: withByte(elfExecutable(EM_X86_64), 0, 0x4d), isAppImage: false },
+    { name: "an x64 ELF header without a byte order", arch: "x64", file: withByte(elfExecutable(EM_X86_64), 5, 0), isAppImage: false },
+    { name: "a file that ends inside the ELF header", arch: "x64", file: elfExecutable(EM_X86_64).subarray(0, 19), isAppImage: false },
+  ])("$name: $isAppImage", async ({ arch, file, isAppImage }, context) => {
+    const filePath = path.join(await context.tmpDir.getTempDir({ prefix: "appimage-file" }), "TestApp-2.0.0.AppImage")
+    await outputFile(filePath, file)
+    stubProcessArch(arch)
+    const error = appImageFileError(filePath)
+    if (isAppImage) {
+      expect(error).toBeNull()
+    } else {
+      expect(error).toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_FILE" })
+      expect(error?.message).toMatch(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#update-file-type$/)
+    }
+  })
+})
+
+// the update is checked after the download, and before an update cached by an earlier launch is announced as downloaded
+describe("AppImageUpdater download of an update that is not an AppImage for the app's arch", () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  const UPDATE_FILE_NAME = "TestApp-2.0.0.AppImage"
+
+  /** doDownloadUpdate of the AppImage update 2.0.0 whose file holds `content`, with a download that writes it. */
+  function downloadUpdate(cacheDir: string, content: Buffer) {
+    vi.stubEnv("APPIMAGE", "/opt/app/TestApp-1.0.0.AppImage")
+    const updater = new AppImageUpdater(null, stubApp)
+    updater.logger = null
+    const helper = new DownloadedUpdateHelper(cacheDir, makeLogger())
+    ;(updater as any).downloadedUpdateHelper = helper
+    const download = vi.fn((_url: URL, destination: string) => outputFile(destination, content).then(() => destination))
+    ;(updater as any).httpExecutor = { download }
+    const updateDownloaded = vi.fn()
+    updater.on("update-downloaded", updateDownloaded)
+    const { fileInfo, updateInfo } = updateOf(content)
+    const result: Promise<unknown> = (updater as any).doDownloadUpdate({
+      // the download is on the feed's origin: no crossOriginHeaders is asked
+      updateInfoAndProvider: { info: updateInfo, provider: { resolveFiles: () => [fileInfo], feedBaseUrl: new URL("https://example.com/") } },
+      requestHeaders: {},
+      cancellationToken: new CancellationToken(),
+      disableDifferentialDownload: true,
+    })
+    return { result, download, updateDownloaded, updateFile: path.join(helper.cacheDirForPendingUpdate, UPDATE_FILE_NAME) }
+  }
+
+  function updateOf(content: Buffer) {
+    const sha512 = createHash("sha512").update(content).digest("base64")
+    const fileInfo = { url: new URL(`https://example.com/${UPDATE_FILE_NAME}`), info: { url: UPDATE_FILE_NAME, sha512, size: content.length } }
+    return { fileInfo, updateInfo: { version: "2.0.0", files: [fileInfo.info], path: "", sha512: "", releaseDate: "" } }
+  }
+
+  it.for([
+    { name: "a Windows installer", content: Buffer.from("MZ\x90\x00\x03\x00\x00\x00 TestApp Setup 2.0.0.exe", "latin1") },
+    { name: "an arm64 AppImage", content: elfExecutable(EM_AARCH64) },
+  ])("an x64 app does not announce $name as downloaded", async ({ content }, context) => {
+    stubProcessArch("x64")
+    const { result, updateDownloaded, updateFile } = downloadUpdate(await context.tmpDir.getTempDir({ prefix: "appimage-download" }), content)
+    // named by the update's file name, not by the temporary file the download writes
+    await expect(result).rejects.toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_FILE", message: expect.stringContaining(`The update file ${UPDATE_FILE_NAME} is `) })
+    expect(updateDownloaded).not.toHaveBeenCalled()
+    expect(await pathExists(updateFile)).toBe(false)
+  })
+
+  it("an x64 app announces an x64 AppImage as downloaded", async context => {
+    stubProcessArch("x64")
+    const { result, updateDownloaded, updateFile } = downloadUpdate(await context.tmpDir.getTempDir({ prefix: "appimage-download" }), elfExecutable(EM_X86_64))
+    await result
+    expect(updateDownloaded).toHaveBeenCalledTimes(1)
+    expect(await pathExists(updateFile)).toBe(true)
+  })
+
+  it("an x64 app does not announce an arm64 AppImage that an earlier launch cached, and removes it", async context => {
+    stubProcessArch("x64")
+    const cacheDir = await context.tmpDir.getTempDir({ prefix: "appimage-cached" })
+    const content = elfExecutable(EM_AARCH64)
+    // downloaded by an earlier launch: the file and its update-info.json in the pending directory
+    const earlierLaunch = new DownloadedUpdateHelper(cacheDir, makeLogger())
+    const cachedFile = path.join(earlierLaunch.cacheDirForPendingUpdate, UPDATE_FILE_NAME)
+    await outputFile(cachedFile, content)
+    const { fileInfo, updateInfo } = updateOf(content)
+    await earlierLaunch.setDownloadedFile(cachedFile, null, updateInfo, fileInfo, UPDATE_FILE_NAME, true)
+
+    const { result, download, updateDownloaded } = downloadUpdate(cacheDir, content)
+    await expect(result).rejects.toMatchObject({ code: "ERR_UPDATER_INVALID_UPDATE_FILE" })
+    expect(download).not.toHaveBeenCalled()
+    expect(updateDownloaded).not.toHaveBeenCalled()
+    expect(await pathExists(cachedFile)).toBe(false)
+  })
+})
+
+it("loggedArgs joins the arguments with commas and shows one of several lines, such as a script, by its first line", () => {
+  expect(loggedArgs(["-i", "/tmp/a b.deb"])).toBe("-i,/tmp/a b.deb")
+  expect(loggedArgs(["-c", "# install the update\nexit 0\n", "update.deb"])).toBe("-c,# install the update …,update.deb")
+})
+
+describe("AppUpdater.executeDownload without a done step", () => {
+  // BaseUpdater and MacUpdater always pass one; the task type leaves it optional
+  it("finishes the download", async context => {
+    const cacheDir = await context.tmpDir.createTempDir()
+    const helper = new DownloadedUpdateHelper(cacheDir, makeLogger())
+    const updater = new AppImageUpdater(null, stubApp)
+    updater.logger = null
+    // @ts-expect-error accessing a protected property
+    updater.downloadedUpdateHelper = helper
+    updater.verifyUpdateFile = createVerifyUpdateFileMock(() => ({ response: "success" })).mock
+
+    const taskOptions: DownloadExecutorTask = {
+      fileExtension: "AppImage",
+      fileInfo: {
+        url: new URL("https://example.com/TestApp-2.0.0.AppImage"),
+        info: { url: "TestApp-2.0.0.AppImage", sha512: "sha512-of-2.0.0", size: 1024 },
+      },
+      downloadUpdateOptions: {
+        updateInfoAndProvider: {
+          info: { version: "2.0.0", files: [], path: "", sha512: "", releaseDate: "" },
+          // @ts-expect-error the provider only supplies the feed origin for the download headers, so a stub with only that is enough
+          provider: { feedBaseUrl: new URL("https://example.com/") },
+        },
+        requestHeaders: {},
+        cancellationToken: new CancellationToken(),
+      },
+      task: async destinationFile => {
+        await outputFile(destinationFile, "new AppImage bytes")
+      },
+    }
+
+    // AppUpdater's own executeDownload: BaseUpdater's override always adds a done step
+    // @ts-expect-error accessing a protected method
+    const result = await AppUpdater.prototype.executeDownload.call(updater, taskOptions)
+
+    const finalFilePath = path.join(helper.cacheDirForPendingUpdate, "TestApp-2.0.0.AppImage")
+    expect(result).toMatchObject({ updateFile: finalFilePath })
+    expect(await readFile(finalFilePath, "utf8")).toBe("new AppImage bytes")
   })
 })

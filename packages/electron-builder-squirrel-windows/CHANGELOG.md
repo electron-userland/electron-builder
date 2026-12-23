@@ -1,5 +1,60 @@
 # electron-builder-squirrel-windows
 
+## 27.0.0-alpha.18
+### Major Changes
+
+- Fix(squirrel)!: use `GH_TOKEN` / `GITHUB_TOKEN` for `squirrelWindows.remoteReleases` only when it is `true` or starts with `https://github.com/`; for a repository on another host that needs a token, set `squirrelWindows.remoteToken`. See https://www.electron.build/docs/migration/v27-build-changes#squirrel-remote-releases-token _[`#10718`](https://github.com/electron-userland/electron-builder/pull/10718) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9)_
+
+### Patch Changes
+
+
+<details><summary>Updated 2 dependencies</summary>
+
+<small>
+
+[`2882e00`](https://github.com/electron-userland/electron-builder/commit/2882e00a0daabffab5c69ae7aff4387c50507149) [`aa0c76f`](https://github.com/electron-userland/electron-builder/commit/aa0c76f785b369faaf3b9681ed98b098afb2ecbe) [`48e86c0`](https://github.com/electron-userland/electron-builder/commit/48e86c01640dc7fca5e7a7d7fe0d06dc639812d4) [`86ffee8`](https://github.com/electron-userland/electron-builder/commit/86ffee83e27077bfd5aecc62d227faebbec9382d) [`a2e8bdb`](https://github.com/electron-userland/electron-builder/commit/a2e8bdb1df7720cd9f01fa507192865280eafed6) [`a2e8bdb`](https://github.com/electron-userland/electron-builder/commit/a2e8bdb1df7720cd9f01fa507192865280eafed6) [`f7815ba`](https://github.com/electron-userland/electron-builder/commit/f7815bab0f02f5e5b4c7149abac438086c34d5f7) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791) [`77357aa`](https://github.com/electron-userland/electron-builder/commit/77357aa1357e1bd918d381b7d9eaa689cc45ed0f) [`cee96e5`](https://github.com/electron-userland/electron-builder/commit/cee96e5ebf3a17a3ff78be74e24ca1179f5cef6b) [`b7a993f`](https://github.com/electron-userland/electron-builder/commit/b7a993f550be6f980f1fc1941e496f1b91d3bfd9) [`28421d3`](https://github.com/electron-userland/electron-builder/commit/28421d358eb68f89e5c32140a13a9dab42bda31c) [`d8a892a`](https://github.com/electron-userland/electron-builder/commit/d8a892a975fb8be3df1351fb3ef228dd1b89bfc1)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.18`
+- `builder-util@27.0.0-alpha.18`
+
+</details>
+
+## 27.0.0-alpha.17
+### Patch Changes
+
+
+<details><summary>Updated 2 dependencies</summary>
+
+<small>
+
+[`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0) [`605b122`](https://github.com/electron-userland/electron-builder/commit/605b1222652930119b6a4a2d4fe4b698a72d418f) [`a60ad40`](https://github.com/electron-userland/electron-builder/commit/a60ad40e5e5ff0648eac0da5f57667b5bc853826) [`d731858`](https://github.com/electron-userland/electron-builder/commit/d731858f8da577eaa5d241a41d42e60c766e28f7) [`b25f1a7`](https://github.com/electron-userland/electron-builder/commit/b25f1a75de91395ae39f3acbca915034ff946a4c) [`302a9c9`](https://github.com/electron-userland/electron-builder/commit/302a9c94435b203e0fecd4d01e1a69dbd3d9c8fe)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.17`
+- `builder-util@27.0.0-alpha.17`
+
+</details>
+
+## 27.0.0-alpha.16
+### Patch Changes
+
+
+<details><summary>Updated 2 dependencies</summary>
+
+<small>
+
+[`072f05f`](https://github.com/electron-userland/electron-builder/commit/072f05ff4b67f422e8d8d274a199e0072e9e7fe3) [`072f05f`](https://github.com/electron-userland/electron-builder/commit/072f05ff4b67f422e8d8d274a199e0072e9e7fe3) [`0c8138c`](https://github.com/electron-userland/electron-builder/commit/0c8138c578858751263fe0f64a60b421324e06e6) [`ecf9cd9`](https://github.com/electron-userland/electron-builder/commit/ecf9cd91043a302e2edb173b3afdad93cfb07161) [`d0741a6`](https://github.com/electron-userland/electron-builder/commit/d0741a6b18648ef65ddc579bbb0271621b840a6a) [`18720c1`](https://github.com/electron-userland/electron-builder/commit/18720c18b43880291fcc27af4b1394db710cdacd) [`b7f3480`](https://github.com/electron-userland/electron-builder/commit/b7f3480f28a7d383485332db4320860c9ff8c2ae) [`dbc5014`](https://github.com/electron-userland/electron-builder/commit/dbc5014658d35c93fd0d215091067ce8ea174993) [`7fc52ed`](https://github.com/electron-userland/electron-builder/commit/7fc52edab86fada2876e6c0e8879778902f32cac) [`afde5b3`](https://github.com/electron-userland/electron-builder/commit/afde5b382c865a9a7ffe238b70ffbc303c6ec982) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8) [`100cf40`](https://github.com/electron-userland/electron-builder/commit/100cf40d45310bff0fc6bf1d52be8136093eb22c) [`476dd91`](https://github.com/electron-userland/electron-builder/commit/476dd91424987f1c603db60cca5466fd8c8a0e4d) [`e9481ec`](https://github.com/electron-userland/electron-builder/commit/e9481ec94b213c48a2d08e07f69edd1faa8e727e)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.16`
+- `builder-util@27.0.0-alpha.16`
+
+</details>
+
 ## 27.0.0-alpha.15
 ### Patch Changes
 

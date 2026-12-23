@@ -34,7 +34,10 @@ export interface SquirrelWindowsOptions extends TargetSpecificOptions {
   readonly remoteReleases?: string | boolean | null
 
   /**
-   * Authentication token for remote updates
+   * Authentication token for remote updates, for a `remoteReleases` repository on any host.
+   *
+   * If unset, `GH_TOKEN` or `GITHUB_TOKEN` is used when `remoteReleases` is `true` or starts with `https://github.com/`.
+   * For a repository on another host that needs a token, such as GitHub Enterprise, set this option.
    */
   readonly remoteToken?: string | null
 

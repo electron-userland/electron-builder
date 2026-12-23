@@ -2,7 +2,7 @@ import { serializeToYaml, type TmpDir } from "builder-util"
 import { GenericServerOptions } from "builder-util-runtime"
 import { createHash } from "crypto"
 import { MacUpdater } from "electron-updater"
-import { ProviderPlatform } from "electron-updater/src/providers/Provider"
+import { ProviderPlatform, UPDATE_FILE_TYPE_HINT } from "electron-updater/src/providers/Provider"
 import { EventEmitter } from "events"
 import fsExtra from "fs-extra"
 import * as http from "http"
@@ -163,6 +163,34 @@ test.ifMac("mac updates", async ({ expect, tmpDir }) => {
     await assertThat(expect, updateFile).isFile()
     expect(actualEvents).toMatchSnapshot()
   } finally {
+    close()
+  }
+})
+
+test.ifMac("mac update proxy server answers a request without a URL with 404", async ({ expect, tmpDir }) => {
+  const mockNativeUpdater = new TestNativeUpdater()
+  mockForNodeRequire("electron", { autoUpdater: mockNativeUpdater })
+
+  const { port, close } = await serveMacUpdate(tmpDir, "mac-updater-no-url-test")
+  const updater = new MacUpdater(undefined, await createTestAppAdapter())
+  try {
+    updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+      provider: "generic",
+      url: `http://127.0.0.1:${port}`,
+    })
+    tuneTestUpdater(updater)
+    ;(updater as any)._testOnlyOptions.platform = process.platform
+    const updateCheckResult = await updater.checkForUpdates()
+    await updateCheckResult?.downloadPromise
+
+    // http.Server always sets the URL; the proxy must not depend on it. With valid credentials, so that the request gets past the auth check
+    const statusCodes: Array<number> = []
+    const response = { writeHead: (statusCode: number) => statusCodes.push(statusCode), end: () => {} }
+    const request = { url: undefined, method: "GET", headers: { authorization: mockNativeUpdater.feedHeaders.Authorization } }
+    ;(updater as any).server.emit("request", request, response)
+    expect(statusCodes).toEqual([404])
+  } finally {
+    ;(updater as any).closeServerIfExists()
     close()
   }
 })
@@ -367,7 +395,7 @@ test.ifMac("a mac update without a zip names the files without their query", asy
       (e: Error & { code?: string }) => e
     )
     expect(error?.code).toBe("ERR_UPDATER_ZIP_FILE_NOT_FOUND")
-    expect(error?.message).toBe("ZIP file not provided: https://cdn.example.com/TestApp-1.1.0.dmg")
+    expect(error?.message).toBe(`ZIP file not provided: https://cdn.example.com/TestApp-1.1.0.dmg. ${UPDATE_FILE_TYPE_HINT}`)
   } finally {
     server.close()
   }

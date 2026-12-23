@@ -1,4 +1,6 @@
 import { decodeCscLinkBase64, decodeStrictBase64, InvalidConfigurationError, loadCscLink } from "builder-util"
+import * as fs from "fs/promises"
+import * as path from "path"
 
 // deterministic bytes whose base64 uses the whole alphabet, '+' and '/' included; long enough (> 2048 chars) to be read as base64
 const certificate = Buffer.from(Array.from({ length: 2000 }, (_, i) => (i * 131 + 7) % 256))
@@ -92,5 +94,29 @@ describe("loadCscLink", () => {
 
   test("rejects an invalid base64 value with an InvalidConfigurationError", async ({ expect }) => {
     await expect(loadCscLink(`'${certificateBase64}'`, undefined)).rejects.toBeInstanceOf(InvalidConfigurationError)
+  })
+
+  test("reads a file", async ({ expect, tmpDir }) => {
+    const dir = await tmpDir.getTempDir({ prefix: "csc" })
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, "login.txt"), "store credentials")
+    await expect(loadCscLink("login.txt", dir)).resolves.toBe("store credentials")
+  })
+
+  // a value that is not read as base64 is read as a path, and can be a credential (a Snap Store login that is not base64)
+  test("rejects a path that is missing, a directory or relative without a base directory, without showing the value", async ({ expect, tmpDir }) => {
+    const dir = await tmpDir.getTempDir({ prefix: "csc" })
+    await fs.mkdir(dir, { recursive: true })
+    const failure = (link: string, resourcesDir: string | undefined) =>
+      loadCscLink(link, resourcesDir).then(
+        () => null,
+        (e: unknown) => e as Error
+      )
+    const missing = await failure("STORE_LOGIN_SECRET", dir)
+    expect(missing).toBeInstanceOf(InvalidConfigurationError)
+    expect(missing?.message).toBe("A cscLink or SNAP_CSC_LINK value is not a base64 value or a path to a file (ENOENT; the value is not shown)")
+    expect(missing?.stack).not.toMatch(/SECRET/)
+    expect((await failure(dir, undefined))?.message).toMatch(/^A cscLink or SNAP_CSC_LINK value is not a base64 value or a path to a file \(E[A-Z]+; the value is not shown\)$/)
+    expect((await failure("STORE_LOGIN_SECRET", undefined))?.message).toBe("CSC link is a relative path but no resourcesDir provided (the link is not shown)")
   })
 })

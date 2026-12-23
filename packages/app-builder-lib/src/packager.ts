@@ -8,10 +8,10 @@ import {
   getArtifactArchName,
   InvalidConfigurationError,
   log,
+  mapConcurrently,
   MAX_FILE_REQUESTS,
   orNullIfFileNotExist,
   sanitizeDirPath,
-  safeStringifyJson,
   serializeToYaml,
   TmpDir,
 } from "builder-util"
@@ -32,7 +32,7 @@ import { Metadata } from "./options/metadata.js"
 import { ArtifactBuildStarted, ArtifactCreated, PackagerOptions, PlannedTargets } from "./packagerApi.js"
 import { PlatformPackager } from "./platformPackager.js"
 import { addTargetsForPlatform, createTargets, NoOpTarget, PlatformBuildPlan, resolvePlatformBuildPlan, resolveTargetNames } from "./targets/targetFactory.js"
-import { computeDefaultAppDirectory, getConfig, validateConfiguration } from "./util/config/config.js"
+import { computeDefaultAppDirectory, getConfig, safeStringifyConfig, validateConfiguration } from "./util/config/config.js"
 import { assertNoRemovedEnvVars } from "./util/flags.js"
 import { expandMacro } from "./util/macroExpander.js"
 import { electronUpdaterRequirements } from "./util/electronUpdaterCompatibility.js"
@@ -43,7 +43,6 @@ import { resolveFunction } from "./util/resolve.js"
 import { installOrRebuild, nodeGypRebuild, resolveBuildFromSource } from "./util/installOrRebuild.js"
 import { PACKAGE_VERSION } from "./version.js"
 import { AsyncEventEmitter, HandlerType } from "./util/asyncEventEmitter.js"
-import asyncPool from "tiny-async-pool"
 import { determinePackageManagerEnv, PM } from "./node-module-collector/index.js"
 import _fsExtra from "fs-extra"
 const { chmod, mkdirs, outputFile } = _fsExtra
@@ -429,9 +428,11 @@ export class Packager {
     }
     // per platform the build targets, which writes update files for its own range
     const updaterRequirements = electronUpdaterRequirements(configuration, resolveTargetNames(builtTargets, configuration))
-    checkMetadata(this.metadata, this.devMetadata, appPackageFile, devPackageFile, projectDir, updaterRequirements)
-
+    // the configuration is validated first: its extraMetadata is already merged into the metadata, so checkMetadata would
+    // otherwise report an extraMetadata.build or extraMetadata.directories key as a package.json problem
     await validateConfiguration(configuration, this.debugLogger)
+
+    checkMetadata(this.metadata, this.devMetadata, appPackageFile, devPackageFile, projectDir, updaterRequirements)
 
     this._configuration = configuration
     this._devMetadata = devMetadata
@@ -699,7 +700,7 @@ export class Packager {
       }
     }
 
-    await asyncPool(poolCount, packPromises, async it => {
+    await mapConcurrently(poolCount, packPromises, async it => {
       if (this.cancellationToken.cancelled) {
         return
       }
@@ -846,10 +847,7 @@ export interface BuildResult {
   readonly configuration: Configuration
 }
 
+/** The configuration for `builder-effective-config.yaml` and the debug log, with the secrets safeStringifyConfig recognizes masked. */
 function getSafeEffectiveConfig(configuration: Configuration): string {
-  const o = JSON.parse(safeStringifyJson(configuration))
-  if (o.cscLink != null) {
-    o.cscLink = "<hidden by builder>"
-  }
-  return serializeToYaml(o, true)
+  return serializeToYaml(JSON.parse(safeStringifyConfig(configuration)), true)
 }

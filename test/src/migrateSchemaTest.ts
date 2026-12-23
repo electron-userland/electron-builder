@@ -9,6 +9,7 @@ import {
   INSECURE_FEED_ADVISORY,
   INCLUDE_PDB_CHANGES,
   includePdbManualStep,
+  LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
   migrateConfig,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
@@ -1402,6 +1403,46 @@ describe("migrateConfig — toolsets", () => {
     const withEntries = { toolsets: { executables: { mono: "file:///opt/homebrew/bin/mono", pwsh: null } } }
     expect(migrateConfig(withEntries).modified).toBe(false)
   })
+
+  describe("toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14), replaced by toolsets.archive", () => {
+    const removed = { key: "toolsets.linuxToolsMac", description: "removed toolsets.linuxToolsMac (replaced by toolsets.archive in v27)" }
+    const url = "https://downloads.example.com/linux-tools-mac.tar.gz?token=s3cr3t-token"
+
+    test.each<[string, unknown]>([
+      ["a version pin", "1.1.1"],
+      ['"latest"', "latest"],
+      // not with the "pin 0.0.0" note of the other null toolsets: there is no linuxToolsMac to pin
+      ["null", null],
+      ["a custom bundle", { url, checksum: "374cfc092fd1bd1898472df627549ecc165b0d6ba88e82deba085673aec95336" }],
+    ])("removes %s, the key alone in toolsets, with the advisory and without its value", (_name, value) => {
+      const result = migrateConfig({ toolsets: { linuxToolsMac: value } })
+      expect(result.migrated).toEqual({ toolsets: {} })
+      expect(result.changes).toEqual([removed])
+      expect(result.warnings).toEqual([])
+      expect(result.advisories).toEqual([LINUX_TOOLS_MAC_ADVISORY])
+      expect(result.modified).toBe(true)
+      expect(JSON.stringify(result)).not.toContain(url)
+    })
+
+    test("removes it next to other toolsets, which are migrated as usual", () => {
+      const result = migrateConfig({ toolsets: { appimage: "1.2.0", linuxToolsMac: "1.1.1", nsis: null, archive: "system", executables: null } })
+      expect(result.migrated).toEqual({ toolsets: { appimage: "1.2.1", archive: "system", executables: null } })
+      expect(result.changes.map(it => it.key)).toEqual(["toolsets.linuxToolsMac", "toolsets.nsis", "toolsets.appimage"])
+      expect(result.changes[0]).toEqual(removed)
+      expect(result.advisories).toEqual([LINUX_TOOLS_MAC_ADVISORY])
+    })
+
+    test("the advisory names toolsets.archive and ends with the config-changes section the build error links", () => {
+      expect(LINUX_TOOLS_MAC_ADVISORY).toMatch(/^toolsets\.linuxToolsMac detected\. In v27, toolsets\.archive replaces the linux-tools-mac bundle/)
+      expect(LINUX_TOOLS_MAC_ADVISORY.endsWith(" See https://www.electron.build/docs/migration/v27-config-changes#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive")).toBe(true)
+      const doc = readFileSync(path.join(import.meta.dirname, "../../website/docs/migration/v27-config-changes.md"), "utf8")
+      expect(doc).toContain("{#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive}")
+    })
+
+    test("a config without it gets no advisory", () => {
+      expect(migrateConfig({ toolsets: { archive: "1.0.0", appimage: "1.2.1" } }).advisories).toEqual([])
+    })
+  })
 })
 
 describe("migrateConfig — nativeRebuilder: legacy", () => {
@@ -1607,6 +1648,7 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
     ["asar false with root keys", { asar: false, asarUnpack: ["**/*.node"], disableAsarIntegrity: true, mac: { asar: true } }],
     ["toolsets null / retired pin", { toolsets: { wine: null, nsis: null, winCodeSign: null, appimage: "1.0.2" } }],
     ["withdrawn appimage pin", { toolsets: { appimage: "1.2.0" } }],
+    ["toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14)", { toolsets: { appimage: "1.2.0", linuxToolsMac: "1.1.1" } }],
     ["nativeRebuilder legacy", { nativeRebuilder: "legacy", npmRebuild: false }],
     ["mac null fields", { mac: { type: null, provisioningProfile: null, binaries: null, signIgnore: null, singleArchFiles: null, x64ArchFiles: null, identity: null } }],
     ["electronDownload force", { electronDownload: { force: true, mirrorOptions: { mirror: "https://m/" } } }],

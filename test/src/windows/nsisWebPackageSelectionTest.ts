@@ -34,8 +34,10 @@ async function compile(dir: string, packages: string[], defines: string[], args 
     `OutFile "${installer}"`,
     await fs.readFile(fixture, "utf8"),
   ].join("\n")
+  // Read the script as UTF-8 like NsisTarget does; on Windows, makensis otherwise writes -PPO output in the ANSI code page.
+  const charsets = ["-INPUTCHARSET", "UTF8", ...(process.platform === "win32" ? ["-OUTPUTCHARSET", "UTF8"] : [])]
   // With -WX (the default), undefined package constants must fail compilation, even if the bad branch isn't taken.
-  const { stdout } = await spawnAndWriteWithOutput(makensis.path, [...args, "-"], script, { env: { ...process.env, ...makensis.env } })
+  const { stdout } = await spawnAndWriteWithOutput(makensis.path, [...charsets, ...args, "-"], script, { env: { ...process.env, ...makensis.env } })
   return { installer, stdout }
 }
 
@@ -76,36 +78,41 @@ for (const incomplete of [false, true]) {
       const noPackageFile = script.indexOf("pop $packageFile") + 1
       const notUpdated = /^StrCmp "\$R9" "true" `` `(\w+)`$/.exec(script[noPackageFile + 4])?.[1]
       expect(notUpdated).toBeDefined()
-      expect(script.slice(noPackageFile, noPackageFile + 9)).toEqual([
+      expect(script.slice(noPackageFile, noPackageFile + 8)).toEqual([
         expect.stringMatching(/^StrCmp `\$packageFile` `` `` `\w+`$/),
         "push `updated`",
         "StdUtils::TestParameter /NOUNLOAD",
         "pop $R9",
         `StrCmp "$R9" "true" \`\` \`${notUpdated}\``,
-        'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted.',
-        'https://www.electron.build/docs/migration/v27-runtime-changes#an-nsis-web-installer-started-as-an-update-needs-a-package-file" /SD IDOK',
+        'MessageBox MB_OK|MB_ICONSTOP "This web installer was started as an update without a package file (--package-file). Installation aborted." /SD IDOK',
         "SetErrorLevel 2",
         "Quit",
       ])
-      expect(script[noPackageFile + 9]).toBe(`${notUpdated}:`)
-      const lookup = script.findIndex(line => line.startsWith("IfFileExists `$packageFile`"))
+      expect(script[noPackageFile + 8]).toBe(`${notUpdated}:`)
+      const lookup = script.findIndex(line => line.startsWith("IfFileExists `$packageFile` `` "))
+      // An explicit --package-file goes to the copy whether it exists or not: one that does not exist fails the copy, which aborts
+      // below.
+      const toCopy = /^Goto (\w+)/.exec(script[lookup - 2])?.[1]
+      expect(toCopy).toBeDefined()
+      expect(script[lookup - 3]).toMatch(/^StrCmp `\$isPackageFileExplicitlySpecified` `true` `` `\w+`$/)
+      expect(script[lookup + 1]).toBe(`${toCopy}:`)
       // Messages name the local package (adjacent, explicit), not the installer's copy of it.
       expect(script.slice(0, lookup).filter(line => line.startsWith("StrCpy $4 "))).toEqual(['StrCpy $4 "$packageFile"', 'StrCpy $4 "$packageFile"'])
 
       // A local package is copied before anything else is done with it. A failed copy of an explicit --package-file aborts the
       // installation; a package found next to the installer that cannot be copied is ignored and the package is downloaded instead.
       const staged = 'StrCpy $packageFile "$PLUGINSDIR\\package-staged.7z"'
-      const copied = /^IntCmp `\$0` `0` `` `(\w+)` `\1`$/.exec(script[lookup + 4])?.[1]
-      const notExplicit = /^StrCmp `\$isPackageFileExplicitlySpecified` `true` `` `(\w+)`$/.exec(script[lookup + 5])?.[1]
+      const copied = /^IntCmp `\$0` `0` `` `(\w+)` `\1`$/.exec(script[lookup + 5])?.[1]
+      const notExplicit = /^StrCmp `\$isPackageFileExplicitlySpecified` `true` `` `(\w+)`$/.exec(script[lookup + 6])?.[1]
       expect(copied).toBeDefined()
       expect(notExplicit).toBeDefined()
-      expect(script.slice(lookup + 1, script.indexOf(staged) + 1)).toEqual([
+      expect(script.slice(lookup + 2, script.indexOf(staged) + 1)).toEqual([
         'Push "$PLUGINSDIR\\package-staged.7z"',
         'Push "$packageFile"',
         "System::Call 'kernel32::CopyFileW(w s, w s, i 1) i .r0'",
         `IntCmp \`$0\` \`0\` \`\` \`${copied}\` \`${copied}\``,
         `StrCmp \`$isPackageFileExplicitlySpecified\` \`true\` \`\` \`${notExplicit}\``,
-        'MessageBox MB_OK|MB_ICONSTOP "Package file $4 cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK',
+        'MessageBox MB_OK|MB_ICONSTOP "Package file $4 does not exist or cannot be copied to $PLUGINSDIR. Installation aborted." /SD IDOK',
         "SetErrorLevel 2",
         "Quit",
         `${notExplicit}:`,
@@ -115,6 +122,17 @@ for (const incomplete of [false, true]) {
         `${copied}:`,
         staged,
       ])
+      // The package checks abort the installation.
+      const abort = (message: string) => {
+        const index = script.indexOf(message)
+        return index === -1 ? [] : script.slice(index, index + 3)
+      }
+      const notInPackages = 'MessageBox MB_OK|MB_ICONSTOP "Package file $4 doesn\'t match any package of this installer (checksum $3). Installation aborted." /SD IDOK'
+      expect(abort(notInPackages)).toEqual(allowUnverified ? [] : [notInPackages, "SetErrorLevel 2", "Quit"])
+      const downloadMismatch =
+        'MessageBox MB_OK|MB_ICONSTOP "Package downloaded from $packageUrl doesn\'t match this installer — expected checksum $1, actual $3. Installation aborted." /SD IDOK'
+      expect(abort(downloadMismatch)).toEqual(incomplete && !allowUnverified ? [downloadMismatch, "SetErrorLevel 2", "Quit"] : [])
+
       // the download that follows starts right after the label
       const downloadLabel = script.indexOf("web_package_download:")
       expect(downloadLabel).toBeGreaterThan(script.indexOf(staged))
@@ -149,9 +167,9 @@ for (const incomplete of [false, true]) {
       const checkOrExit = /^(quit|seterrorlevel|messagebox|inetc::get|stdutils::hashfile|system::call)\b/i
       expect(script.slice(uninstalled + 1).filter(line => checkOrExit.test(line))).toEqual(["SetErrorLevel 0", "Quit"])
 
-      // Every abort before the uninstall exits with code 2: an update without --package-file, a failed copy, an explicit package that
-      // doesn't match (unless unverified packages are allowed), a download cancelled with or without proxy, a failed download and a
-      // versioned download that doesn't match.
+      // Every abort before the uninstall exits with code 2: an update without --package-file, a failed copy (also of an explicit
+      // --package-file that does not exist), an explicit package that doesn't match (unless unverified packages are allowed), a download
+      // cancelled with or without proxy, a failed download and a versioned download that doesn't match.
       const aborts = script.slice(0, uninstalled).flatMap((line, index) => (/^quit$/i.test(line) ? [index] : []))
       expect(aborts).toHaveLength(5 + (allowUnverified ? 0 : 1) + (incomplete && !allowUnverified ? 1 : 0))
       expect(aborts.map(index => script[index - 1])).toEqual(aborts.map(() => "SetErrorLevel 2"))
@@ -426,10 +444,10 @@ for (const { packages, expected, completeUrl, allowUnverified, nsis } of [
       await expectRefused(run("ARM64", explicit))
       expect(requests).toEqual([])
 
-      // A missing explicit file must still select the correct download independently.
+      // A missing explicit file aborts the installation without a download, even if unverified packages are allowed.
       await fs.rmdir(explicit)
-      await run("ARM64", explicit)
-      expect(requests).toEqual([`/app-${expected[2]}.7z`])
+      await expectRefused(run("ARM64", explicit))
+      expect(requests).toEqual([])
 
       // An update (--updated) without --package-file aborts the installation without downloading the package.
       requests.length = 0

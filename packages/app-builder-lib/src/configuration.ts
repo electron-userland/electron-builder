@@ -449,6 +449,8 @@ export interface CommonConfiguration {
    * Useful for injecting build-time metadata (e.g., a git commit hash or CI build URL) that
    * should be readable at runtime via `require('./package.json')` or `import.meta.url`.
    *
+   * A `build` or `directories` key here fails the build: set build configuration in the electron-builder config (or with `-c`) instead.
+   *
    * @example
    * ```json
    * { "extraMetadata": { "commitHash": "abc1234", "buildDate": "2025-01-01" } }
@@ -792,7 +794,7 @@ export interface ToolsetConfig {
    * Available versions:
    * | Version | WiX version | Notes |
    * |---------|-------------|-------|
-   * | `"0.0.0"` | 4.0.0.5512 (preview) | Legacy bundle (pre-v27). An `arm64` app is packaged in an `x64` MSI, because this toolset has no `arm64` |
+   * | `"0.0.0"` | 4.0.0.5512 (preview) | Legacy bundle (pre-v27). Has no `arm64`: an `arm64` `msi` or `msiWrapped` build fails (https://www.electron.build/docs/migration/v27-build-changes#msi-arm64-requires-wix-3) |
    * | `"2.0.0"` | 3.14.1 | Builds a native `arm64` MSI for `arm64` |
    *
    * The `.wxs` project uses the WiX 3 schema with `"2.0.0"`: an `msiProjectCreated` hook that inserts elements of a WiX 4

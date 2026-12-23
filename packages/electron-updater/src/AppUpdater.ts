@@ -1,5 +1,14 @@
 import { createRequire } from "node:module"
-import { blockMapV2ToV3Keys, decodeBlockMapV3, filterHeaders, isBlockMapV3, LogLimiter, toBlockMap, urlWithoutQuery } from "builder-util-runtime/internal"
+import {
+  blockMapV2ToV3Keys,
+  decodeBlockMapV3,
+  filterHeaders,
+  isBlockMapV3,
+  LogLimiter,
+  queryParameterNamesForLog,
+  toBlockMap,
+  urlWithoutQuery,
+} from "builder-util-runtime/internal"
 import {
   AllPublishOptions,
   asArray,
@@ -21,6 +30,7 @@ import {
   retry,
   collectManifestSignatures,
   normalizePublicKeyList,
+  parsePublicKey,
   verifyManifestSignatures,
   type LimitedLogger,
 } from "builder-util-runtime"
@@ -39,19 +49,20 @@ import { ElectronAppAdapter } from "./ElectronAppAdapter.js"
 import { ElectronHttpExecutor, getNetSession, LoginCallback } from "./electronHttpExecutor.js"
 import { GenericProvider } from "./providers/GenericProvider.js"
 import { createClient, isUrlProbablySupportMultiRangeRequests } from "./providerFactory.js"
-import { acceptHeaderOf, feedBaseUrlOf, Provider, ProviderPlatform, ProviderRuntimeOptions } from "./providers/Provider.js"
+import { acceptHeaderOf, feedBaseUrlOf, Provider, ProviderPlatform, ProviderRuntimeOptions, UPDATE_FILE_TYPE_HINT } from "./providers/Provider.js"
 import type { TypedEmitter } from "tiny-typed-emitter"
 type Session = Electron.Session
 import type { AuthInfo } from "electron"
 import { gunzipSync } from "zlib"
-import { blockMapSizeLimit, DifferentialDownloaderOptions, ERR_UPDATER_INVALID_BLOCKMAP } from "./differentialDownloader/DifferentialDownloader.js"
+import { blockMapSizeLimit, DifferentialDownloaderOptions, ERR_UPDATER_INVALID_BLOCKMAP, getBlockMapEnd } from "./differentialDownloader/DifferentialDownloader.js"
 import { GenericDifferentialDownloader } from "./differentialDownloader/GenericDifferentialDownloader.js"
 import { fetchBlockMapV3 } from "./differentialDownloader/blockMapV3Fetcher.js"
-import { nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
+import { NoOpLogger, nonThrowingAppLogger, nonThrowingLogger, throwIfCancelled } from "./util.js"
 import {
   AutoInstallEvent,
   CrossOriginHeadersCallback,
   DOWNLOAD_PROGRESS,
+  InstallPendingUpdateOptions,
   Logger,
   QuitAndInstallOptions,
   ResolvedUpdateFileInfo,
@@ -75,6 +86,24 @@ const DEFAULT_VERIFY_UPDATE_FILE: VerifyUpdateFile = _params => Promise.resolve(
 const LOGIN_MIGRATION_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#update-credentials-stay-on-the-feeds-origin"
 
 const CROSS_ORIGIN_HEADERS_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#cross-origin-headers"
+
+const SIGNED_MANIFESTS_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
+
+const UNREADABLE_MANIFEST_KEY_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key"
+
+/** Whether an `updateManifestPublicKey` value has a type that can hold a key: a string or a list of strings. */
+function isPublicKeyText(value: unknown): value is string | Array<string> {
+  return typeof value === "string" || (Array.isArray(value) && value.every((it: unknown) => typeof it === "string"))
+}
+
+/** `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY` for an `updateManifestPublicKey` (`where`) that holds no key. Names what the value is, never the value: it is meant to be a key. */
+function noManifestPublicKeyError(where: string, value: unknown): Error {
+  const what = isPublicKeyText(value) ? "empty" : Array.isArray(value) ? "a list with an entry that is not a string" : `of type ${typeof value}`
+  return newError(
+    `${where} holds no key: it must be a string with a public key (PEM or base64 SPKI), or a list of such strings, but it is ${what}. Refusing to update. See ${UNREADABLE_MANIFEST_KEY_DOCS}`,
+    "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY"
+  )
+}
 
 /** `ERR_UPDATER_CROSS_ORIGIN_HEADERS_NOT_CONFIGURED`, for `subject`: what needs `autoUpdater.crossOriginHeaders`. */
 function crossOriginHeadersNotConfiguredError(subject: string): Error {
@@ -241,9 +270,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * On macOS this resolves to `false`: Squirrel.Mac already stages downloaded updates natively and applies them when
    * the app is relaunched after quit, so there is no pending-install state managed by electron-updater.
    *
+   * @param options See {@link InstallPendingUpdateOptions}. By default the installer runs silently and relaunches the app.
    * @returns `true` if a pending update was validated and its installation was initiated (the app will quit).
    */
-  installPendingUpdateIfAvailable(): Promise<boolean> {
+  installPendingUpdateIfAvailable(options?: InstallPendingUpdateOptions): Promise<boolean> {
     this.log.info("installPendingUpdateIfAvailable is not supported by this updater implementation, skipping")
     return Promise.resolve(false)
   }
@@ -257,7 +287,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * *GitHub provider only.* Whether to allow update to pre-release versions. Defaults to `true` if application version contains prerelease components (e.g. `0.12.1-alpha.1`, here `alpha` is a prerelease component), otherwise `false`.
    *
-   * If `true`, downgrade will be allowed (`allowDowngrade` will be set to `true`).
+   * It does not change `allowDowngrade`. Other providers ignore it.
+   * See https://www.electron.build/docs/tutorials/release-using-channels
    */
   allowPrerelease = false
 
@@ -270,7 +301,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * Whether to allow version downgrade (when a user from the beta channel wants to go back to the stable channel).
    *
-   * Taken in account only if channel differs (pre-release version component in terms of semantic versioning).
+   * When `true`, an update with a lower version than the running app is installed, from any channel; a signed update manifest does not prevent it.
+   * Setting `channel` turns this on.
+   * See https://www.electron.build/docs/features/signed-update-manifests#what-a-signed-manifest-does-not-cover
    *
    * @default false
    */
@@ -400,7 +433,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * Set the update channel. Overrides `channel` in the update configuration.
    *
-   * `allowDowngrade` will be automatically set to `true`. If this behavior is not suitable for you, simple set `allowDowngrade` explicitly after.
+   * Also sets `allowDowngrade` to `true`; set `allowDowngrade = false` after it to refuse downgrades.
+   * See https://www.electron.build/docs/features/signed-update-manifests#what-a-signed-manifest-does-not-cover
    */
   set channel(value: string | null) {
     if (value != null) {
@@ -445,12 +479,16 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   /**
    * The Ed25519 public key(s) (PEM or base64 SPKI) trusted to have signed the update manifest — the
    * install's trust list. A single string or an array of keys; a manifest is accepted when any listed key
-   * validates one of its signatures. When set (non-empty), overrides the `updateManifestPublicKey` value
-   * embedded in `app-update.yml`.
+   * validates one of its signatures. When it holds a key, overrides the `updateManifestPublicKey` value
+   * embedded in `app-update.yml`; `null` or `undefined`, an empty or blank string, and an array of such strings count as not set.
+   * Any other value, such as the `Buffer` that `fs.readFileSync` returns for a key file or a `KeyObject`, fails the update check. So does
+   * a key that is not an Ed25519 public key, such as a private key, even next to a key that would verify the manifest.
    *
    * When at least one key is available (here or in config) the manifest signature is enforced and a
-   * download will not start unless verification succeeds. When no key is available, verification is
-   * skipped (opt-in) and a one-time warning is logged.
+   * download will not start unless verification succeeds. When no key is available (none here, and no
+   * `app-update.yml` or none in it), verification is skipped and a one-time warning is logged. An `app-update.yml`
+   * that cannot be read for any reason other than not existing, or that does not parse to a mapping, fails the update check, and so does one
+   * whose `updateManifestPublicKey` holds no key, or a key that is not an Ed25519 public key.
    */
   updateManifestPublicKey: string | Array<string> | null = null
 
@@ -961,10 +999,18 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * Verifies the Ed25519 signature(s) embedded in the update manifest against the configured trust list.
+   * Verifies the Ed25519 signature(s) embedded in the update manifest against the configured trust list:
+   * `updateManifestPublicKey` when it holds a key, else `updateManifestPublicKey` of the update config (`app-update.yml`).
    * Provider-agnostic: runs for every provider since it operates on the resolved `UpdateInfo`.
    *
-   * - No public key configured → verification skipped (opt-in phase), warns once.
+   * - An `updateManifestPublicKey` that is not a string or a list of strings (a `Buffer`, a `KeyObject`, ...) → throws
+   *   ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY.
+   * - No key in either: no update config file (ENOENT), or a config without `updateManifestPublicKey` → verification skipped, warns once.
+   * - An update config that cannot be read for any other reason, or that does not parse to a mapping → throws ERR_UPDATER_UPDATE_CONFIG_UNREADABLE.
+   * - A config `updateManifestPublicKey` that holds no key (empty, or not a string or list of strings) → throws
+   *   ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY.
+   * - A trusted key, from either place, that is not an Ed25519 public key → throws ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY naming its
+   *   position (a private key: the error of `parsePublicKey`), whatever the manifest, even next to a key that would verify it.
    * - Key(s) configured, manifest carries no signature at all → throws ERR_UPDATER_MANIFEST_NOT_SIGNED.
    * - Key(s) configured, no trusted key validates any signature → throws ERR_UPDATER_MANIFEST_SIGNATURE_INVALID.
    *
@@ -976,31 +1022,77 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * Resolves to `true` when a trusted key verified the manifest, `false` when verification was skipped (no key configured).
    */
   private async verifyManifestSignature(info: UpdateInfo): Promise<boolean> {
+    // a plain property, which JavaScript can set to anything, such as the Buffer of a key file
+    const runtimeKey: unknown = this.updateManifestPublicKey
+    if (runtimeKey != null && !isPublicKeyText(runtimeKey)) {
+      throw noManifestPublicKeyError("autoUpdater.updateManifestPublicKey", runtimeKey)
+    }
     let trustedKeys = normalizePublicKeyList(this.updateManifestPublicKey)
+    // where the trusted keys come from, for the errors
+    let where = "autoUpdater.updateManifestPublicKey"
     if (trustedKeys.length === 0) {
+      let config: unknown = null
+      // why the keys the update config may hold are unknown
+      let unreadable: string | null = null
       try {
-        trustedKeys = normalizePublicKeyList((await this.configOnDisk.value)?.updateManifestPublicKey)
-      } catch (e: any) {
-        // app-update.yml is read elsewhere too; a missing/unreadable config here just means "no key"
-        if (e.code !== "ENOENT") {
-          this.log.warn(`Cannot read updateManifestPublicKey from update config: ${e.message || e}`)
+        config = await this.configOnDisk.value
+        if (config == null || typeof config !== "object" || Array.isArray(config)) {
+          unreadable = `it is ${config == null ? "empty" : Array.isArray(config) ? "a list" : `of type ${typeof config}`}, not a mapping`
         }
-        trustedKeys = []
+      } catch (e: unknown) {
+        // only a missing update config means that the app embeds no key
+        if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) {
+          unreadable = e instanceof Error ? e.message.split("\n", 1)[0] : String(e)
+        }
+      }
+      if (unreadable != null) {
+        throw newError(
+          `The update config (app-update.yml) cannot be read (${unreadable}), so the update manifest keys it may hold are unknown. Refusing to update. See ${UNREADABLE_MANIFEST_KEY_DOCS}`,
+          "ERR_UPDATER_UPDATE_CONFIG_UNREADABLE"
+        )
+      }
+      if (config != null && typeof config === "object" && "updateManifestPublicKey" in config && config.updateManifestPublicKey != null) {
+        where = "updateManifestPublicKey in the update config (app-update.yml)"
+        const configured = config.updateManifestPublicKey
+        trustedKeys = isPublicKeyText(configured) ? normalizePublicKeyList(configured) : []
+        if (trustedKeys.length === 0) {
+          throw noManifestPublicKeyError(where, configured)
+        }
       }
     }
 
     if (trustedKeys.length === 0) {
       this.limitedLogger("manifest-verification-disabled").warn(
-        "update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it."
+        `update manifest signature verification is disabled. Configure updateManifestPublicKey (and sign manifests at build time) to enable it. See ${SIGNED_MANIFESTS_DOCS}`
       )
       return false
     }
 
+    // before the manifest is looked at, every entry must be an Ed25519 public key: one that is not fails the check, also next to an entry that
+    // would verify the manifest
+    const keys = trustedKeys.map((it, index) => {
+      try {
+        return parsePublicKey(it)
+      } catch (e: unknown) {
+        // a private key, which has an error of its own
+        if (e instanceof Error && "code" in e && e.code === "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY") {
+          throw e
+        }
+        throw newError(
+          `${where} holds an entry that is not an Ed25519 public key (PEM or base64 SPKI): entry #${index + 1} of ${trustedKeys.length} (the value is not shown). Every entry must be one. Refusing to update. See ${UNREADABLE_MANIFEST_KEY_DOCS}`,
+          "ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY"
+        )
+      }
+    })
+
     if (collectManifestSignatures(info).length === 0) {
-      throw newError(`Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update.`, "ERR_UPDATER_MANIFEST_NOT_SIGNED")
+      throw newError(
+        `Update manifest for version ${info.version} is not signed, but updateManifestPublicKey is configured. Refusing to update. Sign latest*.yml at build time with the private key that matches updateManifestPublicKey. See ${SIGNED_MANIFESTS_DOCS}`,
+        "ERR_UPDATER_MANIFEST_NOT_SIGNED"
+      )
     }
 
-    const result = verifyManifestSignatures(info, trustedKeys)
+    const result = verifyManifestSignatures(info, keys)
     if (!result.ok) {
       // `reason` is set when the manifest fails the structural checks a signed manifest must pass (e.g. an empty
       // `files` list or control characters in a signed field) — those are rejected before any key is tried.
@@ -1018,7 +1110,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
           : " stagingPercentage is covered by the signature. If it was set or changed after latest*.yml was signed, sign latest*.yml again: " +
             "https://www.electron.build/docs/features/auto-update#staged-rollouts"
       throw newError(
-        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint}`,
+        `Update manifest signature verification failed for version ${info.version}: ${cause}. The update metadata may have been tampered with. Refusing to update.${blockMapUrlHint}${stagingPercentageHint} See ${SIGNED_MANIFESTS_DOCS}`,
         "ERR_UPDATER_MANIFEST_SIGNATURE_INVALID"
       )
     }
@@ -1136,11 +1228,13 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         }).`
       )
       this.emit("update-not-available", updateInfo)
-      return {
-        isUpdateAvailable: false,
-        versionInfo: updateInfo,
-        updateInfo,
-      }
+      return withRemovedVersionInfo(
+        {
+          isUpdateAvailable: false,
+          updateInfo,
+        },
+        this.limitedLogger("removed-version-info")
+      )
     }
 
     this.updateInfoAndProvider = result
@@ -1148,13 +1242,15 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
     const cancellationToken = new CancellationToken()
     //noinspection ES6MissingAwait
-    return {
-      isUpdateAvailable: true,
-      versionInfo: updateInfo,
-      updateInfo,
-      cancellationToken,
-      downloadPromise: this.autoDownload ? this.downloadUpdate(cancellationToken) : null,
-    }
+    return withRemovedVersionInfo(
+      {
+        isUpdateAvailable: true,
+        updateInfo,
+        cancellationToken,
+        downloadPromise: this.autoDownload ? this.downloadUpdate(cancellationToken) : null,
+      },
+      this.limitedLogger("removed-version-info")
+    )
   }
 
   protected onUpdateAvailable(updateInfo: UpdateInfo): void {
@@ -1331,7 +1427,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   // Only names are logged (query parameter names, origins), never values. The headers left off are announced by
   // announceDroppedCrossOriginHeaders; the feed query has no option.
   private announceCrossOriginDownload(url: URL, feedBaseUrl: URL): void {
-    const feedQueryNames = [...new Set(feedBaseUrl.searchParams.keys())]
+    const feedQueryNames = queryParameterNamesForLog(feedBaseUrl.search.slice(1))
     if (feedQueryNames.length !== 0) {
       this.limitedLogger("cross-origin-feed-query").warn(
         `electron-updater adds the feed URL's query string (${feedQueryNames.join(", ")}) only to URLs on the update feed's origin (${feedBaseUrl.origin}): ` +
@@ -1465,7 +1561,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         // The differential downloader re-fetches the old blockmap from the server when no cached one exists.
         await fsExtra.remove(cachedBlockMapFile)
       }
-      await taskOptions.done!({
+      await taskOptions.done?.({
         ...updateInfo,
         downloadedFile: updateFile,
         ...(packageFile == null ? {} : { packageFile }),
@@ -1659,9 +1755,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         return loaded
       }
 
+      const downloadedUpdateHelper = await this.getOrCreateDownloadHelper()
       const downloadOptions: DifferentialDownloaderOptions = {
         newUrl: fileInfo.url,
-        oldFile: path.join(this.downloadedUpdateHelper!.cacheDir, oldInstallerFileName),
+        oldFile: path.join(downloadedUpdateHelper.cacheDir, oldInstallerFileName),
         logger: this.log,
         newFile: installerPath,
         isUseMultipleRangeRequest: provider.isUseMultipleRangeRequest,
@@ -1692,7 +1789,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
       // the cached old block map is read first (no request): when it is a v3 map, only the parts of the new map that changed are
       // fetched (Range requests), else the new map is downloaded in full
-      let oldBlockMapData = await getBlockMapFromCacheDir(this.downloadedUpdateHelper!.cacheDir)
+      let oldBlockMapData = await getBlockMapFromCacheDir(downloadedUpdateHelper.cacheDir)
       if (oldBlockMapData != null && !(await isBlockMapOfFile(oldBlockMapData.map, downloadOptions.oldFile))) {
         // The cached blockmap is replaced when a download finishes, but NSIS replaces the cached installer only when the update is
         // installed. A release that arrives before the previous one is installed therefore finds the pending release's blockmap next
@@ -1726,7 +1823,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         }
       }
       newBlockMapData ??= loadNewBlockMap(await downloadBlockMap(newBlockMapUrl))
-      await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper!.cacheDirForPendingUpdate)
+      await saveBlockMapToCacheDir(newBlockMapData, downloadedUpdateHelper.cacheDirForPendingUpdate)
 
       if (oldBlockMapData == null) {
         if (oldBlockMapUrl == null) {
@@ -1867,36 +1964,6 @@ export async function isBlockMapOfFile(blockMap: unknown, file: string): Promise
   return stat == null || end === stat.size
 }
 
-/** Where the blocks of `blockMap` end, or null if it is not a well-formed blockmap. */
-function getBlockMapEnd(blockMap: unknown): number | null {
-  if (blockMap == null || typeof blockMap !== "object") {
-    return null
-  }
-  const { files } = blockMap as { files?: unknown }
-  if (!Array.isArray(files)) {
-    return null
-  }
-  let end = 0
-  for (const blockMapFile of files) {
-    if (blockMapFile == null || typeof blockMapFile !== "object") {
-      return null
-    }
-    const { offset, sizes, checksums } = blockMapFile as { offset?: unknown; sizes?: unknown; checksums?: unknown }
-    if (typeof offset !== "number" || !Number.isFinite(offset) || offset < 0 || !Array.isArray(sizes) || !Array.isArray(checksums) || checksums.length !== sizes.length) {
-      return null
-    }
-    let fileEnd = offset
-    for (const size of sizes) {
-      if (typeof size !== "number" || !Number.isFinite(size) || size < 0) {
-        return null
-      }
-      fileEnd += size
-    }
-    end = Math.max(end, fileEnd)
-  }
-  return end
-}
-
 /** @internal */
 export function getCacheUpdateFileName(fileInfo: ResolvedUpdateFileInfo, fileExtension: string): string {
   // NodeJS URL doesn't decode automatically
@@ -1906,6 +1973,11 @@ export function getCacheUpdateFileName(fileInfo: ResolvedUpdateFileInfo, fileExt
   // along with values that cannot be represented as a single portable filename.
   if (fileName.length === 0 || fileName === "." || fileName === ".." || fileName.includes("\0") || fileName.includes("/") || fileName.includes("\\")) {
     throw newError(`Invalid update file name: ${JSON.stringify(fileName)}`, "ERR_UPDATER_INVALID_FILE_NAME")
+  }
+  // the extension of the updater's type, so that the file is never named like a file of another type or one of the cache's own files
+  // (update-info.json, current.blockmap)
+  if (!fileName.toLowerCase().endsWith(`.${fileExtension.toLowerCase()}`)) {
+    throw newError(`Invalid update file name: ${JSON.stringify(fileName)} does not end with .${fileExtension}. ${UPDATE_FILE_TYPE_HINT}`, "ERR_UPDATER_INVALID_FILE_NAME")
   }
   return fileName
 }
@@ -1935,29 +2007,6 @@ export interface DownloadUpdateOptions {
 function hasPrereleaseComponents(version: SemVer) {
   const versionPrereleaseComponent = getVersionPreleaseComponents(version)
   return versionPrereleaseComponent != null && versionPrereleaseComponent.length > 0
-}
-
-/** @private */
-export class NoOpLogger implements NonThrowableLogger {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  info(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  warn(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  error(message?: any) {
-    // ignore
-  }
-
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  debug(message?: any) {
-    // ignore
-  }
 }
 
 export interface UpdateInfoAndProvider {
@@ -2004,6 +2053,27 @@ export interface TestOnlyUpdaterOptions {
   platform: ProviderPlatform
 
   isUseDifferentialDownload?: boolean
+}
+
+/**
+ * Adds a warning `versionInfo` getter to an {@link UpdateCheckResult}, for plain JavaScript callers that read the
+ * removed member. It returns `undefined`, as a missing property would, and names the replacement, at most once per
+ * updater instance (`logger` is limited by the caller).
+ *
+ * Non-enumerable so the object still serializes and compares without it.
+ */
+function withRemovedVersionInfo(result: UpdateCheckResult, logger: LimitedLogger<Logger>): UpdateCheckResult {
+  return Object.defineProperty(result, "versionInfo", {
+    enumerable: false,
+    configurable: true,
+    get: () => {
+      logger.warn(
+        "UpdateCheckResult.versionInfo was removed in electron-updater 7 (electron-builder v27) and reads as undefined; read updateInfo instead: `const { updateInfo } = await autoUpdater.checkForUpdates()`. " +
+          "See https://www.electron.build/docs/migration/v27-runtime-changes#updatecheckresultversioninfo-is-removed"
+      )
+      return undefined
+    },
+  })
 }
 
 /**

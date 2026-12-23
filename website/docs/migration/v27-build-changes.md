@@ -20,6 +20,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Node.js >=22.12.0 required](#nodejs-22120-required) | Fails build | Update your runtime and CI Node version |
 | [Implicit `--publish` removed](#implicit-publish-removed) | Warns | Pass `--publish` explicitly |
 | [`--em.build` / `--em.directories` CLI flags removed](#removed-flags-embuild-emdirectories) | Fails build | Use `-c` / `-c.directories` |
+| [Docker images moved to `ghcr.io/electron-userland/builder`](#docker-images-moved-to-ghcr) | Silent | Replace `electronuserland/builder` with `ghcr.io/electron-userland/builder` in `docker run`, `FROM` and CI; the Docker Hub images get no more updates. A dated tag (`-MM.YY`) becomes a versioned one (`-<version>`) |
 | [Toolset defaults resolve to `"latest"`](#toolset-defaults-resolve-to-latest-newest-bundle) | Info log | No action; pin to `"0.0.0"` to restore a legacy bundle. **Wine is now the host install** — building Windows targets on macOS needs Wine installed |
 | [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) | None | Intel macOS and 32-bit Linux still need `rpmbuild` installed |
 | [Azure Trusted Signing `/dlib` is the default](#azure-trusted-signing-signtool-dlib-is-the-default) | Info log | Pin `winCodeSign` below `1.3.0` only to force the legacy PowerShell path |
@@ -28,14 +29,19 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`node_modules` arch/os-filtered on every build](#node_modules-are-now-archos-filtered-on-every-build) | Info log | Awareness — packages whose `cpu`/`os` mismatch the target are now excluded |
 | [Redundant production `dependencies` excluded, not rejected](#redundant-production-dependencies-are-excluded-not-rejected) | Info log / warns | `electron`/`electron-builder` are excluded from the copied `node_modules` (was a hard error); tune the set via `ignoredProductionDependencies`. If you set `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY` (removed) to bundle `electron-builder`, override the list instead; `electron-prebuilt`/`electron-rebuild` no longer error and now ship if declared — remove them from `dependencies` |
 | [`allowMissingDependencies` now fails the build](#allowmissingdependencies-now-fails-the-build) | Fails build | A missing production dependency is a hard error; set `allowMissingDependencies: true` to restore v26 warn-only behavior |
+| [Dependency names are validated](#dependency-names-are-validated) | Fails build | Only if a `package.json` lists a dependency key that is not one folder name or `@scope/name`: correct or remove the key the error names, or, when the error names a dependency, update or replace that dependency |
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
+| [`files` destinations stay inside `app.asar`](#files-destinations-stay-inside-app-asar) | Fails build | Only with asar, for a `fileOptions.files` `to` that leads out of the app directory: keep it inside, or copy those files with `extraResources` |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
+| [MSI: `arm64` with the legacy WiX bundle fails](#msi-arm64-requires-wix-3) | Fails build | Only with `toolsets.wix: "0.0.0"` and an `arm64` `msi` or `msiWrapped` target: remove the pin (or set `"latest"`) to build a native arm64 MSI with WiX 3.14.1, or build that target for `x64` only |
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
 | [macOS names are no longer NFD-normalized](#macos-productname-and-executablename-are-validated-not-sanitized) | Silent | Update tooling that matches the normalized on-disk bundle filename |
+| [NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM](#nsis-arm64-per-machine-program-files) | Warns | Only for an `arm64` installer without `x64` that can install per machine: a new per-machine installation on Windows on ARM goes to `Program Files` instead of `Program Files (x86)`, existing ones keep their folder. Update anything that expects the old folder, or pass `/D=<folder>` to the installer |
 | [Windows `publisherName` validated against the certificate](#windows-publishername-is-validated-against-the-signing-certificate) | Fails build | Update `publisherName` after a certificate rotation, or drop it. Custom `win.sign.sign` hooks (even with a certificate configured) and certificates without a CN now **require** it when `app-update.yml` is written (or set `win.verifyUpdateCodeSignature: false` if your updates are not Authenticode-signed) |
 | [Windows `publisherName` must be a distinguished name](#windows-publishername-must-be-a-distinguished-name) | Fails build, advisory | Set every `win.sign.publisherName` entry to a distinguished name (e.g. `"CN=My Company, O=My Company, C=US"`) — a bare name now **fails the build**, and electron-updater 7 never matches it. Without `publisherName`, the build now writes `CN=<common name>` of the certificate (a DN) instead of the bare Common Name |
+| [Quotes in a Windows `publisherName` value](#windows-publishername-value-syntax) | Fails build | Only if a pinned value holds a quote: write it as the certificate subject shows it (`CN="Acme ""Corp"""`; `CN=Acme Corp` does not match), or remove `publisherName` to let the build derive it |
 | [A missing Windows `publisherName` fails update verification](#missing-publishername-fails-update-verification) | Fails build, advisory | A Windows build that writes `app-update.yml` without a `publisherName` (`win.sign: false` / `null`, no certificate, `publisherName: null`) now **fails the build**, and electron-updater 7 rejects updates whose `app-update.yml` has none. Sign the build, set `win.sign.publisherName`, or set `win.verifyUpdateCodeSignature: false` (the only opt-out of the build failure; at runtime, `autoUpdater.publisherName` verifies such updates) |
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
@@ -49,7 +55,9 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [S3 publishing requires an explicit `awsCredentials.source`](#s3-publishing-requires-an-explicit-awscredentialssource) | Fails at publish | Add `awsCredentials: { source: "env" }` (for `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`), `{ source: "profile", profile: "<name>" }` (for `AWS_PROFILE` / `~/.aws` / SSO) or `{ source: "sso-role-chain", profile: "<name>" }` (for a role assumed from an SSO `source_profile`) |
 | [Bitbucket Cloud publishing: token without username → Bearer auth](#bitbucket-cloud-publishing-token-without-username-uses-bearer-auth) | Warns at publish | Set `BITBUCKET_USERNAME` if your token is an app password / API token |
 | [`github.host` / `gitlab.host` / `keygen.host` must be a host name](#publish-host-must-be-a-host-name) | Fails at publish | Remove user info, a query or a fragment from `host`, and a path from `github.host` / `keygen.host`; write an internationalized host name in punycode |
-| [Flatpak target requires `flatpak` >= 1.12.4 and `flatpak-builder` >= 1.2.2](#flatpak-tooling-requirements) | Fails build | Only for tools older than the stock packages of Ubuntu 22.04 and Debian 12: update them (the `electronuserland/builder` images with a date tag newer than `-05.26` include them, those up to `-05.26` none); replace `DEBUG=@malept/flatpak-bundler` with `DEBUG=electron-builder` |
+| [`electron-builder publish` exits with code 1 when publishing fails](#publish-command-exits-with-code-1) | Fails at publish, warns | Only if a pipeline relied on exit code 0 after a failed publish: fix the failure, or let that step fail without stopping the pipeline |
+| [`squirrelWindows.remoteReleases` uses `GH_TOKEN` / `GITHUB_TOKEN` only for github.com](#squirrel-remote-releases-token) | Warns; a private repository then fails | Only for a `remoteReleases` repository that needs a token and is not on github.com (GitHub Enterprise): set `squirrelWindows.remoteToken` |
+| [Flatpak target requires `flatpak` >= 1.12.4 and `flatpak-builder` >= 1.2.2](#flatpak-tooling-requirements) | Fails build | Only for tools older than the stock packages of Ubuntu 22.04 and Debian 12: update them (the `ghcr.io/electron-userland/builder` images include them; of the old Docker Hub ones, those with a date tag newer than `-05.26` too, those up to `-05.26` none); replace `DEBUG=@malept/flatpak-bundler` with `DEBUG=electron-builder` |
 | [Flatpak `runtimeVersion` / `baseVersion` default to `26.08`](#flatpak-tooling-requirements) | Warns | A build that sets neither is built for the `26.08` runtime and installs the three `26.08` refs (about 3.2 GB) on the build machine if they are missing — install them in images and on offline machines that held the `20.08` ones. Set both to `"20.08"` to keep the previous, end-of-life runtime |
 | [Flatpak `files` and `symlinks` must stay inside the app](#flatpak-tooling-requirements) | Fails build | A `flatpak.files` destination or `flatpak.symlinks` link that leaves the app prefix with `..`, or a directory in `flatpak.files` copied onto a symlink to a directory, now fails the build |
 
@@ -89,14 +97,29 @@ electron-builder no longer inspects `npm_lifecycle_event`: naming your npm/yarn/
 
 ### Removed flags: `--em.build`, `--em.directories` {#removed-flags-embuild-emdirectories}
 
-**How you'll find out:** **Fails the build** (these flags have thrown since v22).
+**How you'll find out:** **Fails the build.** On the command line, a literal `--em.build` / `--em.directories` flag fails as an unknown argument (`Unknown argument: em`, printed after the CLI help), as it did in v26, and the message does not link here. A `build` or `directories` key under `extraMetadata` fails the build, as it did in v26, and an `em` option passed to the `build()` API fails too; both errors link here.
 
-These flags are removed (they have thrown since v22).
+The `--em` (`--extraMetadata`) command-line option was removed in electron-builder v20.0.0. A `build` or `directories` key under `extraMetadata`, which is what these flags used to set, fails the build, as in v26, whether it comes from the command line (`-c.extraMetadata.build…`) or from your config file. `extraMetadata` only changes the packaged app's `package.json`, so those keys do not configure the build: `build` is stripped from it and `directories` is shipped in it. Other `extraMetadata` keys are unaffected.
 
 | Removed flag | Replacement |
 |---|---|
 | `--em.build` | `-c` (pass build config inline) |
 | `--em.directories` | `-c.directories` |
+
+### Docker images moved to `ghcr.io/electron-userland/builder` {#docker-images-moved-to-ghcr}
+
+**How you'll find out:** **Silent.** electron-builder does not pull the images itself, so nothing warns: your `docker run` commands, `FROM` lines and CI keep using the old images, which no longer get updates.
+
+electron-builder's [Docker images](../features/multi-platform-build.md#provided-docker-images) are published to the GitHub Container Registry as `ghcr.io/electron-userland/builder`, with the same moving tags (`latest`, `22`, `24`, `wine`, `wine-mono`, `wine-chrome`, `<node>-wine`, …). The Docker Hub repository `electronuserland/builder` is no longer updated. Its images can still be pulled, but get no Node.js, Wine or security updates, and the repository will be archived and then deleted.
+
+```diff
+- FROM electronuserland/builder:wine
++ FROM ghcr.io/electron-userland/builder:wine
+```
+
+The dated tags (`<tag>-MM.YY`, e.g. `24-wine-07.23`) are gone: each image is tagged with the version of the images instead (`<tag>-<version>`, e.g. `24-wine-27.0.0`; the [images' changelog](https://github.com/electron-userland/electron-builder/blob/master/docker/CHANGELOG.md) lists the versions). A versioned tag is immutable — it is never pushed again — so pin one, or a digest, where you pinned a dated tag. `latest`, `wine`, `wine-mono` and `wine-chrome` have no versioned tag: pin `24`, `24-wine`, … with a version instead.
+
+The images are public: no login is needed to pull them. Each one has a signed build provenance attestation, which `gh attestation verify oci://ghcr.io/electron-userland/builder:<tag> --owner electron-userland` checks.
 
 ---
 
@@ -106,7 +129,7 @@ These flags are removed (they have thrown since v22).
 
 **How you'll find out:** **Info log only.** The build logs which toolset version it uses, with a link here, but not that the default changed. Without Wine installed, a macOS build that needs it fails with a bare `spawn wine ENOENT`. An `msiProjectCreated` hook that adds a WiX 4 namespace fails the MSI build with an error that links here.
 
-In v27 every `toolsets.*` property defaults to **`"latest"`** — an unset property or the literal `"latest"` resolves to the **newest published bundle** for that toolset. (Earlier v27 prereleases pinned a fixed default per toolset; those fixed defaults are gone.) (In v26 an unset or `null` toolset resolved to the legacy `"0.0.0"` bundle, so pin `"0.0.0"` if you need to stay on it.) A `null` value and the retired `appimage` pins `"1.0.2"` and `"1.2.0"` are config changes: see [`toolsets.*: null` rejected](./v27-config-changes.md#toolsets-null-rejected).
+In v27 every `toolsets.*` property defaults to **`"latest"`** — an unset property or the literal `"latest"` resolves to the **newest published bundle** for that toolset. (In v26 an unset or `null` toolset resolved to the legacy `"0.0.0"` bundle, so pin `"0.0.0"` if you need to stay on it.) A `null` value and the retired `appimage` pins `"1.0.2"` and `"1.2.0"` are config changes: see [`toolsets.*: null` rejected](./v27-config-changes.md#toolsets-null-rejected).
 
 | Toolset | v26 default | v27 `"latest"` resolves to | What the upgrade entails |
 |---------|-------------|----------------------------|--------------------------|
@@ -119,7 +142,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`** — an unset prope
 | `archive` | *(host tools; `linuxToolsMac` on macOS)* | `1.0.0` | New toolset replacing `linuxToolsMac` — `xz`, `lzip`, GNU `tar`/`ar`, `bsdtar` and `rpmbuild` (rpm 6.1.0). See [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) |
 | `sevenZip` | `1.0.0` | `1.1.0` | 7-Zip 26.05 |
 | `squirrel` | *(electron-winstaller npm package)* | `1.2.1` | New toolset — Squirrel.Windows vendor bundle, replaces the `electron-winstaller` dependency; pinned, checksum-verified 7-Zip 26.05 (native arm64 on arm64 Windows hosts) and `nuget.exe` 7.9.0 |
-| `wix` | *(fixed, WiX 4.0.0.5512 preview)* — now `0.0.0` | `2.0.0` | WiX 3.14.1: an `arm64` build gets a native `Arm64` MSI (the preview packaged the arm64 app in an x64 MSI). The generated `.wxs` uses the WiX 3 schema, so an `msiProjectCreated` hook that inserts WiX 4-namespace elements needs the WiX 3 namespace (e.g. `http://schemas.microsoft.com/wix/UtilExtension`) or `wix: "0.0.0"`; the build fails with an error naming the namespace otherwise |
+| `wix` | *(fixed, WiX 4.0.0.5512 preview)* — now `0.0.0` | `2.0.0` | WiX 3.14.1: an `arm64` build gets a native `Arm64` MSI (the preview packaged the arm64 app in an x64 MSI; with `"0.0.0"` an `arm64` MSI build [now fails](#msi-arm64-requires-wix-3)). The generated `.wxs` uses the WiX 3 schema, so an `msiProjectCreated` hook that inserts WiX 4-namespace elements needs the WiX 3 namespace (e.g. `http://schemas.microsoft.com/wix/UtilExtension`) or `wix: "0.0.0"`; the build fails with an error naming the namespace otherwise |
 
 **No action required** for most projects — the new bundles are drop-in replacements and produce identical output. For `wix`, the x64 and ia32 MSIs keep the upgrade code, install paths and file layout, but are built from a WiX 3 project; an `arm64` MSI is now an `Arm64` package, and `msiProjectCreated` hooks that edit the project can notice the schema. **`wine` is the exception:** its default is no longer a bundle at all, so a macOS host that builds Windows targets now needs Wine installed (`brew install --cask wine-stable`). If you hit a regression introduced by a newer bundle, pin back by setting the toolset version to `"0.0.0"`:
 
@@ -127,7 +150,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`** — an unset prope
 { "build": { "toolsets": { "winCodeSign": "0.0.0", "nsis": "0.0.0", "appimage": "0.0.0", "wine": "0.0.0", "wix": "0.0.0" } } }
 ```
 
-This escape hatch is intended as a short-term workaround. Like any toolset version, the `"0.0.0"` alias can be removed in any release, including a minor or patch release (see [Toolsets](../toolsets.md)).
+This escape hatch is intended as a short-term workaround. Like any toolset version, the `"0.0.0"` alias can be removed in any release, including a minor or patch release (see [Toolsets](../toolsets.md)). An `nsis: "0.0.0"` pin builds installers with the NSIS 3.0.4.1 stubs: see [Legacy NSIS bundle](../toolsets.md#pinning-the-legacy-bundle).
 
 Legacy-base snap template builds (`core18`/`core20`/`core22` with `useTemplateApp`) now pack with the `mksquashfs` from `toolsets.appimage` instead of always using the legacy `"0.0.0"` bundle, so an `appimage: "0.0.0"` pin applies to them too — and its `mksquashfs` supports only `gzip`/`xz`, so snap `compression: "lzo"` (or `linux.compression: "store"`) needs a newer toolset.
 
@@ -180,7 +203,7 @@ The signer resolves the path from the `winCodeSign` value: unset / `null` / `"la
 
 > **v27 tells you at build start.** If any removed variable in this section is still set in the build environment, electron-builder logs a one-time deprecation warning naming the variable and its replacement, and for most of them then **fails the build** with a message naming the `toolsets` replacement. `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH` and `ELECTRON_BUILDER_WINDOWS_KITS_PATH` only warn: they no longer have any effect. Unset them once you have migrated to the `toolsets`/`win.sign` config.
 
-The two signing `USE_SYSTEM_*` variables (`USE_SYSTEM_SIGNCODE`, `USE_SYSTEM_OSSLSIGNCODE`) have **no env-var replacement** — configure signing through [`win.sign`](./v27-config-changes.md#windows-signing-winsign) and the `winCodeSign` toolset instead. `USE_SYSTEM_WINE` is replaced by `toolsets.wine: "system"`, which is already the default. `USE_SYSTEM_FPM` is now **also removed** (it was still functional in earlier v27 prereleases): supply a custom FPM via `toolsets.fpm: { url: "file:///path/to/dir" }`. On Windows there is no bundled FPM, so an FPM-based target now **requires** an explicit custom `toolsets.fpm` and otherwise throws a clear configuration error (previously it silently fell back to a host `fpm` on `PATH`).
+The two signing `USE_SYSTEM_*` variables (`USE_SYSTEM_SIGNCODE`, `USE_SYSTEM_OSSLSIGNCODE`) have **no env-var replacement** — configure signing through [`win.sign`](./v27-config-changes.md#windows-signing-winsign) and the `winCodeSign` toolset instead. `USE_SYSTEM_WINE` is replaced by `toolsets.wine: "system"`, which is already the default. `USE_SYSTEM_FPM` is **also removed**: supply a custom FPM via `toolsets.fpm: { url: "file:///path/to/dir" }`. On Windows there is no bundled FPM, so an FPM-based target now **requires** an explicit custom `toolsets.fpm` and otherwise throws a clear configuration error (previously it silently fell back to a host `fpm` on `PATH`).
 
 The `url` accepts an `https://` URL (downloaded and cached automatically) or a `file://` path (used as-is). The bundle must mirror the directory layout of the corresponding built-in bundle (see [electron-builder-binaries/packages](https://github.com/electron-userland/electron-builder-binaries/tree/master/packages)).
 
@@ -280,6 +303,14 @@ A production dependency that cannot be resolved during `node_modules` collection
 
 **Action:** if a build that previously succeeded now fails here, fix the installation, list the affected names in `allowMissingDependencies`, or set it to `true` to keep the v26 behavior.
 
+### Dependency names are validated {#dependency-names-are-validated}
+
+**How you'll find out:** **Fails the build**, naming the key and where it was found, with a link here.
+
+A dependency name, as a `package.json` lists it or the package manager reports it, is one folder name or `@scope/name`: it has no empty, `.` or `..` segment, no `@` other than the one that starts the scope, and no backslash, colon or NUL character. electron-builder checks each dependency name it reads while it collects `node_modules`, and any other name fails the build with `InvalidConfigurationError` (code `ERR_ELECTRON_BUILDER_INVALID_DEPENDENCY_NAME`).
+
+**Action is required only if** a build fails here: correct the key, or remove it, in the `package.json` that lists it, or, when the error names a dependency, update or replace that dependency.
+
 ### Native binaries are verified against the target {#native-binaries-are-verified-against-the-target}
 
 **How you'll find out:** **Fails the build**, with a link here, for a `.node` addon built for another target. Other mismatched native files only warn.
@@ -304,6 +335,14 @@ Relatedly, `nativeModules.buildDependenciesFromSource` no longer skips the nativ
 A `to` path that is absolute (POSIX, drive-letter, or UNC) or that escapes the build output directory now throws an `InvalidConfigurationError`. v26 accepted these and copied files onto the build machine outside the packaged app.
 
 **Action is required only if** a build starts failing here — make the `to` path relative and keep it inside the output directory.
+
+### `files` destinations stay inside `app.asar` {#files-destinations-stay-inside-app-asar}
+
+**How you'll find out:** **Fails the build**, naming the file and its path in the archive, with a link here.
+
+Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`.
+
+**Action is required only if** a build fails here: keep the `to` inside the app directory, or copy those files with `extraResources`.
 
 ### `asar.ordering` is now applied {#asar-ordering-is-now-applied}
 
@@ -350,6 +389,24 @@ electron-builder now **rejects** a macOS `productName` or `executableName` that 
 
 **Names are also no longer NFD-normalized.** The `.app` bundle, the helper bundles, and `CFBundleName` now use the product name exactly as configured. For any name containing accented characters this changes the **bytes** of the on-disk filename, which is what external notarization and upload tooling matches on — update anything that hard-codes the normalized form. Relatedly, archive creation falls back from 7z to zip for NFD-normalized filenames.
 
+### MSI: `arm64` with the legacy WiX bundle fails {#msi-arm64-requires-wix-3}
+
+**How you'll find out:** **Fails the build** of an `msi` or `msiWrapped` target for `arm64` when `toolsets.wix` is `"0.0.0"`, with an error that names the toolset and links here.
+
+The legacy WiX bundle (`toolsets.wix: "0.0.0"`, a WiX 4.0.0.5512 preview) has no `arm64`. In v26 an `arm64` MSI build with it silently produced an **x64** MSI that installed the arm64 app, without saying so. v27 fails that build instead. The default WiX 3.14.1 bundle (`toolsets.wix` unset or `"latest"`) builds a native `Arm64` MSI, and x64 and ia32 builds with the legacy bundle are unchanged.
+
+**Action is required only if** you pin `toolsets.wix: "0.0.0"` and build an MSI for `arm64`: remove the pin, or set it to `"latest"`, to build a native arm64 MSI; or build the `msi` target for `x64` only. See [WiX version and arm64](../msi.md#wix-version-and-arm64).
+
+### NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM {#nsis-arm64-per-machine-program-files}
+
+**How you'll find out:** **Warns during the build** of an `nsis` or `nsis-web` installer for `arm64` without `x64` that can install per machine (`perMachine: true` or `oneClick: false`).
+
+On Windows on ARM, such an installer now puts a new per-machine installation of the arm64 app into `Program Files`. It used to choose `Program Files (x86)`, the folder for 32-bit apps. An installer that also contains the `x64` app already chose `Program Files`, and nothing changes on x64 or 32-bit Windows or for per-user installations.
+
+An existing per-machine installation keeps its folder: a per-machine update or reinstall goes to the folder recorded in the registry (`InstallLocation`). An installation by an `ia32`-only installer is recorded in the 32-bit registry view: the installer reads its folder there and uninstalls the old `ia32` version as in a normal update, then records the `arm64` installation in the 64-bit view. `/D=<folder>` still overrides the folder.
+
+**Action is required only if** something expects a new per-machine installation of your arm64 app in `Program Files (x86)`, such as a deployment script: update it, or pass `/D=<folder>` to the installer.
+
 ---
 
 ## Code signing {#code-signing}
@@ -370,6 +427,8 @@ A code-signed build whose publisher name cannot be determined now also fails wit
 
 > Related: a build that would write `app-update.yml` without any `publisherName` fails too, and electron-updater 7 rejects updates whose `app-update.yml` has none — see [A missing `publisherName` fails update verification](#missing-publishername-fails-update-verification).
 
+> Related: a `publisherName` matches a value that holds a quote only when it holds the quote too, for example written as the certificate subject shows it (`""` inside a quoted value) — see [Quotes and backslash escapes in a `publisherName` value](#windows-publishername-value-syntax).
+
 ### Windows `publisherName` must be a distinguished name {#windows-publishername-must-be-a-distinguished-name}
 
 **How you'll find out:** **Fails the build**, with a link here, for a `publisherName` entry that is not a distinguished name, and `migrate-schema` prints an advisory. electron-updater 7 also warns at runtime about entries that can never match.
@@ -388,6 +447,23 @@ Every `publisherName` entry must now be in distinguished name (DN) format — fo
 ```
 
 > **Tip:** `electron-builder migrate-schema` prints an advisory for a `win.sign.publisherName` entry that is not a DN (e.g. a bare name).
+
+#### Quotes and backslash escapes in a `publisherName` value {#windows-publishername-value-syntax}
+
+**How you'll find out:** **Fails the build** when a configured `publisherName` leaves out a quote that the certificate subject holds: the publisher check reports the mismatch, naming the configured `publisherName` and the certificate subject, with a link to [Windows `publisherName` is validated against the signing certificate](#windows-publishername-is-validated-against-the-signing-certificate). electron-updater rejects an update (`ERR_UPDATER_INVALID_SIGNATURE`, with a link here when a value of the signer's subject holds a quote) when the `publisherName` of `app-update.yml` or `dev-app-update.yml`, or `autoUpdater.publisherName`, leaves one out.
+
+A `publisherName` value is read as follows:
+
+- Inside a quoted value, `""` is one quote, the way Windows writes a quote in the certificate subject. A common name `Acme "Corp"` is `CN="Acme ""Corp"""` in the subject, and only a value with the quotes matches it: `CN=Acme Corp` does not.
+- Outside quotes, backslash escapes are accepted: `\,` or `\+` for the character itself, and `\XX` hex pairs for the UTF-8 bytes of a character, as `openssl x509 -nameopt RFC2253` prints them (`CN=Caf\C3\A9` for `Café`).
+
+**Action is required only if** a value you pin holds a quote: write it with the quotes as the certificate subject shows it, or, when electron-builder signs with a certificate it can read, remove `publisherName` to let it derive `CN=<common name>`, which it writes that way.
+
+```json5
+// certificate subject: CN="Acme ""Corp""", O=Acme Corporation, C=US
+{ "win": { "sign": { "publisherName": "CN=Acme Corp, O=Acme Corporation" } } }          // fails the build
+{ "win": { "sign": { "publisherName": 'CN="Acme ""Corp""", O=Acme Corporation' } } }    // matches
+```
 
 ### A missing Windows `publisherName` fails update verification {#missing-publishername-fails-update-verification}
 
@@ -484,13 +560,13 @@ npx electron-builder create-update-key          # once; store the base64-encoded
 ELECTRON_BUILDER_UPDATE_SIGN_KEY="$(base64 < update-private-key.pem | tr -d '\n')" electron-builder --publish always
 ```
 
-`ELECTRON_BUILDER_UPDATE_SIGN_KEY` holds the PEM file **base64-encoded on one line**, so masked CI variables can hold it; for several keys, concatenate the PEM files and encode them once (`cat old.pem new.pem | base64 | tr -d '\n'`). `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` and `updateManifest.signingKey` / `signingKeyFile` keep taking PEM. See [Providing the key in CI](../features/signed-update-manifests.md#ci-secrets) for the encode command on each OS.
+`ELECTRON_BUILDER_UPDATE_SIGN_KEY` holds the PEM file **base64-encoded on one line**, so masked CI variables can hold it; for several keys, concatenate the PEM files and encode them once (`cat old.pem new.pem | base64 | tr -d '\n'`). `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` and `updateManifest.signingKey` / `signingKeyFile` keep taking PEM. See [Providing the key in CI](../features/signed-update-manifests.md#ci-secrets) for the encode command on each OS. A build signs with at most 16 keys, the most signatures a manifest may carry; more fail the build with an `InvalidConfigurationError` that links here.
 
-:::note[Changed during the v27 pre-releases]
-27.0.0-alpha.9 to alpha.11 read `ELECTRON_BUILDER_UPDATE_SIGN_KEY` as raw PEM text. A raw PEM — or any value that is not the base64 of complete PEM private keys — now fails the build with an `InvalidConfigurationError` that names the variable and gives the encode command without printing the value. Re-encode the secret, or point `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` at the PEM file. A build script that sets the variable from a PEM string can pass `Buffer.from(pem).toString("base64")`, or set `updateManifest.signingKey` instead.
+:::note[A raw PEM fails the build]
+A raw PEM — or any value that is not the base64 of complete PEM private keys — fails the build with an `InvalidConfigurationError` that names the variable and gives the encode command without printing the value. Re-encode the secret, or point `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` at the PEM file. A build script that sets the variable from a PEM string can pass `Buffer.from(pem).toString("base64")`, or set `updateManifest.signingKey` instead.
 :::
 
-`electron-builder publish -f` checks every update manifest it is given before it uploads anything: an unsigned manifest is refused, and with `updateManifest.publicKey` set the manifest must be signed by one of those keys (another key is allowed, with a warning, under `allowSigningKeyOutsideTrustList`). Without `publicKey` the signature cannot be checked against a trust list, which warns, and fails under `forceCodeSigning`. Only public keys are used.
+`electron-builder publish -f` checks every update manifest it is given before it uploads anything: an unsigned manifest is refused, and with `updateManifest.publicKey` set the manifest must be signed by one of those keys (another key is allowed, with a warning, under `allowSigningKeyOutsideTrustList`, but a `publicKey` with an entry that is not an Ed25519 public key fails the check either way, as `electron-builder verify` fails it). Without `publicKey` the signature cannot be checked against a trust list, which warns, and fails under `forceCodeSigning`. Only public keys are used.
 
 **To opt out**, set `updateManifest: false` at the top level or under a platform key. Every build that emits a manifest then logs a warning. `false` also short-circuits the environment variables, so a leftover `ELECTRON_BUILDER_UPDATE_SIGN_KEY` cannot silently re-enable signing. A platform value of `null` is **not** an opt-out — it falls back to the top-level value.
 
@@ -510,7 +586,7 @@ See [Signed Update Manifests](../features/signed-update-manifests.md) and [Key R
 
 **How you'll find out:** **Fails the build** when publishing. **Warns** otherwise.
 
-When `updateManifest.publicKey` is set explicitly, it is the whole trust list embedded in `app-update.yml`. If none of the keys the build signs `latest*.yml` with is in that list, installs of the release reject manifests signed with the current key(s), and every later release has to be signed by a listed key. Earlier v27 pre-releases only warned about this; a **publishing** build now fails at build start, before anything is packed or uploaded, with an `InvalidConfigurationError` that names the key ids of the signing keys and of the listed keys (never key material). A build without a publish policy still only warns.
+When `updateManifest.publicKey` is set explicitly, it is the whole trust list embedded in `app-update.yml`. If none of the keys the build signs `latest*.yml` with is in that list, installs of the release reject manifests signed with the current key(s), and every later release has to be signed by a listed key. A **publishing** build fails at build start, before anything is packed or uploaded, with an `InvalidConfigurationError` that names the key ids of the signing keys and of the listed keys (never key material). A build without a publish policy only warns.
 
 **Action:**
 
@@ -654,6 +730,35 @@ The Bitbucket publisher now selects its authentication scheme by whether a usern
 
 **Action is required only if** `host` holds more than a host name and port: remove user info, a query or a fragment, and a path from `github.host` or `keygen.host`. Write an internationalized host name in punycode (e.g. `xn--bcher-kva.example`).
 
+### `electron-builder publish` exits with code 1 when publishing fails {#publish-command-exits-with-code-1}
+
+**How you'll find out:** **Fails at publish:** the command exits with code 1 and warns, with a link here.
+
+`electron-builder publish -f` exits with code 1 when publishing fails, for example when a publisher cannot be loaded or an upload fails. v26 logged the error (`error publishing`) and exited with code 0, so a CI step that ran it passed although publishing had failed. The `publish()` and `publishArtifactsWithOptions()` API functions still resolve `null` when publishing fails and leave the exit code of your process alone.
+
+**Action is required only if** a pipeline relied on `electron-builder publish` exiting with code 0 after a failure: fix the failure it logs, or let that step fail without stopping the pipeline (e.g. `continue-on-error: true` in GitHub Actions, or `|| true`).
+
+### `squirrelWindows.remoteReleases` uses `GH_TOKEN` / `GITHUB_TOKEN` only for github.com {#squirrel-remote-releases-token}
+
+**How you'll find out:** **Warns during a Squirrel.Windows build** when `GH_TOKEN` or `GITHUB_TOKEN` is set, `squirrelWindows.remoteToken` is not, and `remoteReleases` has the form of a repository URL (`https://host/owner/repo`) that does not start with `https://github.com/`. If the repository is private, the download of the previous releases then fails the build.
+
+Without `squirrelWindows.remoteToken`, `GH_TOKEN` or `GITHUB_TOKEN` is used to download the previous releases only when `remoteReleases` is `true` or starts with `https://github.com/`. With any other URL they are downloaded without a token. `remoteToken` is used for a repository on any host.
+
+**Action is required only if** `remoteReleases` is a repository that needs a token and does not start with `https://github.com/`:
+
+- For a repository on another host, such as GitHub Enterprise, set `squirrelWindows.remoteToken`, for example in a JavaScript configuration (or pass `-c.squirrelWindows.remoteToken=<token>` on the command line):
+
+  ```js
+  squirrelWindows: {
+    remoteReleases: "https://github.example.com/owner/repo",
+    remoteToken: process.env.GH_TOKEN
+  }
+  ```
+
+- For a github.com repository written in another form, such as `http://github.com/owner/repo`, write it as `https://github.com/owner/repo`.
+
+A folder with a `RELEASES` file needs nothing. If its URL triggers the warning, end it with `/`: it is then not taken for a repository.
+
 ---
 
 ## Flatpak build tooling {#flatpak-build-tooling}
@@ -664,7 +769,7 @@ The Bitbucket publisher now selects its authentication scheme by whether a usern
 
 The flatpak target no longer depends on `@malept/flatpak-bundler`: electron-builder now drives `flatpak` and `flatpak-builder` itself. It also has a newer default runtime. Six things change:
 
-- **`flatpak` 1.12.4+ and `flatpak-builder` 1.2.2+ are required.** Both versions are checked before the target installs a runtime or runs `flatpak-builder`, and an older tool fails the build with a message naming the required version, e.g. `flatpak-builder 1.0.12 is not supported - version 1.2.2 or newer is required to build the flatpak target`. v26 checked no version. The stock packages of Ubuntu 22.04 (Flatpak 1.12.7, `flatpak-builder` 1.2.2), Debian 12 (1.14.10, 1.2.3), RHEL 8 and 9 (1.12.9, 1.2.3) and newer releases are new enough; those of older releases, such as Ubuntu 20.04 (now only covered by Ubuntu Pro) and Debian 11, are not. With `flatpak-builder` older than 1.4, AppStream metadata in the app cannot be composed with the current SDKs, and with one older than 1.4.4 a build with `flatpak.modules` warns — see [Build Requirements](../flatpak#build-requirements). The `electronuserland/builder` Docker images with a date tag newer than `-05.26`, the first ones published after this release, include both tools from the Flatpak team's PPA; those with the date tag `-05.26` or an older one include neither — see [Flatpak in the Docker Images](../features/multi-platform-build#flatpak-in-the-docker-images).
+- **`flatpak` 1.12.4+ and `flatpak-builder` 1.2.2+ are required.** Both versions are checked before the target installs a runtime or runs `flatpak-builder`, and an older tool fails the build with a message naming the required version, e.g. `flatpak-builder 1.0.12 is not supported - version 1.2.2 or newer is required to build the flatpak target`. v26 checked no version. The stock packages of Ubuntu 22.04 (Flatpak 1.12.7, `flatpak-builder` 1.2.2), Debian 12 (1.14.10, 1.2.3), RHEL 8 and 9 (1.12.9, 1.2.3) and newer releases are new enough; those of older releases, such as Ubuntu 20.04 (now only covered by Ubuntu Pro) and Debian 11, are not. With `flatpak-builder` older than 1.4, AppStream metadata in the app cannot be composed with the current SDKs, and with one older than 1.4.4 a build with `flatpak.modules` warns — see [Build Requirements](../flatpak#build-requirements). The `ghcr.io/electron-userland/builder` Docker images include both tools from the Flatpak team's PPA; the old Docker Hub images with the date tag `-05.26` or an older one include neither — see [Flatpak in the Docker Images](../features/multi-platform-build#flatpak-in-the-docker-images).
 - **`flatpak.runtimeVersion` and `flatpak.baseVersion` default to `26.08`.** They defaulted to `20.08`, which Flathub reports as end-of-life (no longer receiving fixes and security updates). A build that sets neither option now produces a bundle for the `26.08` freedesktop runtime, built on the `26.08` Electron base app; a build that sets only one of them gets the new default for the other. The build machine needs the three `26.08` refs (runtime, SDK and base app): whichever is missing is installed at the start of the build — about 3.2 GB in the user installation for all three, measured on aarch64 — and where no remote of the user installation can supply them, for example offline, the build fails with `No remote refs found`. Installed `20.08` refs are no longer used; electron-builder does not remove them. Installing the `26.08` refs and building against them works with the stock tools of Ubuntu 24.04 (Flatpak 1.14.6, `flatpak-builder` 1.4.2). A build that leaves either option unset warns once, naming this change. To keep the previous runtime, set both options to `"20.08"` (quoted in YAML). Setting both, to either version, also keeps the build on that version when a later release changes the default — see [Choosing Versions](../flatpak#choosing-versions).
 - **`DEBUG=@malept/flatpak-bundler` no longer has any effect.** A flatpak build warns once when `DEBUG` still names it. A failed `flatpak` / `flatpak-builder` command now prints that tool's own output as part of the build error, and `DEBUG=electron-builder` logs every command that is run.
 - **The scratch directory is removed when the build finishes.** v26 left a `flatpak-bundler-*` directory (a full copy of the app plus an OSTree repository) in the system temp directory after every build. The stage directory `<outDir>/__flatpak-<arch>`, which v26 left behind when a build failed, is now removed in that case too (unless `DEBUG=electron-builder` is set).

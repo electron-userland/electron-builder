@@ -1,5 +1,29 @@
 # builder-util-runtime
 
+## 10.0.0-alpha.17
+### Major Changes
+
+- Fix(win)!: inside a quoted value of a Windows `publisherName` or certificate subject, `""` is one quote, as Windows writes it: a `publisherName` matches a value that holds a quote only when it is written with the quote (`CN="Acme ""Corp"""` for the common name `Acme "Corp"`), the `publisherName` derived from a certificate-store certificate keeps the quotes of its common name, and a backslash at the end of a distinguished name is a character of its last value. See https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-value-syntax _[`#10717`](https://github.com/electron-userland/electron-builder/pull/10717) [`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791)_
+
+### Patch Changes
+
+- Fix(updater)!: an `updateManifestPublicKey` in `app-update.yml` that is empty or not a string or list of strings, and an `autoUpdater.updateManifestPublicKey` that is not a string or list of strings, fail the update check with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`, and an `app-update.yml` that cannot be read for a reason other than `ENOENT`, or that does not parse to a mapping, fails it with `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE` (an empty `autoUpdater.updateManifestPublicKey` counts as not set); every entry of the trust list must be an Ed25519 public key, so one that is not fails the update check even next to one that verifies the manifest; a private key is refused wherever a public key is expected, `updateManifest.publicKey` included; a manifest carries at most 16 distinct signatures (`MAX_MANIFEST_SIGNATURES`) and a build with more signing keys fails; every distinct signature is tried whatever its `keyId`, and the numbers of a signed manifest must be finite. See https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key _[`#10729`](https://github.com/electron-userland/electron-builder/pull/10729) [`28421d3`](https://github.com/electron-userland/electron-builder/commit/28421d358eb68f89e5c32140a13a9dab42bda31c)_
+- Fix: replace non-null assertions with explicit checks in updater runtime code: an empty GitHub Atom feed response fails with `ERR_UPDATER_INVALID_RELEASE_FEED`, and a multi-range response part that follows a part without a task with `ERR_DATA_SPLITTER_TASK_INDEX_IS_NULL`, instead of a `TypeError` _[`#10728`](https://github.com/electron-userland/electron-builder/pull/10728) [`0a27562`](https://github.com/electron-userland/electron-builder/commit/0a27562a4b711a6348d36fd020dfa116a69898ec)_
+
+## 10.0.0-alpha.16
+### Patch Changes
+
+- Fix: the build warning for a `generic` publish `url` with a query string and electron-updater's warning for a download that does not get the feed query name only the query parameters that have a value: a part without a name, or with nothing but `=` after its first `=` (a bare token such as `?token`, `?=token`, `?YWI=` or `?dGVzdA==`, or a name with an empty value such as `?token=`), is counted as `1 value without a name`. The effective configuration (`builder-effective-config.yaml`, the debug output) writes a bare token, with or without base64 padding, and a name with an empty value as `<redacted>` _[`#10697`](https://github.com/electron-userland/electron-builder/pull/10697) [`4499c68`](https://github.com/electron-userland/electron-builder/commit/4499c687a4fa5471140c56f8d32e3115bc886de0)_
+
+## 10.0.0-alpha.15
+### Major Changes
+
+- Feat(runtime)!: an `HttpExecutor` without a cross-origin header policy of its own, such as builder-util's `httpExecutor`, sends a redirect to another origin only the headers that carry no credential (`Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Encoding`, `Content-Language`, `Content-Length`, `Content-Type`, `If-Match`, `If-Modified-Since`, `If-None-Match`, `If-Range`, `If-Unmodified-Since`, `Pragma`, `Range`, `User-Agent`); every other header, a custom credential header such as `X-Api-Token` too, stays on its origin. builder-util's `NodeHttpExecutor` warns once per process, at the first redirect that leaves out headers other than the well-known credential headers (`Authorization`, `Cookie`, `PRIVATE-TOKEN`, `X-Api-Key` and the like), naming them and both origins (never a value). electron-updater keeps its own policy (`autoUpdater.crossOriginHeaders`). https://www.electron.build/docs/migration/v27-developer-changes#builder-util-runtime-default-cross-origin-headers _[`#10665`](https://github.com/electron-userland/electron-builder/pull/10665) [`12bafb3`](https://github.com/electron-userland/electron-builder/commit/12bafb3ca8f5a83a040e208c8f2b82daf7267af8)_
+
+### Minor Changes
+
+- Feat: add the optional `blockMapSha512` field to `UpdateFileInfo`. It is not covered by the manifest signature. `decodeBlockMapV3` and `checkBlockMapV3Header` reject an empty map (no blocks, or a 0-byte file), a region that is empty or extends past the file, and blocks that do not cover the file _[`#10496`](https://github.com/electron-userland/electron-builder/pull/10496) [`d0d4046`](https://github.com/electron-userland/electron-builder/commit/d0d4046bd2a30f57150ecfa2ef615315dcb96619)_
+
 ## 10.0.0-alpha.14
 ### Major Changes
 

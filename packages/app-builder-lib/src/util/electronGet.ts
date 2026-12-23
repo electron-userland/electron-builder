@@ -10,15 +10,18 @@ import {
 } from "@electron/get"
 import { exec, exists, log, PADDING, parseValidEnvVarUrl, sanitizeDirPath, to7zaOutputSwitch, ensureDir, moveDirAtomic } from "builder-util"
 import { HttpError, MemoLazy, retry, sleep } from "builder-util-runtime"
+import { urlWithoutQuery } from "builder-util-runtime/internal"
 import * as crypto from "crypto"
 import type { ProgressBar } from "electron-publish"
 import { MultiProgress } from "electron-publish"
-import { createReadStream } from "fs"
+import { createReadStream, createWriteStream } from "fs"
 import * as fs from "fs/promises"
 import * as os from "os"
 import * as path from "path"
 import * as lockfile from "proper-lockfile"
+import { Readable } from "stream"
 import { pipeline } from "stream/promises"
+import type { ReadableStream as WebReadableStream } from "stream/web"
 import * as tar from "tar"
 import * as unzipper from "unzipper"
 import { getPath7za } from "../toolsets/7zip.js"
@@ -712,28 +715,36 @@ async function downloadAndExtract(
 // ─── Public API ───────────────────────────────────────────────────────────────
 
 /**
- * Copies a remote artifact to a specific output path on disk.
- * Unlike downloadBuilderToolset, this does not extract archives — it copies the raw file.
- * Used for certificate imports where the caller needs the file at a known path.
+ * Downloads a certificate link (CSC_LINK) straight to `output`, without the download cache, so the certificate is not kept on disk.
+ * User info in the link is sent as HTTP Basic authentication. No error names the link with its user info or query.
  */
-export async function download(url: string, output: string, checksum?: string | null): Promise<void> {
-  const filenameWithExt = path.basename(new URL(url).pathname)
-  if (checksum == null) {
-    log.warn({ url }, "downloading without an integrity checksum — the download is not verified against a known-good hash")
+export async function download(url: string, output: string): Promise<void> {
+  const link = new URL(url)
+  const headers: Record<string, string> = {}
+  // fetch refuses a url with user info: send it as Basic authentication
+  if (link.username || link.password) {
+    headers.authorization = `Basic ${Buffer.from(`${decodeURIComponent(link.username)}:${decodeURIComponent(link.password)}`).toString("base64")}`
+    link.username = ""
+    link.password = ""
   }
-  const downloadedFile = await downloadArtifactToFile(
-    {
-      version: "9.9.9",
-      artifactName: filenameWithExt,
-      cacheRoot: path.resolve(await cacheDirectoryOverrideAllowed.value, "downloads"),
-      cacheMode: resolveCacheMode(),
-      ...(checksum != null ? { checksums: { [filenameWithExt]: checksum } } : { unsafelyDisableChecksums: true }),
-      mirrorOptions: { resolveAssetURL: async () => Promise.resolve(url) },
-      isGeneric: true,
+  // the caller's own certificate: no pre-known hash is possible
+  log.warn({ url: urlWithoutQuery(link) }, "downloading without an integrity checksum — the download is not verified against a known-good hash")
+  initializeProxyOnce()
+  await retryDownload(
+    async signal => {
+      const response = await fetch(link, { headers, signal })
+      if (!response.ok || response.body == null) {
+        throw new HttpError(response.status)
+      }
+      // the DOM typing of fetch's body lacks the async iterator of Node's web stream, which it is
+      await pipeline(Readable.fromWeb(response.body as WebReadableStream<Uint8Array>), createWriteStream(output))
     },
-    filenameWithExt
-  )
-  await fs.copyFile(downloadedFile, output)
+    { label: path.basename(link.pathname) }
+  ).catch((e: any) => {
+    // the error of fetch names the url, or the url it was redirected to, with its query: keep only the HTTP status or error code
+    const code = typeof e?.code === "string" ? e.code : e?.cause?.code
+    throw new Error(`cannot download ${urlWithoutQuery(link)}: ${e instanceof HttpError ? `HTTP status ${e.statusCode}` : (code ?? e?.name)}`)
+  })
 }
 
 function validateBinaryCustomDir(envVarName: string, value: string): string {

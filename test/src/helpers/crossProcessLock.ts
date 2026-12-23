@@ -6,6 +6,8 @@ import * as path from "path"
 // A lock older than this is left over from a crashed worker and is taken over.
 const STALE_LOCK_MS = 30 * 60 * 1000
 const POLL_MS = 250
+// A removal completes within milliseconds, so an EPERM that outlasts this many polls is a real one (5 s).
+const MAX_EPERM_POLLS = 20
 
 // Scoped to this checkout, like the heavy-test lock in vitest-heavy-mutex.ts, so runs from different checkouts don't wait on each other.
 const projectHash = createHash("md5").update(process.cwd()).digest("hex").slice(0, 8)
@@ -21,12 +23,16 @@ export function crossProcessLockPath(name: string): string {
  */
 export async function withCrossProcessLock<T>(name: string, task: () => Promise<T>): Promise<T> {
   const lockPath = crossProcessLockPath(name)
+  let epermPolls = 0
   for (;;) {
     try {
       await mkdir(lockPath)
       break
     } catch (e: any) {
-      if (e.code !== "EEXIST") {
+      if (e.code === "EEXIST") {
+        epermPolls = 0
+      } else if (e.code !== "EPERM" || process.platform !== "win32" || ++epermPolls > MAX_EPERM_POLLS) {
+        // on Windows, a lock directory that is just being removed (its holder released it) fails with EPERM instead
         throw e
       }
     }
@@ -40,7 +46,7 @@ export async function withCrossProcessLock<T>(name: string, task: () => Promise<
   try {
     return await task()
   } finally {
-    await rm(lockPath, { recursive: true, force: true })
+    await rm(lockPath, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 }
 

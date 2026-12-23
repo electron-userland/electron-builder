@@ -1,6 +1,7 @@
 import { createRequire } from "node:module"
 import { AllPublishOptions, newError } from "builder-util-runtime"
 import { spawn, SpawnOptions, spawnSync, StdioOptions } from "child_process"
+import { closeSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from "fs"
 import { mkdtemp, open, rm } from "fs/promises"
 import type { FileHandle } from "fs/promises"
 import { tmpdir } from "os"
@@ -10,7 +11,7 @@ import { AppAdapter, CancellableQuitEvent } from "./AppAdapter.js"
 import { AppUpdater, DownloadExecutorTask, UpdateInfoAndProvider } from "./AppUpdater.js"
 import { DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
 import type { Logger, ResolvedUpdateFileInfo, VerifyUpdateFileResult } from "./types.js"
-import { QuitAndInstallOptions, DownloadExecutorResult, verificationFailureMessage } from "./types.js"
+import { InstallPendingUpdateOptions, QuitAndInstallOptions, DownloadExecutorResult, verificationFailureMessage } from "./types.js"
 
 // import.meta is empty when a bundler inlines this module into a CommonJS bundle; Electron resolves "electron" from any base path
 const require = createRequire(import.meta.url ?? process.execPath)
@@ -18,10 +19,11 @@ const require = createRequire(import.meta.url ?? process.execPath)
 /** How much of a failed command's stderr goes into the error message, at most: its end, where the error is. */
 const STDERR_MESSAGE_BYTES = 8 * 1024
 
+/** Where the web-installer rules (`disableWebInstaller`, package checksums) are described. */
+export const WEB_INSTALLER_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#disablewebinstaller-defaults-to-true"
+
 /** Ends every ERR_UPDATER_WEB_INSTALLER_DISABLED message: how to opt in. */
-export const WEB_INSTALLER_DISABLED_HINT =
-  "Set autoUpdater.disableWebInstaller to false to allow web-installer updates. " +
-  "See https://www.electron.build/docs/migration/v27-runtime-changes#disablewebinstaller-defaults-to-true"
+export const WEB_INSTALLER_DISABLED_HINT = `Set autoUpdater.disableWebInstaller to false to allow web-installer updates. See ${WEB_INSTALLER_DOCS}`
 
 /** Where the rule that a pending update must be the file `findUpdateFile` picks is described. */
 const PENDING_FILE_RULE_DOCS = "See https://www.electron.build/docs/migration/v27-runtime-changes#downloaded-updates-are-checked-again-before-they-are-installed"
@@ -33,6 +35,17 @@ const PENDING_FILE_RULE_DOCS = "See https://www.electron.build/docs/migration/v2
  */
 function shellCommandLine(cmd: string, args: readonly string[]): string {
   return [cmd, ...args].join(" ")
+}
+
+/** `args` as the "Executing:" log line shows them: an argument of several lines, such as a script, by its first line. */
+export function loggedArgs(args: readonly unknown[]): string {
+  return args
+    .map(arg => {
+      const text = String(arg)
+      const lineEnd = text.indexOf("\n")
+      return lineEnd === -1 ? text : `${text.slice(0, lineEnd)} …`
+    })
+    .join(",")
 }
 
 /**
@@ -52,6 +65,19 @@ export class CommandExitError extends Error {
     super(message)
     this.name = "CommandExitError"
   }
+}
+
+/** What a command wrote to stderr, from its last bytes, `buffer`'s first `bytesRead`, trimmed; `truncated` when it wrote more than those. */
+function stderrTail(buffer: Buffer, bytesRead: number, truncated: boolean): string {
+  let start = 0
+  if (truncated) {
+    // the cut can fall inside a multi-byte character: skip its continuation bytes
+    while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
+      start++
+    }
+  }
+  const text = buffer.toString("utf8", start, bytesRead).trim()
+  return truncated && text.length !== 0 ? `…${text}` : text
 }
 
 async function removeQuietly(file: string): Promise<void> {
@@ -80,8 +106,11 @@ class StderrCapture {
     return this.handle.fd
   }
 
-  /** Never throws: resolves to `null` when no temp file can be created, and the command's stderr is then discarded. */
-  static async open(parentDir: string, logger: Logger): Promise<StderrCapture | null> {
+  /**
+   * Never throws: resolves to `null` when no temp file can be created, and the command's stderr is then discarded. `logger`
+   * reports that, unless it is `null`.
+   */
+  static async open(parentDir: string, logger: Logger | null): Promise<StderrCapture | null> {
     let dir: string | null = null
     try {
       dir = await mkdtemp(path.join(parentDir, "electron-updater-stderr-"))
@@ -93,7 +122,7 @@ class StderrCapture {
       if (dir != null) {
         await removeQuietly(dir)
       }
-      logger.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      logger?.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
       return null
     }
   }
@@ -105,15 +134,7 @@ class StderrCapture {
       const length = Math.min(size, STDERR_MESSAGE_BYTES)
       const buffer = Buffer.alloc(length)
       const { bytesRead } = await this.handle.read(buffer, 0, length, size - length)
-      let start = 0
-      if (length < size) {
-        // the cut can fall inside a multi-byte character: skip its continuation bytes
-        while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) {
-          start++
-        }
-      }
-      const text = buffer.toString("utf8", start, bytesRead).trim()
-      return length < size && text.length !== 0 ? `…${text}` : text
+      return stderrTail(buffer, bytesRead, length < size)
     } catch (_ignored) {
       return ""
     }
@@ -127,6 +148,63 @@ class StderrCapture {
       // already closed, nothing else to release
     }
     await removeQuietly(this.dir)
+  }
+}
+
+function removeQuietlySync(file: string): void {
+  try {
+    rmSync(file, { recursive: true, force: true })
+  } catch (_ignored) {
+    // a temp file left behind must not change how the install ends
+  }
+}
+
+/** {@link StderrCapture} for {@link BaseUpdater.spawnSyncLog}: the same temp file, created, read and removed synchronously. */
+class SyncStderrCapture {
+  private constructor(
+    private readonly dir: string,
+    readonly fd: number
+  ) {}
+
+  /** Never throws: returns `null` when no temp file can be created, and the command's stderr is then discarded. `logger` reports that, unless it is `null`. */
+  static open(parentDir: string, logger: Logger | null): SyncStderrCapture | null {
+    let dir: string | null = null
+    try {
+      dir = mkdtempSync(path.join(parentDir, "electron-updater-stderr-"))
+      const fd = openSync(path.join(dir, "stderr.log"), "w+", 0o600)
+      // on Windows an open file may not be removable yet; dispose() tries again
+      removeQuietlySync(dir)
+      return new SyncStderrCapture(dir, fd)
+    } catch (error: unknown) {
+      if (dir != null) {
+        removeQuietlySync(dir)
+      }
+      logger?.warn(`Cannot capture the command's stderr, it is discarded: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /** The last {@link STDERR_MESSAGE_BYTES} the command wrote, trimmed. Never throws: returns "" when it cannot be read. */
+  read(): string {
+    try {
+      const { size } = fstatSync(this.fd)
+      const length = Math.min(size, STDERR_MESSAGE_BYTES)
+      const buffer = Buffer.alloc(length)
+      const bytesRead = readSync(this.fd, buffer, 0, length, size - length)
+      return stderrTail(buffer, bytesRead, length < size)
+    } catch (_ignored) {
+      return ""
+    }
+  }
+
+  /** Never throws. */
+  dispose(): void {
+    try {
+      closeSync(this.fd)
+    } catch (_ignored) {
+      // already closed, nothing else to release
+    }
+    removeQuietlySync(this.dir)
   }
 }
 
@@ -181,20 +259,31 @@ export abstract class BaseUpdater extends AppUpdater {
   /** The install of an update marked for install on next launch that runs, if any: they run one at a time, see {@link runPendingInstall}. */
   private pendingInstall: Promise<unknown> = Promise.resolve()
 
+  /** Set once a command's stderr could not be captured: that is reported once per updater, not for every command. */
+  private isStderrCaptureFailureReported = false
+
   /**
-   * Whether an install started in this session: it runs, or it handed the update off (installed it, started its
-   * installer, or marked it for the next launch). Setting it to `true` stops every later install in this session,
-   * setting it to `false` lets one start again.
-   *
-   * @deprecated Kept for subclasses until the next major version: the install lifecycle is tracked in one private state
-   * now, and a failed install no longer leaves this set. Do not set it: an install that failed can be retried as is.
+   * Removed: kept out of the typings (`@internal`) only to warn a plain JavaScript subclass that reads or sets it.
+   * Reading returns `undefined` and setting does nothing; the install lifecycle is {@link installState}.
+   * @internal
    */
-  protected get quitAndInstallCalled(): boolean {
-    return this.installState.kind !== "idle"
+  protected get quitAndInstallCalled(): undefined {
+    this.warnQuitAndInstallCalledRemoved()
+    return undefined
   }
 
-  protected set quitAndInstallCalled(value: boolean) {
-    this.installState = value ? HANDED_OFF : IDLE
+  /** @internal */
+  protected set quitAndInstallCalled(_value: unknown) {
+    this.warnQuitAndInstallCalledRemoved()
+  }
+
+  private warnQuitAndInstallCalledRemoved(): void {
+    this.limitedLogger("removed-quit-and-install-called").warn(
+      "BaseUpdater.quitAndInstallCalled was removed in electron-updater 7 (electron-builder v27): reading it returns undefined and setting it does nothing. " +
+        "The updater tracks the install itself: an install that failed can be retried as is, and one started while another runs or after one handed the update off is ignored, so remove the code that reads or sets it. " +
+        'To keep the update from installing when the app quits, set autoInstallEvent = "manual". ' +
+        "See https://www.electron.build/docs/migration/v27-runtime-changes#baseupdaterquitandinstallcalled-is-removed"
+    )
   }
 
   protected constructor(options?: AllPublishOptions | null, app?: AppAdapter) {
@@ -289,8 +378,8 @@ export abstract class BaseUpdater extends AppUpdater {
       })
   }
 
-  installPendingUpdateIfAvailable(): Promise<boolean> {
-    return this.runPendingInstall(() => this.installPendingUpdate(false))
+  installPendingUpdateIfAvailable(options: InstallPendingUpdateOptions = {}): Promise<boolean> {
+    return this.runPendingInstall(() => this.installPendingUpdate(false, options))
   }
 
   /**
@@ -305,10 +394,12 @@ export abstract class BaseUpdater extends AppUpdater {
 
   /**
    * The file of the update info that this target downloads and installs, out of the files the provider resolved. An update
-   * marked for install on next launch is installed only when it is the file this picks from the latest update info, so the
-   * pending cache cannot choose another file of that update info. Each built-in target overrides it with its own rule. The
+   * marked for install on next launch is installed only when it is the file this picks from the latest update info, cached
+   * under a name with an extension that a download of that file gives it (the last segment of its URL path or of its `url` in the update info),
+   * so the pending cache cannot choose another file of that update info. Each built-in target overrides it with its own rule. The
    * default picks the first file: a subclass whose `doDownloadUpdate` downloads another file, whether it extends `BaseUpdater`
-   * or a built-in target, must override this to return that file, or its pending update is not installed on next launch.
+   * or a built-in target, must override this to return that file, with the URL it downloads it from, or its pending update is not
+   * installed on next launch.
    */
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {
     return files[0]
@@ -395,7 +486,7 @@ export abstract class BaseUpdater extends AppUpdater {
    */
   private beginInstall(isSilent: boolean, isForceRunAfter: boolean): { readonly install: Installing; readonly options: InstallOptions } | null {
     if (this.installState.kind !== "idle") {
-      this.log.warn("install call ignored: quitAndInstallCalled is set to true")
+      this.log.warn("install call ignored: an install already runs or handed the update off")
       return null
     }
 
@@ -424,7 +515,7 @@ export abstract class BaseUpdater extends AppUpdater {
 
   /**
    * `installing` → `handedOff` when `install` installed the update, → `idle` when it failed, so that a later install
-   * can try again; unless the state moved on meanwhile (the deprecated {@link quitAndInstallCalled} was set).
+   * can try again; unless the state moved on meanwhile (a `quitAndInstall({ waitUntilNextLaunch: true })` handed the update off).
    *
    * A failed install is not tried again on quit (see {@link skipInstallOnQuitUpdateId}) when a quit waited for it, or
    * when `install()` or `installAsync()` ran it on a target whose install shows an elevation dialog ({@link isQuitCancellable}):
@@ -519,7 +610,7 @@ export abstract class BaseUpdater extends AppUpdater {
    * elevation prompt (`isAutoInstallOnNextLaunchSupported`) and to per-user installs, because an unattended
    * elevation prompt at startup is not acceptable.
    */
-  private async installPendingUpdate(isAutomatic: boolean): Promise<boolean> {
+  private async installPendingUpdate(isAutomatic: boolean, options: InstallPendingUpdateOptions = {}): Promise<boolean> {
     if (!this.isUpdaterActive()) {
       return false
     }
@@ -655,7 +746,8 @@ export abstract class BaseUpdater extends AppUpdater {
     this.log.info(`Installing pending update ${latestInfo.version} on launch`)
     // a failed install returns to idle (see endInstall): with the pending marker cleared above, autoInstallEvent: "onQuit"
     // or an explicit quitAndInstall can still install the cached update
-    const isInstalled = await this.runInstallAsync(true, true, "launch")
+    const { isSilent = true, isForceRunAfter = true } = options
+    const isInstalled = await this.runInstallAsync(isSilent, isForceRunAfter, "launch")
     if (isInstalled) {
       setImmediate(() => this.app.quit())
     }
@@ -931,33 +1023,41 @@ export abstract class BaseUpdater extends AppUpdater {
   }
 
   /**
-   * Runs a command and returns its trimmed stdout; throws when it cannot be spawned, or a {@link CommandExitError} when it
-   * exits with a non-zero code or is killed by a signal.
+   * Runs a command; throws when it cannot be spawned, or a {@link CommandExitError} when it exits with a non-zero code or is
+   * killed by a signal.
    *
    * With `useShell` (the default), the shell gets the command line Node would have joined from `cmd` and `args` (see
    * {@link shellCommandLine}), so the caller escapes them. Without it, the arguments are passed as an argv array and
-   * nothing has to be escaped.
+   * nothing has to be escaped. `stdin`, a file descriptor, becomes the command's stdin; without it stdin is a pipe that is
+   * closed at once.
+   *
+   * Neither stdout nor stderr is a pipe, so a command still running when the app is killed is not killed by SIGPIPE on its
+   * next write: stdout is not read (nothing uses it) and is discarded, stderr goes to a temp file (see
+   * {@link SyncStderrCapture}) that is read once the command exited.
    */
-  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true): string {
-    this.log.info(`Executing: ${cmd} with args: ${args}`)
+  protected spawnSyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): void {
+    this.log.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const response = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
-      env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
-      encoding: "utf-8",
-      shell: useShell,
-    })
+    const stderr = SyncStderrCapture.open(this.commandStderrDir(), this.isStderrCaptureFailureReported ? null : this.log)
+    this.isStderrCaptureFailureReported ||= stderr == null
+    try {
+      const { error, status, signal } = spawnSync(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
+        env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
+        shell: useShell,
+        stdio: [stdin ?? "pipe", "ignore", stderr == null ? "ignore" : stderr.fd],
+      })
 
-    const { error, status, signal, stdout, stderr } = response
-    if (error != null) {
-      this.log.error(stderr)
-      throw error
-    } else if (status !== 0) {
-      // a command killed by a signal has no exit code, and did not succeed either
-      this.log.error(stderr)
-      throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      if (error != null) {
+        this.log.error(stderr?.read() ?? "")
+        throw error
+      } else if (status !== 0) {
+        // a command killed by a signal has no exit code, and did not succeed either
+        this.log.error(stderr?.read() ?? "")
+        throw new CommandExitError(`Command ${cmd} exited with code ${status}${signal == null ? "" : `, signal ${signal}`}`, cmd, status, signal)
+      }
+    } finally {
+      stderr?.dispose()
     }
-
-    return stdout.trim()
   }
 
   /**
@@ -997,19 +1097,21 @@ export abstract class BaseUpdater extends AppUpdater {
    *
    * `useShell` is opt-out: without a shell the arguments are passed as an argv array, so nothing has to be
    * escaped. With a shell, the shell gets the command line Node would have joined from them (see {@link shellCommandLine}).
+   * `stdin`, a file descriptor, becomes the command's stdin; without it the command gets none.
    */
-  protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true): Promise<void> {
+  protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): Promise<void> {
     // logging runs in child-process callbacks, where a throwing logger would escape as an uncaught exception
     const logger = this.log
-    logger.info(`Executing: ${cmd} with args: ${args}`)
+    logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }
-    const stderr = await StderrCapture.open(this.commandStderrDir(), logger)
+    const stderr = await StderrCapture.open(this.commandStderrDir(), this.isStderrCaptureFailureReported ? null : logger)
+    this.isStderrCaptureFailureReported ||= stderr == null
     try {
       const { status, signal } = await new Promise<{ status: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
         const child = spawn(useShell ? shellCommandLine(cmd, args) : cmd, useShell ? [] : args, {
           env: { ...mergedEnv, PATH: this.sanitizeEnvPath(mergedEnv.PATH ?? "") },
           shell: useShell,
-          stdio: ["ignore", "ignore", stderr == null ? "ignore" : stderr.fd],
+          stdio: [stdin ?? "ignore", "ignore", stderr == null ? "ignore" : stderr.fd],
         })
         child.on("error", error => reject(error))
         child.on("close", (status, signal) => resolve({ status, signal }))
@@ -1029,7 +1131,7 @@ export abstract class BaseUpdater extends AppUpdater {
     }
   }
 
-  /** Where {@link spawnAsyncLog} creates the temp file that captures a command's stderr. */
+  /** Where {@link spawnSyncLog} and {@link spawnAsyncLog} create the temp file that captures a command's stderr. */
   protected commandStderrDir(): string {
     return tmpdir()
   }

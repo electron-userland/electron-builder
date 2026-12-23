@@ -193,6 +193,7 @@ async function main() {
 
       slowTestThreshold: 3 * 60 * 1000,
       testTimeout: 15 * 60 * 1000, // disk operations can be slow. We're generous with the timeout here to account for less-performant hardware
+      hookTimeout: 2 * 60 * 1000, // hooks create and remove temp dirs, which took over 10 s (vitest's default) on loaded Windows runners
 
       snapshotFormat: {
         printBasicPrototype: false,

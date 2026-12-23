@@ -168,6 +168,15 @@
         "typescript/require-await": "off",
         "typescript/unbound-method": "off"
       }
+    },
+    {
+      "files": [
+        "packages/electron-updater/src/**/*.ts",
+        "packages/builder-util-runtime/src/**/*.ts"
+      ],
+      "rules": {
+        "typescript/no-non-null-assertion": "error"
+      }
     }
   ]
 }

@@ -23,6 +23,8 @@ function makeUpdateInfo(version = "1.0.1"): UpdateInfo {
 
 describe("downloadedUpdateHelper", { concurrent: false }, () => {
   describe("DownloadedUpdateHelper.getValidCachedUpdateFile", () => {
+    // the name rules of validateDownloadedPath and validateCachedPendingInstall are tested with them
+    const isAnyFileName = () => true
     let cacheDir: string
     let helper: DownloadedUpdateHelper
     let log: ReturnType<typeof makeLogger>
@@ -34,7 +36,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
     })
 
     test("returns null when update-info.json does not exist", async () => {
-      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo("sha512abc"))
+      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo("sha512abc"), isAnyFileName)
       expect(result).toBeNull()
     })
 
@@ -43,7 +45,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       const infoFile = path.join(pending, "update-info.json")
       await outputFile(infoFile, "not-valid-json{{{{")
 
-      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo("sha512abc"))
+      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo("sha512abc"), isAnyFileName)
       expect(result).toBeNull()
       // cache directory is emptied, info file should be gone
       expect(await pathExists(infoFile)).toBe(false)
@@ -55,7 +57,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       const infoFile = path.join(pending, "update-info.json")
       await outputJson(infoFile, { sha512: "sha512abc", isAdminRightsRequired: false })
 
-      await expect((helper as any).getValidCachedUpdateFile(makeFileInfo("sha512abc"))).resolves.toBeNull()
+      await expect((helper as any).getValidCachedUpdateFile(makeFileInfo("sha512abc"), isAnyFileName)).resolves.toBeNull()
       expect(await pathExists(infoFile)).toBe(false)
       expect(log.warns.some(m => m.includes("invalid fileName"))).toBe(true)
     })
@@ -72,7 +74,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
         isAdminRightsRequired: false,
       })
 
-      await expect((helper as any).getValidCachedUpdateFile(makeFileInfo(sha512))).resolves.toBeNull()
+      await expect((helper as any).getValidCachedUpdateFile(makeFileInfo(sha512), isAnyFileName)).resolves.toBeNull()
       expect(await pathExists(outsideFile)).toBe(true)
     })
 
@@ -82,7 +84,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       await outputJson(infoFile, { fileName: "TestApp Setup.exe", sha512: "old-hash", isAdminRightsRequired: false })
       await outputFile(path.join(pending, "TestApp Setup.exe"), "dummy-content")
 
-      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo("new-hash"))
+      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo("new-hash"), isAnyFileName)
       expect(result).toBeNull()
       expect(await pathExists(infoFile)).toBe(false)
       expect(log.infos.some(m => m.includes("doesn't match"))).toBe(true)
@@ -94,7 +96,7 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       await outputJson(path.join(pending, "update-info.json"), { fileName: "TestApp Setup.exe", sha512, isAdminRightsRequired: false })
       // intentionally do NOT write the installer file
 
-      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo(sha512))
+      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo(sha512), isAnyFileName)
       expect(result).toBeNull()
       expect(log.infos.some(m => m.includes("doesn't exist"))).toBe(true)
     })
@@ -106,10 +108,130 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       await outputJson(path.join(pending, "update-info.json"), { fileName: "TestApp Setup.exe", sha512: declaredHash, isAdminRightsRequired: false })
       await outputFile(installerPath, "binary content that will produce a different sha512")
 
-      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo(declaredHash))
+      const result = await (helper as any).getValidCachedUpdateFile(makeFileInfo(declaredHash), isAnyFileName)
       expect(result).toBeNull()
       expect(await pathExists(installerPath)).toBe(false)
       expect(log.warns.some(w => w.includes("doesn't match"))).toBe(true)
+    })
+  })
+
+  // update-info.json in the pending directory names the update file that an earlier launch cached, which is read, checked and started under that name
+  describe("DownloadedUpdateHelper name of an update file cached by an earlier launch", () => {
+    let helper: DownloadedUpdateHelper
+
+    beforeEach(async context => {
+      helper = new DownloadedUpdateHelper(await context.tmpDir.getTempDir({ prefix: "cached-update-name" }), makeLogger())
+    })
+
+    /**
+     * The update file whose url in the update info is `updateFileUrl`, downloaded from `url`, cached as `cachedFileName` and marked for install
+     * on next launch.
+     */
+    async function seedCache(
+      updateFileUrl: string,
+      cachedFileName: string,
+      url = `https://example.com/${updateFileUrl}`
+    ): Promise<{ cachedFile: string; fileInfo: ResolvedUpdateFileInfo }> {
+      const cachedFile = path.join(helper.cacheDirForPendingUpdate, cachedFileName)
+      await outputFile(cachedFile, `the update file ${updateFileUrl}`)
+      const sha512 = await hashFile(cachedFile)
+      await outputJson(path.join(helper.cacheDirForPendingUpdate, "update-info.json"), {
+        fileName: cachedFileName,
+        sha512,
+        isAdminRightsRequired: false,
+        installOnNextLaunch: true,
+      })
+      return { cachedFile, fileInfo: { url: new URL(url), info: { url: updateFileUrl, sha512, size: 1024 } } }
+    }
+
+    async function expectPendingDirectoryCleaned(cachedFile: string): Promise<void> {
+      expect(helper.file).toBeNull()
+      expect(await pathExists(cachedFile)).toBe(false)
+      expect(await pathExists(path.join(helper.cacheDirForPendingUpdate, "update-info.json"))).toBe(false)
+    }
+
+    // the update file of the update info, cached under a name that a download of it does not give it
+    const misnamedCaches = [
+      { updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp Setup 2.0.0.exe." },
+      { updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp Setup 2.0.0exe" },
+      { updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp-2.0.0" },
+      { updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "TestApp Setup 1.9.0.exe" },
+      { updateFileName: "TestApp Setup 2.0.0.exe", cachedFileName: "testapp setup 2.0.0.exe" },
+      { updateFileName: "TestApp-2.0.0.AppImage", cachedFileName: "TestApp-2.0.0" },
+      { updateFileName: "TestApp-2.0.0.AppImage", cachedFileName: "TestApp-2.0.0.AppImage." },
+      { updateFileName: "TestApp-2.0.0.AppImage", cachedFileName: "Other-2.0.0.AppImage" },
+    ]
+
+    test.for(misnamedCaches)(
+      "validateDownloadedPath does not reuse the update file $updateFileName cached as $cachedFileName, and cleans the pending directory",
+      async ({ updateFileName, cachedFileName }) => {
+        const { cachedFile, fileInfo } = await seedCache(updateFileName, cachedFileName)
+
+        expect(await helper.validateDownloadedPath(path.join(helper.cacheDirForPendingUpdate, updateFileName), makeUpdateInfo(), fileInfo)).toBeNull()
+        await expectPendingDirectoryCleaned(cachedFile)
+      }
+    )
+
+    test.for(misnamedCaches)(
+      "validateCachedPendingInstall rejects the update file $updateFileName cached as $cachedFileName, and cleans the pending directory",
+      async ({ updateFileName, cachedFileName }) => {
+        const { cachedFile, fileInfo } = await seedCache(updateFileName, cachedFileName)
+
+        expect(await helper.validateCachedPendingInstall(fileInfo)).toBeNull()
+        await expectPendingDirectoryCleaned(cachedFile)
+      }
+    )
+
+    // the last segment of the file's URL path, which does not end with an extension: a download of the file names it after its url in the update info
+    test.for([
+      // a private GitHub release, whose files are downloaded from API URLs that end with the asset id
+      { segment: "an asset id", updateFileUrl: "TestApp-Setup-2.0.0.exe", url: "https://api.github.com/repos/owner/repo/releases/assets/12345", cachedFileName: "12345" },
+      {
+        segment: "a name that ends with a space",
+        updateFileUrl: "TestApp Setup 2.0.0.exe",
+        url: "https://example.com/TestApp%20Setup%202.0.0.exe%20",
+        cachedFileName: "TestApp Setup 2.0.0.exe ",
+      },
+      {
+        segment: "a name that ends with a dot",
+        updateFileUrl: "TestApp Setup 2.0.0.exe",
+        url: "https://example.com/TestApp%20Setup%202.0.0.exe.",
+        cachedFileName: "TestApp Setup 2.0.0.exe.",
+      },
+    ])(
+      "validateCachedPendingInstall rejects the update file cached under the last segment of its URL path when that is $segment, and cleans the pending directory",
+      async ({ updateFileUrl, url, cachedFileName }) => {
+        const { cachedFile, fileInfo } = await seedCache(updateFileUrl, cachedFileName, url)
+
+        expect(await helper.validateCachedPendingInstall(fileInfo)).toBeNull()
+        await expectPendingDirectoryCleaned(cachedFile)
+      }
+    )
+
+    test.for([
+      // a url in the update info that names the file percent-encoded
+      { segment: "of its URL path, decoded", updateFileUrl: "TestApp%20Setup%202.0.0.exe", cachedFileName: "TestApp Setup 2.0.0.exe" },
+      // a private GitHub release, whose files are downloaded from API URLs that do not name them
+      {
+        segment: "of its url in the update info",
+        updateFileUrl: "TestApp-Setup-2.0.0.exe",
+        url: "https://api.github.com/repos/owner/repo/releases/assets/12345",
+        cachedFileName: "TestApp-Setup-2.0.0.exe",
+      },
+    ])("validateCachedPendingInstall accepts the update file cached under the last segment $segment", async ({ updateFileUrl, url, cachedFileName }) => {
+      const { cachedFile, fileInfo } = await seedCache(updateFileUrl, cachedFileName, url)
+
+      expect(await helper.validateCachedPendingInstall(fileInfo)).toBe(cachedFile)
+      expect(helper.file).toBe(cachedFile)
+    })
+
+    // the update info is parsed without a schema, and a custom provider may leave out a file's url: a download names the file after its URL path
+    test("validateCachedPendingInstall accepts the update file cached under the last segment of its URL path when the update info has no url for it", async () => {
+      const { cachedFile, fileInfo } = await seedCache("TestApp-Setup-2.0.0.exe", "TestApp-Setup-2.0.0.exe")
+      const { url: _url, ...infoWithoutUrl } = fileInfo.info
+
+      expect(await helper.validateCachedPendingInstall({ ...fileInfo, info: infoWithoutUrl as UpdateFileInfo })).toBe(cachedFile)
+      expect(helper.file).toBe(cachedFile)
     })
   })
 
@@ -548,6 +670,36 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
       expect(helper.verifyDownloadedFilesSync()).toBe("no verified update file")
     })
 
+    test.each(["sha512", "sha512-hex"] as const)("verifiedChecksum is the %s of the update info, as a hex sha512", async checksum => {
+      await seed({ checksum })
+      expect(helper.verifiedChecksum).toEqual({ algorithm: "sha512", digest: createHash("sha512").update("installer").digest("hex") })
+    })
+
+    test("verifiedChecksum is the legacy sha2 of update info without sha512, as a sha256", async () => {
+      await seed({ checksum: "sha2" })
+      expect(helper.verifiedChecksum).toEqual({ algorithm: "sha256", digest: createHash("sha256").update("installer").digest("hex") })
+    })
+
+    test("verifiedChecksum is null before a download, and once the update is cleared", async () => {
+      expect(helper.verifiedChecksum).toBeNull()
+      await seed()
+      helper.clearSync()
+      expect(helper.verifiedChecksum).toBeNull()
+    })
+
+    test("verifiedSize is the size of the update info, null before a download and once the update is cleared", async () => {
+      expect(helper.verifiedSize).toBeNull()
+      const { fileInfo } = await seed()
+      expect(helper.verifiedSize).toBe(9)
+      // the update info is parsed without a schema: a size that is not a whole number of bytes is no size
+      for (const size of [undefined, -1, 1.5, "9"]) {
+        ;(fileInfo.info as { size?: unknown }).size = size
+        expect(helper.verifiedSize).toBeNull()
+      }
+      helper.clearSync()
+      expect(helper.verifiedSize).toBeNull()
+    })
+
     test("checks a pending update validated on launch against the update info it was validated with", async () => {
       const { installerPath, fileInfo } = await seed()
       const nextLaunch = new DownloadedUpdateHelper(cacheDir, makeLogger())
@@ -609,17 +761,18 @@ describe("downloadedUpdateHelper", { concurrent: false }, () => {
 
       test("is reset when another file is set or validated, until the caller records what it verified it against", async () => {
         const { installerPath, fileInfo } = await seed()
-        const validate: Array<[string, () => Promise<unknown>]> = [
-          ["setDownloadedFile", () => helper.setDownloadedFile(installerPath, null, makeUpdateInfo(), fileInfo, "TestApp Setup.exe", true)],
-          ["validateCachedPendingInstall", () => helper.validateCachedPendingInstall(fileInfo)],
-          // a file cached by an earlier launch: another path than the one downloaded in this session
-          ["validateDownloadedPath", () => helper.validateDownloadedPath(path.join(helper.cacheDirForPendingUpdate, "other.exe"), makeUpdateInfo(), fileInfo)],
+        // a file cached by an earlier launch: the helper of the next launch, which has downloaded nothing in its session
+        const nextLaunch = new DownloadedUpdateHelper(cacheDir, makeLogger())
+        const validate: Array<[string, DownloadedUpdateHelper, () => Promise<unknown>]> = [
+          ["setDownloadedFile", helper, () => helper.setDownloadedFile(installerPath, null, makeUpdateInfo(), fileInfo, "TestApp Setup.exe", true)],
+          ["validateCachedPendingInstall", helper, () => helper.validateCachedPendingInstall(fileInfo)],
+          ["validateDownloadedPath", nextLaunch, () => nextLaunch.validateDownloadedPath(installerPath, makeUpdateInfo(), fileInfo)],
         ]
-        for (const [name, run] of validate) {
-          helper.setVerifiedUpdateInfoAndProvider(verified("1.0.1"))
+        for (const [name, target, run] of validate) {
+          target.setVerifiedUpdateInfoAndProvider(verified("1.0.1"))
           await run()
-          expect(helper.file, name).toBe(installerPath)
-          expect(helper.updateInfoAndProvider, name).toBeNull()
+          expect(target.file, name).toBe(installerPath)
+          expect(target.updateInfoAndProvider, name).toBeNull()
         }
       })
     })

@@ -7,8 +7,10 @@ import {
   FileTransformer,
   InvalidConfigurationError,
   isEmptyOrSpaces,
+  isPathWithin,
   Link,
   log,
+  mapConcurrently,
   MAX_FILE_REQUESTS,
   rebaseCopiedSymlinkTarget,
   statOrNull,
@@ -20,12 +22,18 @@ import { Stats } from "fs"
 import fsExtra from "fs-extra"
 import { readlink } from "fs/promises"
 import * as path from "path"
-import asyncPool from "tiny-async-pool"
 import { isLibOrExe } from "../asar/unpackDetector.js"
 import { Platform } from "../core.js"
 import { FileMatcher, resolveExcludedExtensions } from "../fileMatcher.js"
 import { getCollectorByPackageManager, PM } from "../node-module-collector/index.js"
-import { LogMessageByKey, logMessageLevelByKey, ModuleManager } from "../node-module-collector/moduleManager.js"
+import {
+  DEPENDENCY_NAMES_DOCS_URL,
+  DEPENDENCY_NAMES_MIGRATION_URL,
+  ERR_INVALID_DEPENDENCY_NAME,
+  LogMessageByKey,
+  logMessageLevelByKey,
+  ModuleManager,
+} from "../node-module-collector/moduleManager.js"
 import { Packager } from "../packager.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { AppFileWalker } from "./AppFileWalker.js"
@@ -106,7 +114,7 @@ export async function copyAppFiles(fileSet: ResolvedFileSet, packager: Pick<Pack
     await taskManager.awaitTasks()
   }
 
-  await asyncPool(MAX_FILE_REQUESTS, links, async it => {
+  await mapConcurrently(MAX_FILE_REQUESTS, links, async it => {
     await containment.prepareFile(it.file)
     await fsExtra.ensureSymlink(it.link, it.file)
   })
@@ -159,8 +167,8 @@ export async function transformFiles(transformer: FileTransformer, fileSet: Reso
     transformedFiles!.set(index, transformedValue as string | Buffer)
     return
   })
-  // `asyncPool` doesn't provide `index` in it's handler, so we `map` first before using it
-  await asyncPool(MAX_FILE_REQUESTS, filesPromise, promise => promise)
+  // `mapConcurrently` doesn't provide `index` in its handler, so we `map` first before using it
+  await mapConcurrently(MAX_FILE_REQUESTS, filesPromise, promise => promise)
 }
 
 export async function computeFileSets(matchers: Array<FileMatcher>, transformer: FileTransformer | null, platformPackager: PlatformPackager<any>): Promise<Array<ResolvedFileSet>> {
@@ -218,10 +226,19 @@ export async function computeNodeModuleFileSets(
   let index = 0
   const NODE_MODULES = "node_modules"
 
-  const collectNodeModules = async (dep: NodeModuleInfo, destination: string) => {
+  // nodeModulesDir: the node_modules folder of the package that depends on `dep` (the app's for a direct or hoisted dependency)
+  const collectNodeModules = async (dep: NodeModuleInfo, nodeModulesDir: string) => {
     // Ignore excluded dependencies.
     if (dep.excluded) {
       return
+    }
+
+    const destination = path.join(nodeModulesDir, dep.name)
+    if (!isPathWithin(nodeModulesDir, destination) || path.relative(nodeModulesDir, destination) === "") {
+      throw new InvalidConfigurationError(
+        `refusing to copy the dependency ${JSON.stringify(dep.name)} from "${log.filePath(dep.dir)}" to "${log.filePath(destination)}": ` +
+          `a dependency is copied to a folder inside the node_modules folder of the package that depends on it, "${log.filePath(nodeModulesDir)}". See ${DEPENDENCY_NAMES_DOCS_URL} and ${DEPENDENCY_NAMES_MIGRATION_URL}`
+      )
     }
 
     const source = dep.dir
@@ -234,14 +251,13 @@ export async function computeNodeModuleFileSets(
 
     if (dep.dependencies) {
       for (const c of dep.dependencies) {
-        await collectNodeModules(c, path.join(destination, NODE_MODULES, c.name))
+        await collectNodeModules(c, path.join(destination, NODE_MODULES))
       }
     }
   }
 
   for (const dep of deps) {
-    const destination = path.join(mainMatcher.to, NODE_MODULES, dep.name)
-    await collectNodeModules(dep, destination)
+    await collectNodeModules(dep, path.join(mainMatcher.to, NODE_MODULES))
   }
   return result
 }
@@ -325,9 +341,10 @@ export function collectionMatchesAppDependencies(
  * later approach (notably {@link PM.TRAVERSAL}) can supply the correct modules.
  *
  * An approach that throws (e.g. the package manager exited without producing its dependency tree,
- * issue #10208) is logged as a warning and skipped so the remaining approaches still run. If every
- * approach fails to produce a collection and at least one threw, the first error is rethrown rather
- * than silently reporting "no node modules".
+ * issue #10208) is logged as a warning and skipped so the remaining approaches run. An invalid
+ * dependency name (see {@link assertValidDependencyName}) is the exception: its error is rethrown at
+ * once, and no later directory or approach runs. If every approach fails to produce a collection and
+ * at least one threw, the first error is rethrown rather than silently reporting "no node modules".
  */
 export async function resolveFirstMatchingCollection(options: {
   pmApproaches: PM[]
@@ -346,6 +363,9 @@ export async function resolveFirstMatchingCollection(options: {
       try {
         deps = await run(pm, dir)
       } catch (error: any) {
+        if (error?.code === ERR_INVALID_DEPENDENCY_NAME) {
+          throw error
+        }
         log.warn({ pm, searchDir: dir, error: error?.message ?? String(error) }, "node module collection failed, trying next search directory/approach")
         firstError ??= error instanceof Error ? error : new Error(String(error))
         continue
@@ -461,6 +481,7 @@ export async function collectNodeModulesWithLogging(platformPackager: PlatformPa
         packageName: platformPackager.nodePackageName,
         archFilter,
         ignoredDependencies,
+        devDependencyDirs: searchDirectories,
       }),
   })
 
