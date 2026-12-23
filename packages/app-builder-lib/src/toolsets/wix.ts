@@ -107,8 +107,8 @@ export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourc
 }
 
 /**
- * Fails an arm64 MSI build with a toolset that has no arm64. The legacy WiX 4 preview bundle (`toolsets.wix: "0.0.0"`)
- * cannot build an arm64 MSI; before v27 such a build silently produced an x64 MSI that installs the arm64 app.
+ * Fails an arm64 MSI build with a toolset that has no arm64: the legacy WiX 4 preview bundle (`toolsets.wix: "0.0.0"`)
+ * cannot build an arm64 MSI.
  */
 export function assertWixSupportsArch(arch: Arch, schema: WixSchema): void {
   if (arch !== Arch.arm64 || schema === "v3") {
