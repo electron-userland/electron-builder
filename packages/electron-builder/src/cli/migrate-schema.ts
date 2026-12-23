@@ -51,8 +51,8 @@ export interface MigrationResult {
 // names are part of this module's existing public surface.
 export { AZURE_KNOWN_FIELDS, ELECTRON_DOWNLOAD_DROPPED, MAC_SIGN_FIELDS, MAC_SIGN_REMOVED_FIELDS, MAC_UNIVERSAL_FIELDS } from "app-builder-lib/internal"
 
-// Advisory surfaced (informational only — never rewrites the config) when a project builds an nsis-web target. As of v27,
-// electron-updater rejects web-installer updates unless disableWebInstaller is false (v27+ nsis-web installs opt in automatically).
+// Advisory surfaced (informational only — never rewrites the config) when a project builds an nsis-web target. electron-updater rejects web-installer
+// updates unless disableWebInstaller is false (an install made by an nsis-web installer that writes the resources/package-type marker opts in automatically).
 export const NSIS_WEB_ADVISORY =
   "nsis-web target detected. electron-updater rejects web-installer updates (ERR_UPDATER_WEB_INSTALLER_DISABLED) unless autoUpdater.disableWebInstaller is false; " +
   "an install made by an nsis-web installer that writes the resources/package-type marker opts in automatically, so set autoUpdater.disableWebInstaller = false in your main process " +
@@ -117,7 +117,7 @@ export const MAC_ENTITLEMENTS_ADVISORY =
   "A custom mac.sign signer receives the same defaults in optionsForFile. " +
   "See https://www.electron.build/docs/migration/v27-runtime-changes#macos-default-entitlements-tightened"
 
-// Advisory surfaced when forceCodeSigning is set. v27 extends it to notarization and update-manifest signing, and verifies signatures.
+// Advisory surfaced when forceCodeSigning is set. forceCodeSigning also covers notarization and update-manifest signing, and verifies the signatures the build produces.
 export const FORCE_CODE_SIGNING_ADVISORY =
   "forceCodeSigning detected. It fails the build when macOS notarization (no APPLE_* credentials) or update-manifest signing (no ELECTRON_BUILDER_UPDATE_SIGN_KEY) is skipped, " +
   "also in builds that do not publish, and fails macOS builds on hosts other than macOS and in pull-request builds; it also verifies the signatures the build produces. " +
