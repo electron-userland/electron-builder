@@ -101,14 +101,14 @@ The generated project sets `APPLICATIONFOLDER` from `INSTALLDIR` with a `SetProp
 
 ### WiX version and arm64
 
-The MSI target builds with WiX 3.14.1 ([`toolsets.wix`](./toolsets.md) `"latest"`), which produces a native `arm64` MSI for an `arm64` build. The legacy WiX bundle used before v27 (a WiX 4.0.0.5512 preview) has no `arm64`, so with it an `arm64` build is packaged in an **x64** MSI that installs the arm64 app. To keep it:
+The MSI target builds with WiX 3.14.1 ([`toolsets.wix`](./toolsets.md) `"latest"`), which produces a native `arm64` MSI for an `arm64` build. The legacy WiX bundle used before v27 (a WiX 4.0.0.5512 preview) has no `arm64`: with it, an `arm64` MSI build fails (before v27 it was packaged in an **x64** MSI that installed the arm64 app; see [the migration note](./migration/v27-build-changes.md#msi-arm64-requires-wix-3)). To keep the legacy bundle for x64 and ia32 builds:
 
 ```yaml
 toolsets:
   wix: "0.0.0"
 ```
 
-For an x64 or ia32 build, both bundles install the same files in the same place, with the same upgrade code. For an `arm64` build the package itself differs: WiX 3 builds an `Arm64` MSI, the legacy bundle an x64 one.
+For an x64 or ia32 build, both bundles install the same files in the same place, with the same upgrade code. An `arm64` build needs WiX 3, which builds an `Arm64` MSI.
 
 The `.wxs` dialect differs too: WiX 3 uses the namespace `http://schemas.microsoft.com/wix/2006/wi`, so an `msiProjectCreated` hook that inserts elements of a WiX 4 extension namespace must use the WiX 3 one, for example `http://schemas.microsoft.com/wix/UtilExtension` instead of `http://wixtoolset.org/schemas/v4/wxs/util` (or pin `"0.0.0"`). With WiX 3, a project that declares a WiX 4 namespace after the hook runs fails the build with an error that names it.
 
@@ -151,7 +151,7 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 Windows Installer applies these properties when an administrator, or a deployment that runs as SYSTEM (Intune, Configuration Manager), starts the installation, and in an installation that it doesn't elevate, such as a per-user one. When it elevates an installation by policy for a user who is not an administrator, under the AlwaysInstallElevated policy or for a product assigned through Group Policy, it drops them, and the app installs into the default directory.
 
-The directory is not stored: an upgrade installs into the default directory again, unless the same property is passed again. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property, and a directory chosen there is applied or dropped like the property.
+The directory is remembered: the installer writes it to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` for a per-machine installation, `HKCU` for a per-user one; the scope at install time can differ from the built one, through `ALLUSERS=1` on the command line or the scope page of the assisted installer, so the upgrade looks in both, `HKLM` first), and an upgrade that passes neither property installs into the same directory again. Only an upgrade reads the value: a first installation, for example a per-user one next to a per-machine installation of the same app, goes to the default directory. On a machine with both a per-user and a per-machine installation of the app, an upgrade of the per-user one finds the `HKLM` value first and installs into the directory of the per-machine installation; pass `INSTALLDIR` to upgrade it in place. A property on the command line wins over the remembered directory. An MSI built with an electron-builder version before 27 does not write the value, so the first upgrade from one still needs the property. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property, and a directory chosen there is applied or dropped like the property. The assisted installer reads the remembered directory before its scope page, in the scope the build defaults to, so it is only right when the scope picked on the page is the scope of the installed version: if the installed version is per-machine and the default scope is per-user, the directory page starts with the default directory, and if the installed version is per-user and the user picks "everyone", it starts with the directory of the per-user installation. Change the directory on that page, or upgrade silently with the same `ALLUSERS` as the installed version.
 
 ### Upgrades, downgrades and detection
 
