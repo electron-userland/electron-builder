@@ -1,6 +1,14 @@
 import { Arch } from "builder-util"
 import { renderDirectoryTree } from "app-builder-lib/src/targets/win/MsiTarget"
-import { assertNoWix4Namespaces, findWix4Namespaces, getCandleArch, getWixArch, getWixNamespace, resolveWixVersion } from "app-builder-lib/src/toolsets/wix"
+import {
+  assertNoWix4Namespaces,
+  findWix4Namespaces,
+  assertWixSupportsArch,
+  getCandleArch,
+  getWixNamespace,
+  getWixSchema,
+  resolveWixVersion,
+} from "app-builder-lib/src/toolsets/wix"
 import { InvalidConfigurationError } from "builder-util"
 import { describe, expect, test } from "vitest"
 
@@ -18,12 +26,23 @@ describe("toolsets.wix", () => {
     expect(getWixNamespace("v4-preview")).toBe("http://wixtoolset.org/schemas/v4/wxs")
   })
 
-  test("arm64 is built as arm64 with WiX 3 and as x64 with the legacy bundle", () => {
-    expect(getWixArch(Arch.arm64, "v3")).toBe(Arch.arm64)
-    expect(getWixArch(Arch.arm64, "v4-preview")).toBe(Arch.x64)
+  test("only the legacy 0.0.0 bundle compiles the WiX 4 preview schema", () => {
+    expect(getWixSchema("0.0.0")).toBe("v4-preview")
+    for (const wix of [undefined, null, "latest", "2.0.0"] as const) {
+      expect(getWixSchema(wix)).toBe("v3")
+    }
+    expect(getWixSchema({ url: "https://example.com/wix.7z", checksum: "0".repeat(64) } as any)).toBe("v3")
+  })
+
+  test("arm64 fails with the legacy bundle, which has no arm64, instead of falling back to an x64 MSI", () => {
+    expect(() => assertWixSupportsArch(Arch.arm64, "v3")).not.toThrow()
+    expect(() => assertWixSupportsArch(Arch.arm64, "v4-preview")).toThrow(InvalidConfigurationError)
+    expect(() => assertWixSupportsArch(Arch.arm64, "v4-preview")).toThrow(
+      /toolsets\.wix "0\.0\.0".*WiX 3\.14\.1.*https:\/\/www\.electron\.build\/docs\/migration\/v27-build-changes#msi-arm64-requires-wix-3/
+    )
     for (const schema of ["v3", "v4-preview"] as const) {
-      expect(getWixArch(Arch.x64, schema)).toBe(Arch.x64)
-      expect(getWixArch(Arch.ia32, schema)).toBe(Arch.ia32)
+      expect(() => assertWixSupportsArch(Arch.x64, schema)).not.toThrow()
+      expect(() => assertWixSupportsArch(Arch.ia32, schema)).not.toThrow()
     }
     expect([Arch.ia32, Arch.x64, Arch.arm64].map(getCandleArch)).toEqual(["x86", "x64", "arm64"])
   })
