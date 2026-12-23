@@ -58,7 +58,7 @@ export function isBinaryBlockMapSupported(range: string): boolean {
   return !semver.intersects(range, `<${BINARY_BLOCK_MAP_MIN_UPDATER}`)
 }
 
-/** electron-updater reads a `provider: r2` feed from this version on; earlier versions fail every update check of it (ERR_UPDATER_UNSUPPORTED_PROVIDER). */
+/** The first stable electron-updater release that reads a `provider: r2` feed, for ranges (`electronUpdaterCompatibility`): 7.0.0-alpha.5 and later prereleases read it too, while electron-updater 6 and earlier and 7.0.0-alpha.0 to 7.0.0-alpha.4 fail every update check of it (ERR_UPDATER_UNSUPPORTED_PROVIDER). */
 export const R2_FEED_MIN_UPDATER = "7.0.0"
 
 /** Whether the `electronUpdaterCompatibility` range includes only electron-updater versions that read a `provider: r2` feed. */
