@@ -342,6 +342,11 @@ describe("MSI project (.wxs)", () => {
           // read from both hives, whatever the configured scope: ALLUSERS at install time decides which one HKMU wrote to
           expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${key}" Name="InstallLocation" Type="raw"/>`)
           expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          // AppSearch fills them where the SetProperty actions run: like INSTALLDIR, neither is passed from the command line into an installation
+          // that Windows Installer elevates by policy for a user who is not an administrator
+          expect(all.filter(it => it.includes(`Id="REMEMBEREDINSTALLDIR`) && it.includes(`Secure="yes"`))).toEqual([])
+          expect(all).toContain(`<Property Id="REMEMBEREDINSTALLDIRMACHINE">`)
+          expect(all).toContain(`<Property Id="REMEMBEREDINSTALLDIRUSER">`)
           // a directory on the command line wins over the remembered one, and HKLM over HKCU (the user one only applies while APPLICATIONFOLDER is unset);
           // only an upgrade reads it, so a fresh per-user installation does not go into the directory of a per-machine one
           const machine = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderMachine"`))

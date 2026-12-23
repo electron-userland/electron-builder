@@ -37,11 +37,13 @@
     command line, or "everyone" on the scope page of the assisted installer, writes HKLM in a build that defaults to per-user), so both hives are
     searched, HKLM first. Only an upgrade reads them (WIX_UPGRADE_DETECTED: FindRelatedProducts, which runs before AppSearch, found an installed
     version in the scope of this installation): a fresh per-user installation must not go into the directory of a per-machine one.
+    Neither property is secure: AppSearch fills them in the part of the installation that runs the SetProperty actions, so they are never passed
+    from the command line into an installation that Windows Installer elevates by policy for a user who is not an administrator, as INSTALLDIR is not.
     -->
-    <Property Id="REMEMBEREDINSTALLDIRMACHINE" Secure="yes">
+    <Property Id="REMEMBEREDINSTALLDIRMACHINE">
       <RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
     </Property>
-    <Property Id="REMEMBEREDINSTALLDIRUSER" Secure="yes">
+    <Property Id="REMEMBEREDINSTALLDIRUSER">
       <RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
     </Property>
     <SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
