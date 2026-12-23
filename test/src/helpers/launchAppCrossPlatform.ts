@@ -279,7 +279,8 @@ export async function launchAndWaitForQuit({
   waitForExit = false,
 }: LaunchOptions): Promise<LaunchResult> {
   let child: ChildProcess
-  const versionRegex = /APP_VERSION:\s*([0-9]+\.[0-9]+\.[0-9]+)/
+  // with its prerelease components, e.g. 1.0.2-beta.1
+  const versionRegex = /APP_VERSION:\s*([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/
 
   const stdio: StdioOptions = ["ignore", "pipe", "pipe"]
   function spawnApp(command: string, args: string[] = [], detached = true, localEnv = env) {

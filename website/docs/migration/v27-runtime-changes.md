@@ -32,6 +32,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [Linux: pkexec and sudo install a copy of the package that root checks (electron-updater)](#linux-update-checked-copy) | Runtime warning, runtime error | None for most apps. With `pkexec` or `sudo`, root copies the deb/rpm/pacman package into a new directory under `/var/tmp`, checks the copy's checksum and installs the copy; users' machines need `sha512sum` and room for the copy. The polkit (pkexec) dialog names `/bin/sh`, and `sudo` asks for the password for each command of the install where sudoers requires one |
 | [Update manifests whose YAML aliases expand too far are rejected (electron-updater)](#update-manifest-yaml-aliases-are-limited) | Runtime error | Only if a tool other than electron-builder writes or rewrites `latest*.yml` with YAML aliases (`&name` / `*name`), e.g. a CI script that merges manifests with js-yaml `dump` without `noRefs`: write it without aliases (`noRefs: true`) or repeat the shared values inline. Bitbucket and Keygen report a manifest they cannot parse with `ERR_UPDATER_INVALID_UPDATE_INFO` (was `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`) |
 | [An update manifest key that cannot be read fails the update check (electron-updater)](#unreadable-update-manifest-key) | Runtime error | None for the `app-update.yml` electron-builder writes. An `updateManifestPublicKey` in `app-update.yml` that is empty or not a string or list of strings, an `autoUpdater.updateManifestPublicKey` that is not a string or list of strings (a `Buffer`, a `KeyObject`), or an entry in either that is not an Ed25519 public key (a private key, a malformed key), even next to one that verifies the manifest, fails the update check with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`; an `app-update.yml` that cannot be read for a reason other than `ENOENT`, or that does not parse to a mapping, fails the check of an app whose feed comes from `setFeedURL` with `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE`, which is also what a test suite that runs the updater outside Electron gets. An empty `autoUpdater.updateManifestPublicKey` counts as not set |
+| [macOS: no update is downloaded for an app on a read-only volume (electron-updater)](#macos-read-only-volume) | Runtime error | None. An app started from its disk image or from the Downloads folder never could install an update; `downloadUpdate` now rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` before the download instead of failing in Squirrel.Mac after it |
 | [A `stagingPercentage` such as `"10%"` is read as a percentage (electron-updater)](#staging-percentage-strings) | Runtime warning | Only for an unsigned `latest*.yml` whose `stagingPercentage` is a string that is not a plain number: `"10%"` now offers the update to 10% of users instead of all of them. Write it as a plain number (`stagingPercentage: 10`) |
 | [`quitAndInstall` takes an options object (electron-updater)](#quitandinstall-takes-an-options-object) | TS error, runtime log | Replace positional args: `quitAndInstall(true, false)` → `quitAndInstall({ isSilent: true, isForceRunAfter: false })` |
 | [`autoInstallOnAppQuit` replaced by `autoInstallEvent` enum (electron-updater)](#autoinstallevent-replaces-autoinstallonappquit) | TS error, runtime log | `autoInstallOnAppQuit = false` → `autoInstallEvent = "manual"`; default `"onQuit"` preserves behavior |
@@ -41,6 +42,8 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim) | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, partial warning | The bundled default now grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
+| [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps now use them over the `mac` values (v26 ignored them). Remove them from `mas` / `masDev` to keep the `mac` values |
+| [Mac App Store apps: a custom signing function and a `sign` object no longer merge](#mas-custom-sign) | Warns | Only if `mac`, `mas` or `masDev` mix a custom `sign` function with a `sign` object: the later one now replaces the earlier one. Set the function in `mas.sign` (and `masDev.sign`) to sign the Mac App Store apps with it |
 | [DMG `filesystem` defaults to APFS](#dmg-filesystem-defaults-to-apfs) | Silent | Set `dmg.filesystem: "HFS+"` only if you need pre-10.13 macOS compatibility |
 | [NSIS file-association ProgID format changed](#nsis-file-association-progid-format-changed) | Warns (custom script only) | Update custom NSIS scripts that hard-code the old ProgID |
 | [NSIS: the running-app check no longer waits forever for PowerShell, and `KILL_PROCESS` keeps the stack](#nsis-running-app-check) | Warns (custom script only) | None for most apps: each PowerShell and `tasklist` command of the check has 120 seconds (`APP_PROCESS_QUERY_TIMEOUT`, in milliseconds: `120000`), and no failure of either ends the installer. In a custom NSIS script, remove a `Pop` after `!insertmacro KILL_PROCESS`: the macro leaves the stack as it found it; run `taskkill` yourself only where `$IsPowerShellAvailable` is `1` |
@@ -348,6 +351,16 @@ electron-updater verifies the [update manifest signature](../features/signed-upd
 
 **Action:** none for the `app-update.yml` electron-builder writes: it writes `updateManifestPublicKey` only with public keys. If you write or edit `app-update.yml` yourself, set `updateManifestPublicKey` to the public key (PEM or base64 SPKI) or a list of public keys and nothing else, and keep the file a readable mapping. If your app sets `autoUpdater.updateManifestPublicKey`, set it to the text of the public key, which `electron-builder create-update-key` prints (`fs.readFileSync(file, "utf8")` for a key file), or a list of public keys and nothing else. If your tests run the updater outside Electron, set `updateConfigPath` as above.
 
+### macOS: no update is downloaded for an app on a read-only volume {#macos-read-only-volume}
+
+**How you'll find out:** **Runtime error** on users' machines: `downloadUpdate` (and the download that `checkForUpdates` starts with `autoDownload`) rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` and emits `error`; the message links here.
+
+Squirrel.Mac installs no update for an app that runs from a read-only volume: the mounted disk image, or the read-only copy macOS runs an app from (App Translocation) when it is started from the Downloads folder. In v26, electron-updater downloaded the whole update first, emitted `update-downloaded`, and Squirrel.Mac then failed with "Cannot update while running on a read-only volume". In v27, electron-updater asks the file system before the download and fails there, with the path of the app bundle in the message. `update-available` is still emitted.
+
+With `autoInstallEvent: "manual"`, `downloadUpdate()` and the `downloadPromise` of `checkForUpdates()` resolved in v26, because Squirrel.Mac got the update, and failed, only at `quitAndInstall()`. In v27 they reject, so an app that ignores `downloadPromise` now gets an unhandled rejection there. With the default `autoInstallEvent` they already rejected, after the download.
+
+**Action:** none; such an install could not update before either. If your app shows update errors to the user, tell them to move the app out of the disk image or the Downloads folder (to `/Applications`, or to `~/Applications` for a user who is not an administrator) and start it from there. `autoUpdater.installAccess()` reports this state (`read-only-volume`) before an update check; see [apps the current user cannot replace](../features/auto-update.md#macos-install-access), which also covers apps installed by an MDM tool or an administrator.
+
 ### A `stagingPercentage` such as `"10%"` is read as a percentage {#staging-percentage-strings}
 
 **How you'll find out:** **Silent** at build time. On users' machines electron-updater logs a warning once per updater, with a link here, when it reads such a value.
@@ -509,6 +522,30 @@ With Electron 41 and later, electron-builder writes a digest of the `ElectronAsa
 ```
 
 **Action is required only if** you sign the app yourself in `afterPack` (the framework is signed again after your hook), change `app.asar` or `Info.plist` after `afterPack`, or build `x64` and `arm64` separately and merge them with `@electron/universal` yourself (each framework now has its own `_CodeSignature`, which the merge rejects; build the `universal` arch instead). In those cases set `mac.asarIntegrityDigest: false`.
+
+### Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas` {#mas-info-plist-options}
+
+**How you'll find out:** **Warns during the build** once when these options give a `mas` or `mas-dev` app an `Info.plist` that differs from the one the `mac` values give.
+
+v26 wrote these `Info.plist` keys of every macOS app from the `mac` options alone, so the values set in `mas` and `masDev` were ignored, although the `mas` options inherit and override the [macOS options](../mas.md). v27 takes them for the `mas` app from `mac` → `mas`, and for the `mas-dev` app from `mac` → `mas` → `masDev`; the macOS app still takes the `mac` values:
+
+- `extendInfo`: the `mas` (and `masDev`) keys are merged over `mac.extendInfo`, and an array in `mas` is added to the `mac` array instead of being ignored.
+- `minimumSystemVersion` (`LSMinimumSystemVersion`), `category` (`LSApplicationCategoryType`) and `darkModeSupport` (`NSRequiresAquaSystemAppearance`): a `mas` or `masDev` value replaces the `mac` one.
+
+**Action is required only if** you set one of these options in `mas` or `masDev` and the Mac App Store apps should keep the `mac` values: remove it from `mas` / `masDev`.
+
+### Mac App Store apps: a custom signing function and a `sign` object no longer merge {#mas-custom-sign}
+
+**How you'll find out:** **Warns during the build** once when `mac`, `mas` or `masDev` sets a custom signing function and the layer before or after it in the `mac` → `mas` (→ `masDev`) cascade sets a `sign` object.
+
+v26 merged `sign` like any other object, which went wrong when one of them was a function:
+
+- `mac.sign` is a function and `mas.sign` (or `masDev.sign`) is an object: v26 signed the `mas` and `mas-dev` apps with the `mac.sign` function and set the `mas` signing options on it as properties. v27 signs them with the built-in signer (`@electron/osx-sign`) and the `mas` options.
+- `mac.sign` (or `mas.sign`) is an object and `mas.sign` (or `masDev.sign`) is a function: v26 ignored the function and signed with the object. v27 calls the function.
+
+Two `sign` objects still merge, and the macOS app is still signed with `mac.sign`.
+
+**Action is required only if** your Mac App Store apps should be signed with the custom function in `mac.sign`: set it in `mas.sign` (and `masDev.sign`) as well.
 
 ### DMG `filesystem` defaults to APFS {#dmg-filesystem-defaults-to-apfs}
 
