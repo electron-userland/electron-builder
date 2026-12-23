@@ -375,7 +375,7 @@ The removed `snap` key is equivalent to using `snapcraft` with a per-core option
 }
 ```
 
-For `core22` and older, place the per-core options inside the base-named sub-key (e.g. `core22`). Omit `base` from the inner object — it lives at `snapcraft.base` now. Put `artifactName` and `publish` on `snapcraft` itself as well: the snap target does not read them under the base key.
+For `core22` and older, place the per-core options inside the base-named sub-key (e.g. `core22`). Omit `base` from the inner object: it is set at `snapcraft.base`. Put `artifactName` and `publish` on `snapcraft` itself as well: the snap target does not read them under the base key.
 
 The `appPartStage` option controls which files are included from the main app part:
 
