@@ -122,7 +122,7 @@ export async function createWindowsInstaller(options: InstallerOptions): Promise
   await fs.writeFile(nuspecPath, nuspecContent)
 
   const nugetExe = path.join(vendorDirectory, "nuget.exe")
-  // NuGet stores what a symlink points to: a symlink that leaves the app fails the package unless
+  // NuGet stores what a symlink points to: a symlink that leaves the app fails the build unless
   // fileOptions.allowExternalLinks allows it
   await assertNoSymlinkLeaves(appDirectory, "the Squirrel.Windows NuGet package", externalLinks)
   const nugetArgs = ["pack", nuspecPath, "-BasePath", appDirectory, "-OutputDirectory", nugetOutput, "-NoDefaultExcludes"]
