@@ -6,6 +6,7 @@ import {
   ASAR_PLATFORM_KEYS,
   AZURE_KNOWN_FIELDS,
   bareSignNullChange,
+  customSignerOptionsWarning,
   ELECTRON_DOWNLOAD_DROPPED,
   ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS,
   electronDownloadDroppedWarning,
@@ -2175,9 +2176,7 @@ class ConfigCodemod {
 
     const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])]
     if (signIsCustom) {
-      this.warnings.push(
-        `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them.`
-      )
+      this.warnings.push(customSignerOptionsWarning(name, fields))
       return "custom"
     }
     // Any other sign that is not an object literal, null or undefined (a shorthand, a call, a variable, a condition, …) may be either

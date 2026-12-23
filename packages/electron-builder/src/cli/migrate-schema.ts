@@ -1121,10 +1121,7 @@ function migrateMacSigning(
 
   const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])]
   if (signIsCustom) {
-    keptKeyWarnings.push(
-      `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them. ` +
-        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
-    )
+    keptKeyWarnings.push(customSignerOptionsWarning(name, fields))
     return
   }
   // identity: null skips signing whichever signer is set (v26 returned before calling the signer), so the sign object it moves into, with the
@@ -1187,6 +1184,14 @@ export function bareSignNullChange(name: string, inheritedCustomSigner: string |
       "as an empty sign object does in v27; sign: null skips signing)",
     validInV27: true,
   }
+}
+
+/** The warning for the signing fields `fields` that the section `name` sets next to its own custom signer; shared with the JS/TS codemod. */
+export function customSignerOptionsWarning(name: string, fields: ReadonlyArray<string>): string {
+  return (
+    `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them. ` +
+    "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
+  )
 }
 
 /**
