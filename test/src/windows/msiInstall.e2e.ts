@@ -9,7 +9,7 @@ import { hashFile } from "builder-util-runtime"
 import { Arch, Platform } from "electron-builder"
 import { existsSync } from "fs"
 import { move } from "fs-extra"
-import { readdir, readFile } from "fs/promises"
+import { readdir, readFile, rm } from "fs/promises"
 import { homedir } from "os"
 import * as path from "path"
 import { TmpDir } from "temp-file"
@@ -353,6 +353,56 @@ describe.heavy.ifWindows("msi install", () => {
       expect(existsSync(perUserLayout(PER_USER).installDir), "the per-user directory is removed").toBe(false)
       await msiexec(expect, tmpDir, "uninstall", ["/x", v2.file])
       expectRemoved(expect, PER_USER, perMachineLayout(PER_USER, dir))
+    })
+  )
+
+  // template.xml copies INSTALLDIR to APPLICATIONFOLDER with a SetProperty conditioned on `INSTALLDIR AND NOT Installed`, so an
+  // INSTALLDIR given to a repair of the installed product does not move the app. `msiexec /fa` drops the properties of its command
+  // line (its log shows only REINSTALL and REINSTALLMODE), so it never reaches the condition; it is checked here for the files only.
+  // `/i` with REINSTALL=ALL REINSTALLMODE=a is the same repair and keeps INSTALLDIR, so it runs the condition: the action is skipped
+  // and APPLICATIONFOLDER keeps the directory of the install. The log, not the files, is what shows the condition: a reinstall writes
+  // the components where they are installed, so the checks of the files alone could pass without it.
+  test("per-machine: INSTALLDIR sets the install directory, a repair does not move it", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const root = await tmpDir.getTempDir({ prefix: "msi-installdir" })
+      const installDir = path.join(root, "InstallDirApp")
+      const repairDir = path.join(root, "RepairDirApp")
+      // child_process quotes an argument with a space as a whole, and msiexec does not read "PROPERTY=a b" as a property
+      expect(root).not.toMatch(/\s/)
+      const layout = perMachineLayout(PER_MACHINE, installDir)
+      const msi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
+
+      await msiexec(expect, tmpDir, "install", ["/i", msi.file, `INSTALLDIR=${installDir}`])
+      await expectInstalled(expect, layout, msi)
+      expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
+      const productCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
+
+      await rm(layout.asar)
+      await msiexec(expect, tmpDir, "repair-fa", ["/fa", msi.file, `INSTALLDIR=${repairDir}`])
+      await expectInstalled(expect, layout, msi)
+      expect(existsSync(repairDir), `nothing is installed in ${repairDir}`).toBe(false)
+
+      await rm(layout.asar)
+      const repair = await runMsiexec(
+        ["/i", msi.file, "REINSTALL=ALL", "REINSTALLMODE=a", `INSTALLDIR=${repairDir}`],
+        await tmpDir.getTempFile({ prefix: "repair", suffix: ".log" })
+      )
+      const repairDetails = await describeMsiexecResult(repair)
+      expect(repair.code, repairDetails).toBe(0)
+      // SetProperty names its custom action `Set` + the property
+      const repairLog = decodeMsiLog(await readFile(repair.logFile))
+      expect(repairLog, repairDetails).toContain("PROPERTY CHANGE: Adding INSTALLDIR property.")
+      expect(repairLog, repairDetails).toContain("Skipping action: SetAPPLICATIONFOLDER (condition is false)")
+      expect(repairLog, repairDetails).not.toContain("Doing action: SetAPPLICATIONFOLDER")
+      expect(repairLog, repairDetails).not.toMatch(/PROPERTY CHANGE: \w+ APPLICATIONFOLDER property\.[^\r\n]*RepairDirApp/)
+      await expectInstalled(expect, layout, msi)
+      expect(existsSync(repairDir), `nothing is installed in ${repairDir}`).toBe(false)
+      expect(existsSync(perMachineLayout(PER_MACHINE).installDir)).toBe(false)
+      expect(expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")).toBe(productCode)
+
+      await msiexec(expect, tmpDir, "uninstall", ["/x", msi.file])
+      expectRemoved(expect, PER_MACHINE, layout)
+      expect(existsSync(repairDir)).toBe(false)
     })
   )
 
