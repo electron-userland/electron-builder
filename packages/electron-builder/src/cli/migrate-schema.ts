@@ -88,8 +88,8 @@ export const WIN_PUBLISHER_NAME_DN_ADVISORY =
   "See https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name"
 
 // Advisory surfaced when Windows signing is disabled (win.sign: false / null) or win.sign.publisherName is null, while
-// win.verifyUpdateCodeSignature is not false. v27 fails a build that writes app-update.yml without publisherName, because
-// electron-updater 7 rejects every update of such an app; publisherName: null no longer opts out.
+// win.verifyUpdateCodeSignature is not false. A build that writes app-update.yml without publisherName fails, because
+// electron-updater rejects every update of such an app; publisherName: null is not an opt-out.
 export const WIN_MISSING_PUBLISHER_NAME_ADVISORY =
   "win.sign: false / null or win.sign.publisherName: null detected without win.verifyUpdateCodeSignature: false. A build that writes app-update.yml " +
   "(an nsis, nsis-web or electronUpdaterAware appx target with a publish configuration, including one inferred from a GitHub repository) fails with " +
