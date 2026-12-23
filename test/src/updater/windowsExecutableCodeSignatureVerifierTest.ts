@@ -365,6 +365,8 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
           message: expect.stringContaining("a valid signature without a signer certificate subject"),
         })
       }
+      // one Get-AuthenticodeSignature run for each of the three verifications
+      expect(vi.mocked(execFile)).toHaveBeenCalledTimes(3)
       expect(vi.mocked(execFileSync)).not.toHaveBeenCalled()
     })
 
@@ -678,6 +680,8 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       // the original error is kept for diagnostics, and the code tells "cannot verify" apart from an invalid signature
       expect(rejection?.cause).toBe(error)
       expect((rejection as any)?.code).toBe("ERR_UPDATER_SIGNATURE_UNVERIFIABLE")
+      // the failed Get-AuthenticodeSignature run is the only one
+      expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1)
       expect(vi.mocked(execFileSync)).not.toHaveBeenCalled()
     })
 
