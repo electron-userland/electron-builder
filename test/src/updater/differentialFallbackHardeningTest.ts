@@ -187,7 +187,7 @@ function throwingLogger(throwingLevel: Level, match: RegExp): Logger {
   return { info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") }
 }
 
-// a short timeout fails a download that does not settle, so a regression cannot stall the suite
+// a short timeout fails a test whose download does not settle, so a regression cannot stall the suite
 describe("differential download fallback hardening", { concurrent: false, timeout: 20_000 }, () => {
   for (const multiRange of [true, false]) {
     const mode = multiRange ? "multi-range" : "single-range"

@@ -9,7 +9,7 @@ import { describe, test, vi } from "vitest"
 import { FakeElectronHttpExecutor, FakeNetRequest } from "../helpers/updaterTestUtil.js"
 
 // ElectronHttpExecutor follows the redirects of its full downloads and of manual-redirect API requests (GitLab, private GitHub)
-// itself, in a "redirect" event listener: a redirect it cannot follow must fail the request rather than throw from the listener.
+// itself, in a "redirect" event listener: a redirect it cannot follow fails the request.
 
 const FILE_URL = "https://feed.example.com/updates/app-1.1.0.exe"
 const TARGET_URL = "https://bucket.example.net/app-1.1.0.exe"
@@ -177,8 +177,7 @@ describe("ElectronHttpExecutor cross-origin redirect headers", () => {
 })
 
 // Electron reports only 301/302/303/307/308 as "redirect" events: a Location on any other response reaches the response listener
-// of a download, which follows it only for a 3xx status, and must fail the download (rather than throw from the listener) when it
-// cannot follow it.
+// of a download, which follows it only for a 3xx status, and fails the download when it cannot follow it.
 
 function createResponseExecutor(statusCode: number, location: string): FakeElectronHttpExecutor {
   return new FakeElectronHttpExecutor(url => (url === FILE_URL ? { statusCode, headers: { location }, body: BODY } : { statusCode: 200, body: BODY }))

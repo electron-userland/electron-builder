@@ -507,8 +507,8 @@ Please double check that your authentication token is correct. Due to security r
       // addRedirectHandlers) and any other 3xx as a response: a Location on a response that is not 3xx is ignored
       const redirectUrl = code >= 300 && code < 400 ? safeGetHeader(response, "location") : null
       if (redirectUrl != null) {
-        // the body of the redirect is not used: drain it, so the response ends and releases its socket, whose timeout would otherwise
-        // call back a second time
+        // the body of the redirect is not used: drain it, so the response ends and releases its socket, and its timeout does not call back
+        // a second time
         response.resume()
         if (redirectCount >= this.maxRedirects) {
           options.callback(this.createMaxRedirectError())

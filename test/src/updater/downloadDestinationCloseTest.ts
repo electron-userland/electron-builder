@@ -13,7 +13,7 @@ const BODY_LENGTH = 64 * 1024
 const SENT_BEFORE_STALL = 1024
 
 // Full downloads (ElectronHttpExecutor.download) pipe the response into the destination file through configurePipes. A response
-// that fails or is aborted mid-body must not leave the destination open: that fd would stay open for the life of the app.
+// that fails or is aborted mid-body has its destination closed: configurePipes destroys its streams, which closes the fd.
 class StallingDownloadExecutor extends HttpExecutor<http.ClientRequest> {
   constructor(private readonly onResponse: ((response: IncomingMessage) => void) | null) {
     super()

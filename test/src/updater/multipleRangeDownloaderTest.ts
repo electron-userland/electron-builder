@@ -152,7 +152,7 @@ describe("computeBatchEnd", () => {
 })
 
 describe("executeTasksUsingMultipleRangeRequests", () => {
-  test("rejects instead of emitting an unhandled error when the multipart range response fails mid-download", async () => {
+  test("rejects when the multipart range response fails mid-download", async () => {
     // two DOWNLOAD tasks force the multipart/byteranges branch (partCount > 1)
     const tasks: Array<Operation> = [
       { kind: OperationKind.DOWNLOAD, start: 0, end: 10 },
