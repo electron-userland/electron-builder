@@ -332,7 +332,7 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
   // electron-updater 7 matches a publisherName only when it is a distinguished name. An app-update.yml written by electron-builder v26
   // (the certificate's CN), a dev-app-update.yml or a publisherName passed to the verifier may still carry other entries.
   describe("default verifier: publisherName that is not a distinguished name", () => {
-    const DN_WARNING = "electron-updater 7 (electron-builder v27)"
+    const DN_WARNING = "only when it is in distinguished name (DN) format"
     const DOCS = "https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name"
     const dnWarnings = (logger: ReturnType<typeof mockLogger>) => logger.warn.mock.calls.map(call => String(call[0])).filter(message => message.includes(DN_WARNING))
     // The real verifier runs after the warning: on Windows Get-AuthenticodeSignature fails for the missing file, elsewhere there is no

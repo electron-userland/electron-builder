@@ -138,7 +138,7 @@ describe("publisherNameDnNote", () => {
   test("names only the entries that can never match, what is required and the migration guide", () => {
     const note = publisherNameDnNote(["CN=Acme Corp, O=Acme Corp", "Acme Corp", "CN=Acme Corp", "CN="])
     expect(note).toBe(
-      'electron-updater 7 (electron-builder v27) matches a publisherName only when it is in distinguished name (DN) format, e.g. "CN=My Company, O=My Company, C=US": ' +
+      'A publisherName matches the signer of an update only when it is in distinguished name (DN) format, e.g. "CN=My Company, O=My Company, C=US": ' +
         'publisherName "Acme Corp", "CN=" can never match the signer of an update. ' +
         `Build the app with electron-builder v27, which writes such a DN to app-update.yml, or set the publisherName of dev-app-update.yml (or the updateConfigPath file) to the certificate subject. ${DN_DOCS}`
     )
@@ -338,7 +338,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       mockPsSuccess(makeJson({ subject: "CN=Acme Corp, O=Acme Corp, C=US" }))
       const message = expectVerificationFailure(await verifySignature(["Acme Corp"], defaultFile, logger))
       expect(message).toContain('publisherName "Acme Corp" can never match')
-      expect(message).toContain("electron-updater 7 (electron-builder v27)")
+      expect(message).toContain("A publisherName matches the signer of an update only when it is in distinguished name (DN) format")
       expect(message).toContain('"CN=My Company, O=My Company, C=US"')
       expect(message.endsWith(DN_DOCS)).toBe(true)
     })
@@ -518,7 +518,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       mockPsSuccess(makeJson({ signatureType: 2 }))
       const message = expectVerificationFailure(await verifySignature([DEFAULT_SUBJECT], defaultFile, logger))
       expect(message).toContain("Windows security catalog")
-      expect(message).toContain("electron-updater 7 (electron-builder v27)")
+      expect(message).toContain("such a signature is not accepted by default")
       expect(message).toContain("autoUpdater.allowCatalogSignature = true")
       expect(message).toContain(UNVERIFIABLE_DOCS)
       expect(
@@ -675,8 +675,8 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       expect(rejection?.message).toMatch(/^Cannot verify the Authenticode signature of the update, so it is not installed: /)
       expect(rejection?.message).toContain("Get-AuthenticodeSignature failed with exit code 1: Get-AuthenticodeSignature : boom")
       expect(rejection?.message).toMatch(CUSTOM_VERIFIER_HINT)
-      // self-announces the v27 behavior change with the migration guide
-      expect(rejection?.message).toContain(`electron-updater 7 (electron-builder v27) installs an update only when its signature is verified: ${UNVERIFIABLE_DOCS}`)
+      // names the rule and the migration guide
+      expect(rejection?.message).toContain(`An update is installed only when its signature is verified: ${UNVERIFIABLE_DOCS}`)
       // the original error is kept for diagnostics, and the code tells "cannot verify" apart from an invalid signature
       expect(rejection?.cause).toBe(error)
       expect((rejection as any)?.code).toBe("ERR_UPDATER_SIGNATURE_UNVERIFIABLE")
@@ -1153,7 +1153,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
       const result = expectVerificationFailure(await verifySignature([fixture.commonName], exe, logger))
-      expect(result).toContain("electron-updater 7 (electron-builder v27)")
+      expect(result).toContain("only when it is in distinguished name (DN) format")
       expect(result).toContain(DN_DOCS)
       expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}`], exe, logger))
     })
