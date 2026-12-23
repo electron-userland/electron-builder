@@ -1435,8 +1435,8 @@ function migratePublishEntries(parent: Record<string, any>, key: string, changes
   }
 }
 
-// snap bases recognized by the v27 snapcraft config. "custom" uses an inline/path yaml
-// and must be moved verbatim rather than nested under a per-base sub-key.
+// snap bases recognized by the v27 snapcraft config. A base: custom snap builds from the pass-through snapcraft.custom.yaml (the path of a
+// snapcraft.yaml, or the yaml as an object), which the v26 snap options do not give, so migrateSnap moves such a snap to snapcraft unchanged.
 export const SNAP_BASES = new Set(["core18", "core20", "core22", "core24", "custom"])
 
 /**
