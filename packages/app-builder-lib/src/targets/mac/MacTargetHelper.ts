@@ -388,7 +388,7 @@ export class MacTargetHelper {
   }
 
   /**
-   * Post-sign diagnostic replacing the blanket `com.apple.security.cs.disable-library-validation` default.
+   * Post-sign diagnostic for a hardened-runtime app whose entitlements do not grant `com.apple.security.cs.disable-library-validation`.
    *
    * Walks the Mach-O libraries and bundles (`MH_DYLIB` / `MH_BUNDLE`) under `Contents/Resources/app.asar.unpacked` and
    * `Contents/PlugIns` and reports the ones whose signature does not carry the Team ID `codesign` reports for the
@@ -397,8 +397,8 @@ export class MacTargetHelper {
    * executables (`MH_EXECUTE`, e.g. a bundled ffmpeg) are spawned rather than loaded, so a foreign signature on them is
    * not a launch failure and reporting them would be a false positive. `Contents/PlugIns` is covered because
    * `buildSignOptions` never re-signs it, so a bundle there keeps whatever signature it shipped with. Under the
-   * hardened runtime those fail library validation when loaded, which is precisely the failure the old default hid
-   * from every user instead of only the affected ones.
+   * hardened runtime those fail library validation when loaded; the warning names them and says to sign them with
+   * the app's identity or grant `com.apple.security.cs.disable-library-validation`.
    *
    * The opt-out is read from the app entitlements (not the inherit ones) because library validation is enforced by
    * the loading process under its own entitlements — the main process, governed by the app plist, is the usual loader
@@ -742,7 +742,7 @@ export class MacTargetHelper {
       return
     }
     const apiKey = "appleApiKey" in options ? MacTargetHelper.decodeAppleApiKey(options.appleApiKey) : null
-    // notarytool by absolute path, so that it never runs through an xcrun looked up on PATH: the credentials are in its arguments
+    // notarytool by absolute path (its toolsets.executables entry, else the one /usr/bin/xcrun --find locates), passed to @electron/notarize as notarytoolPath
     const notarytoolPath = await Executables.notarytool()
     if (apiKey == null) {
       await notarize({ ...options, notarytoolPath })

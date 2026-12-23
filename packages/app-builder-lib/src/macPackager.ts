@@ -805,8 +805,8 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       }
     }
 
-    // now that everything is signed, flag binaries that still carry a foreign (or missing) signature and would
-    // fail library validation at launch — the case the old blanket entitlements default used to mask
+    // once everything is signed, flag binaries that carry a foreign (or missing) signature and would fail library validation
+    // at launch
     if (!hasCustomSign) {
       await this.helper.warnAboutForeignSignedBinaries(appPath, identity, targetPlatform, signOpts)
     }

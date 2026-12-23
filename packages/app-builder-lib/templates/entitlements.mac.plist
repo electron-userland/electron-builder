@@ -7,10 +7,9 @@
          https://source.chromium.org/chromium/chromium/src/+/main:chrome/app/app-entitlements.plist
 
          `com.apple.security.cs.allow-unsigned-executable-memory` and
-         `com.apple.security.cs.disable-library-validation` are deliberately NOT granted here — modern Electron
-         does not need them in the main process, and both materially weaken the hardened runtime. Add them to
-         your own `build/entitlements.mac.plist` only if you actually need them (for example, loading a
-         framework or native module signed by another team). -->
+         `com.apple.security.cs.disable-library-validation` are not granted here: the main process of modern Electron
+         does not need them. Add them to your own `build/entitlements.mac.plist` only if the app needs them (for
+         example, to load a framework or native module signed by another team). -->
     <key>com.apple.security.cs.allow-jit</key>
     <true/>
   </dict>
