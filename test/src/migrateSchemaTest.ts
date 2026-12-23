@@ -1087,6 +1087,20 @@ describe("migrateConfig — mas / masDev signing options next to a custom signer
     expect(withOptions.warnings[0]).toMatch(/^mac\.sign is a custom signer and mas sets \[identity, entitlements\]: /)
   })
 
+  // In v26 masDev was not signed with the custom signer of mac when it set sign: null, which replaced that signer with the standard one, or
+  // identity: null, which skipped signing, so a mas.sign object replaces no signer that runs for masDev
+  test("a mas identity: null moves into its sign when masDev sets a sign of its own or identity: null", () => {
+    const ownSign = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { sign: null, identity: "Dev ID" } })
+    expect(ownSign.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(ownSign.migrated.masDev).toEqual({ sign: { identity: "Dev ID" } })
+    expect(ownSign.warnings).toEqual([])
+
+    const skipped = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: null } })
+    expect(skipped.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(skipped.migrated.masDev).toEqual({ sign: { identity: null } })
+    expect(skipped.warnings).toEqual([])
+  })
+
   // without an identity of its own, masDev took the identity: null of mas in v26 and was not signed, as with the sign objects of mas and masDev
   test("masDev inherits the sign object a mas identity: null moves into, so its fields move into its sign", () => {
     const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { entitlements: "dev.plist", hardenedRuntime: null } })
