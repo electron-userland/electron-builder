@@ -569,7 +569,7 @@ A value of `CSC_LINK`, `WIN_CSC_LINK`, `CSC_INSTALLER_LINK` or `SNAP_CSC_LINK`, 
 
 **How you'll find out:** **Warns during the build** once, when `mac.sign` names an identity other than `-`, `pkg.identity` is not set, `CSC_NAME` does not name the same identity, and no `CSC_LINK` (`cscLink`) puts the identities in a temporary keychain.
 
-The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC_NAME` names, else the installer identity electron-builder finds (with `CSC_LINK`, in the temporary keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`). The identity of `mac.sign` is not used for it. electron-builder 26 used `mac.identity` when `pkg.identity` was not set, so a configuration that named its signing identity only at the `mac` level had the `.pkg` signed with the installer certificate of that name.
+The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC_NAME` names, else the installer identity electron-builder finds (with `CSC_LINK`, in the temporary keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`, else in the keychain `CSC_KEYCHAIN` names, if set). The identity of `mac.sign` is not used for it. electron-builder 26 used `mac.identity` when `pkg.identity` was not set, so a configuration that named its signing identity only at the `mac` level had the `.pkg` signed with the installer certificate of that name.
 
 **Action is required only if** your configuration names the signing identity only at the `mac` level, and the keychain can hold more than one installer identity or `CSC_NAME` names another identity: set `pkg.identity` to the same name, without a `Developer ID Installer:` prefix (a prefix fails the build).
 
