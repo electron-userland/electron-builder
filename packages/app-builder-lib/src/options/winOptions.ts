@@ -75,9 +75,9 @@ export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
    * nsis-web stub) is signed by a certificate matching that publisher name, using the same matching
    * rules, and fails the build otherwise.
    *
-   * Since v27 a build that writes `app-update.yml` (an `nsis`, `nsis-web` or `electronUpdaterAware`
+   * A build that writes `app-update.yml` (an `nsis`, `nsis-web` or `electronUpdaterAware`
    * `appx` target with a publish configuration) fails while this is enabled and no publisher name
-   * resolves (`sign: false` / `null`, no certificate, `publisherName: null`): electron-updater 7
+   * resolves (`sign: false` / `null`, no certificate, `publisherName: null`): electron-updater
    * rejects every update of an app whose `app-update.yml` has no publisher name. Sign the build, set
    * [publisherName](#publisherName), or set this to `false`.
    *
@@ -166,9 +166,9 @@ interface WindowsSigningSharedOptions {
    * **Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever
    * no certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,
    * for a certificate without a CN, and when no certificate is configured (e.g. the build is signed
-   * outside electron-builder) — otherwise the build fails. `null` is no opt-out since v27: a build that
-   * writes `app-update.yml` with it fails; set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)
-   * to `false` instead.
+   * outside electron-builder) — otherwise the build fails. `null` is not an opt-out: a build that
+   * writes `app-update.yml` with it fails; to opt out, set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)
+   * to `false`.
    *
    * @see https://github.com/electron-userland/electron-builder/issues/1187#issuecomment-278972073
    */

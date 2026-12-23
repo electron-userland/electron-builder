@@ -715,7 +715,7 @@ async function createAppUpdateConfiguration(
 
 /**
  * The Windows publisher electron-updater verifies the Authenticode signature of NSIS updates against, written into a fresh copy of the
- * first provider's config. electron-updater 7 rejects an update when `app-update.yml` has no publisherName, so:
+ * first provider's config. electron-updater rejects an update when `app-update.yml` has no publisherName, so:
  *
  * - `win.verifyUpdateCodeSignature: false` writes the explicit opt-out marker (`verifyUpdateCodeSignature: false`) and no publisherName,
  *   not even a publish-level one;

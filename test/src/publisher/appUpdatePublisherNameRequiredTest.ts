@@ -9,9 +9,9 @@ import { Lazy } from "lazy-val"
 import * as path from "path"
 import { afterEach, beforeEach, describe, vi } from "vitest"
 
-// electron-updater 7 rejects an NSIS update whose app-update.yml has no publisherName, so since electron-builder v27 a Windows build that
-// writes app-update.yml (any provider, any target-level publish) fails unless a publisherName resolves or win.verifyUpdateCodeSignature
-// is false - which writes the explicit `verifyUpdateCodeSignature: false` marker instead. These drive PublishManager's afterPack handler
+// electron-updater rejects an NSIS update whose app-update.yml has no publisherName, so a Windows build that writes app-update.yml
+// (any provider, any target-level publish) fails unless a publisherName resolves or win.verifyUpdateCodeSignature is false - which
+// writes the explicit `verifyUpdateCodeSignature: false` marker and no publisherName. These drive PublishManager's afterPack handler
 // with the real sign managers on a stub Windows packager, so no Electron download or signing tool is needed.
 
 const MISSING_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#missing-publishername-fails-update-verification"
@@ -114,7 +114,7 @@ describe("a Windows build that writes app-update.yml without publisherName fails
     const { appUpdate, error } = await afterPack(tmpDir, { ...win, publish: generic })
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error!.message).toContain(`Cannot write app-update.yml without publisherName: ${reason}`)
-    expect(error!.message).toContain("electron-updater 7 rejects every update of an app whose app-update.yml has no publisherName. Sign the build")
+    expect(error!.message).toContain(". electron-updater rejects every update of an app whose app-update.yml has no publisherName. Sign the build")
     expect(error!.message).toContain("Sign the build with a code signing certificate")
     expect(error!.message).toContain('win.sign: { type: "signtool", publisherName: ["CN=My Company, O=My Company, C=US"] }')
     expect(error!.message).toContain("or set win.verifyUpdateCodeSignature: false to opt out")

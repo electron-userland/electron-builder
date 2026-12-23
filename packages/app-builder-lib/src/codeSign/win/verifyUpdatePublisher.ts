@@ -26,8 +26,9 @@ const FIX_HINT =
 
 /**
  * The publisher names electron-updater verifies downloaded updates against: the `publisherName` of the packed apps'
- * `app-update.yml` (one per arch). Empty when no packed app has an `app-update.yml` or it carries no publisherName,
- * since electron-updater does not verify the update signature then.
+ * `app-update.yml` (one per arch). Empty when no packed app has an `app-update.yml`, or its `app-update.yml` has no
+ * publisherName, which the build writes only for the `verifyUpdateCodeSignature: false` opt-out: there is then no
+ * publisher name to check the signed installer against.
  */
 async function readUpdaterPublisherNames(packager: Pick<WinPackager, "getResourcesDir">, appOutDirs: Iterable<string>): Promise<Array<Array<string>>> {
   const result: Array<Array<string>> = []

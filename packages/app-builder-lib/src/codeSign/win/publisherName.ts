@@ -65,8 +65,8 @@ export function derivePublisherName(commonName: string): string {
 
 /**
  * The error for a Windows build that would write `app-update.yml` without a publisherName while update signature verification is
- * enabled (`win.verifyUpdateCodeSignature` is not `false`): electron-updater 7 rejects every update of such an app. The reason names
- * what left the publisherName unresolved: signing disabled, an explicit `publisherName: null` (no opt-out any more since v27), or no
+ * enabled (`win.verifyUpdateCodeSignature` is not `false`): electron-updater rejects every update of such an app. The reason names
+ * what left the publisherName unresolved: signing disabled, an explicit `publisherName: null` (which is not an opt-out), or no
  * certificate to derive it from.
  */
 export function missingUpdatePublisherNameError(options: WindowsConfiguration): InvalidConfigurationError {
@@ -84,7 +84,7 @@ export function missingUpdatePublisherNameError(options: WindowsConfiguration): 
   }
   return new InvalidConfigurationError(
     `Cannot write app-update.yml without publisherName: ${reason}. ` +
-      "electron-updater 7 rejects every update of an app whose app-update.yml has no publisherName. " +
+      "electron-updater rejects every update of an app whose app-update.yml has no publisherName. " +
       "Sign the build with a code signing certificate (electron-builder then writes CN=<common name> of it), " +
       'set win.sign.publisherName to the distinguished name of the certificate that signs your installer (e.g. win.sign: { type: "signtool", publisherName: ["CN=My Company, O=My Company, C=US"] } when you sign outside electron-builder), ' +
       `or set win.verifyUpdateCodeSignature: false to opt out of update signature verification explicitly. See ${MISSING_PUBLISHER_NAME_DOCS_URL}`

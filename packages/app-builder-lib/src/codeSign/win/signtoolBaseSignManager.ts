@@ -216,7 +216,7 @@ export abstract class SigntoolBaseSignManager implements SignManager {
     const signing = getSigntoolFamilyConfig(this.platformSpecificBuildOptions)
     const publisherName = signing?.publisherName
     if (publisherName == null) {
-      // not configured (auto-derive) or explicit `null` (no opt-out any more: rejected where app-update.yml is written) — nothing to validate
+      // not configured (auto-derive) or explicit `null` (not an opt-out: rejected where app-update.yml is written) — nothing to validate
       return
     }
     validatePublisherNameFormat(publisherName)
