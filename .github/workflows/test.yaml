@@ -37,10 +37,9 @@ permissions:
 
 env:
   TEST_IMAGE_NODE_MAJOR_VERSION: 22
-  # The tests run in the Docker Hub images until the first deploy to ghcr.io/electron-userland/builder (deploy-docker.yml)
-  # is public; a follow-up switches them to GHCR. A rebuilt image (run-docker-build, which tags ghcr.io/…) is tagged with
-  # this name after it is loaded, so run-tests.sh and flatpak-docker.sh find it locally and do not pull
-  TEST_IMAGE: electronuserland/builder
+  # The images that deploy-docker.yml publishes. A rebuilt image (run-docker-build) carries this name too, so once it is
+  # loaded run-tests.sh and flatpak-docker.sh find it locally and do not pull
+  TEST_IMAGE: ghcr.io/electron-userland/builder
 
 jobs:
   check-if-docker-build:
@@ -188,7 +187,6 @@ jobs:
         if: needs.run-docker-build.result == 'success'
         run: |
           docker image load --input "$RUNNER_TEMP/electron-builder-all-$TEST_IMAGE_NODE_MAJOR_VERSION.tar"
-          docker image tag "ghcr.io/electron-userland/builder:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono" "$TEST_IMAGE:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono"
           docker image ls -a
 
       - name: Write Docker secrets env file
@@ -387,7 +385,6 @@ jobs:
         if: needs.run-docker-build.result == 'success'
         run: |
           docker image load --input "$RUNNER_TEMP/electron-builder-all-$TEST_IMAGE_NODE_MAJOR_VERSION.tar"
-          docker image tag "ghcr.io/electron-userland/builder:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono" "$TEST_IMAGE:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-mono"
           docker image ls -a
 
       # The updater tests no longer hit live provider endpoints, so no provider tokens are injected.
@@ -503,7 +500,7 @@ jobs:
   # installs the bundle and starts the app with `flatpak run`, which needs bubblewrap again, plus an X display.
   # The flatpak target installs missing refs with `flatpak install --user` (no explicit remote), so
   # the runtimes are pre-installed into the same user installation from a user-level flathub remote.
-  # It runs in a privileged container of the electronuserland/builder image built from docker/ (flatpak and flatpak-builder from
+  # It runs in a privileged container of the ghcr.io/electron-userland/builder image built from docker/ (flatpak and flatpak-builder from
   # the Flatpak team's PPA, plus Xvfb in the -wine-chrome variant), so nothing is installed with apt on the runner, whose
   # package mirror at times serves the ~100 MB of flatpak, flatpak-builder and their dependencies at ~50 kB/s. The flatpak user
   # installation is a directory on the runner, mounted into the container.
@@ -555,7 +552,6 @@ jobs:
         if: needs.run-docker-build.result == 'success'
         run: |
           docker image load --input "$RUNNER_TEMP/electron-builder-all-$TEST_IMAGE_NODE_MAJOR_VERSION.tar"
-          docker image tag "ghcr.io/electron-userland/builder:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-chrome" "$TEST_IMAGE:$TEST_IMAGE_NODE_MAJOR_VERSION-wine-chrome"
           docker image ls -a
 
       # The tests run in the container as the runner's user, whose bubblewrap needs the unprivileged user namespaces that
