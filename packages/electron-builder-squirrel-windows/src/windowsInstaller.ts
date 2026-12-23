@@ -122,7 +122,8 @@ export async function createWindowsInstaller(options: InstallerOptions): Promise
   await fs.writeFile(nuspecPath, nuspecContent)
 
   const nugetExe = path.join(vendorDirectory, "nuget.exe")
-  // NuGet stores what a symlink points to: one that leaves the app would package files from elsewhere on the build machine
+  // NuGet stores what a symlink points to: a symlink that leaves the app fails the package unless
+  // fileOptions.allowExternalLinks allows it
   await assertNoSymlinkLeaves(appDirectory, "the Squirrel.Windows NuGet package", externalLinks)
   const nugetArgs = ["pack", nuspecPath, "-BasePath", appDirectory, "-OutputDirectory", nugetOutput, "-NoDefaultExcludes"]
   await (mono == null ? exec(nugetExe, nugetArgs) : exec(mono, [nugetExe, ...nugetArgs]))
@@ -133,7 +134,7 @@ export async function createWindowsInstaller(options: InstallerOptions): Promise
     const syncReleasesExe = path.join(vendorDirectory, "SyncReleases.exe")
     const syncArgs = ["-u", remoteReleases, "-r", outputDirectory]
     if (remoteToken) {
-      // the long form, so exec's flag redaction hashes the token in debug logs and failure messages (`-t` is not redacted)
+      // exec writes the value of --token as a fingerprint in debug logs and failure messages
       syncArgs.push("--token", remoteToken)
     }
     await (mono == null ? exec(syncReleasesExe, syncArgs) : exec(mono, [syncReleasesExe, ...syncArgs]))

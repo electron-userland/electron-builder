@@ -93,7 +93,7 @@ afterEach(() => {
 describe("PowerShell script construction", () => {
   test("the system Windows PowerShell runs the command without a shell or a console window, after the module setup", ({ expect }) => {
     const [file, args, options] = preparePowerShellExec("Write-Output 1", 1234)
-    // by absolute path: a bare powershell.exe is searched for in the current directory first
+    // the in-box Windows PowerShell, by its absolute path under SystemRoot
     expect(file).toBe(POWERSHELL)
     expect(args.slice(0, -1)).toEqual(["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand"])
     expect(args[args.length - 1]).toMatch(/^[A-Za-z0-9+/]+=*$/)

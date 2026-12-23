@@ -631,29 +631,28 @@ test("computeUserAssets: null userAssetDir emits every vendor default", async ({
   expect(assetBasenames.sort()).toEqual(["SampleAppx.150x150.png", "SampleAppx.310x150.png", "SampleAppx.44x44.png", "SampleAppx.50x50.png"])
 })
 
-// ─── assertSafeMappingPath / mapping-file injection guard ─────────────────────
+// ─── assertSafeMappingPath ────────────────────────────────────────────────────
 
 test("assertSafeMappingPath: accepts ordinary paths (spaces, unicode, separators)", ({ expect }) => {
   expect(() => assertSafeMappingPath("app\\My App\\ünïcode.exe", "Packaged file path")).not.toThrow()
   expect(() => assertSafeMappingPath("assets\\StoreLogo.png", "Asset file name")).not.toThrow()
 })
 
-test("assertSafeMappingPath: rejects a double-quote (mapping-file entry injection)", ({ expect }) => {
-  expect(() => assertSafeMappingPath('x" "app\\hijack.exe', "Packaged file path")).toThrow("cannot contain a double-quote or newline")
+test("assertSafeMappingPath: rejects a double quote", ({ expect }) => {
+  expect(() => assertSafeMappingPath('x" "app\\y.exe', "Packaged file path")).toThrow("cannot contain a double-quote or newline")
 })
 
-test("assertSafeMappingPath: rejects CR/LF (mapping-file line injection)", ({ expect }) => {
+test("assertSafeMappingPath: rejects CR/LF", ({ expect }) => {
   expect(() => assertSafeMappingPath("a\nb", "Packaged file path")).toThrow("double-quote or newline")
   expect(() => assertSafeMappingPath("a\rb", "Packaged file path")).toThrow("double-quote or newline")
 })
 
-// Windows forbids `"` in filenames, so the on-disk injection vector only exists on POSIX hosts (the
-// realistic threat model: a non-Windows CI / cross-build packaging an attacker-named asset). The pure
-// validation logic is covered cross-platform by the assertSafeMappingPath tests above.
-test.ifNotWindows("computeUserAssets: rejects a user-asset name that would inject a mapping entry", async ({ expect }) => {
-  const dir = await mkdtemp(path.join(tmpdir(), "msix-assets-evil-"))
+// Windows forbids `"` in file names, so only a POSIX host can have an asset whose name holds one; the
+// assertSafeMappingPath tests above cover the check on every platform.
+test.ifNotWindows("computeUserAssets: rejects a user-asset name with a double quote", async ({ expect }) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "msix-assets-quote-"))
   try {
-    await writeFile(path.join(dir, 'evil" "assets\\hijack.png'), "x")
+    await writeFile(path.join(dir, 'a" "assets\\b.png'), "x")
     await expect(computeUserAssets(fakeVm, "/vendor", dir)).rejects.toThrow("cannot contain a double-quote or newline")
   } finally {
     await rm(dir, { recursive: true, force: true })

@@ -1157,7 +1157,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       for (const command of commands) {
         expect(run(command), command).toBe(false)
       }
-      // control run: without the fixed module path, the module is loaded
+      // control run: the fixture module loads in this environment, so the runs above would have seen a load
       const findProcess = commands[2]
       expect(findProcess).toContain("Get-CimInstance")
       expect(
