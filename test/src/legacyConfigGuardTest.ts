@@ -170,6 +170,19 @@ describe("checkLegacyConfiguration — structural checks", () => {
     expect(message).toContain("snapcraft.core22")
   })
 
+  // snapcraft.custom (SnapOptionsCustom) takes only yaml, so a base: custom snap has no sub-key for these options
+  test("snapcraft with base: custom and flat v26 sub-keys says that snapcraft.custom takes only yaml", () => {
+    const config = { snapcraft: { base: "custom", confinement: "strict", stagePackages: ["libfoo"] } }
+    const message = expectRejected(config)
+    expect(message).toContain('`snapcraft` sets [confinement, stagePackages] directly, which a `base: "custom"` snap does not take.')
+    expect(message).toContain(
+      "`snapcraft.custom` takes only `yaml`: the path of a snapcraft.yaml, relative to the build resources directory, or the snapcraft.yaml content as an object"
+    )
+    expect(message).not.toContain("Move them under")
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).toThrow()
+  })
+
   test("github vPrefixedTagName is reported, gitlab is not", () => {
     const message = expectRejected({ publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } })
     expect(message).toContain('tagNamePrefix: ""')
