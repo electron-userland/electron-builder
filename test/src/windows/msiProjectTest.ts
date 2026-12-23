@@ -348,16 +348,17 @@ describe("MSI project (.wxs)", () => {
           expect(all).toContain(`<Property Id="REMEMBEREDINSTALLDIRMACHINE">`)
           expect(all).toContain(`<Property Id="REMEMBEREDINSTALLDIRUSER">`)
           // a directory on the command line wins over the remembered one, and HKLM over HKCU (the user one only applies while APPLICATIONFOLDER is unset);
-          // only an upgrade reads it, so a fresh per-user installation does not go into the directory of a per-machine one
+          // only an upgrade reads it, so a fresh per-user installation does not go into the directory of a per-machine one; not in an installation that
+          // Windows Installer elevates by policy for a user who is not an administrator (RestrictedUserControl), which installs into the default directory
           const machine = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderMachine"`))
           const user = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderUser"`))
           expect(machine).toBeGreaterThan(-1)
           expect(user).toBeGreaterThan(machine)
           expect(all).toContain(
-            `<SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+            `<SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT RestrictedUserControl</SetProperty>`
           )
           expect(all).toContain(
-            `<SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+            `<SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT RestrictedUserControl</SetProperty>`
           )
           // MajorUpgrade sets WIX_UPGRADE_DETECTED
           expect(all.some(it => it.startsWith("<MajorUpgrade "))).toBe(true)
