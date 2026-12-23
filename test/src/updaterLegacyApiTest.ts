@@ -29,7 +29,12 @@ class FakeUpdater {
 
   set autoInstallOnAppQuit(value: boolean) {
     const mapped = value ? "onQuit" : "manual"
-    this.logger.warn(`autoInstallOnAppQuit was removed in electron-updater 7 (electron-builder v27) — use autoInstallEvent instead. Mapping ${value} to "${mapped}".`)
+    this.logger.warn(
+      `autoInstallOnAppQuit was removed in electron-updater 7 — use autoInstallEvent instead. ` +
+        `Mapping autoInstallOnAppQuit = ${value} to autoInstallEvent = "${mapped}". ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
+        `https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit`
+    )
     this.autoInstallEvent = mapped as any
   }
 }
