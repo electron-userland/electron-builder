@@ -201,7 +201,7 @@ describe("a publish provider named like a publish policy", () => {
     await expect(creating).rejects.toThrow("https://www.electron.build/docs/migration/v27-build-changes#implicit-publish-removed")
   })
 
-  test("a custom provider is still looked up in the build resources", async ({ expect }) => {
+  test("a custom provider whose name is not a publish policy is looked up in the build resources", async ({ expect }) => {
     await expect(createPublisher(context, "1.0.0", { provider: "nonexistent" } as unknown as PublishConfiguration, {}, { buildResourcesDir: __dirname } as any)).rejects.toThrow(
       'Cannot find module for publisher "nonexistent"'
     )

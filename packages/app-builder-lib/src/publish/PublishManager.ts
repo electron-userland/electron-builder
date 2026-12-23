@@ -243,7 +243,7 @@ function warnIfImplicitPublishExpected(packager: Packager, plan: ReadonlyArray<P
     },
     "the build has a publish provider (`publish` in the configuration, a token such as GH_TOKEN, or a snap target, which publishes to the Snap Store by default) " +
       "but no publish policy, so nothing is uploaded: " +
-      "electron-builder publishes only when --publish on the command line or the publish option of build() asks for it, " +
+      "since electron-builder v27, a build publishes only when --publish on the command line or the publish option of build() asks for it, " +
       `not because of a CI tag, a CI build or an npm script named release. See ${BUILD_CHANGES_URL}#implicit-publish-removed`
   )
 }
