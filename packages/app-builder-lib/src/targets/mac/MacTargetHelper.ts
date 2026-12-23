@@ -169,14 +169,16 @@ export class MacTargetHelper {
    * inherit the app's signature.
    *
    * Precedence: explicit `sign.entitlementsInherit` → `build/entitlements.{mac,mas}.inherit.plist` → `null`,
-   * which hands the file to `@electron/osx-sign`'s per-file defaults, modelled on Chromium's own entitlements
-   * (the explicit path is resolved like every other build resource — build resources dir, then project dir — and must exist):
+   * which hands the file to `@electron/osx-sign`'s per-file defaults
+   * (the explicit path is resolved like every other build resource — build resources dir, then project dir — and must exist).
+   * For a mac app, these defaults are modelled on Chromium's own entitlements:
    * - renderer and GPU helpers: `allow-jit` only
    * - plugin helper: `allow-jit`, `allow-unsigned-executable-memory`, `disable-library-validation`
    * - everything else (frameworks, `.node` modules, unpacked executables): `default.darwin.plist`, i.e. `allow-jit`
    *   plus Chromium's `device.*` / `personal-information.*` entitlements
-   * Nested binaries therefore do not inherit the app's entitlements, and apart from the plugin helper none of these
+   * The nested binaries of a mac app therefore do not inherit the app's entitlements, and apart from the plugin helper none of these
    * defaults grant `disable-library-validation` or `allow-unsigned-executable-memory`.
+   * For a mas or mas-dev app, every nested binary in the `.app` gets `default.mas.child.plist`: `app-sandbox` and `inherit`.
    */
   async getInheritEntitlements(targetPlatform: PlatformType, signOpts: ElectronSignOptions | Nullish, adHoc: boolean): Promise<string | null> {
     const isMas = MacTargetHelper.isMasTarget(targetPlatform)
