@@ -132,7 +132,7 @@ NSIS installers register each `fileAssociations` entry under a unique generated 
 - `BUILD_RESOURCES_DIR` and `PROJECT_DIR` are defined.
 - `build` is added as `addincludedir` (i.e. you don't need to use `BUILD_RESOURCES_DIR` to `!include` sibling files from the build resources directory).
 - `build/x86-unicode` and `build/x86-ansi` are added as `addplugindir` (each one only when the directory exists, regardless of the `unicode` option).
-- File associations macro `registerFileAssociations` and `unregisterFileAssociations` are defined.
+- When `fileAssociations` is set, the file association macros are defined: `registerFileAssociations` in the installer script and `unregisterFileAssociations` in the uninstaller script. A custom `script` is compiled once, as the installer script, so it gets `registerFileAssociations` only.
 - All other electron-builder specific flags (e.g. `ONE_CLICK`) are defined.
 
 :::note[Uninstaller lifecycle — `customUnInstall` changes take effect one version later]
