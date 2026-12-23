@@ -218,7 +218,7 @@ Native modules (`.node` files) are compiled for a specific architecture and cann
 In practice, electron-builder handles this automatically during the build process when `nativeModules.npmRebuild: true` (the default; in v27 the native-module options `npmRebuild`, `nodeGypRebuild`, `buildDependenciesFromSource`, and `rebuildMode` live under `nativeModules`).
 
 :::note[v27: node_modules are arch/os-filtered (except macOS universal)]
-v27 filters `node_modules` by each package's `package.json` `cpu` / `os` fields against the **target** arch and platform on every build except a macOS `universal` build. A dependency that declares an incompatible `cpu`/`os` for the target is left out of the packaged app. This is usually what you want; if you *intentionally* bundle a cross-arch/cross-os optional binary, include it explicitly via `extraResources` / `files`.
+electron-builder filters `node_modules` by each package's `package.json` `cpu` / `os` fields against the **target** arch and platform on every build except a macOS `universal` build. A dependency that declares an incompatible `cpu`/`os` for the target is left out of the packaged app. This is usually what you want; if you *intentionally* bundle a cross-arch/cross-os optional binary, include it explicitly via `extraResources` / `files`.
 :::
 
 ### Universal Binary with Native Modules
