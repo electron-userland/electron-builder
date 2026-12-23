@@ -266,8 +266,7 @@ export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string
   return filteredFiles.find(it => namesArch(it, process.arch)) ?? filteredFiles.find(it => !FILE_NAME_ARCHS.some(arch => namesArch(it, arch))) ?? filteredFiles.shift()
 }
 
-// The channel file URL as error messages name it: newUrlFromBase copies the feed URL's query (which may carry a token such as `?token=`)
-// onto it, and the updater logs these errors, so only its origin and path are named.
+// The channel file URL as error messages name it: its origin and path, without the query that newUrlFromBase copies from the feed URL.
 function describeChannelFileUrl(channelFileUrl: URL): string {
   return `${channelFileUrl.origin}${channelFileUrl.pathname}`
 }
@@ -412,7 +411,7 @@ export function resolveFiles(updateInfo: UpdateInfo, baseUrl: URL, pathTransform
   const files = getFileList(updateInfo)
   const result: Array<ResolvedUpdateFileInfo> = files.map(fileInfo => {
     if ((fileInfo as any).sha2 == null && fileInfo.sha512 == null) {
-      // the file URL without its query: a pre-signed URL's signature is in it
+      // the file URL without its query
       throw newError(`Update info doesn't contain nor sha256 neither sha512 checksum for ${urlWithoutQuery(fileInfo.url)}`, "ERR_UPDATER_NO_CHECKSUM")
     }
     return {

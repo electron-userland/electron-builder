@@ -1031,8 +1031,8 @@ let fingerprintKey: Buffer | null = null
 /** What a sensitive value is logged as when its fingerprint cannot be computed. */
 export const REDACTED_VALUE = "<redacted>"
 
-// The data given to safeStringifyJson can come from a server (an error response body or its headers), with any number of sensitive
-// values: each fingerprint takes a few milliseconds of synchronous work, so one call computes at most this many
+// Each fingerprint takes a few milliseconds of synchronous work, so one safeStringifyJson call computes at most this many by default
+// and writes the further sensitive strings as REDACTED_VALUE
 const MAX_FINGERPRINTS_PER_CALL = 16
 
 /**

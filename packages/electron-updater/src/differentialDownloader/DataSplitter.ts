@@ -116,9 +116,7 @@ export async function stopCopies(oldFileFd: number): Promise<void> {
 /**
  * Returns the `boundary` parameter of a `multipart/*` Content-Type, or null when the type is not multipart or names no valid
  * boundary (1 to 70 characters, RFC 2046). Type and parameter names compare case-insensitively; the boundary may be quoted.
- * Parsed without a regular expression over the whole value: one with a lazy subtype followed by optional whitespace backtracks
- * quadratically on a long whitespace run, and a response header can be as long as the HTTP stack accepts (about 256 KB in
- * Electron).
+ * Parsed with string operations, in time linear in the length of the value.
  */
 export function parseMultipartBoundary(contentType: string | null | undefined): string | null {
   if (contentType == null) {

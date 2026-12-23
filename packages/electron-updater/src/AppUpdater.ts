@@ -360,7 +360,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   protected disableWebInstallerDefault = true
 
   /**
-   * Whether to block NSIS web-installer packages. Web installer files might not have signature verification, so they are disabled by default as of v27:
+   * Whether to block NSIS web-installer packages, `true` by default:
    * a web-installer update is rejected with `ERR_UPDATER_WEB_INSTALLER_DISABLED` at download time, before an install on next launch, and at install time unless this is `false`.
    *
    * `NsisUpdater` defaults it to `false` for installs made by an `nsis-web` installer built with electron-builder v27+ (`resources/package-type` marker).

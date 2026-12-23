@@ -301,10 +301,8 @@ export class NsisUpdater extends BaseUpdater {
       fileExtension: "exe",
       downloadUpdateOptions,
       fileInfo,
-      // a cached installer is verified as a downloaded one is (see task): its signature, then its ProductVersion. Its signature, because it
-      // sat in the pending directory since an earlier launch, and the checksum check right before the install (see startInstaller) pins the
-      // installer to a file verified in this session. Its ProductVersion, because the cache is matched by sha512 only, and an installer
-      // cached for another version (e.g. an older release, kept after it was installed) must not be reused for this one.
+      // a cached installer is verified as a downloaded one is (see task): its signature, then its ProductVersion, which must be the version
+      // of this update. The checksum check right before the install (see startInstaller) pins the installer to a file verified in this session.
       // The installer this session already verified (a later update check found the same update) keeps that verification, and its signature
       // is not checked again here: a periodic update check must not remove an update that is ready to install when the check cannot run.
       // doInstallAsync checks it again before the install, against the update it was verified with
@@ -464,10 +462,8 @@ export class NsisUpdater extends BaseUpdater {
     return { publisherNames, config, hasConfigFile }
   }
 
-  // A signature proves that the installer is a release of the app, not which one: an update manifest that is not signed could announce a
-  // newer version and serve the signed installer of an older release, or a web installer built for another version. The ProductVersion
-  // that electron-builder writes into the installer (the app version, also the version of latest.yml) must therefore be the version of the
-  // update. Checked whenever verifySignature verifies the signature against a publisherName (of the update config, or the app's
+  // The ProductVersion that electron-builder writes into the installer (the app version, also the version of latest.yml) must be the version
+  // of the update. Checked whenever verifySignature verifies the signature against a publisherName (of the update config, or the app's
   // `publisherName` property). Not checked when the manifest signature was verified (it binds the installer by its sha512), and not
   // without a publisherName: the signature is then not verified (dev mode, `verifyUpdateCodeSignature: false`) or the update is rejected.
   private async verifyInstallerVersion(installerPath: string, update: UpdateInfoAndProvider): Promise<void> {
@@ -666,9 +662,8 @@ export class NsisUpdater extends BaseUpdater {
     )
   }
 
-  // elevate.exe starts the update installer with administrator rights, so it is run only when the current user cannot modify it, the
-  // folder that holds it or the install folder of the app (the folder of process.execPath): only then can nobody but an administrator
-  // replace it. Returns why it may not run, or null when it may.
+  // elevate.exe, which starts the update installer with administrator rights, is run only when the current user cannot modify it, the
+  // folder that holds it or the install folder of the app (the folder of process.execPath). Returns why it may not run, or null when it may.
   //
   // Node's fs.access does not read Windows ACLs, so writing is attempted for real: elevate.exe is opened for writing (r+, which neither
   // truncates nor changes it) and a file with a unique name is created (wx) and removed in each folder. EACCES, EPERM and EROFS (a

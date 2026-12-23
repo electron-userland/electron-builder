@@ -184,7 +184,7 @@ export class AppImageUpdater extends BaseUpdater {
     // Stage the new AppImage next to the destination, then rename it over the destination. The rename is atomic, so the
     // installed AppImage is never missing: if anything fails, the user still has the old one. Replacing the file
     // (instead of writing into it) is safe while the old AppImage runs (https://stackoverflow.com/a/1712051/1910191).
-    // No external command is used: PATH can hold the dead FUSE mount of an earlier AppImage launch, which makes every lookup fail.
+    // No external command is run: staging, chmod and rename are fs calls.
     const staged = path.join(path.dirname(destination), `.${existingBaseName}.update`)
     rmSync(staged, { force: true })
     try {

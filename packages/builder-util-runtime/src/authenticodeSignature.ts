@@ -14,7 +14,7 @@ import { parseDn } from "./rfc2253Parser.js"
 export function windowsPowerShellPath(): string {
   // process.env is case-insensitive on Windows
   const systemRoot = process.env.SystemRoot || process.env.windir
-  // a relative or drive-relative value ("\Windows") would be resolved against the current directory or drive again
+  // SystemRoot must be an absolute path with a drive letter (C:\Windows); a relative or drive-relative value ("\Windows") is rejected
   if (systemRoot == null || !/^[a-zA-Z]:[\\/]/.test(systemRoot)) {
     throw new Error(`cannot locate Windows PowerShell: SystemRoot is ${systemRoot == null ? "not set" : `not an absolute path (${systemRoot})`}`)
   }
@@ -28,10 +28,9 @@ export function windowsPowerShellPath(): string {
  */
 export function preparePowerShellExec(command: string, timeout?: number, extraEnv: Record<string, string> = {}, powershell?: string) {
   // $PSHOME is a PS automatic variable pointing to the trusted PS installation directory.
-  // Every module the commands use is imported by its full path (Security: Get-AuthenticodeSignature,
-  // Utility: ConvertTo-Json), so no module is looked up in a user-writable PSModulePath entry — which
-  // also spares the slow module auto-discovery of a cold start. PSModulePath is cleared as well, as
-  // belt-and-suspenders (Windows PowerShell rebuilds it, so the full-path imports are what counts).
+  // Every module the commands use is imported from $PSHOME by its full path (Security: Get-AuthenticodeSignature,
+  // Utility: ConvertTo-Json), so the commands run the modules of this PowerShell installation, without the slow
+  // module auto-discovery of a cold start. The script also clears $env:PSModulePath.
   // https://github.com/electron-userland/electron-builder/issues/2421
   // https://github.com/electron-userland/electron-builder/issues/2535
   // https://github.com/electron-userland/electron-builder/issues/7127
