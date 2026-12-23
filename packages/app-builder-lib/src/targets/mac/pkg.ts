@@ -1,4 +1,4 @@
-import { Arch, debug, escapeForXml, exec, Executables, statOrNull, use } from "builder-util"
+import { Arch, debug, escapeForXml, exec, Executables, isEmptyOrSpaces, log, statOrNull, use } from "builder-util"
 import { deepAssign, Nullish } from "builder-util-runtime"
 import { readdirSync } from "fs"
 import { readFile, unlink, writeFile } from "fs/promises"
@@ -82,6 +82,24 @@ export class PkgTarget extends Target {
 
     const innerPackageFile = path.join(appOutDir, `${filterCFBundleIdentifier(appInfo.id)}.pkg`)
     const componentPropertyListFile = path.join(appOutDir, `${filterCFBundleIdentifier(appInfo.id)}.plist`)
+    // the installer identity comes from pkg.identity, CSC_NAME or the lookup of findIdentity, never from mac.sign
+    const macSign = packager.platformOptions.sign
+    const macSignIdentity = macSign != null && typeof macSign === "object" ? macSign.identity : null
+    if (
+      isEmptyOrSpaces(options.identity) &&
+      !isEmptyOrSpaces(macSignIdentity) &&
+      macSignIdentity.trim() !== process.env.CSC_NAME?.trim() &&
+      isEmptyOrSpaces(packager.platformOptions.cscInstallerLink ?? process.env.CSC_INSTALLER_LINK)
+    ) {
+      log
+        .once("pkg-installer-identity")
+        .warn(
+          null,
+          "electron-builder v27 signs the .pkg installer with pkg.identity, CSC_NAME or the installer identity it finds, not with the identity of mac.sign " +
+            "(electron-builder 26 used mac.identity for it). Set pkg.identity to sign the .pkg with that identity. " +
+            "See https://www.electron.build/docs/migration/v27-build-changes#pkg-installer-identity"
+        )
+    }
     const identity = (
       await Promise.all([
         findIdentity(certType, options.identity, keychainFile),
