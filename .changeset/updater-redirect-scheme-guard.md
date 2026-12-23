@@ -2,4 +2,4 @@
 "electron-updater": patch
 ---
 
-fix: reject update download redirects to non-HTTP(S) URLs instead of throwing an uncaught exception
+fix(updater): a request or update download redirected to a URL that is not http or https fails with a `Cannot follow the redirect` error

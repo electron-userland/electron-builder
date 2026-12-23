@@ -2,4 +2,4 @@
 "app-builder-lib": patch
 ---
 
-fix: extracting a downloaded `.zip` (Electron, custom `electronDist` archives, toolsets) checks every write and every symlink target by real path, so symlinks inside the archive cannot chain together to write or point outside the extraction directory, and a file is never written through a symlink that already sits at its destination
+fix: extracting a downloaded `.zip` (Electron, custom `electronDist` archives, toolsets) checks every write and every symlink target by real path: an entry or symlink target whose real path is outside the extraction directory fails the extraction, and so does a file entry at a path that holds a symlink or directory, or a symlink entry at a path that holds a file, directory or symlink
