@@ -52,7 +52,7 @@ Every `toolsets.*` property defaults to **`"latest"`**. An **unset** property an
 ```
 
 :::note
-`null` is no longer accepted: it was dropped from the `ToolsetConfig` type and the configuration schema rejects it, so use `"latest"` or omit the key. `electron-builder migrate-schema` removes `null` entries (and rewrites the retired `appimage` pin `"1.0.2"` to `"1.0.3"`).
+The bundle entries of `toolsets` take no `null`: their `ToolsetConfig` types have none and the configuration schema rejects it, so use `"latest"` or omit the key. `electron-builder migrate-schema` removes those `null` entries (and rewrites the retired `appimage` pin `"1.0.2"` to `"1.0.3"`).
 :::
 
 Pinning to a concrete version is as simple as naming it:
