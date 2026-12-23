@@ -234,8 +234,8 @@ When Windows refuses to start an NSIS update installer with `EACCES` (the instal
 
 electron-updater runs `elevate.exe` (for `isAdminRightsRequired` and for the `EACCES` and `UNKNOWN` retry) only when the current user cannot modify it, its `resources` folder or the install folder of the app; it finds out by opening `elevate.exe` for writing without changing it and by creating and removing a file in each folder. Otherwise an update with `isAdminRightsRequired` is started directly and gets the rights of the app, never more. An app that runs with administrator rights (started with **Run as administrator**, an administrator's app on a machine with UAC turned off, or an app of the built-in Administrator account without Admin Approval Mode) installs it that way, without a UAC prompt. In an app that does not, Windows refuses to start the per-machine installer and the install fails with `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED`. So an update cannot switch an app installed per user to a per-machine installation unless the app runs with administrator rights: users install a per-machine build with its installer. Install per-machine apps into a folder only administrators can write, e.g. under Program Files with `nsis.perMachine: true`. See [the migration notes](../migration/v27-runtime-changes.md#nsis-update-installer-start-and-elevate-exe).
 
-:::note[Planned default change in v28]
-`autoInstallEvent` defaults to `"onQuit"`; `"onNextLaunch"` is planned to become the **default** in v28 to resolve this class of session-end corruption once and for all. macOS is unaffected: Squirrel.Mac natively stages downloaded updates and applies them on relaunch, without a killable installer process (there `"onQuit"` and `"onNextLaunch"` behave identically).
+:::note[Planned default change in electron-updater 8]
+`autoInstallEvent` defaults to `"onQuit"`; `"onNextLaunch"` is planned to become the **default** in electron-updater 8 to resolve this class of session-end corruption once and for all. macOS is unaffected: Squirrel.Mac natively stages downloaded updates and applies them on relaunch, without a killable installer process (there `"onQuit"` and `"onNextLaunch"` behave identically).
 :::
 
 :::caution[Launching during an OS shutdown is a residual, best-effort-only race]
@@ -343,7 +343,7 @@ Metadata format history:
 * `2.16.0` files
 
 :::warning[sha2-only metadata is deprecated]
-Update metadata validated only by the legacy SHA-256 `sha2` checksum is deprecated: a build that writes it and an update validated with it log a warning, and **v28 is planned to reject it (fail-closed)**. Avoid pinning `electronUpdaterCompatibility` to a legacy range unless you actually ship 1.x–2.15 clients.
+Update metadata validated only by the legacy SHA-256 `sha2` checksum is deprecated: a build that writes it and an update validated with it log a warning, and **electron-updater 8 is planned to reject it (fail-closed)**. Avoid pinning `electronUpdaterCompatibility` to a legacy range unless you actually ship 1.x–2.15 clients.
 :::
 
 ## Update security options
