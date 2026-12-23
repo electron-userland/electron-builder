@@ -1,8 +1,19 @@
-import { asArray, copyDir, DO_NOT_USE_HARD_LINKS, isEmptyOrSpaces, log, MAX_FILE_REQUESTS, orIfFileNotExist, sanitizeDirPath, statOrNull, unlinkIfExists } from "builder-util"
+import {
+  asArray,
+  copyDir,
+  DO_NOT_USE_HARD_LINKS,
+  isEmptyOrSpaces,
+  log,
+  mapConcurrently,
+  MAX_FILE_REQUESTS,
+  orIfFileNotExist,
+  sanitizeDirPath,
+  statOrNull,
+  unlinkIfExists,
+} from "builder-util"
 import _fsExtra from "fs-extra"
 import * as path from "path"
 import * as semver from "semver"
-import asyncPool from "tiny-async-pool"
 import { Configuration } from "../configuration.js"
 import { BeforeCopyExtraFilesOptions, Framework, PrepareApplicationStageDirectoryOptions } from "../Framework.js"
 import { Packager, Platform } from "../index.js"
@@ -145,7 +156,7 @@ export async function removeUnusedLanguagesIfNeeded(options: BeforeCopyExtraFile
   if (unmatchedLanguages.length > 0) {
     log.warn({ electronLanguages: unmatchedLanguages }, "some electronLanguages don't match any locale, they may be misspelled or unavailable on this platform")
   }
-  await asyncPool(MAX_FILE_REQUESTS, filesToDelete, file => rm(file, { recursive: true, force: true }))
+  await mapConcurrently(MAX_FILE_REQUESTS, filesToDelete, file => rm(file, { recursive: true, force: true }))
 }
 
 class ElectronFramework implements Framework {
