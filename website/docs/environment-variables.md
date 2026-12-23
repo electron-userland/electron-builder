@@ -216,7 +216,7 @@ These variables were removed in v27. `electron-builder migrate-schema` does **no
 |---|---|
 | `CI_BUILD_TAG` | [`CI_COMMIT_TAG`](#ci-and-release-tags) |
 | `ALLOW_ELECTRON_BUILDER_AS_PRODUCTION_DEPENDENCY` | The [`ignoredProductionDependencies`](./configuration.md) build option — see the [breaking-change note](./migration/v27-build-changes.md#redundant-production-dependencies-are-excluded-not-rejected). |
-| `ELECTRON_BUILDER_BINARIES_ALLOW_HTTP` | [`ELECTRON_BUILDER_DANGEROUSLY_ALLOW_HTTP`](#cache--download) — see the [breaking-change note](./migration/v27-build-changes.md#electron_builder_binaries_allow_http-renamed). |
+| `ELECTRON_BUILDER_BINARIES_ALLOW_HTTP` | [`ELECTRON_BUILDER_DANGEROUSLY_ALLOW_HTTP`](./environment-variables.md#cache--download) — see the [breaking-change note](./migration/v27-build-changes.md#electron_builder_binaries_allow_http-renamed). |
 
 ### Toolset overrides
 
