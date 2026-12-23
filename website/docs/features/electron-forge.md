@@ -2,7 +2,7 @@
 title: "Electron Forge Integration"
 ---
 
-electron-builder ships four [Electron Forge](https://www.electronforge.io/) maker packages that let you produce electron-builder targets from a Forge project without migrating your entire build pipeline.
+electron-builder ships four [Electron Forge](https://forge.electronjs.org/) maker packages that let you produce electron-builder targets from a Forge project without migrating your entire build pipeline.
 
 :::tip[Consider using electron-builder directly]
 [Publishing](../publish.md), [Auto Update](./auto-update.md), and [Code Signing](./code-signing/code-signing.md) are only available when using electron-builder as your primary build tool. If you need any of those features, migrate fully to electron-builder rather than using these makers.
