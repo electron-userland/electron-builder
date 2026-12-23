@@ -403,7 +403,7 @@ test("parseUpdateInfo - accepts a channel file as electron-builder writes it, an
   expect(withKey["note,note"]).toBe(0)
 })
 
-// js-yaml before 4.3.2 spends seconds of CPU on a few hundred KB of YAML merge keys, and the channel file is parsed before its signature is checked
+// js-yaml 4.3.2 and later bound the time that YAML merge keys take to parse
 test("electron-updater requires a js-yaml that bounds YAML merge keys", ({ expect }) => {
   const { dependencies } = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../../packages/electron-updater/package.json"), "utf8"))
   expect(dependencies["js-yaml"]).toSatisfy((range: string) => semver.subset(range, ">=4.3.2"))

@@ -104,7 +104,7 @@ function parseRanges(header: string, size: number): Array<[number, number]> | nu
   return ranges
 }
 
-/** Node's client accepts response headers of 16 KB by default, Electron's net about 256 KB. */
+/** Accepts response headers of up to 1 MB (Node's client accepts 16 KB by default), for a test with a long header. */
 class LargeHeaderHttpExecutor extends TestNodeHttpExecutor {
   createRequest(options: any, callback: (response: any) => void): http.ClientRequest {
     return super.createRequest({ ...options, maxHeaderSize: 1024 * 1024 }, callback)
@@ -567,7 +567,7 @@ describe("blockMapV3Fetcher", () => {
       expect(server.requests).toHaveLength(1)
     })
 
-    // a pre-signed block map URL carries its signature in the query: the fetcher's log lines name the URL without it
+    // the fetcher's log lines name the block map URL without its query
     test("a server that ignores Range is logged with the block map URL without its query", async () => {
       server.files.set("v2.blockmap", V2)
       server.rangeSupport = false
@@ -820,9 +820,9 @@ describe("blockMapV3Fetcher", () => {
     await expect(fetchWith("big.blockmap", OLD, false, { setUp: () => (server.override = oversized) })).rejects.toThrow(/response exceeds \d+ bytes/)
   })
 
-  test("a multipart answer whose long Content-Type names no boundary is rejected without backtracking over it", async () => {
+  test("a multipart answer whose long Content-Type names no boundary is rejected", async () => {
     server.files.set("new.blockmap", editedMap("long-content-type"))
-    // a whitespace run followed by a non-space character (Electron trims only trailing whitespace)
+    // a long Content-Type that names no boundary
     const longContentType = (req: http.IncomingMessage, res: http.ServerResponse) => {
       if (req.headers.range?.includes(",") !== true) {
         return false

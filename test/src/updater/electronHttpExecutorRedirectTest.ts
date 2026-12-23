@@ -16,7 +16,7 @@ const TARGET_URL = "https://bucket.example.net/app-1.1.0.exe"
 const FTP_URL = "ftp://files.example.net/app-1.1.0.exe"
 const UNPARSEABLE_URL = "http://files.example .net/app-1.1.0.exe"
 const BODY = Buffer.from("update")
-// without the fix, a redirect that cannot be followed leaves the request pending forever: fail fast instead
+// the longest a test waits for a request to settle
 const GUARD_TIMEOUT = 10_000
 
 function createExecutor(redirects: Record<string, string>): FakeElectronHttpExecutor {

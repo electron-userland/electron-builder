@@ -175,15 +175,14 @@ describe("executeTasksUsingMultipleRangeRequests", () => {
     expect(error).toMatchObject({ message: "read ECONNRESET" })
   })
 
-  test("rejects a 206 whose long Content-Type names no boundary without backtracking over it", () => {
+  test("rejects a 206 whose long Content-Type names no boundary", () => {
     const tasks: Array<Operation> = [D(0, 10), D(20, 30)]
     const out = new Writable({
       write: (_chunk, _encoding, callback) => callback(),
     })
     const response = new PassThrough() as PassThrough & { statusCode: number; headers: Record<string, string> }
     response.statusCode = 206
-    // a whitespace run followed by a non-space character (Electron trims only trailing whitespace); Electron's net accepts
-    // response headers of about 256 KB
+    // a long Content-Type that names no boundary
     response.headers = { "content-type": `multipart/x${" ".repeat(100_000)}x` }
 
     const errors: Array<unknown> = []
@@ -419,7 +418,7 @@ describe("parseMultipartBoundary", () => {
     }
   })
 
-  test("takes linear time on a long whitespace run", () => {
+  test("parses a long Content-Type within the time limit", () => {
     for (const whitespace of [" ", "\t"]) {
       const start = performance.now()
       expect(parseMultipartBoundary(`multipart/x${whitespace.repeat(250_000)}x`)).toBeNull()

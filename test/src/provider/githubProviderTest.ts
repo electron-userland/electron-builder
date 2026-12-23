@@ -315,14 +315,13 @@ test("allowPrerelease=false - resolves update when latest tag is missing from th
   expect(events).toEqual(["checking-for-update", "update-available"])
 })
 
-// security: a path-traversal tag (e.g. from a malicious/compromised GitHub Enterprise /releases/latest
-// response) must not be interpolated into the download URL
-test("path-traversal tag - throws ERR_UPDATER_INVALID_TAG instead of building a traversing download URL", async ({ expect }) => {
+// a tag with a ".." path segment is refused
+test("a tag with a '..' path segment throws ERR_UPDATER_INVALID_TAG", async ({ expect }) => {
   const requestSpy = createMockRequest()
   const updater = await createPublicUpdater(requestSpy)
   updater.allowPrerelease = false
 
-  requestSpy.mockResolvedValueOnce(mockAtomFeed([{ tag: STABLE_TAG, title: STABLE_TAG }])).mockResolvedValueOnce(mockReleaseJson("../../../../evil/repo/releases/download/v1.0.0"))
+  requestSpy.mockResolvedValueOnce(mockAtomFeed([{ tag: STABLE_TAG, title: STABLE_TAG }])).mockResolvedValueOnce(mockReleaseJson("../v1.0.0"))
 
   await expect(updater.checkForUpdates()).rejects.toMatchObject({ code: "ERR_UPDATER_INVALID_TAG" })
 })
