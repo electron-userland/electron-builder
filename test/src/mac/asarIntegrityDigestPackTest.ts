@@ -41,7 +41,7 @@ async function setIntegrityEntry(contents: string, hash: string): Promise<void> 
   await savePlistFile(infoPlist, plist)
 }
 
-// What an attacker who can write to the app does: change an ElectronAsarIntegrity entry and sign the app again, ad hoc.
+// Changes an ElectronAsarIntegrity entry and signs the app again, ad hoc.
 async function tamper(contents: string): Promise<void> {
   await setIntegrityEntry(contents, "1".repeat(64))
   await exec("/usr/bin/codesign", ["--sign", "-", "--force", "--deep", path.dirname(contents)])
@@ -126,7 +126,7 @@ describe.ifMac("ASAR integrity digest", { concurrent: false }, () => {
       }
     ))
 
-  test("is not embedded with asarIntegrityDigest set to false, and a changed Info.plist entry goes unnoticed", ({ expect }) =>
+  test("is not embedded with asarIntegrityDigest set to false, and the app starts with a changed Info.plist entry", ({ expect }) =>
     app(
       expect,
       { targets: Platform.MAC.createTarget(DIR_TARGET, arch), config: { ...config, mac: { asarIntegrityDigest: false } } },

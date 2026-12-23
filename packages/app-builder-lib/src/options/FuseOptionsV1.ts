@@ -76,8 +76,8 @@ export interface FuseOptionsV1 extends Partial<Record<Uncapitalize<keyof typeof 
    * `true` (otherwise the hash is not embedded).
    *
    * On macOS with Electron ≥ 41, electron-builder also embeds a digest of the `Info.plist` hashes
-   * into the Electron Framework (see `mac.asarIntegrityDigest`), so they cannot be changed to match
-   * a modified `app.asar` either.
+   * into the Electron Framework (see `mac.asarIntegrityDigest`), and with this fuse Electron refuses to start
+   * an app whose `Info.plist` hashes do not match the digest.
    *
    * @see https://www.electronjs.org/docs/latest/tutorial/asar-integrity
    */
