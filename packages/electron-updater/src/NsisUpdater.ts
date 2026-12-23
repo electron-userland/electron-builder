@@ -402,7 +402,7 @@ export class NsisUpdater extends BaseUpdater {
     const field = Object.getOwnPropertyDescriptor(this, "_verifyUpdateCodeSignature")
     if (field != null && "value" in field) {
       this.limitedLogger("redeclared-verify-update-code-signature").warn(
-        "NsisUpdater._verifyUpdateCodeSignature is declared as a class field, which electron-updater 7 (electron-builder v27) does not call: updates are verified with _verifyUpdateFileAuthenticodeSignature. " +
+        "NsisUpdater._verifyUpdateCodeSignature is declared as a class field, which electron-updater 7 does not call: updates are verified with _verifyUpdateFileAuthenticodeSignature. " +
           'Remove the field and assign the function to this._verifyUpdateCodeSignature in the constructor, or rename the field to _verifyUpdateFileAuthenticodeSignature and resolve { response: "success" } or { response: "failure", message }. ' +
           "See https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature"
       )
