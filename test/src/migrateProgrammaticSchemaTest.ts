@@ -1699,6 +1699,11 @@ describe("migrateProgrammaticSource — default-entitlements advisory", () => {
   ])("a custom signer counts for the sections whose build reads it: %s", (body, expected) => {
     expectAdvisories(body, expected, "const customSign = async () => {}\n")
   })
+
+  // a getter names a file, as the string it returns does for migrateConfig
+  test("an entitlements getter names a file", () => {
+    expectAdvisories('{ mac: { get entitlements() { return "e.plist" }, entitlementsInherit: "ei.plist" } }', [])
+  })
 })
 
 describe("migrateProgrammaticSource — removed customNsisBinary / customNsisResources", () => {
@@ -2019,6 +2024,14 @@ describe("migrateProgrammaticSource — mas / masDev signing options next to a c
       expect.stringMatching(/^mac\.sign is not an object literal/),
       expect.stringMatching(/^mac\.sign is a custom signer and mas sets \[identity\]: /),
     ])
+  })
+
+  // a sign: null before a spread is read as null, so mas and masDev inherit no custom signer from it
+  test("a mac.sign: null before a spread passes no custom signer to mas", () => {
+    const src = `const extra = {}\nmodule.exports = { mac: { sign: null, identity: "M", ...extra }, mas: { identity: "X" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(evalCjs(result.code).mas).toEqual(migrateConfig(evalCjs(src)).migrated.mas)
+    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.sign is not an object literal/)])
   })
 })
 
