@@ -171,7 +171,7 @@ describe("safeStringifyConfig", () => {
   })
 
   test("masks the HSM keyContainer", ({ expect }) => {
-    const json = safeStringifyConfig({ win: { sign: { type: "hsm", cryptoServiceProvider: "eToken Base Cryptographic Provider", keyContainer: "[{{PIN_SECRET}}]=c" } } })
+    const json = safeStringifyConfig({ win: { sign: { type: "hsm", cryptoServiceProvider: "eToken Base Cryptographic Provider", keyContainer: "[{{CONTAINER_SECRET}}]=c" } } })
     expect(json).not.toMatch(/SECRET/)
     const masked = JSON.parse(json)
     expect(masked.win.sign.keyContainer).toMatch(FINGERPRINT)

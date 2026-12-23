@@ -157,7 +157,7 @@ The default `winCodeSign` toolset already supports HSM signing, so no `toolsets`
 3. The HSM performs the private-key operation; the resulting signature is embedded by signtool.
 4. By default the file is dual-signed (SHA-1, then SHA-256), the same as the `signtool` mode — the HSM performs a key operation for each pass. Set `signingHashAlgorithms: ["sha256"]` to produce a single SHA-256 signature instead.
 
-Some CSPs, such as the SafeNet eToken CSP, take the token PIN in the key container name (`[{{PIN}}]=container`). Set `keyContainer` from a CI secret, for example from `process.env` in a JavaScript configuration file. electron-builder masks `keyContainer` in its log output, error messages and `builder-effective-config.yaml`.
+Set `keyContainer` from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file. electron-builder masks `keyContainer` in its log output, error messages and `builder-effective-config.yaml`.
 
 ### Caveats
 
