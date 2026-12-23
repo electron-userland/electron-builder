@@ -49,6 +49,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
+| [The macOS `.pkg` installer is signed with `pkg.identity`](#pkg-installer-identity) | Warns | Only if `mac.sign.identity` names the identity and `pkg.identity` is unset: set `pkg.identity` to the same name |
 | [Base64 certificate values must be standard base64](#csc-link-standard-base64) | Fails build | Remove surrounding quotes and re-encode the certificate on one line |
 | [Signed update manifests are required](#signed-update-manifests-are-required) | Fails when publishing (or with `forceCodeSigning`) | Generate a key with `electron-builder create-update-key` and set `ELECTRON_BUILDER_UPDATE_SIGN_KEY` to the base64-encoded PEM file, or set `updateManifest: false` to keep publishing unsigned manifests |
 | [Signing key must be in `updateManifest.publicKey`](#signing-key-must-be-in-updatemanifestpublickey) | Fails when publishing (or with `forceCodeSigning`) | Only if you set `updateManifest.publicKey`: list a key the build signs with, or set `updateManifest.allowSigningKeyOutsideTrustList: true` for a deliberate cutover release |
@@ -563,6 +564,14 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 A value of `CSC_LINK`, `WIN_CSC_LINK`, `CSC_INSTALLER_LINK` or `SNAP_CSC_LINK`, or of the `cscLink` / `cscInstallerLink` options, is read as base64 when it has a `data:…;base64,` prefix, is longer than 2048 characters, or ends with `=`. It must then be standard base64: `A`–`Z`, `a`–`z`, `0`–`9`, `+` and `/`, with `=` padding; line breaks are ignored. A value with surrounding quotes (in cmd.exe, `set CSC_LINK="…"` keeps them: write `set "CSC_LINK=…"`), URL-safe characters (`-`, `_`), missing padding or other stray characters fails the build.
 
 **Action is required only if** a build fails here: re-encode the certificate on one line and store it without quotes. On macOS and Linux: `base64 < certificate.p12 | tr -d '\n'`. In PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path certificate.p12)))`. See [Base64 certificate values](../features/code-signing/code-signing.md#base64-certificate-values).
+
+### The macOS `.pkg` installer is signed with `pkg.identity` {#pkg-installer-identity}
+
+**How you'll find out:** **Warns during the build** once, when `mac.sign` names an identity, `pkg.identity` is not set, `CSC_NAME` does not name the same identity, and no installer certificate link (`CSC_INSTALLER_LINK`, `cscInstallerLink`) is set.
+
+The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC_NAME` names, else the installer identity electron-builder finds (with an installer certificate link, the one that certificate provides). The identity of `mac.sign` is not used for it. electron-builder 26 used `mac.identity` when `pkg.identity` was not set, so a configuration that named its signing identity only at the `mac` level had the `.pkg` signed with the installer certificate of that name.
+
+**Action is required only if** your configuration names the signing identity only at the `mac` level and the keychain can hold more than one installer identity: set `pkg.identity` to the same name, without a `Developer ID Installer:` prefix (a prefix fails the build).
 
 ---
 
