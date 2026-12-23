@@ -218,7 +218,7 @@ test.for([
 ])("parseUpdateInfo - rejects YAML aliases that expand to too many values or characters: %s", ([_name, yaml], { expect }) => {
   const start = performance.now()
   expect(() => parseUpdateInfo(yaml, "latest.yml", CHANNEL_FILE_URL)).toThrow(
-    expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_INFO", message: expect.stringMatching(/YAML aliases expand to more than/) })
+    expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_INFO", message: expect.stringMatching(/the update info expands to more than/) })
   )
   expect(performance.now() - start).toBeLessThan(1000)
 })
@@ -238,7 +238,7 @@ test.for([
   expect(error instanceof Error ? `${error.message}\n${error.stack}` : String(error)).not.toContain("secret")
 })
 
-test("parseUpdateInfo - the alias-budget error names the v27 change, the replacement and the migration guide", ({ expect }) => {
+test("parseUpdateInfo - the budget error names the limit, the replacement and the migration guide", ({ expect }) => {
   let error: unknown
   try {
     parseUpdateInfo(mockAliasChainYaml("1.0.1", 40), "latest.yml", CHANNEL_FILE_URL)
@@ -248,8 +248,8 @@ test("parseUpdateInfo - the alias-budget error names the v27 change, the replace
   expect(error).toMatchObject({
     code: "ERR_UPDATER_INVALID_UPDATE_INFO",
     message:
-      "Cannot parse update info from latest.yml in the latest release artifacts (https://example.com/latest.yml): YAML aliases expand to more than 100000 values and string characters. " +
-      "electron-updater 7 (electron-builder v27) rejects such a manifest: publish it without YAML aliases (js-yaml `dump` with `noRefs: true`, as electron-builder writes it) " +
+      "Cannot parse update info from latest.yml in the latest release artifacts (https://example.com/latest.yml): the update info expands to more than 100000 values and string characters. " +
+      "Such a manifest is rejected: publish it without YAML aliases (js-yaml `dump` with `noRefs: true`, as electron-builder writes it) " +
       "or with the shared values repeated inline. https://www.electron.build/docs/migration/v27-runtime-changes#update-manifest-yaml-aliases-are-limited",
   })
 })
@@ -267,7 +267,7 @@ test("parseUpdateInfo - accepts aliases as serializeToYaml writes them up to the
   expect(() => parseUpdateInfo(threeTimes, "latest.yml", CHANNEL_FILE_URL)).toThrow(expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_INFO" }))
 })
 
-test("parseUpdateInfo - accepts alias-free channel files of any size and a benign alias", ({ expect }) => {
+test("parseUpdateInfo - accepts large alias-free channel files and a benign alias", ({ expect }) => {
   const channelFile = [
     "version: 1.0.1",
     "files:",
@@ -322,7 +322,7 @@ test.for([
     expect.objectContaining({
       code: "ERR_UPDATER_INVALID_UPDATE_INFO",
       message: expect.stringMatching(
-        /^Cannot parse update info from latest\.yml in the latest release artifacts \(https:\/\/example\.com\/latest\.yml\): YAML aliases expand to more than \d+ values and string characters\. electron-updater 7 \(electron-builder v27\) rejects such a manifest: [^\n]* https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#update-manifest-yaml-aliases-are-limited$/
+        /^Cannot parse update info from latest\.yml in the latest release artifacts \(https:\/\/example\.com\/latest\.yml\): the update info expands to more than \d+ values and string characters\. Such a manifest is rejected: [^\n]* https:\/\/www\.electron\.build\/docs\/migration\/v27-runtime-changes#update-manifest-yaml-aliases-are-limited$/
       ),
     })
   )
@@ -341,7 +341,7 @@ test.for([
   expect(() => parseUpdateInfo(yaml, "latest.yml", CHANNEL_FILE_URL)).toThrow(
     expect.objectContaining({
       code: "ERR_UPDATER_INVALID_UPDATE_INFO",
-      message: expect.stringMatching(/^[^\n]*: YAML aliases expand to more than 100000 values and string characters\. /),
+      message: expect.stringMatching(/^[^\n]*: the update info expands to more than 100000 values and string characters\. /),
     })
   )
   expect(performance.now() - start).toBeLessThan(1000)
@@ -369,6 +369,20 @@ test("parseUpdateInfo - accepts timestamps without aliases, and aliased timestam
   const withKeys = parseUpdateInfo(`${mockYaml("1.0.1")}d: &d 2001-12-14\nn: &n 42\n? [*d, *d, *n, *n]\n: 0\n`, "latest.yml", CHANNEL_FILE_URL) as any
   const date = String(new Date("2001-12-14T00:00:00.000Z"))
   expect(withKeys[`${date},${date},42,42`]).toBe(0)
+})
+
+// js-yaml loads some content without aliases into more than its text: a plain timestamp key becomes the String() of a Date (about 60 characters),
+// and a !!binary value a Uint8Array whose bytes are walked as entries. Such a file is rejected with the same error.
+test.for([
+  ["4000 timestamp keys", `${mockYaml("1.0.1")}m:\n${Array.from({ length: 4000 }, (_, i) => `  ${new Date(Date.UTC(2000, 0, 1 + i)).toISOString().slice(0, 10)}: 1\n`).join("")}`],
+  ["a 40000-byte !!binary value", `${mockYaml("1.0.1")}b: !!binary ${Buffer.alloc(40_000, 7).toString("base64")}\n`],
+])("parseUpdateInfo - rejects a channel file without aliases whose update info expands past the budget: %s", ([_name, yaml], { expect }) => {
+  expect(() => parseUpdateInfo(yaml, "latest.yml", CHANNEL_FILE_URL)).toThrow(
+    expect.objectContaining({
+      code: "ERR_UPDATER_INVALID_UPDATE_INFO",
+      message: expect.stringMatching(/^[^\n]*: the update info expands to more than 100000 values and string characters\. Such a manifest is rejected: /),
+    })
+  )
 })
 
 test("parseUpdateInfo - accepts a channel file as electron-builder writes it, and aliases in a key within the budget", ({ expect }) => {
