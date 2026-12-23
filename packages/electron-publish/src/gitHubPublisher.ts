@@ -85,6 +85,17 @@ export class GitHubPublisher extends HttpPublisher {
 
     // we don't use "Get a release by tag name" because "tag name" means existing git tag, but we draft release and don't create git tag
     const releases = await this.githubRequest<Array<Release>>(`/repos/${this.info.owner}/${this.info.repo}/releases`, this.token)
+    const vPrefixedTag = vPrefixedTagBesideEmptyPrefix(this.info.tagNamePrefix, this.version, releases)
+    if (vPrefixedTag != null) {
+      log
+        .once("github-empty-tag-name-prefix")
+        .warn(
+          { tag: this.tag, vPrefixedTag },
+          `tagNamePrefix is "", so this release is tagged "${this.tag}", while the CI tag or the releases of this repository are tagged "v<version>": ` +
+            `electron-builder 26 ignored an empty tagNamePrefix and tagged "v<version>", and a release or draft tagged "v${this.version}" is not reused. ` +
+            'Set tagNamePrefix: "v" (or remove the key) to keep v-prefixed tags. See https://www.electron.build/docs/migration/v27-config-changes#githuboptions-gitlaboptions-vprefixedtagname'
+        )
+    }
     for (const release of releases) {
       if (!(release.tag_name === this.tag || release.tag_name === this.version)) {
         continue
@@ -309,4 +320,25 @@ export function cancellableDelay(delay: number, cancellationToken: CancellationT
     const timer = setTimeout(resolve, delay)
     onCancel(() => clearTimeout(timer))
   })
+}
+
+/**
+ * With an empty `tagNamePrefix` (releases tagged `<version>`), the tag that shows this repository tags its releases `v<version>`: the CI
+ * tag when it is `v<version>`, else the first release tagged `v` and a digit, unless a release is already tagged without a prefix.
+ * `null` for any other `tagNamePrefix`.
+ *
+ * @internal
+ */
+export function vPrefixedTagBesideEmptyPrefix(tagNamePrefix: string | undefined, version: string, releases: ReadonlyArray<Pick<Release, "tag_name">>): string | null {
+  if (tagNamePrefix !== "") {
+    return null
+  }
+  const ciTag = getCiTag()
+  if (ciTag === `v${version}`) {
+    return ciTag
+  }
+  if (releases.some(it => /^\d/.test(it.tag_name))) {
+    return null
+  }
+  return releases.find(it => /^v\d/.test(it.tag_name))?.tag_name ?? null
 }

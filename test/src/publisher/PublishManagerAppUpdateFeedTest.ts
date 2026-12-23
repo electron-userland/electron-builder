@@ -1,5 +1,10 @@
 import { Arch, LinuxPackager, Packager, Platform, PlatformPackager, Target } from "app-builder-lib"
-import { getAppUpdatePublishConfiguration, getPackAppUpdatePublishConfiguration, PublishManager } from "app-builder-lib/src/publish/PublishManager"
+import {
+  getAppUpdatePublishConfiguration,
+  getPackAppUpdatePublishConfiguration,
+  isAppUpdateFeedMovedFromPlatformPublish,
+  PublishManager,
+} from "app-builder-lib/src/publish/PublishManager"
 import { derivePublicKeyPem, generateUpdateSigningKeypair, InvalidConfigurationError, log, parsePrivateKey } from "builder-util"
 import { CancellationToken } from "builder-util-runtime"
 import { outputFile, outputJson, pathExists, readFile } from "fs-extra"
@@ -269,6 +274,45 @@ test("with publishAutoUpdate: false on every provider the first one is still emb
   const appUpdate = await afterPackAppUpdate(tmpDir, packager, [target("nsis")])
   expect(appUpdate).toMatchObject(s3Feed)
   expect(packager.requireUpdateSigningKeys).not.toHaveBeenCalled()
+})
+
+// announced when the feed differs from the first provider of the platform-level (else root) publish, which electron-builder 26 embedded
+test.for([
+  { title: "a target-level publish with another first provider", targetPublish: s3, platformPublish: generic, rootPublish: undefined, moved: true },
+  { title: "a target-level publish without a platform or root publish", targetPublish: s3, platformPublish: undefined, rootPublish: undefined, moved: true },
+  { title: "a target-level publish under platform-level publish: null", targetPublish: s3, platformPublish: null, rootPublish: s3, moved: true },
+  {
+    title: "a target-level publish with the same first provider, as a string",
+    targetPublish: ["github", generic],
+    platformPublish: { provider: "github" },
+    rootPublish: undefined,
+    moved: false,
+  },
+  {
+    title: "a skipped first provider at the platform level",
+    targetPublish: undefined,
+    platformPublish: [{ ...s3, publishAutoUpdate: false }, generic],
+    rootPublish: undefined,
+    moved: true,
+  },
+  { title: "a skipped first provider at the root", targetPublish: undefined, platformPublish: undefined, rootPublish: [{ ...s3, publishAutoUpdate: false }, generic], moved: true },
+  {
+    title: "a skipped first provider in a target-level publish that embeds the platform's feed",
+    targetPublish: [{ ...s3, publishAutoUpdate: false }, generic],
+    platformPublish: generic,
+    rootPublish: undefined,
+    moved: false,
+  },
+  { title: "an inherited platform-level publish", targetPublish: undefined, platformPublish: generic, rootPublish: s3, moved: false },
+  { title: "an inherited root publish", targetPublish: undefined, platformPublish: undefined, rootPublish: generic, moved: false },
+  { title: "no publish at any level", targetPublish: undefined, platformPublish: undefined, rootPublish: undefined, moved: false },
+])("the app-update.yml feed check: $title", ({ targetPublish, platformPublish, rootPublish, moved }, { expect }) => {
+  expect(isAppUpdateFeedMovedFromPlatformPublish(targetPublish, platformPublish, rootPublish)).toBe(moved)
+})
+
+test("the feed check reads the platform-level publish as written: a GitHub one without repository info does not fail a publishing build", async ({ expect, tmpDir }) => {
+  const appUpdate = await afterPackAppUpdate(tmpDir, makePackager({ platformPublish: "github" }), [target("nsis", { publish: s3 })])
+  expect(appUpdate).toMatchObject(s3Feed)
 })
 
 test("a non-manifest target does not take part in the rule", async ({ expect, tmpDir }) => {

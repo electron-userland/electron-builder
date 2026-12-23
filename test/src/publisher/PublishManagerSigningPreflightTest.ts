@@ -521,6 +521,19 @@ test("build-start preflight: forceCodeSigning is enforced on a pull-request buil
   await expect(targetsCreated([{ packager: forced, arch: Arch.x64, targets: [makeTarget("nsis", true)] }])).rejects.toThrow(/forceCodeSigning/)
 })
 
+// a CI template that maps an unset variable into the environment exports an empty value
+test.for(["", "  ", "1", "false"])("a pull-request build with PUBLISH_FOR_PULL_REQUEST=%j does not publish", (value, { expect }) => {
+  vi.stubEnv("GITHUB_BASE_REF", "main")
+  vi.stubEnv("PUBLISH_FOR_PULL_REQUEST", value)
+  expect(createManager().manager.isPublish).toBe(false)
+})
+
+test.for(["true", " true "])("a pull-request build with PUBLISH_FOR_PULL_REQUEST=%j publishes", (value, { expect }) => {
+  vi.stubEnv("GITHUB_BASE_REF", "main")
+  vi.stubEnv("PUBLISH_FOR_PULL_REQUEST", value)
+  expect(createManager().manager.isPublish).toBe(true)
+})
+
 test("build-start preflight: forceCodeSigning needs no key when the planned targets emit no manifest", async ({ expect }) => {
   const { targetsCreated } = createManager("never")
   const forced = makeForcedPlatformPackager({ provider: "generic", url: "https://example.com/updates" })

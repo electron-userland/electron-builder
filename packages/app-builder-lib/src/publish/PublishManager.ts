@@ -33,6 +33,7 @@ import {
   SnapStoreOptions,
 } from "builder-util-runtime"
 import { queryParameterNamesForLog } from "builder-util-runtime/internal"
+import { isCI } from "ci-info"
 import type { KeyObject } from "crypto"
 import _debug from "debug"
 import {
@@ -70,13 +71,14 @@ import { findUpdaterSettingsMentions, UpdaterSettingsMentions, warnAboutUpdaterS
 import { resolveModule } from "../util/resolve.js"
 import { expandMacro } from "../util/macroExpander.js"
 import { safeStringifyConfig } from "../util/config/config.js"
+import { isPlainObject } from "../util/config/fileOptions.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 
 const publishForPrWarning =
-  "There are serious security concerns with PUBLISH_FOR_PULL_REQUEST=true (see the  CircleCI documentation (https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests) for details)" +
-  "\nIf you have SSH keys, sensitive env vars or AWS credentials stored in your project settings and untrusted forks can make pull requests against your repo, then this option isn't for you."
+  "PUBLISH_FOR_PULL_REQUEST=true gives pull-request builds your publish credentials: set it only if untrusted forks cannot open pull requests against the repository " +
+  "(https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests)"
 
 const debug = _debug("electron-builder:publish")
 
@@ -171,32 +173,78 @@ export function warnAboutInsecureFeed(publishConfig: PublishConfiguration): void
     )
 }
 
+// the variables resolvePublishConfigurations selects a provider by when no level configures `publish`
+const PROVIDER_BY_TOKEN: ReadonlyArray<[string, PublishProvider]> = [
+  ["GH_TOKEN", "github"],
+  ["GITHUB_TOKEN", "github"],
+  ["GITLAB_TOKEN", "gitlab"],
+  ["KEYGEN_TOKEN", "keygen"],
+  ["BITBUCKET_TOKEN", "bitbucket"],
+]
+
 /**
- * v26 published implicitly when it detected a CI tag; v27 requires an explicit `--publish` policy.
- * Without a signal, a tagged release pipeline goes green and uploads nothing — the build looks
- * identical to a successful publish. Only warns when the project actually looks like it wanted to
- * publish (a tag is present and a publish target is configured), so ordinary local builds stay quiet.
+ * Why a build that is given no publish policy looks like a release that is meant to publish: a CI tag, an npm script named `release`,
+ * or a CI build with a GitHub or Bitbucket provider (`onTagOrDraft` uploads to those without a tag). `null` when none applies, or when
+ * the build has no provider that uploads: the providers are the `publish` of the root, platform and target sections (a `generic`
+ * server receives no uploads), or, when no section configures `publish` and the root does not set it to `null`, the one a token
+ * variable selects. Without any of them, a planned snap target still uploads, to the Snap Store, its default.
+ *
+ * @internal exported for tests. `onCi` is ci-info's `isCI`, which ci-info reads from the environment when it is loaded. `plansSnap` is
+ * whether the build plans a snap target.
  */
-function warnIfImplicitPublishExpected(packager: Packager): void {
+export function implicitPublishTrigger(config: Configuration, onCi: boolean, plansSnap: boolean): string | null {
+  const sections: Array<{ publish?: unknown }> = [
+    config,
+    ...Object.entries(config)
+      .filter(([key, value]) => key !== "extraMetadata" && isPlainObject(value))
+      .map(([, value]) => value),
+  ]
+  const configured = sections.flatMap(section => (section.publish == null ? [] : asArray(section.publish)))
+  let providers: Array<unknown>
+  if (configured.length > 0 || config.publish === null) {
+    providers = configured.map(it => (isPlainObject(it) ? it.provider : it))
+  } else {
+    const inferred = PROVIDER_BY_TOKEN.find(([name]) => !isEmptyOrSpaces(process.env[name]))
+    providers = inferred == null ? [] : [inferred[1]]
+  }
+  providers = providers.filter(it => typeof it === "string" && it !== "generic")
+  // the Snap Store is the fallback of SnapTarget.findSnapPublishConfig; onTagOrDraft skips it without a tag, like every provider other
+  // than GitHub and Bitbucket
+  if (providers.length === 0 && !plansSnap) {
+    return null
+  }
+
   const tag = getCiTag()
-  if (tag == null) {
+  if (tag != null) {
+    return `CI tag ${tag}`
+  }
+  if (process.env.npm_lifecycle_event === "release") {
+    return 'npm script "release"'
+  }
+  return onCi && providers.some(it => it === "github" || it === "bitbucket") ? "CI build" : null
+}
+
+/** Called at build start, once the configuration is loaded, for a build that is given no publish policy and is not skipped as a pull-request build. */
+function warnIfImplicitPublishExpected(packager: Packager, plan: ReadonlyArray<PlannedTargets>): void {
+  const trigger = implicitPublishTrigger(
+    packager.config,
+    isCI,
+    plan.some(it => it.targets.some(target => target.name === "snap"))
+  )
+  if (trigger == null) {
     return
   }
-  const config = packager.config
-  const hasPublishConfig =
-    config.publish != null ||
-    (["mac", "win", "linux"] as const).some(platform => {
-      const platformConfig = config[platform] as { publish?: unknown } | Nullish
-      return platformConfig != null && platformConfig.publish != null
-    })
-  if (!hasPublishConfig) {
-    return
-  }
-  log.warn(
-    { tag, solution: "pass --publish <always|onTag|onTagOrDraft|never>, or set the `publish` policy in your build configuration" },
-    "a publish configuration and a CI tag are present, but no publish policy was given — nothing will be uploaded. " +
-      "electron-builder v27 removed implicit publishing (v26 auto-published when it detected a CI tag). " +
-      "See https://www.electron.build/docs/migration/v27-build-changes#implicit-publish-removed"
+  log.once("implicit-publish").warn(
+    {
+      trigger,
+      solution:
+        "pass --publish onTag, onTagOrDraft or always (or the publish option of build()) to publish, or --publish never to build without publishing; " +
+        "the publish key of the configuration only selects the providers",
+    },
+    "the build has a publish provider (`publish` in the configuration, a token such as GH_TOKEN, or a snap target, which publishes to the Snap Store by default) " +
+      "but no publish policy, so nothing is uploaded: " +
+      "since electron-builder v27, a build publishes only when --publish on the command line or the publish option of build() asks for it, " +
+      `not because of a CI tag, a CI build or an npm script named release. See ${BUILD_CHANGES_URL}#implicit-publish-removed`
   )
 }
 
@@ -227,26 +275,30 @@ export class PublishManager implements PublishContext {
     this.taskManager = new AsyncTaskManager(cancellationToken)
 
     const forcePublishForPr = isPublishForPullRequest()
+    // the configuration is loaded when the build starts, so the check runs once the targets are planned (the publish command, which
+    // uploads without a policy, plans none)
+    let checkImplicitPublish = false
     if (!isPullRequest() || forcePublishForPr) {
       const publishPolicy = publishOptions.publish
       this.isPublish = publishPolicy != null && publishOptions.publish !== "never" && (publishPolicy !== "onTag" || getCiTag() != null)
       if (this.isPublish && forcePublishForPr) {
         log.warn(publishForPrWarning)
       }
-      if (publishPolicy == null) {
-        warnIfImplicitPublishExpected(packager)
-      }
+      checkImplicitPublish = publishPolicy == null
     } else if (publishOptions.publish !== "never") {
       log.info(
         {
           reason: "current build is a part of pull request",
-          solution: `set env PUBLISH_FOR_PULL_REQUEST to true to force code signing\n${publishForPrWarning}`,
+          solution: `set PUBLISH_FOR_PULL_REQUEST=true to publish pull-request builds\n${publishForPrWarning}`,
         },
         "publishing will be skipped"
       )
     }
 
     packager.onTargetsCreated(async plan => {
+      if (checkImplicitPublish) {
+        warnIfImplicitPublishExpected(packager, plan)
+      }
       // the files that afterAllArtifactBuild returns are uploaded after packaging, with the root `publish` (getGlobalPublishConfigurations):
       // its macros are expanded at build start too, so that one that cannot be expanded fails the build before anything is packed or uploaded
       if (this.isPublish && packager.config.afterAllArtifactBuild != null) {
@@ -540,8 +592,8 @@ export async function getPackAppUpdatePublishConfiguration(
  * - if several do, their first providers must be the same feed ({@link appUpdateFeedIdentity}: publish-only options
  *   may differ): one app dir holds one `app-update.yml`, so otherwise some installs would poll a feed that never
  *   receives their manifest. That is a configuration error;
- * - with none (a snap-only pack, or `nsis.publish: null`), it comes from the platform/root settings, as before -
- *   including the GitHub fallback from repository info when no level configures `publish` at all.
+ * - with none (a snap-only pack, or `nsis.publish: null`), it comes from the platform/root settings, including the GitHub fallback
+ *   from repository info when no level configures `publish` at all.
  *
  * `emitsManifest` tells whether any target of the pack emits one, i.e. whether the signing requirement applies, and `manifestTargetNames`
  * which targets do.
@@ -570,7 +622,42 @@ async function resolvePackAppUpdatePublishConfigs(
     // would silently ship installs that poll a feed without their manifest
     return { publishConfigs: null, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
   }
-  return { publishConfigs: writers[0].publishConfigs, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
+
+  const source = writers[0]
+  if (isAppUpdateFeedMovedFromPlatformPublish(source.target.options?.publish, packager.platformOptions.publish, packager.config.publish)) {
+    const key = packager.platform.buildConfigurationKey
+    const feed = source.publishConfigs[0].provider
+    // once per target and feed: afterPack, the build-start preflight and the targets that write app-update.yml themselves resolve the same pack
+    log
+      .once(`app-update-feed-moved:${source.target.name}:${embedded}`)
+      .warn(
+        { target: source.target.name, feed },
+        `app-update.yml embeds ${feed}, the first provider in the publish settings of the ${source.target.name} target that receives the update manifest, and installed apps poll this feed. ` +
+          `electron-builder 26 embedded the first provider of ${key}.publish (else of the root publish), also one with publishAutoUpdate: false, and did not read target-level publish for app-update.yml. ` +
+          `To make the feed explicit, configure publish at the platform level, with the provider that receives the manifest first. See ${BUILD_CHANGES_URL}#app-updateyml-feed-follows-the-update-writing-targets`
+      )
+  }
+  return { publishConfigs: source.publishConfigs, emitsManifest: true, manifestTargetNames: writers.map(it => it.target.name) }
+}
+
+/**
+ * Whether the app-update.yml feed of a target that writes update info - the first provider of its publish settings (target-level
+ * `publish`, else platform-level, else root) that receives the update manifest - differs from the first provider of the platform-level
+ * `publish`, else the root one, as embedded when neither target-level `publish` nor `publishAutoUpdate: false` decides the feed. The
+ * values are compared as written: nothing is resolved (no repository info, no credentials), and nothing throws.
+ *
+ * @internal exported for tests
+ */
+export function isAppUpdateFeedMovedFromPlatformPublish(targetPublish: unknown, platformPublish: unknown, rootPublish: unknown): boolean {
+  const platformLevel = platformPublish !== undefined ? platformPublish : rootPublish
+  const receiving = asArray(targetPublish != null ? targetPublish : platformLevel).find(it => !(isPlainObject(it) && it.publishAutoUpdate === false))
+  const writtenFeed = (entry: unknown) =>
+    typeof entry === "string"
+      ? appUpdateFeedIdentity({ provider: entry } as PublishConfiguration)
+      : isPlainObject(entry)
+        ? appUpdateFeedIdentity(entry as PublishConfiguration)
+        : "none"
+  return writtenFeed(receiving) !== writtenFeed(asArray(platformLevel)[0])
 }
 
 /**
@@ -958,6 +1045,12 @@ async function requireProviderClass(provider: string, packager: { buildResources
       return BitbucketPublisher
 
     default: {
+      if (provider === "always" || provider === "onTag" || provider === "onTagOrDraft" || provider === "never") {
+        throw new InvalidConfigurationError(
+          `"${provider}" is a publish policy, not a publish provider: pass --publish ${provider} on the command line, or the publish option of build(). ` +
+            `The publish key of the configuration selects the providers. See ${BUILD_CHANGES_URL}#implicit-publish-removed`
+        )
+      }
       const extensions = ["mjs", "js", "cjs"]
       const template = `electron-publisher-${provider}`
       const name = (ext: string) => `${template}.${ext}`

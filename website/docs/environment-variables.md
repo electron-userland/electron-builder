@@ -172,6 +172,17 @@ The GitHub repository is auto-detected from `TRAVIS_REPO_SLUG`, `APPVEYOR_REPO_N
 `CI_BUILD_TAG` was **removed** — use `CI_COMMIT_TAG` instead. See [the breaking-change note](./migration/v27-build-changes.md#ci_build_tag-environment-variable).
 :::
 
+### Pull-request builds {#pull-request-builds}
+
+A build is a pull-request build when `GITHUB_BASE_REF`, `TRAVIS_PULL_REQUEST`, `CIRCLE_PULL_REQUEST`, `BITRISE_PULL_REQUEST` or `APPVEYOR_PULL_REQUEST_NUMBER` is set to a non-empty value other than `false`. electron-builder does not publish it, and does not sign or notarize its macOS app, unless:
+
+| Variable | Description |
+|---|---|
+| `PUBLISH_FOR_PULL_REQUEST` | `true` publishes a pull-request build; the build then gets your publish credentials. |
+| `CSC_FOR_PULL_REQUEST` | `true` (also `1` or an empty value) signs and notarizes the macOS app of a pull-request build; the build then gets your signing credentials. Windows signing does not depend on it. |
+
+Set them only if untrusted forks cannot open pull requests against the repository.
+
 ---
 
 ## Cache & download

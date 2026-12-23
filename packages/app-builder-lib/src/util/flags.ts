@@ -22,9 +22,8 @@ export function isRemoveStageDirEvenIfDebug() {
 }
 
 /**
- * Only `true` or `1` count: unlike the other boolean flags, an empty value does not. Offline mode drops
- * the timestamp from Windows signatures, and a CI template that maps an unset variable into the
- * environment exports an empty value — that must not silently ship untimestamped release binaries.
+ * Only `true` or `1` count; an empty value does not. Offline mode drops the timestamp from Windows signatures, and a CI template that
+ * maps an unset variable into the environment exports an empty value — that must not silently ship untimestamped release binaries.
  */
 export function isOfflineModeEnabled() {
   const value = process.env.ELECTRON_BUILDER_OFFLINE?.trim()
@@ -33,8 +32,11 @@ export function isOfflineModeEnabled() {
 
 // ─── Publishing ───────────────────────────────────────────────────────────────
 
+/**
+ * Only `true` (surrounding whitespace ignored) publishes a pull-request build; any other value, an empty one included, leaves it unpublished.
+ */
 export function isPublishForPullRequest() {
-  return isEnvTrue(process.env.PUBLISH_FOR_PULL_REQUEST)
+  return process.env.PUBLISH_FOR_PULL_REQUEST?.trim() === "true"
 }
 
 // ─── Package metadata / dependencies ─────────────────────────────────────────
@@ -55,8 +57,12 @@ export function isFpmDebug() {
   return isEnvTrue(process.env.FPM_DEBUG)
 }
 
+/**
+ * Only `true` runs a legacy snap build with `--destructive-mode`: an empty value, which a CI template that maps an unset variable into the
+ * environment exports, builds in the usual snapcraft build environment.
+ */
 export function isSnapDestructiveMode() {
-  return isEnvTrue(process.env.SNAP_DESTRUCTIVE_MODE)
+  return process.env.SNAP_DESTRUCTIVE_MODE?.trim() === "true"
 }
 
 // ─── Removed environment variables (v26 → v27) ───────────────────────────────
