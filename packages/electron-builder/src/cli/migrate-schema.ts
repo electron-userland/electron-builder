@@ -106,15 +106,26 @@ export function hasInvalidPublisherNameDn(publisherName: unknown): boolean {
   return (Array.isArray(publisherName) ? publisherName : [publisherName]).some(it => !isValidPublisherNameDn(it))
 }
 
-// Advisory surfaced when a mac/mas/masDev config does not name its own entitlements file, also for a custom signer, which receives the defaults.
-// Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant allow-unsigned-executable-memory or
-// disable-library-validation, which only fails at runtime.
+// Advisory surfaced when a mac config does not name both its entitlements files (the app's, and the inherit one of its nested code), also for a
+// custom signer, which names neither. Neither the bundled default nor the per-file defaults of nested code, except the plugin helper's, grant
+// allow-unsigned-executable-memory or disable-library-validation, which only fails at runtime.
 export const MAC_ENTITLEMENTS_ADVISORY =
-  "The bundled default macOS entitlements grant com.apple.security.cs.allow-jit only, and nested code gets @electron/osx-sign's per-file defaults, " +
+  "Without sign.entitlements or build/entitlements.mac.plist, a mac build signs the app with the bundled default entitlements, which grant com.apple.security.cs.allow-jit only, " +
+  "and without sign.entitlementsInherit or build/entitlements.mac.inherit.plist, its nested code with @electron/osx-sign's per-file defaults, " +
   "which grant neither allow-unsigned-executable-memory nor disable-library-validation (except the plugin helper). " +
   "If your app loads native modules, frameworks or plugins signed by another Team ID (or unsigned), grant those entitlements in build/entitlements.mac.plist, " +
   "and in build/entitlements.mac.inherit.plist (or sign.entitlementsInherit) when a helper process such as a utilityProcess or a nodeIntegration renderer loads them. " +
-  "A custom mac.sign signer receives the same defaults in optionsForFile. " +
+  "In optionsForFile, a custom mac.sign signer receives build/entitlements.mac.plist or the bundled default for the app, " +
+  "and build/entitlements.mac.inherit.plist or no entitlements file for its nested code. " +
+  "See https://www.electron.build/docs/migration/v27-runtime-changes#macos-default-entitlements-tightened"
+
+// Advisory surfaced when a mas/masDev config does not name both its entitlements files, also for a custom signer: a MAS build has no bundled default
+// and signs with @electron/osx-sign's sandboxed defaults.
+export const MAS_ENTITLEMENTS_ADVISORY =
+  "Without sign.entitlements or build/entitlements.mas.plist, a mas or masDev build signs the app with @electron/osx-sign's default.mas.plist, which enables the App Sandbox, " +
+  "and without sign.entitlementsInherit or build/entitlements.mas.inherit.plist, its nested code with @electron/osx-sign's default.mas.child.plist, which inherits the App Sandbox. " +
+  "If your MAS app needs other entitlements, grant them in build/entitlements.mas.plist, and in build/entitlements.mas.inherit.plist (or sign.entitlementsInherit) for its nested code. " +
+  "A custom signer receives these files in optionsForFile, and no entitlements file where they are missing. " +
   "See https://www.electron.build/docs/migration/v27-runtime-changes#macos-default-entitlements-tightened"
 
 // Advisory surfaced when forceCodeSigning is set. forceCodeSigning also covers notarization and update-manifest signing, and verifies the signatures the build produces.
@@ -267,18 +278,29 @@ function detectMissingPublisherName(config: Record<string, any>): boolean {
   return win.sign === false || win.sign === null || (isPlainObject(win.sign) && win.sign.publisherName === null)
 }
 
+/** The macOS sections in the order the build cascades them: a mas build reads mac and mas, a masDev build all three. */
+const MAC_SIGN_CASCADE = ["mac", "mas", "masDev"] as const
+
 /**
- * True when a mac/mas/masDev section signs with electron-builder's defaults without naming its own entitlements
- * file. `sign.identity: null` (skip signing) bypasses the defaults; a custom signer receives them in optionsForFile.
+ * True when one of the `platforms` sections signs the app or its nested code with electron-builder's defaults: the `sign` its build reads (the
+ * `sign` of each section of {@link MAC_SIGN_CASCADE} up to it, where an object merges into an object and replaces any other value) names no
+ * `entitlements` or no `entitlementsInherit` file (null and "" are unset, as in the build). `sign.identity: null` (skip signing) bypasses the
+ * defaults; a custom signer names no file.
  */
-function detectDefaultMacEntitlements(config: Record<string, any>): boolean {
-  return (["mac", "mas", "masDev"] as const).some(p => {
-    const platform = config[p]
-    if (!isPlainObject(platform)) {
+function detectDefaultMacEntitlements(config: Record<string, any>, platforms: ReadonlyArray<(typeof MAC_SIGN_CASCADE)[number]>): boolean {
+  const namesFile = (file: unknown) => file != null && file !== ""
+  return platforms.some(p => {
+    if (!isPlainObject(config[p])) {
       return false
     }
-    const sign = platform.sign
-    return !(isPlainObject(sign) && (sign.entitlements != null || sign.identity === null))
+    let sign: unknown
+    for (const section of MAC_SIGN_CASCADE.slice(0, MAC_SIGN_CASCADE.indexOf(p) + 1)) {
+      const own: unknown = isPlainObject(config[section]) ? config[section].sign : undefined
+      if (own !== undefined) {
+        sign = isPlainObject(sign) && isPlainObject(own) ? { ...sign, ...own } : own
+      }
+    }
+    return !(isPlainObject(sign) && (sign.identity === null || (namesFile(sign.entitlements) && namesFile(sign.entitlementsInherit))))
   })
 }
 
@@ -566,9 +588,8 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
       delete win.signAndEditExecutable
       if (val === false) {
         warnings.push(
-          "win.signAndEditExecutable: false was used to skip both resource editing and signing. " +
-            "In v27, resource editing always runs; signing is still skipped via win.sign: false. " +
-            "There is no v27 equivalent that also skips resource editing — apply resources manually if needed."
+          "win.signAndEditExecutable: false skipped both resource editing and signing. " +
+            "Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed."
         )
       }
       changes.push({ key: "win.signAndEditExecutable", description: "removed win.signAndEditExecutable (resource editing always runs in v27)" })
@@ -579,7 +600,7 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
     }
     if (signingDisabled && win.sign == null) {
       win.sign = false
-      changes.push({ key: "win.sign", description: "set win.sign: false (v26 signExecutable/signAndEditExecutable: false disabled signing; resource editing still runs)" })
+      changes.push({ key: "win.sign", description: "set win.sign: false (signExecutable/signAndEditExecutable: false disabled signing; resource editing runs)" })
     }
 
     if (win.sign === false && (win.azureSignOptions != null || win.signtoolOptions != null)) {
@@ -717,8 +738,11 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
   if (detectTarget(c, "win", ["nsis-web"])) {
     advisories.push(NSIS_WEB_ADVISORY)
   }
-  if (detectDefaultMacEntitlements(c)) {
+  if (detectDefaultMacEntitlements(c, ["mac"])) {
     advisories.push(MAC_ENTITLEMENTS_ADVISORY)
+  }
+  if (detectDefaultMacEntitlements(c, ["mas", "masDev"])) {
+    advisories.push(MAS_ENTITLEMENTS_ADVISORY)
   }
   if (c.nsis?.perMachine === true || c.nsisWeb?.perMachine === true) {
     advisories.push(NSIS_PER_MACHINE_UPDATE_ADVISORY)
@@ -873,7 +897,8 @@ function pdbFilesPatterns(c: Record<string, any>): Array<{ key: string; pattern:
 
 /** Warning for an `includePdb` that v26 rejected, which is left in place; shared with the JS/TS codemod. */
 export const INCLUDE_PDB_NOT_BOOLEAN =
-  'includePdb is not a boolean (v26 accepted true / false, "true" / "false", 1 / 0 and null), so it was left in place. In v27, .pdb files are excluded by default: remove includePdb, or set fileOptions.excludedExts: ["default", "!pdb"] to keep them.'
+  'includePdb is not a boolean (v26 accepted true / false, "true" / "false", 1 / 0 and null), so it was left in place. The build excludes .pdb files by default: remove includePdb, or set fileOptions.excludedExts: ["default", "!pdb"] to keep them. ' +
+  "See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts"
 
 /**
  * The boolean v26 built with for an `includePdb` value: it validated the config with ajv `coerceTypes: true`, which turns "true" / 1 into
@@ -891,9 +916,10 @@ export function v26IncludePdb(value: unknown): boolean | undefined {
 
 /** The manual step for an `includePdb` whose root `fileOptions.excludedExts` cannot be migrated; shared with the JS/TS codemod. */
 export function includePdbManualStep(keepPdb: boolean): string {
-  return keepPdb
+  const step = keepPdb
     ? 'replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.'
     : 'replace includePdb: false with fileOptions.excludedExts: ["default"] manually (written out, it keeps overriding an includePdb: true from another config layer).'
+  return `${step} See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts`
 }
 
 /** The change that adds "!pdb" to a platform-level `excludedExts` for `includePdb: true`; shared with the JS/TS codemod. */
@@ -1095,10 +1121,7 @@ function migrateMacSigning(
 
   const fields = [...present, ...(hasSignIgnore ? ["signIgnore"] : [])]
   if (signIsCustom) {
-    keptKeyWarnings.push(
-      `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them. ` +
-        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
-    )
+    keptKeyWarnings.push(customSignerOptionsWarning(name, fields))
     return
   }
   // identity: null skips signing whichever signer is set (v26 returned before calling the signer), so the sign object it moves into, with the
@@ -1108,11 +1131,7 @@ function migrateMacSigning(
   if (existingSign === undefined && inheritedCustomSigner != null && setsSignOption) {
     // the nulls that mean "unset" are removed as usual; the other fields are left for the user
     const kept = fields.filter(f => !dropNullField(platform, f, name, changes))
-    keptKeyWarnings.push(
-      `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${kept.join(", ")}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
-        `Keep the custom signer and drop the fields, or move them into a ${name}.sign object. ` +
-        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
-    )
+    keptKeyWarnings.push(inheritedCustomSignerWarning(inheritedCustomSigner, name, kept))
     return
   }
 
@@ -1147,17 +1166,44 @@ function migrateMacSigning(
 function rewriteBareSignNull(platform: Record<string, any>, name: string, inheritedCustomSigner: string | undefined, changes: MigrationChange[]): void {
   if (inheritedCustomSigner == null) {
     delete platform.sign
-    changes.push({ key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`, validInV27: true })
-    return
+  } else {
+    platform.sign = {}
   }
-  platform.sign = {}
-  changes.push({
+  changes.push(bareSignNullChange(name, inheritedCustomSigner))
+}
+
+/** The change for a bare `sign: null` of the section `name` that rewriteBareSignNull removes, or replaces next to an inherited custom signer; shared with the JS/TS codemod. */
+export function bareSignNullChange(name: string, inheritedCustomSigner: string | undefined): MigrationChange {
+  if (inheritedCustomSigner == null) {
+    return { key: `${name}.sign`, description: `removed ${name}.sign: null (sign: null skips signing; without it the app is signed as configured)`, validInV27: true }
+  }
+  return {
     key: `${name}.sign`,
     description:
       `replaced ${name}.sign: null with ${name}.sign: {} (in v26, sign: null replaced the custom signer of ${inheritedCustomSigner}.sign with the standard signer, ` +
       "as an empty sign object does in v27; sign: null skips signing)",
     validInV27: true,
-  })
+  }
+}
+
+/** The warning for the signing fields `fields` that the section `name` sets next to its own custom signer; shared with the JS/TS codemod. */
+export function customSignerOptionsWarning(name: string, fields: ReadonlyArray<string>): string {
+  return (
+    `${name}.sign is a custom signing function/path, which cannot hold options. Move [${fields.join(", ")}] into an ElectronSignOptions object manually, or keep the custom signer and drop them. ` +
+    "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
+  )
+}
+
+/**
+ * The warning for the signing fields `fields` that the mas / masDev section `name` sets next to the custom signer of `<inheritedCustomSigner>.sign`,
+ * which it inherits; shared with the JS/TS codemod.
+ */
+export function inheritedCustomSignerWarning(inheritedCustomSigner: string, name: string, fields: ReadonlyArray<string>): string {
+  return (
+    `${inheritedCustomSigner}.sign is a custom signer and ${name} sets [${fields.join(", ")}]: a ${name}.sign object replaces the custom signer for MAS builds. ` +
+    `Keep the custom signer and drop the fields, or move them into a ${name}.sign object. ` +
+    "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign"
+  )
 }
 
 /** Drops a v26 `null` ("unset") for a field whose v27 type has no null branch. Returns true when dropped. */
@@ -1281,6 +1327,14 @@ export function retiredAppImagePinDescription(pin: string, retired: { readonly r
 /** The change note for removing `toolsets.linuxToolsMac`; shared with the JS/TS codemod. */
 export const LINUX_TOOLS_MAC_REMOVED = "removed toolsets.linuxToolsMac (replaced by toolsets.archive in v27)"
 
+/** The change note for removing `toolsets.<key>: null`; shared with the JS/TS codemod. */
+export function toolsetNullRemovedDescription(key: string): string {
+  // "latest" of wine is the host Wine; only these toolsets have a "0.0.0" legacy bundle
+  const latest = key === "wine" ? 'the host Wine ("system"), which a macOS build of a Windows target needs installed' : "the newest bundle"
+  const legacyPin = ["appimage", "nsis", "winCodeSign", "wine", "wix"].includes(key) ? ' — pin "0.0.0" to keep the legacy bundle' : ""
+  return `removed toolsets.${key}: null (null is rejected; unset resolves to "latest": ${latest}${legacyPin})`
+}
+
 // Advisory surfaced when toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14) is removed: toolsets.archive replaces its bundle, with other versions and
 // another bundle layout, so the value is not carried over. Shared with the JS/TS codemod.
 export const LINUX_TOOLS_MAC_ADVISORY =
@@ -1304,13 +1358,7 @@ function migrateToolsets(toolsets: Record<string, any>, changes: MigrationChange
     // toolsets.executables is not a bundle, and null is valid for it (the default locations)
     if (value === null && key !== "executables") {
       delete toolsets[key]
-      // "latest" of wine is the host Wine; only these toolsets have a "0.0.0" legacy bundle
-      const latest = key === "wine" ? 'the host Wine ("system"), which a macOS build of a Windows target needs installed' : "the newest bundle"
-      const legacyPin = ["appimage", "nsis", "winCodeSign", "wine", "wix"].includes(key) ? ' — pin "0.0.0" to keep the legacy bundle' : ""
-      changes.push({
-        key: `toolsets.${key}`,
-        description: `removed toolsets.${key}: null (null is rejected; unset resolves to "latest": ${latest}${legacyPin})`,
-      })
+      changes.push({ key: `toolsets.${key}`, description: toolsetNullRemovedDescription(key) })
     }
   }
   const retired = typeof toolsets.appimage === "string" ? RETIRED_APPIMAGE_PINS.get(toolsets.appimage) : undefined
@@ -1318,6 +1366,21 @@ function migrateToolsets(toolsets: Record<string, any>, changes: MigrationChange
     changes.push({ key: "toolsets.appimage", description: retiredAppImagePinDescription(toolsets.appimage, retired) })
     toolsets.appimage = retired.replacement
   }
+}
+
+/** What replaces the electronDownload options electronGet has no key for; shared with the JS/TS codemod. */
+export const ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS =
+  "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
+  "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
+  "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
+  "strictSSL, platform, arch and version have no equivalent."
+
+/** The warning for the electronDownload options `dropped`, which electronGet has no key for; shared with the JS/TS codemod. */
+export function electronDownloadDroppedWarning(dropped: ReadonlyArray<string>): string {
+  return (
+    `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
+    `${ELECTRON_DOWNLOAD_DROPPED_REPLACEMENTS} See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget`
+  )
 }
 
 /**
@@ -1353,14 +1416,7 @@ function migrateElectronDownload(c: Record<string, any>, sourceKey: "electronDow
 
   const dropped = ELECTRON_DOWNLOAD_DROPPED.filter(k => k in old)
   if (dropped.length > 0) {
-    warnings.push(
-      `electronGet (formerly electronDownload) dropped [${dropped.join(", ")}]: electronGet has no key for ${dropped.length === 1 ? "it" : "them"}. ` +
-        "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
-        "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. " +
-        "Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force). " +
-        "strictSSL, platform, arch and version have no equivalent. " +
-        "See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget"
-    )
+    warnings.push(electronDownloadDroppedWarning(dropped))
   }
 
   // An electronGet that already exists is the v27 intent: fold the legacy values in underneath it, never over it.
@@ -1661,8 +1717,8 @@ export function quoteShellArgument(arg: string, platform: NodeJS.Platform = proc
  * them. A file with only advisories (a valid v27 config can have them), only keys that migrate-schema leaves in place and reports, or only
  * rewrites of values a v27 config can have as well ({@link MigrationChange.validInV27}) is not named: on a v27 file, a bare `mac.sign: null`
  * means "do not sign", and the build warns when it skips signing for one. An entry is resolved against the project directory, as the build
- * does; one with no file there (a package path, which the build resolves from node_modules) and the `react-cra` preset are skipped. A JS/TS
- * config's own `extends` is not followed.
+ * does; one with no file there (a package path, which the build resolves from node_modules) and the `react-cra` preset are skipped. The
+ * `extends` of a JS/TS config is read where it is a string literal, or an array literal of them.
  */
 export async function parentConfigWarnings(projectDir: string, child: string, extendsValue: unknown, seen: Set<string>): Promise<string[]> {
   const warnings: string[] = []
@@ -1696,15 +1752,18 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
     }
 
     let needsMigration: boolean
+    let parentExtends: unknown
     if (format === "js") {
-      const result = migrateProgrammaticSource(text, abs)
+      const result = migrateProgrammaticSource(text, abs, projectDir)
       if (result.status === "unsupported") {
         warnings.push(cannotRead)
         continue
       }
       needsMigration = result.status === "migrated" && result.changes.some(change => change.validInV27 !== true)
+      parentExtends = result.extendsSpecs
     } else if (isPlainObject(parsed)) {
       needsMigration = migrateConfig(parsed).changes.some(change => change.validInV27 !== true)
+      parentExtends = parsed.extends
     } else {
       warnings.push(cannotRead)
       continue
@@ -1712,9 +1771,7 @@ export async function parentConfigWarnings(projectDir: string, child: string, ex
     if (needsMigration) {
       warnings.push(`${child} extends ${file}, which uses v26 options: migrate-schema rewrites only ${child}. Run \`${command}\` as well. ${link}`)
     }
-    if (isPlainObject(parsed)) {
-      warnings.push(...(await parentConfigWarnings(projectDir, file, parsed.extends, seen)))
-    }
+    warnings.push(...(await parentConfigWarnings(projectDir, file, parentExtends, seen)))
   }
   return warnings
 }
@@ -1771,7 +1828,8 @@ export async function migrateSchema(args: any): Promise<void> {
       log.error(
         { projectDir },
         `no config found — checked the "build" key of package.json and electron-builder.{${CONFIG_FILE_EXTENSIONS.join(",")}}. ` +
-          "If your config file has another name (e.g. one you pass to `electron-builder --config`), run `electron-builder migrate-schema --config <path>`"
+          "If your config file has another name (e.g. one you pass to `electron-builder --config`), run `electron-builder migrate-schema --config <path>`, " +
+          "or, for a build script that passes `config` to `build()`, `electron-builder migrate-schema --config <script>`"
       )
     }
     process.exit(1)
@@ -1785,7 +1843,7 @@ export async function migrateSchema(args: any): Promise<void> {
 
   // Programmatic formats (JS/TS) are rewritten surgically via an AST-located text codemod.
   if (found.format === "js") {
-    await migrateProgrammaticConfigFile(found, location, dryRun)
+    await migrateProgrammaticConfigFile(found, location, projectDir, dryRun)
     return
   }
 
@@ -1837,17 +1895,23 @@ export async function migrateSchema(args: any): Promise<void> {
   log.info({ file: written }, "wrote migrated config")
 }
 
-async function migrateProgrammaticConfigFile(found: FoundConfig, location: string, dryRun: boolean): Promise<void> {
-  if (loadTypeScript() == null) {
-    log.warn(
-      { file: location },
-      "auto-migration of programmatic configs requires the 'typescript' package, which was not found. Install it (e.g. `npm i -D typescript`) or apply these changes manually:"
-    )
+/** Logged when the TypeScript 5 or 6 compiler API the JS/TS codemod needs is not installed; the manual steps follow. */
+export const TYPESCRIPT_COMPILER_API_NOT_FOUND =
+  "auto-migration of programmatic configs needs the TypeScript 5 or 6 compiler API, which was found neither in the project nor where electron-builder is installed " +
+  "(the `typescript` package of TypeScript 7 has none). Install `@typescript/typescript6` in the project (e.g. `npm i -D @typescript/typescript6`, which works " +
+  "next to TypeScript 7) or `typescript@6`, or apply these changes manually:"
+
+async function migrateProgrammaticConfigFile(found: FoundConfig, location: string, projectDir: string, dryRun: boolean): Promise<void> {
+  if (loadTypeScript(projectDir) == null) {
+    log.warn({ file: location }, TYPESCRIPT_COMPILER_API_NOT_FOUND)
     printManualSteps()
     return
   }
 
-  const result = migrateProgrammaticSource(found.rawText, found.configFile!)
+  const result = migrateProgrammaticSource(found.rawText, found.configFile!, projectDir)
+  for (const warning of await parentConfigWarnings(projectDir, location, result.extendsSpecs, new Set(found.configFile == null ? [] : [found.configFile]))) {
+    log.warn(null, warning)
+  }
 
   const printAdvisories = () => {
     for (const advisory of result.advisories) {
@@ -1891,43 +1955,49 @@ async function migrateProgrammaticConfigFile(found: FoundConfig, location: strin
   log.info({ file: location }, "wrote migrated config")
 }
 
+/** The changes to make by hand, printed when a programmatic config cannot be migrated automatically. */
+export const MANUAL_STEPS: ReadonlyArray<string> = [
+  "",
+  "• Remove electronCompile",
+  "• Remove framework, nodeVersion, launchUiVersion",
+  "• Remove disableDefaultIgnoredFiles (root and mac/mas/masDev/win/linux); include a default-excluded file with an explicit fileOptions.files glob instead",
+  "• Replace npmSkipBuildFromSource with buildDependenciesFromSource, inverting the value (npmSkipBuildFromSource: true → buildDependenciesFromSource: false)",
+  '• Move buildDependenciesFromSource, nodeGypRebuild, npmRebuild, nativeRebuilder into nativeModules (rename nativeRebuilder → rebuildMode; drop a "legacy" value)',
+  "• Rename asar-unpack / asar-unpack-dir / asar.unpackDir → asarUnpack; then move asarUnpack → asar.unpack",
+  "• Move mac/mas/masDev/win/linux asarUnpack → <platform>.asar.unpack (a platform-level asar replaces the root one, so copy the root asar options into it)",
+  "• Move disableSanityCheckAsar → asar.disableSanityCheck",
+  "• Move disableAsarIntegrity → asar.disableIntegrity",
+  "• Copy the root asarUnpack / disableSanityCheckAsar / disableAsarIntegrity (as unpack / disableSanityCheck / disableIntegrity) into the asar of each mac/mas/masDev/win/linux that sets its own asar (true or an object), whether or not it has an asarUnpack: a platform-level asar replaces the root one",
+  "• asar: true stays valid; replace it with an asar object only to hold the moved asar options",
+  "• Remove appImage.systemIntegration",
+  "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",
+  "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20), keeping artifactName and publish on snapcraft; if snapcraft is already set, delete snap (v26 ignored it)",
+  '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and vPrefixedTagName: true with tagNamePrefix: "v" (the default), and where the entry sets a non-empty tagNamePrefix, keep it and remove vPrefixedTagName; an empty tagNamePrefix tags releases without a prefix',
+  "• Move win.signtoolOptions → win.sign: { type: 'signtool', ...fields }",
+  "• Move win.azureSignOptions → win.sign: { type: 'azure', ...fields }; move untyped extra keys into win.sign.additionalMetadata",
+  "• Remove win.signExecutable and win.signAndEditExecutable; where either was false, set win.sign: false (resource editing always runs in v27)",
+  "• Move helper-bundle-id → mac.helperBundleId",
+  "• Replace squirrelWindows.noMsi with squirrelWindows.msi (inverted)",
+  "• Replace squirrelWindows.customSquirrelVendorDir with a toolsets.squirrel custom bundle (it must contain an electron-winstaller/vendor/ subtree)",
+  "• Move nsis/nsisWeb customNsisBinary.debugLogging → installerDebugLogging (it needs a log-enabled NSIS: the default toolsets.nsis or a log-enabled custom bundle); remove customNsisBinary and customNsisResources; for a custom NSIS, set toolsets.nsis to a custom bundle built from the default NSIS bundle (makensis, the NSIS plugins under plugins/ or windows/Plugins/, and elevate.exe at the bundle root), with the checksum of that bundle archive (SHA-256 hex or base64 SHA-512): https://www.electron.build/docs/migration/v26-to-v27#step-4-custom-nsis-migration-guide",
+  "• Move mac/mas/masDev signing fields (identity, entitlements, entitlementsInherit, entitlementsLoginHelper, hardenedRuntime, type, requirements, timestamp, binaries, strictVerify, preAutoEntitlements, provisioningProfile, additionalArguments) into the `sign` object; rename signIgnore → sign.ignore; remove gatekeeperAssess",
+  "• In a mas/masDev section without a sign of its own that inherits a custom signer (a string or function mac.sign, or mas.sign for masDev), a sign object replaces that signer for MAS builds: drop the signing fields of the section to keep the custom signer, or move them into its sign to sign with the standard signer",
+  "• Remove mac/mas/masDev sign: null (in v27 it skips signing), except in a mas/masDev section that inherits a custom signer: there, replace it with sign: {}, which signs with the standard signer; remove the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+  "• Move mac/mas/masDev mergeASARs / singleArchFiles / x64ArchFiles into the `universal` object",
+  "• Rename electronDownload → electronGet (mirror → mirrorOptions.mirror; isVerifyChecksum:false → unsafelyDisableChecksums:true; drop cache/customDir/customFilename/strictSSL/platform/arch/version/force)",
+  '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"; remove toolsets.linuxToolsMac (replaced by toolsets.archive)',
+  "• Move root-level package.json directories → build.directories",
+  "• Move files / extraResources / extraFiles → fileOptions.files / fileOptions.extraResources / fileOptions.extraFiles, at the root and in mac/mas/masDev/win/linux",
+  '• Replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] (and add "!pdb" to a mac/mas/masDev/win/linux fileOptions.excludedExts that lists "default"); replace includePdb: false with fileOptions.excludedExts: ["default"]',
+  "",
+  "• Run migrate-schema with --config for each config file your config extends",
+  "• For programmatic configs (JS/TS/MJS/CJS), apply the above changes manually to your config object",
+  "• For additional guidance, check the migration walkthrough: https://www.electron.build/docs/migration/v26-to-v27",
+  "• Full list of breaking changes: https://www.electron.build/docs/migration/v27-breaking-changes",
+]
+
 function printManualSteps() {
-  const steps = [
-    "",
-    "• Remove electronCompile",
-    "• Remove framework, nodeVersion, launchUiVersion",
-    "• Rename npmSkipBuildFromSource → buildDependenciesFromSource",
-    '• Move buildDependenciesFromSource, nodeGypRebuild, npmRebuild, nativeRebuilder into nativeModules (rename nativeRebuilder → rebuildMode; drop a "legacy" value)',
-    "• Rename asar-unpack / asar-unpack-dir / asar.unpackDir → asarUnpack; then move asarUnpack → asar.unpack",
-    "• Move mac/mas/masDev/win/linux asarUnpack → <platform>.asar.unpack (a platform-level asar replaces the root one, so copy the root asar options into it)",
-    "• Move disableSanityCheckAsar → asar.disableSanityCheck",
-    "• Move disableAsarIntegrity → asar.disableIntegrity",
-    "• Replace asar: true with an asar object (e.g. asar: {} or omit entirely - asar is enabled by default)",
-    "• Remove appImage.systemIntegration",
-    "• Remove linux.syncDesktopName (the installed .desktop filename is always synced from desktopName in v27)",
-    "• Rename snap → snapcraft; nest options under a base-named sub-key (default base: core20), keeping artifactName and publish on snapcraft; if snapcraft is already set, delete snap (v26 ignored it)",
-    '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and remove vPrefixedTagName: true (tagNamePrefix defaults to "v", and a non-empty tagNamePrefix wins over vPrefixedTagName); an empty tagNamePrefix tags releases without a prefix',
-    "• Move win.signtoolOptions → win.sign: { type: 'signtool', ...fields }",
-    "• Move win.azureSignOptions → win.sign: { type: 'azure', ...fields }; move untyped extra keys into win.sign.additionalMetadata",
-    "• Remove win.signAndEditExecutable (resource editing always runs in v27); replace win.signExecutable: false with win.sign: false",
-    "• Move helper-bundle-id → mac.helperBundleId",
-    "• Replace squirrelWindows.noMsi with squirrelWindows.msi (inverted)",
-    "• Replace squirrelWindows.customSquirrelVendorDir with a toolsets.squirrel custom bundle (it must contain an electron-winstaller/vendor/ subtree)",
-    "• Move nsis/nsisWeb customNsisBinary.debugLogging → installerDebugLogging (it needs a log-enabled NSIS: the default toolsets.nsis or a log-enabled custom bundle); remove customNsisBinary and customNsisResources; for a custom NSIS, set toolsets.nsis to a custom bundle built from the default NSIS bundle (makensis, the NSIS plugins under plugins/ or windows/Plugins/, and elevate.exe at the bundle root), with the checksum of that bundle archive (SHA-256 hex or base64 SHA-512): https://www.electron.build/docs/migration/v26-to-v27#step-4-custom-nsis-migration-guide",
-    "• Move mac/mas/masDev signing fields (identity, entitlements, entitlementsInherit, entitlementsLoginHelper, hardenedRuntime, type, requirements, timestamp, binaries, strictVerify, preAutoEntitlements, provisioningProfile, additionalArguments) into the `sign` object; rename signIgnore → sign.ignore; remove gatekeeperAssess",
-    "• Move mac/mas/masDev mergeASARs / singleArchFiles / x64ArchFiles into the `universal` object",
-    "• Rename electronDownload → electronGet (mirror → mirrorOptions.mirror; isVerifyChecksum:false → unsafelyDisableChecksums:true; drop cache/customDir/customFilename/strictSSL/platform/arch/version/force)",
-    '• Remove toolsets.* entries set to null (unset resolves to "latest"); replace toolsets.appimage "1.0.2" with "1.0.3" and "1.2.0" with "1.2.1"; remove toolsets.linuxToolsMac (replaced by toolsets.archive)',
-    "• Move root-level package.json directories → build.directories",
-    "• Move files / extraResources / extraFiles → fileOptions.files / fileOptions.extraResources / fileOptions.extraFiles, at the root and in mac/mas/masDev/win/linux",
-    '• Replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] (and add "!pdb" to a mac/mas/masDev/win/linux fileOptions.excludedExts that lists "default"); replace includePdb: false with fileOptions.excludedExts: ["default"]',
-    "",
-    "• Run migrate-schema with --config for each config file your config extends",
-    "• For programmatic configs (JS/TS/MJS/CJS), apply the above changes manually to your config object",
-    "• For additional guidance, check the migration walkthrough: https://www.electron.build/docs/migration/v26-to-v27",
-    "• Full list of breaking changes: https://www.electron.build/docs/migration/v27-breaking-changes",
-  ]
-  for (const step of steps) {
+  for (const step of MANUAL_STEPS) {
     process.stdout.write(`  ${step}\n`)
   }
 }

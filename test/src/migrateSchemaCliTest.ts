@@ -1,8 +1,64 @@
 import { log } from "builder-util"
 import { promises as fs } from "fs"
+import { createRequire } from "node:module"
 import * as path from "path"
 import { vi } from "vitest"
-import { migrateSchema, parentConfigWarnings, quoteShellArgument } from "../../packages/electron-builder/src/cli/migrate-schema"
+import { MANUAL_STEPS, migrateSchema, parentConfigWarnings, quoteShellArgument, TYPESCRIPT_COMPILER_API_NOT_FOUND } from "../../packages/electron-builder/src/cli/migrate-schema"
+import { loadTypeScript } from "../../packages/electron-builder/src/cli/migrate-schema-programmatic"
+
+// The seam for a project without the TypeScript 5 or 6 compiler API: loadTypeScript is the real one unless a test overrides it.
+vi.mock("../../packages/electron-builder/src/cli/migrate-schema-programmatic", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../packages/electron-builder/src/cli/migrate-schema-programmatic")>()
+  return { ...actual, loadTypeScript: vi.fn(actual.loadTypeScript) }
+})
+
+test("without the TypeScript compiler API, a JS/TS config is left as it is for the manual steps", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+  const source = `module.exports = { npmRebuild: true }\n`
+  await fs.writeFile(path.join(projectDir, "electron-builder.cjs"), source)
+  vi.mocked(loadTypeScript).mockReturnValueOnce(null)
+  await migrateSchema({ "project-dir": projectDir })
+  expect(loadTypeScript).toHaveBeenLastCalledWith(projectDir)
+  expect(await fs.readFile(path.join(projectDir, "electron-builder.cjs"), "utf8")).toBe(source)
+  // TypeScript 7 has no compiler API; @typescript/typescript6 provides the TypeScript 6 one next to it
+  expect(TYPESCRIPT_COMPILER_API_NOT_FOUND).toContain("`npm i -D @typescript/typescript6`")
+  expect(TYPESCRIPT_COMPILER_API_NOT_FOUND).toContain("found neither in the project nor where electron-builder is installed")
+})
+
+// An electron-builder run with npx, or installed globally, has no TypeScript next to it.
+test("a JS/TS config and the JS/TS config it extends are read with the TypeScript compiler API of the project", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.getTempDir({ prefix: "migrate-schema-cli" })
+  await fs.mkdir(path.join(projectDir, "node_modules", "typescript"), { recursive: true })
+  // the TypeScript of this repository, recording the files it parses
+  await fs.writeFile(
+    path.join(projectDir, "node_modules", "typescript", "index.js"),
+    `const ts = require(${JSON.stringify(createRequire(import.meta.url).resolve("typescript"))})\n` +
+      "const parsed = []\n" +
+      "module.exports = Object.create(ts, { parsed: { value: parsed }, createSourceFile: { value: (fileName, ...rest) => (parsed.push(fileName), ts.createSourceFile(fileName, ...rest)) } })\n"
+  )
+  await fs.writeFile(path.join(projectDir, "electron-builder.cjs"), `module.exports = { extends: "./base.cjs", npmRebuild: true }\n`)
+  await fs.writeFile(path.join(projectDir, "base.cjs"), `module.exports = { nodeGypRebuild: true }\n`)
+  await migrateSchema({ "project-dir": projectDir, "dry-run": true })
+  expect(loadTypeScript(projectDir).parsed).toEqual([path.join(projectDir, "electron-builder.cjs"), path.join(projectDir, "base.cjs")])
+})
+
+test("the manual steps invert npmSkipBuildFromSource and list every key the migration removes", ({ expect }) => {
+  expect(MANUAL_STEPS).toEqual(
+    expect.arrayContaining([
+      "• Replace npmSkipBuildFromSource with buildDependenciesFromSource, inverting the value (npmSkipBuildFromSource: true → buildDependenciesFromSource: false)",
+      "• Remove win.signExecutable and win.signAndEditExecutable; where either was false, set win.sign: false (resource editing always runs in v27)",
+      "• Remove disableDefaultIgnoredFiles (root and mac/mas/masDev/win/linux); include a default-excluded file with an explicit fileOptions.files glob instead",
+      "• Remove mac/mas/masDev sign: null (in v27 it skips signing), except in a mas/masDev section that inherits a custom signer: there, replace it with sign: {}, which signs with the standard signer; remove the null values of type, provisioningProfile, binaries, signIgnore, singleArchFiles and x64ArchFiles",
+      // a sign object of a mas / masDev section replaces the custom signer it inherits
+      "• In a mas/masDev section without a sign of its own that inherits a custom signer (a string or function mac.sign, or mas.sign for masDev), a sign object replaces that signer for MAS builds: drop the signing fields of the section to keep the custom signer, or move them into its sign to sign with the standard signer",
+      // as migrate-schema rewrites them: a non-empty tagNamePrefix is kept, and an empty one takes the choice of vPrefixedTagName
+      '• On GitHub publish entries, replace vPrefixedTagName: false with tagNamePrefix: "" and vPrefixedTagName: true with tagNamePrefix: "v" (the default), and where the entry sets a non-empty tagNamePrefix, keep it and remove vPrefixedTagName; an empty tagNamePrefix tags releases without a prefix',
+      // a platform asar: true next to a root asarUnpack, without an asarUnpack of its own, needs the copy as well
+      "• Copy the root asarUnpack / disableSanityCheckAsar / disableAsarIntegrity (as unpack / disableSanityCheck / disableIntegrity) into the asar of each mac/mas/masDev/win/linux that sets its own asar (true or an object), whether or not it has an asarUnpack: a platform-level asar replaces the root one",
+    ])
+  )
+  expect(MANUAL_STEPS.filter(step => step.includes("npmSkipBuildFromSource"))).toHaveLength(1)
+})
 
 // The returned-object tests in migrateProgrammaticSchemaTest cannot see what the CLI prints; a warning dropped on
 // the "no-op" path left the user with "already up to date" and a build that then failed on the kept key.
@@ -213,6 +269,15 @@ describe("parentConfigWarnings", () => {
     const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", "./a.yml", new Set([child]))
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toMatch(/^\.\/a\.yml extends \.\/b\.yml, which uses v26 options: migrate-schema rewrites only \.\/a\.yml\./)
+  })
+
+  test("follows the extends of a JS/TS parent", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "base.cjs"), `module.exports = { extends: ["./shared.yml"], appId: "x" }\n`)
+    await fs.writeFile(path.join(projectDir, "shared.yml"), "mac:\n  identity: Dev\n")
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", "./base.cjs", new Set())
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatch(/^\.\/base\.cjs extends \.\/shared\.yml, which uses v26 options/)
   })
 
   test("a JS/TS parent is checked with the codemod", async ({ expect, tmpDir }) => {

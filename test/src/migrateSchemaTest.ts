@@ -14,6 +14,7 @@ import {
   LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
   MAC_NOTARIZE_TRUE_ADVISORY,
+  MAS_ENTITLEMENTS_ADVISORY,
   migrateConfig,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
   NSIS_WEB_ADVISORY,
@@ -298,7 +299,9 @@ describe("migrateConfig — includePdb", () => {
     const result = migrateConfig(structuredClone(input))
     expect(result.migrated).toEqual(input)
     expect(result.modified).toBe(false)
-    expect(result.warnings).toEqual([`${problem}; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.`])
+    expect(result.warnings).toEqual([
+      `${problem}; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually. See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts`,
+    ])
   })
 
   test('includePdb: true kept next to a root list it cannot migrate still adds "!pdb" to a platform list, which replaces the root one', () => {
@@ -306,7 +309,9 @@ describe("migrateConfig — includePdb", () => {
     const result = migrateConfig(structuredClone(input))
     expect(result.migrated).toEqual({ ...input, win: { fileOptions: { excludedExts: ["default", "!pdb"] } } })
     expect(result.changes).toEqual([platformExcludedExtsPdbChange("win")])
-    expect(result.warnings).toEqual(['fileOptions.excludedExts is not a string or an array; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.'])
+    expect(result.warnings).toEqual([
+      'fileOptions.excludedExts is not a string or an array; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually. See https://www.electron.build/docs/migration/v27-config-changes#includepdb-fileoptionsexcludedexts',
+    ])
     expect(migrateConfig(result.migrated).changes).toHaveLength(0)
   })
 
@@ -350,7 +355,7 @@ describe("migrateConfig — files patterns that name .pdb files", () => {
       {
         npmRebuild: false,
         linux: { files: { filter: "*.pdb" } },
-        mac: { entitlements: "build/e.plist", files: [{ filter: ["**/*.pdb", "!x.pdb"] }, { from: "native", filter: "*.pdb" }] },
+        mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist", files: [{ filter: ["**/*.pdb", "!x.pdb"] }, { from: "native", filter: "*.pdb" }] },
         win: { fileOptions: { files: [{ from: ".", to: "x", filter: "addon.pdb" }, "**/*"] } },
       },
       [
@@ -1297,6 +1302,7 @@ describe("migrateConfig — updater advisories", () => {
     ["FORCE_CODE_SIGNING_ADVISORY", FORCE_CODE_SIGNING_ADVISORY, "v27-build-changes", "forcecodesigning-covers-notarization-and-update-manifests"],
     ["MAC_NOTARIZE_TRUE_ADVISORY", MAC_NOTARIZE_TRUE_ADVISORY, "v27-build-changes", "mac-notarize-true-requires-credentials"],
     ["MAC_ENTITLEMENTS_ADVISORY", MAC_ENTITLEMENTS_ADVISORY, "v27-runtime-changes", "macos-default-entitlements-tightened"],
+    ["MAS_ENTITLEMENTS_ADVISORY", MAS_ENTITLEMENTS_ADVISORY, "v27-runtime-changes", "macos-default-entitlements-tightened"],
   ])("%s links its v27 breaking-changes section", (_name, advisory, page, anchor) => {
     expect(advisory.endsWith(` See https://www.electron.build/docs/migration/${page}#${anchor}`)).toBe(true)
     const doc = readFileSync(path.join(import.meta.dirname, `../../website/docs/migration/${page}.md`), "utf8")
@@ -1311,6 +1317,7 @@ describe("migrateConfig — updater advisories", () => {
     ["WIN_PUBLISHER_NAME_DN_ADVISORY", WIN_PUBLISHER_NAME_DN_ADVISORY],
     ["WIN_MISSING_PUBLISHER_NAME_ADVISORY", WIN_MISSING_PUBLISHER_NAME_ADVISORY],
     ["MAC_ENTITLEMENTS_ADVISORY", MAC_ENTITLEMENTS_ADVISORY],
+    ["MAS_ENTITLEMENTS_ADVISORY", MAS_ENTITLEMENTS_ADVISORY],
     ["FORCE_CODE_SIGNING_ADVISORY", FORCE_CODE_SIGNING_ADVISORY],
     ["MAC_NOTARIZE_TRUE_ADVISORY", MAC_NOTARIZE_TRUE_ADVISORY],
     ["LINUX_TOOLS_MAC_ADVISORY", LINUX_TOOLS_MAC_ADVISORY],
@@ -1376,7 +1383,7 @@ describe("migrateConfig — updater advisories", () => {
   // a build that notarizes fails at build start without notarization credentials
   describe("mac.notarize: true", () => {
     test("emits the advisory without changing the config", () => {
-      const input = { mac: { notarize: true, sign: { entitlements: "build/app.plist" } } }
+      const input = { mac: { notarize: true, sign: { entitlements: "build/app.plist", entitlementsInherit: "build/app.inherit.plist" } } }
       const result = migrateConfig(structuredClone(input))
       expect(result.advisories).toEqual([MAC_NOTARIZE_TRUE_ADVISORY])
       expect(result.modified).toBe(false)
@@ -2029,23 +2036,95 @@ describe("migrateConfig — mac default entitlements advisory", () => {
     )
   })
 
-  test("no advisory when entitlements are named (v26 location, migrated) or there is no mac config", () => {
-    expect(migrateConfig({ mac: { entitlements: "build/e.plist" } }).advisories).toHaveLength(0)
-    expect(migrateConfig({ mas: { sign: { entitlements: "build/mas.plist" } } }).advisories).toHaveLength(0)
+  test("no advisory when both entitlements files are named (v26 location, migrated; or under sign) or there is no mac config", () => {
+    expect(migrateConfig({ mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } }).advisories).toHaveLength(0)
+    expect(migrateConfig({ mas: { sign: { entitlements: "build/mas.plist", entitlementsInherit: "build/mas.inherit.plist" } } }).advisories).toHaveLength(0)
+    expect(migrateConfig({ masDev: { entitlementsInherit: "build/i.plist", sign: { entitlements: "build/e.plist" } } }).advisories).toHaveLength(0)
     expect(migrateConfig({ win: { target: "nsis" } }).advisories).toHaveLength(0)
   })
 
-  // the build passes a custom signer the default entitlements in optionsForFile
+  // without entitlementsInherit (null is unset), nested code is signed with build/entitlements.<mac|mas>.inherit.plist or @electron/osx-sign's per-file defaults
+  test.each<[string, Record<string, any>, string]>([
+    ["mac.entitlements alone", { mac: { entitlements: "build/e.plist" } }, MAC_ENTITLEMENTS_ADVISORY],
+    ["mac.sign.entitlements with entitlementsInherit: null", { mac: { sign: { entitlements: "build/e.plist", entitlementsInherit: null } } }, MAC_ENTITLEMENTS_ADVISORY],
+    ["mas.sign.entitlements alone", { mas: { sign: { entitlements: "build/mas.plist" } } }, MAS_ENTITLEMENTS_ADVISORY],
+  ])("%s gets the advisory for the nested code", (_name, input, advisory) => {
+    expect(migrateConfig(input).advisories).toEqual([advisory])
+    expect(advisory).toContain("without sign.entitlementsInherit or build/entitlements.")
+  })
+
+  // the build passes a custom signer build/entitlements.mac.plist or the bundled default for the app, and build/entitlements.mac.inherit.plist
+  // or no entitlements file for its nested code (getAppEntitlements / getInheritEntitlements)
   test("a custom signer gets the advisory", () => {
     const result = migrateConfig({ mac: { sign: "./customSign.js" } })
     expect(result.advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
     expect(result.modified).toBe(false)
-    expect(MAC_ENTITLEMENTS_ADVISORY).toContain("A custom mac.sign signer receives the same defaults in optionsForFile.")
+    expect(MAC_ENTITLEMENTS_ADVISORY).toContain(
+      "In optionsForFile, a custom mac.sign signer receives build/entitlements.mac.plist or the bundled default for the app, " +
+        "and build/entitlements.mac.inherit.plist or no entitlements file for its nested code."
+    )
+  })
+
+  // the build reads an empty file name as unset (getAppEntitlements / getInheritEntitlements), also where it replaces the one of mac
+  test.each<[string, Record<string, any>, string[]]>([
+    ["an empty mac.entitlements", { mac: { entitlements: "", entitlementsInherit: "build/ei.plist" } }, [MAC_ENTITLEMENTS_ADVISORY]],
+    ["an empty mac.sign.entitlementsInherit", { mac: { sign: { entitlements: "build/e.plist", entitlementsInherit: "" } } }, [MAC_ENTITLEMENTS_ADVISORY]],
+    [
+      "an empty mas.entitlementsInherit next to both files in mac",
+      { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: "" } },
+      [MAS_ENTITLEMENTS_ADVISORY],
+    ],
+  ])("%s names no file", (_name, input, advisories) => {
+    expect(migrateConfig(input).advisories).toEqual(advisories)
   })
 
   test("no advisory when signing is skipped (identity: null)", () => {
     expect(migrateConfig({ mac: { identity: null } }).advisories).toHaveLength(0)
     expect(migrateConfig({ masDev: { sign: { identity: null } } }).advisories).toHaveLength(0)
+  })
+
+  // a MAS build has no bundled default: without its own files, it signs with @electron/osx-sign's sandboxed default.mas.plist and default.mas.child.plist
+  test.each<[string, Record<string, any>, string[]]>([
+    ["a mas section", { mas: { hardenedRuntime: false } }, [MAS_ENTITLEMENTS_ADVISORY]],
+    ["a masDev section with a custom signer of its own", { masDev: { sign: "./customSign.js" } }, [MAS_ENTITLEMENTS_ADVISORY]],
+    ["mac and masDev sections", { mac: { target: "dmg" }, masDev: { type: "development" } }, [MAC_ENTITLEMENTS_ADVISORY, MAS_ENTITLEMENTS_ADVISORY]],
+    [
+      "a mas sign object that replaces the custom signer of mac",
+      { mac: { sign: "./customSign.js" }, mas: { sign: { entitlements: "build/mas.plist" } } },
+      [MAC_ENTITLEMENTS_ADVISORY, MAS_ENTITLEMENTS_ADVISORY],
+    ],
+  ])("the MAS advisory is given for %s", (_name, input, advisories) => {
+    expect(migrateConfig(input).advisories).toEqual(advisories)
+  })
+
+  // MacPackager.getPlatformConfig merges the sign of mac into that of mas, and both into that of masDev
+  test.each<[string, Record<string, any>, string[]]>([
+    ["mas, with both files in mac.sign", { mac: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } }, mas: { provisioningProfile: "p.provisionprofile" } }, []],
+    ["masDev, with mac.identity: null", { mac: { identity: null }, masDev: { type: "development" } }, []],
+    ["masDev, with mas.identity: null", { mas: { identity: null }, masDev: {} }, []],
+    ["mas, with one file in mac and the other in mas", { mac: { entitlements: "e.plist" }, mas: { entitlementsInherit: "ei.plist" } }, [MAC_ENTITLEMENTS_ADVISORY]],
+    [
+      "mas, with a custom signer that replaces the sign of mac",
+      { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { sign: "./customSign.js" } },
+      [MAS_ENTITLEMENTS_ADVISORY],
+    ],
+    [
+      "mas, with an entitlementsInherit: null that replaces the one of mac",
+      { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: null } },
+      [MAS_ENTITLEMENTS_ADVISORY],
+    ],
+  ])("the build of %s reads the sign of the sections before it", (_name, input, advisories) => {
+    expect(migrateConfig(input).advisories).toEqual(advisories)
+  })
+
+  test("the MAS advisory names the MAS files and @electron/osx-sign's MAS defaults, not the bundled mac default", () => {
+    expect(MAS_ENTITLEMENTS_ADVISORY).toContain(
+      "Without sign.entitlements or build/entitlements.mas.plist, a mas or masDev build signs the app with @electron/osx-sign's default.mas.plist"
+    )
+    expect(MAS_ENTITLEMENTS_ADVISORY).toContain("its nested code with @electron/osx-sign's default.mas.child.plist")
+    expect(MAS_ENTITLEMENTS_ADVISORY).toContain("A custom signer receives these files in optionsForFile, and no entitlements file where they are missing.")
+    expect(MAS_ENTITLEMENTS_ADVISORY).not.toContain("allow-jit")
+    expect(MAS_ENTITLEMENTS_ADVISORY).not.toContain("entitlements.mac.")
   })
 })
 

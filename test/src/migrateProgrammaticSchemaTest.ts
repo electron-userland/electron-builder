@@ -1,12 +1,19 @@
+import { promises as fs } from "fs"
+import * as vm from "node:vm"
+import * as path from "path"
+import type { TmpDir } from "temp-file"
 import { describe, expect, test } from "vitest"
 import {
   FEED_QUERY_ADVISORY,
+  FORCE_CODE_SIGNING_ADVISORY,
   GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
   INCLUDE_PDB_CHANGES,
   INSECURE_FEED_ADVISORY,
   includePdbManualStep,
   LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
+  MAC_NOTARIZE_TRUE_ADVISORY,
+  MAS_ENTITLEMENTS_ADVISORY,
   migrateConfig,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
   NSIS_WEB_ADVISORY,
@@ -16,11 +23,52 @@ import {
   WIN_PUBLISHER_NAME_DN_ADVISORY,
   WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY,
 } from "../../packages/electron-builder/src/cli/migrate-schema"
-import { loadTypeScript, migrateProgrammaticSource } from "../../packages/electron-builder/src/cli/migrate-schema-programmatic"
+import { findTypeScriptCompilerApi, loadTypeScript, migrateProgrammaticSource } from "../../packages/electron-builder/src/cli/migrate-schema-programmatic"
 
+/** Migrates `source`, and fails when the output has an object literal that sets a key twice (only its last value counts). */
 function run(source: string, fileName = "electron-builder.ts") {
-  return migrateProgrammaticSource(source, fileName)
+  const result = migrateProgrammaticSource(source, fileName, process.cwd())
+  expect(duplicateKeys(result.code, fileName)).toEqual([])
+  return result
 }
+
+/** The keys an object literal of `code` sets twice; a getter and a setter of one name count once. */
+function duplicateKeys(code: string, fileName: string): string[] {
+  const ts: any = loadTypeScript(process.cwd())
+  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, /\.[cm]?ts$/.test(fileName) ? ts.ScriptKind.TS : ts.ScriptKind.JS)
+  const duplicates: string[] = []
+  const visit = (node: any): void => {
+    if (ts.isObjectLiteralExpression(node)) {
+      const names = node.properties
+        .filter((p: any) => !ts.isGetAccessorDeclaration(p) && !ts.isSetAccessorDeclaration(p) && p.name != null && !ts.isComputedPropertyName(p.name))
+        .map((p: any) => p.name.text)
+      duplicates.push(...names.filter((name: string, index: number) => names.indexOf(name) !== index))
+    }
+    node.forEachChild(visit)
+  }
+  sf.forEachChild(visit)
+  return duplicates
+}
+
+/** The plain data `module.exports` of CommonJS `code` holds, read as migrateConfig reads a config (a JSON copy, getters evaluated). */
+function evalCjs(code: string): Record<string, any> {
+  const module = { exports: {} as any }
+  vm.runInNewContext(code, { module, exports: module.exports, process: { env: {} } })
+  return JSON.parse(JSON.stringify(module.exports))
+}
+
+/** Expects the CommonJS `src` to migrate to code that holds what migrateConfig makes of it (a drift check that also reads variables). */
+function expectMigratesLikeMigrateConfig(src: string) {
+  const result = run(src, "electron-builder.cjs")
+  expect(result.status).toBe("migrated")
+  expect(evalCjs(result.code)).toEqual(migrateConfig(evalCjs(src)).migrated)
+  return result
+}
+
+const CONFIG_CHANGES_URL = "https://www.electron.build/docs/migration/v27-config-changes"
+const INCLUDE_PDB_LINK = `See ${CONFIG_CHANGES_URL}#includepdb-fileoptionsexcludedexts`
+const UNREADABLE_WIN = `win is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`
+const MAC_SECTION_SPREAD = `mac has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signing options into mac.sign). See ${CONFIG_CHANGES_URL}#macos-signing-macsign`
 
 /** Advisories for the config object literal `body` exported as CJS (`module.exports = …`) and as ESM/TS (`export default …`), after `prelude`. */
 function advisoriesOfBothForms(body: string, prelude = ""): { cjs: string[]; esm: string[] } {
@@ -72,7 +120,7 @@ function literalToValue(ts: any, node: any): any {
 
 /** Parses a pure-literal `module.exports = {...}` source string back into a config object (no eval). */
 function objFromCjs(code: string): Record<string, any> {
-  const ts: any = loadTypeScript()
+  const ts: any = loadTypeScript(process.cwd())
   const sf = ts.createSourceFile("c.cjs", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   let objLit: any = null
   const find = (n: any): void => {
@@ -87,7 +135,7 @@ function objFromCjs(code: string): Record<string, any> {
 
 describe("migrateProgrammaticSource — environment", () => {
   test("typescript is resolvable in the test environment", () => {
-    expect(loadTypeScript()).not.toBeNull()
+    expect(loadTypeScript(process.cwd())).not.toBeNull()
   })
 })
 
@@ -225,7 +273,8 @@ export default {
       `const parent = "./base.js"\nmodule.exports = {\n  fileOptions: {\n    files: ["dist/**"],\n    excludedExts: ["default"],\n  },\n  extends: ${parent},\n}\n`
     )
     expect(result.changes.map(c => c.description)).toEqual([INCLUDE_PDB_CHANGES.overridesParent, "moved files → fileOptions.files"])
-    expect(result.warnings).toHaveLength(0)
+    // migrate-schema cannot name the file a variable gives
+    expect(result.warnings.map(w => w.split(",")[0])).toEqual(parent === "parent" ? ["extends is not a string literal"] : [])
   })
 
   test.each<[string, string, string, string]>([
@@ -263,7 +312,7 @@ export default {
     ["fileOptions: shared", `fileOptions is not an object literal; ${includePdbManualStep(false)}`],
     [
       "fileOptions: { excludedExts: shared }",
-      'fileOptions.excludedExts is not a string or array literal (or a spread may set it); remove includePdb: false manually, and set excludedExts: ["default"] where it is unset (written out, it keeps overriding an includePdb: true from another config layer).',
+      `fileOptions.excludedExts is not a string or array literal (or a spread may set it); remove includePdb: false manually, and set excludedExts: ["default"] where it is unset (written out, it keeps overriding an includePdb: true from another config layer). ${INCLUDE_PDB_LINK}`,
     ],
   ])("includePdb: false is left in place when the root list cannot be read (%s)", (fileOptions, warning) => {
     const src = `const shared = {}\nmodule.exports = { includePdb: false, ${fileOptions} }\n`
@@ -375,7 +424,7 @@ export default {
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
     expect(result.warnings).toEqual([
-      expect.stringContaining('fileOptions.excludedExts has elements that cannot be read (a spread, an identifier, …); if it excludes .pdb files, add "!pdb" to it'),
+      `fileOptions.excludedExts has elements that cannot be read (a spread, an identifier, …); if it excludes .pdb files, add "!pdb" to it, and remove includePdb: true manually. ${INCLUDE_PDB_LINK}`,
     ])
   })
 
@@ -428,17 +477,22 @@ export default {
     const result = run(src)
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
-    expect(result.warnings).toHaveLength(1)
-    expect(result.warnings[0]).toContain('excludedExts: <condition> ? ["default", "!pdb"] : ["default"]')
+    expect(result.warnings).toEqual([
+      'includePdb is not a literal true or false, so it was left in place. The build excludes .pdb files by default: remove includePdb, and where it is true set fileOptions.excludedExts: ["default", "!pdb"] ' +
+        `(e.g. excludedExts: <condition> ? ["default", "!pdb"] : ["default"]). ${INCLUDE_PDB_LINK}`,
+    ])
   })
 
   test.each<[string, string]>([
-    ["fileOptions: shared", 'fileOptions is not an object literal; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually.'],
+    ["fileOptions: shared", `fileOptions is not an object literal; replace includePdb: true with fileOptions.excludedExts: ["default", "!pdb"] manually. ${INCLUDE_PDB_LINK}`],
     [
       "fileOptions: { excludedExts: shared }",
-      'fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually.',
+      `fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually. ${INCLUDE_PDB_LINK}`,
     ],
-    ["fileOptions: { ...shared }", 'fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually.'],
+    [
+      "fileOptions: { ...shared }",
+      `fileOptions.excludedExts is not a string or array literal (or a spread may set it); add "!pdb" to it and remove includePdb: true manually. ${INCLUDE_PDB_LINK}`,
+    ],
   ])("includePdb: true is left in place when the root list cannot be read (%s)", (fileOptions, warning) => {
     const src = `const shared = {}\nmodule.exports = { includePdb: true, ${fileOptions} }\n`
     const result = run(src, "electron-builder.cjs")
@@ -450,19 +504,22 @@ export default {
   test("a platform fileOptions the AST cannot read is reported", () => {
     const result = run(`const shared = {}\nmodule.exports = {\n  includePdb: true,\n  win: { fileOptions: shared },\n}\n`, "electron-builder.cjs")
     expect(result.code).toBe(`const shared = {}\nmodule.exports = {\n  fileOptions: {\n    excludedExts: ["default", "!pdb"],\n  },\n  win: { fileOptions: shared },\n}\n`)
-    expect(result.warnings).toEqual(['win.fileOptions.excludedExts cannot be read; if it excludes .pdb files, add "!pdb" to it manually (includePdb: true).'])
+    expect(result.warnings).toEqual([`win.fileOptions.excludedExts cannot be read; if it excludes .pdb files, add "!pdb" to it manually (includePdb: true). ${INCLUDE_PDB_LINK}`])
   })
 
   test.each<[string, string]>([
     ["a shorthand", "win"],
     ["an identifier", "win: shared"],
     ["a call", "win: makeWin()"],
-  ])("a platform section that is not an object literal (%s) is reported for includePdb: true only", (_name, win) => {
+  ])("a platform section that is not an object literal (%s) is reported, and for includePdb: true its excludedExts too", (_name, win) => {
     const prelude = `const shared = {}\nconst win = shared\nconst makeWin = () => shared\n`
     const result = run(`${prelude}module.exports = {\n  includePdb: true,\n  ${win},\n}\n`, "electron-builder.cjs")
     expect(result.code).toBe(`${prelude}module.exports = {\n  fileOptions: {\n    excludedExts: ["default", "!pdb"],\n  },\n  ${win},\n}\n`)
-    expect(result.warnings).toEqual(['win cannot be read; if its fileOptions.excludedExts excludes .pdb files, add "!pdb" to it manually (includePdb: true).'])
-    expect(run(`${prelude}module.exports = {\n  includePdb: false,\n  ${win},\n}\n`, "electron-builder.cjs").warnings).toHaveLength(0)
+    expect(result.warnings).toEqual([
+      UNREADABLE_WIN,
+      `win cannot be read; if its fileOptions.excludedExts excludes .pdb files, add "!pdb" to it manually (includePdb: true). ${INCLUDE_PDB_LINK}`,
+    ])
+    expect(run(`${prelude}module.exports = {\n  includePdb: false,\n  ${win},\n}\n`, "electron-builder.cjs").warnings).toEqual([UNREADABLE_WIN])
   })
 
   test("a second run is a no-op", () => {
@@ -499,7 +556,7 @@ describe("migrateProgrammaticSource — files patterns that name .pdb files", ()
       prelude
     )
     expectAdvisories(
-      `{ files: pattern, win: shared, linux: { fileOptions: shared, files: ["l.pdb"] }, mac: { fileOptions: { files: ["m.pdb"], ...shared }, entitlements: "e.plist" } }`,
+      `{ files: pattern, win: shared, linux: { fileOptions: shared, files: ["l.pdb"] }, mac: { fileOptions: { files: ["m.pdb"], ...shared }, entitlements: "e.plist", entitlementsInherit: "ei.plist" } }`,
       [],
       prelude
     )
@@ -696,11 +753,35 @@ describe("migrateProgrammaticSource — per-rule coverage (CJS, drift-checked vs
     pdbFilesPatterns: `module.exports = { extends: "./base.js", includePdb: false, files: ["**/*", "native/*.{node,pdb}"], win: { files: [{ filter: ["**/*.pdb"] }, { from: "native", filter: "*.pdb" }] }, linux: { fileOptions: { files: [{ from: ".", filter: "addon.pdb" }] } } }\n`,
     pdbFilesPatternsTrue: `module.exports = { includePdb: true, files: "native/*.pdb", mas: { files: ["**/*", "!**/*.pdb"] } }\n`,
     pdbFilesPatternsDropped: `module.exports = { files: ["native/*.pdb"], fileOptions: { files: ["**/*"] }, masDev: { extraFiles: ["x.pdb"], fileOptions: { files: { filter: "y.pdb" } } } }\n`,
+    // a moved key that the target object already has takes the moved value (merged for asar.unpack), as in migrateConfig
+    asarNull: `module.exports = { asar: null, asarUnpack: ["**/*.node"] }\n`,
+    asarUnpackMerged: `module.exports = { asar: { unpack: ["a"] }, asarUnpack: ["b"] }\n`,
+    asarUnpackOrder: `module.exports = { "asar-unpack": "a", asarUnpack: ["b"], "asar-unpack-dir": "c", asar: { unpackDir: "d" } }\n`,
+    asarDisableIntegrityExisting: `module.exports = { asar: { disableIntegrity: false }, disableAsarIntegrity: true }\n`,
+    macIdentityNextToSignIdentity: `module.exports = { mac: { identity: "B", sign: { identity: "A" } } }\n`,
+    nativeModulesExistingKey: `module.exports = { nativeModules: { npmRebuild: false }, npmRebuild: true }\n`,
+    npmSkipNextToNativeModulesKey: `module.exports = { nativeModules: { buildDependenciesFromSource: true }, npmSkipBuildFromSource: true }\n`,
+    macUniversalExistingKey: `module.exports = { mac: { universal: { mergeASARs: false }, mergeASARs: true } }\n`,
+    // v26 built from snapcraft and ignored snap when both were set; a null snapcraft did not count
+    snapNextToSnapcraft: `module.exports = { snap: { confinement: "classic" }, snapcraft: { base: "core22", core22: { grade: "stable" } } }\n`,
+    snapNextToSnapcraftNull: `module.exports = { snap: { base: "core22", grade: "devel" }, snapcraft: null }\n`,
+    snapArtifactNameAndPublish: `module.exports = { snap: { base: "core22", artifactName: "x.snap", publish: { provider: "snapStore", channels: ["edge"] }, grade: "stable" } }\n`,
+    // the GitHub tag options of a snap.publish are replaced as it moves to snapcraft.publish, whatever the base
+    snapPublishTagOptions: `module.exports = { snap: { publish: [{ provider: "github", vPrefixedTagName: true }, { provider: "github", tagNamePrefix: "", vPrefixedTagName: false }, "snapStore"] } }\n`,
+    snapCustomPublishTagOptions: `module.exports = { snap: { base: "custom", publish: { provider: "github", vPrefixedTagName: false }, grade: "devel" } }\n`,
+    snapBaseNull: `module.exports = { snap: { base: null, confinement: "strict" } }\n`,
+    snapString: `module.exports = { appId: "a", snap: "x" }\n`,
+    winSigningNulls: `module.exports = { win: { signtoolOptions: null, azureSignOptions: null } }\n`,
+    winSignDisabledAzureNull: `module.exports = { win: { signExecutable: false, azureSignOptions: null } }\n`,
+    winAzureNullSigntool: `module.exports = { win: { azureSignOptions: null, signtoolOptions: { certificateFile: "c.pfx", publisherName: "CN=A" } } }\n`,
+    winAzureExtras: `module.exports = { win: { azureSignOptions: { endpoint: "https://e/", certificateProfileName: "p", codeSigningAccountName: "a", publisherName: "CN=A", A: null, B: true, C: 1, D: \`t\`, E: false, F: 0 } } }\n`,
+    winAzureExtraNextToMetadata: `module.exports = { win: { azureSignOptions: { endpoint: "https://e/", X: "x", additionalMetadata: { X: "old", Y: "y" } } } }\n`,
+    publishInSnapcraftBase: `module.exports = { snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } } } }\n`,
   }
 
   for (const [name, src] of Object.entries(fixtures)) {
     test(`${name}: migrated output deep-equals migrateConfig`, () => {
-      const result = migrateProgrammaticSource(src, "electron-builder.cjs")
+      const result = run(src, "electron-builder.cjs")
       expect(result.status).toBe("migrated")
       const fromCodemod = objFromCjs(result.code)
       const fromObject = migrateConfig(objFromCjs(src)).migrated
@@ -741,6 +822,19 @@ describe("migrateProgrammaticSource — toolsets", () => {
     expect(result.changes).toEqual(expected.changes)
     expect(result.advisories).toEqual(expected.advisories)
     expect(result.advisories).toEqual([LINUX_TOOLS_MAC_ADVISORY])
+  })
+
+  // the "latest" of wine is the host Wine, and only some toolsets have a "0.0.0" legacy bundle
+  test("removes a toolset set to null with the change note of migrateConfig", () => {
+    const config = { toolsets: { wine: null, nsis: null, archive: null, executables: null } }
+    const result = run(`module.exports = ${JSON.stringify(config)}\n`, "electron-builder.cjs")
+    expect(objFromCjs(result.code)).toEqual({ toolsets: { executables: null } })
+    expect(result.changes).toEqual(migrateConfig(config).changes)
+    expect(result.changes.map(it => it.description)).toEqual([
+      'removed toolsets.wine: null (null is rejected; unset resolves to "latest": the host Wine ("system"), which a macOS build of a Windows target needs installed — pin "0.0.0" to keep the legacy bundle)',
+      'removed toolsets.nsis: null (null is rejected; unset resolves to "latest": the newest bundle — pin "0.0.0" to keep the legacy bundle)',
+      'removed toolsets.archive: null (null is rejected; unset resolves to "latest": the newest bundle)',
+    ])
   })
 
   test("removes toolsets.linuxToolsMac whose value is not a literal", () => {
@@ -788,14 +882,57 @@ describe("migrateProgrammaticSource — empty GitHub tagNamePrefix", () => {
     expect(second.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
   })
 
-  // snap's properties are moved verbatim, so a vPrefixedTagName there is left to the user
-  test("in a v26 snap.publish it gives the advisory and no warning, while vPrefixedTagName there gives the warning", () => {
+  test.each<[string, string, string]>([
+    [
+      "a config a function returns",
+      "electron-builder.ts",
+      `export default function config() {\n  return {\n    win: { publish: [{ provider: "github", vPrefixedTagName: false }] },\n  }\n}\n`,
+    ],
+    [
+      "the configs of build() calls",
+      "build.mjs",
+      `import { build } from "electron-builder"\nconst config = { publish: { provider: "github", vPrefixedTagName: false } }\nawait build({ config })\nawait build({ config: { publish: { provider: "github", vPrefixedTagName: false } } })\n`,
+    ],
+    [
+      "snapcraft.<base>.publish",
+      "electron-builder.cjs",
+      `module.exports = { snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } } } }\n`,
+    ],
+  ])("a second run keeps the empty prefix in %s", (_name, fileName, src) => {
+    const first = run(src, fileName)
+    expect(first.status).toBe("migrated")
+    expect(first.code).not.toContain("vPrefixedTagName")
+    expect(first.code).toContain('tagNamePrefix: ""')
+    const second = run(first.code, fileName)
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+    expect(second.advisories).toContain(GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY)
+  })
+
+  test("in a v26 snap.publish it gives the advisory, and a vPrefixedTagName there is replaced as snap moves, so a second run keeps the empty prefix", () => {
     const empty = run(`module.exports = { snap: { base: "core22", publish: { provider: "github", tagNamePrefix: "" } } }\n`)
     expect(empty.warnings).toEqual([])
     expect(empty.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
-    const vPrefixed = run(`module.exports = { snap: { base: "core22", publish: { provider: "github", vPrefixedTagName: false } } }\n`)
-    expect(vPrefixed.warnings).toEqual(["snap.publish sets vPrefixedTagName; after the move, apply the GitHub tagNamePrefix change under snapcraft.<base>.publish manually."])
-    expect(vPrefixed.advisories).toEqual([])
+    const src = `module.exports = {\n  snap: {\n    base: "core22",\n    publish: [\n      {\n        provider: "github",\n        vPrefixedTagName: false,\n      },\n    ],\n  },\n}\n`
+    const first = run(src)
+    expect(first.code).toBe(
+      `module.exports = {\n  snapcraft: {\n    base: "core22",\n    publish: [\n      {\n        provider: "github",\n        tagNamePrefix: "",\n      },\n    ],\n    core22: {},\n  },\n}\n`
+    )
+    expect(objFromCjs(first.code)).toEqual(migrateConfig(objFromCjs(src)).migrated)
+    expect(first.warnings).toEqual([])
+    expect(first.advisories).toEqual([])
+    const second = run(first.code)
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+    expect(second.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
+  })
+
+  test("a v26 snap.publish that migrate-schema cannot read moves as it is, with the warning the other sections get", () => {
+    const result = run(`const publish = { provider: "github", vPrefixedTagName: false }\nmodule.exports = { snap: { base: "core22", publish } }\n`, "electron-builder.cjs")
+    expect(evalCjs(result.code)).toEqual({ snapcraft: { base: "core22", publish: { provider: "github", vPrefixedTagName: false }, core22: {} } })
+    expect(result.warnings).toEqual([
+      `snap.publish is not an object or array literal, or has an entry that is not one, so migrate-schema cannot read it; if a GitHub entry there sets vPrefixedTagName, replace it with tagNamePrefix by hand ("v", or "" for vPrefixedTagName: false). See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+    ])
   })
 })
 
@@ -805,6 +942,19 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
     const result = run(`module.exports = { asarUnpack: "root/**", mac: { asarUnpack: "m/**" } }\n`)
     expect(result.warnings.some(w => w.startsWith("mac.asar:"))).toBe(true)
     expect(objFromCjs(result.code).mac).toEqual({ asarUnpack: "m/**" })
+  })
+
+  test.each<[string, string]>([
+    ["no asar of its own", `const base = {}\nmodule.exports = { mac: { ...base, asarUnpack: "m/**" } }\n`],
+    ["after its asar: true", `const base = {}\nmodule.exports = { mac: { asar: true, ...base, asarUnpack: "m/**" } }\n`],
+    ["after its asar: false", `const base = {}\nmodule.exports = { mac: { asar: false, ...base, asarUnpack: "m/**" } }\n`],
+    ["next to a root asar: false", `const base = {}\nmodule.exports = { asar: false, mac: { ...base, asarUnpack: "m/**" } }\n`],
+  ])("a platform asarUnpack is not moved when a spread may set the platform asar: %s", (_name, src) => {
+    const result = run(src)
+    expect(result.code).toBe(src)
+    // the spread may set v26 signing options of mac too
+    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.asar: a spread or computed key in mac may set it\./), MAC_SECTION_SPREAD])
+    expect(result.warnings[0]).toMatch(/ and move mac\.asarUnpack there manually\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/)
   })
 
   test("shorthand or non-literal asar values are never rewritten", () => {
@@ -830,9 +980,150 @@ describe("migrateProgrammaticSource — v27 audit rules that stay manual", () =>
 
   test("mac config without entitlements emits the entitlements advisory", () => {
     expect(run(`module.exports = { mac: { target: "dmg" } }\n`).advisories.some(a => a.includes("allow-jit"))).toBe(true)
-    expect(run(`module.exports = { mac: { entitlements: "build/e.plist" } }\n`).advisories).toHaveLength(0)
-    expect(run(`module.exports = { mac: { sign: "./customSign.js" } }\n`).advisories).toHaveLength(0)
+    expect(run(`module.exports = { mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } }\n`).advisories).toHaveLength(0)
+    // nested code is signed with the default inherit entitlements, and a custom signer names no entitlements file
+    expect(run(`module.exports = { mac: { entitlements: "build/e.plist" } }\n`).advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
+    expect(run(`module.exports = { mac: { sign: "./customSign.js" } }\n`).advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
     expect(run(`module.exports = { mac: { identity: null } }\n`).advisories).toHaveLength(0)
+  })
+})
+
+// The root-level asar options applied to every platform in v26, and the asar a platform sets replaces the root one in v27.
+describe("migrateProgrammaticSource — root-level asar options and a platform that sets its own asar", () => {
+  test.each<[string, string]>([
+    ["asar: true", `module.exports = {\n  appId: "a",\n  asarUnpack: ["**/*.node"],\n  mac: { asar: true, asarUnpack: ["Resources/**"] },\n}\n`],
+    [
+      "asar objects",
+      `module.exports = {\n  asar: { smartUnpack: true },\n  asarUnpack: "root/**",\n  disableSanityCheckAsar: true,\n  mac: { asar: true, asarUnpack: ["m/**"] },\n  win: { asar: {}, asarUnpack: "w/**" },\n  linux: { asar: false, asarUnpack: "x" },\n}\n`,
+    ],
+    [
+      "an asar that sets unpack and disableIntegrity",
+      `module.exports = {\n  "asar-unpack": "a",\n  disableAsarIntegrity: true,\n  masDev: { asar: { unpack: ["b"], disableIntegrity: false }, asarUnpack: "c" },\n}\n`,
+    ],
+    ["a root asar: false", `module.exports = {\n  asar: false,\n  asarUnpack: "root/**",\n  mac: { asar: { ordering: "o.txt" } },\n}\n`],
+  ])("%s gets a copy of them, as migrateConfig folds them, and a second run changes nothing", (_name, src) => {
+    const first = expectMigratesLikeMigrateConfig(src)
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+  })
+
+  test("a second run changes nothing where a platform without its own asar is left to the user", () => {
+    const src = `module.exports = {\n  asar: { smartUnpack: true },\n  asarUnpack: "root/**",\n  disableSanityCheckAsar: true,\n  mac: { asar: true, asarUnpack: ["m/**"] },\n  mas: { asarUnpack: ["mas/**"] },\n}\n`
+    const first = run(src, "electron-builder.cjs")
+    const { mas: _mas, ...expected } = migrateConfig(evalCjs(src)).migrated
+    const { mas, ...migrated } = evalCjs(first.code)
+    expect(migrated).toEqual(expected)
+    expect(mas).toEqual({ asarUnpack: ["mas/**"] })
+    expect(first.warnings).toEqual([expect.stringMatching(/^mas\.asar: mas\.asarUnpack is set alongside root-level asar options\. /)])
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.warnings).toEqual(first.warnings)
+  })
+
+  test.each<[string, string]>([
+    [
+      "its asar is not a literal",
+      `const macAsar = { smartUnpack: false }\nmodule.exports = { asarUnpack: ["a"], mac: { asar: macAsar, asarUnpack: ["m"] }, win: { asar: true } }\n`,
+    ],
+    ["the patterns to merge are not literals", `const extra = ["m"]\nmodule.exports = { asarUnpack: ["a"], mac: { asar: true, asarUnpack: extra }, win: { asar: true } }\n`],
+    ["its asar is a shorthand", `const asar = true\nmodule.exports = { asarUnpack: ["a"], mac: { asar }, win: { asar: true } }\n`],
+    ["the root asar is false", `const macAsar = {}\nmodule.exports = { asar: false, disableAsarIntegrity: true, mac: { asar: macAsar }, win: { asar: true } }\n`],
+  ])("they stay in place, and no platform gets a copy, when one cannot take it: %s", (_name, src) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings[0]).toMatch(
+      /^\[(asarUnpack|disableAsarIntegrity)\] were left in place: they applied to mac in v26, a platform-level asar replaces the root one in v27, and migrate-schema cannot copy them into mac\.asar; move them by hand\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-config-changes#asar-options-asar$/
+    )
+    expect(result.warnings.slice(1).map(it => it.split(":")[0])).toEqual(["mac.asar", "win.asar"])
+  })
+
+  // The asar such a platform may set replaces the root one in v27; moving the root-level options without a copy in it would drop them for good.
+  test.each<[string, string, string, string]>([
+    [
+      "a variable",
+      `const mac = { asar: true }\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  mac,\n}\n`,
+      "mac",
+      "mac is not an object literal and may set its own asar",
+    ],
+    [
+      "a condition",
+      `const portable = process.env.PORTABLE === "1"\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  win: portable ? { asar: { smartUnpack: false } } : { target: "nsis" },\n}\n`,
+      "win",
+      "win is not an object literal and may set its own asar",
+    ],
+    [
+      "a variable, next to a root asar: false",
+      `const winCfg = { asar: true }\nmodule.exports = {\n  npmRebuild: true,\n  asar: false,\n  asarUnpack: ["**/*.node"],\n  disableSanityCheckAsar: true,\n  win: winCfg,\n}\n`,
+      "win",
+      "win is not an object literal and may set its own asar",
+    ],
+    [
+      "a spread",
+      `const base = { asar: { smartUnpack: true } }\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  mac: { ...base, category: "public.app-category.developer-tools" },\n}\n`,
+      "mac",
+      "a spread or computed key may set mac.asar",
+    ],
+    [
+      "a spread after its asar",
+      `const base = { asar: { smartUnpack: false } }\nmodule.exports = {\n  npmRebuild: true,\n  disableAsarIntegrity: true,\n  mas: { asar: true, ...base },\n}\n`,
+      "mas",
+      "a spread or computed key may set mas.asar",
+    ],
+    [
+      "a computed key",
+      `const k = "asar"\nmodule.exports = {\n  npmRebuild: true,\n  asarUnpack: ["**/*.node"],\n  linux: { [k]: true },\n}\n`,
+      "linux",
+      "a spread or computed key may set linux.asar",
+    ],
+  ])("they stay in place when a platform may set its own asar that migrate-schema cannot read: %s", (_name, src, platform, reason) => {
+    const first = run(src, "electron-builder.cjs")
+    expect(first.status).toBe("migrated")
+    const { npmRebuild, ...rest } = evalCjs(src)
+    expect(evalCjs(first.code)).toEqual({ ...rest, nativeModules: { npmRebuild } })
+    const kept = first.warnings.find(it => it.startsWith("["))
+    expect(kept).toMatch(/^\[[a-zA-Z, ]+\] were left in place: they applied to (\w+) in v26, a platform-level asar replaces the root one in v27, and /)
+    expect(kept).toContain(` they applied to ${platform} in v26, `)
+    expect(kept).toContain(`, and ${reason}; move them by hand. See ${CONFIG_CHANGES_URL}#asar-options-asar`)
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+    expect(second.warnings).toContain(kept)
+  })
+
+  // v27 reads an asar set to null or undefined as unset: a platform takes the root asar
+  test.each<[string, string]>([
+    ["a platform asar: null next to root-level options", `module.exports = {\n  asarUnpack: ["r/**"],\n  linux: { asar: null },\n}\n`],
+    ["a platform asar: undefined next to root-level options", `module.exports = {\n  asarUnpack: ["r/**"],\n  mac: { asar: undefined },\n}\n`],
+    ["a platform asar: undefined next to a platform asarUnpack", `module.exports = {\n  mac: { asar: undefined, asarUnpack: ["m/**"] },\n}\n`],
+    ["the root asar: undefined next to a platform asarUnpack", `module.exports = {\n  asar: undefined,\n  win: { asarUnpack: ["w/**"] },\n}\n`],
+  ])("an asar set to null or undefined is read as unset: %s", (_name, src) => {
+    const first = expectMigratesLikeMigrateConfig(src)
+    expect(first.warnings).toEqual([])
+    const second = run(first.code, "electron-builder.cjs")
+    expect(second.status).toBe("no-op")
+    expect(second.code).toBe(first.code)
+  })
+
+  // An earlier run may have moved the root-level options into asar and left the platform to the user; a root asar may also be set for v27.
+  test.each<[string, string]>([
+    ["asar.unpack", `module.exports = {\n  asar: {\n    unpack: ["**/*.node"],\n  },\n  mac: { asar: true, asarUnpack: ["Resources/**"] },\n}\n`],
+    ["asar.disableSanityCheck", `module.exports = { asar: { disableSanityCheck: true, smartUnpack: true }, win: { asar: {}, asarUnpack: "w/**" } }\n`],
+    ["asar.disableIntegrity", `module.exports = { asar: { disableIntegrity: true }, masDev: { asar: true, asarUnpack: "m/**" } }\n`],
+    ["an asar a spread may add to", `const base = {}\nmodule.exports = { asar: { ...base }, linux: { asar: true, asarUnpack: "l/**" } }\n`],
+    ["an asar that is not a literal", `const shared = { unpack: ["a"] }\nmodule.exports = { asar: shared, mac: { asar: { smartUnpack: false }, asarUnpack: "m/**" } }\n`],
+  ])("a platform asarUnpack next to the root %s is left to the user", (_name, src) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^(mac|win|masDev|linux)\.asar: \1\.asarUnpack is set alongside root-level asar options\. In v27 a platform-level asar replaces the root one/),
+    ])
+  })
+
+  test("a platform asarUnpack next to a root asar without these options is moved", () => {
+    expectMigratesLikeMigrateConfig(`module.exports = { asar: { smartUnpack: false }, mac: { asar: true, asarUnpack: "m/**" } }\n`)
   })
 })
 
@@ -984,6 +1275,7 @@ describe("migrateProgrammaticSource — updater advisories", () => {
       // an unknown string-valued azureSignOptions field moves into additionalMetadata, and Azure wins over signtoolOptions
       expectAdvisories(`{ win: { azureSignOptions: { endpoint: "https://e/", sign: "./sign.js" } } }`, [])
       expectAdvisories(`{ win: { azureSignOptions: { endpoint: "https://e/" }, signtoolOptions: { sign: "./sign.js" } } }`, [])
+      expectAdvisories(`{ win: { azureSignOptions: { endpoint: "https://e/", sign: signPath } } }`, [], `const signPath = "./sign.js"\n`)
     })
 
     test.each(["sign", "sign: customSign", "sign: async configuration => {}", "sign(configuration) {}", `sign: require("./sign")`, "sign: `./sign-${process.platform}.js`"])(
@@ -1032,6 +1324,8 @@ describe("migrateProgrammaticSource — updater advisories", () => {
       `{ nsis: { publish: [{ provider: "generic", url: "https://u.example.com/?key=k" }] } }`,
       `{ linux: { publish: [{ provider: "generic", url: "https://u.example.com/?key=\${env.KEY}" }] } }`,
       `{ snap: { base: "custom", publish: { provider: "generic", url: "https://u.example.com/?key=k" } } }`,
+      // a v26 snap's publish moves to snapcraft.publish, whatever its base
+      `{ snap: { base: "core22", publish: { provider: "generic", url: "https://u.example.com/?key=k" } } }`,
     ])("%s emits the advisory", body => expectAdvisories(body, [FEED_QUERY_ADVISORY]))
 
     test.each([
@@ -1040,8 +1334,8 @@ describe("migrateProgrammaticSource — updater advisories", () => {
       `{ publish: ["github", "generic"] }`,
       `{ publish: null, win: { publish: [null] } }`,
       `{ publish: [{ provider: "s3", bucket: "b", endpoint: "https://s3.example.com/?x=1" }, { provider: "custom", url: "https://u.example.com/?t=1" }] }`,
-      // a v26 snap moves under snapcraft.<base>, where migrateConfig does not look
-      `{ snap: { base: "core22", publish: { provider: "generic", url: "https://u.example.com/?key=k" } } }`,
+      // snapcraft.<base>.publish is not read by the snap target, nor by migrateConfig's feed-query check
+      `{ snapcraft: { base: "core22", core22: { publish: { provider: "generic", url: "https://u.example.com/?key=k" } } } }`,
     ])("%s emits nothing", body => expectAdvisories(body, []))
 
     test("a non-literal url or provider is not read; a '?' in a template's static text is", () => {
@@ -1053,10 +1347,10 @@ describe("migrateProgrammaticSource — updater advisories", () => {
       expectAdvisories(`{ publish: { ...base, provider: "generic", url: "https://u.example.com/?t=1" } }`, [FEED_QUERY_ADVISORY], "const base = {}\n")
       expectAdvisories(`{ win: { publish: { provider: "generic", url: "https://u.example.com/?t=1" }, ...base } }`, [], "const base = {}\n")
       expectAdvisories(`{ win: { ...base, publish: { provider: "generic", url: "https://u.example.com/?t=1" } } }`, [FEED_QUERY_ADVISORY], "const base = {}\n")
-      // a custom-base snap whose spread may carry a publish may replace snapcraft.publish
+      // a snap next to snapcraft is removed, whatever it holds: v26 ignored it
       const snapcraft = `snapcraft: { publish: { provider: "generic", url: "https://u.example.com/?t=1" } }`
-      expectAdvisories(`{ snap: { base: "custom", ...base }, ${snapcraft} }`, [], "const base = {}\n")
-      expectAdvisories(`{ snap: { ...base, base: "custom", publish: { provider: "github" } }, ${snapcraft} }`, [], "const base = {}\n")
+      expectAdvisories(`{ snap: { base: "custom", ...base }, ${snapcraft} }`, [FEED_QUERY_ADVISORY], "const base = {}\n")
+      expectAdvisories(`{ snap: { ...base, base: "custom", publish: { provider: "github" } }, ${snapcraft} }`, [FEED_QUERY_ADVISORY], "const base = {}\n")
       expectAdvisories(`{ publish: [...base, { provider: "generic", url: "https://u.example.com/?t=1" }] }`, [FEED_QUERY_ADVISORY], "const base = []\n")
     })
   })
@@ -1129,9 +1423,43 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     nsisOnly: { win: { target: "nsis" } },
     nsisWebNullAndDeepObject: { win: { target: [null, { target: { target: "nsis-web" } }] } },
     macDefault: { mac: { target: "dmg" } },
-    macV26Entitlements: { mac: { entitlements: "build/e.plist" } },
-    macV27Entitlements: { mas: { sign: { entitlements: "build/e.plist" } } },
+    macV26Entitlements: { mac: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } },
+    macV27Entitlements: { mas: { sign: { entitlements: "build/e.plist", entitlementsInherit: "build/ei.plist" } } },
+    macEntitlementsAcrossLocations: { mac: { entitlementsInherit: "ei.plist", sign: { entitlements: "e.plist" } } },
+    // nested code is signed with the default inherit entitlements
+    macEntitlementsWithoutInherit: { mac: { sign: { entitlements: "build/e.plist" } } },
+    masEntitlementsInheritNull: { mas: { entitlements: "build/e.plist", entitlementsInherit: null } },
+    // the v26 location is moved over sign
+    macV26EntitlementsInheritNullOverSign: { mac: { entitlementsInherit: null, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
     macIdentityNull: { masDev: { identity: null } },
+    macIdentityOverSignIdentityNull: { mac: { identity: "Developer ID Application: X", sign: { identity: null } } },
+    // a custom signer names no entitlements file; sign: null and sign: undefined set no custom signer
+    macCustomSigner: { mac: { sign: "./sign.js" } },
+    macSignNullNextToBothFiles: { mac: { sign: null, entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    macSignUndefinedNextToBothFiles: { mac: { sign: undefined, entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    masDefault: { mas: { hardenedRuntime: false } },
+    masDevCustomSigner: { masDev: { sign: "./sign.js" } },
+    macAndMasDevDefault: { mac: { target: "dmg" }, masDev: { type: "development" } },
+    // a mas build reads the sign of mac and mas, a masDev build that of masDev too
+    masCascadeBothFilesInMac: { mac: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } }, mas: { provisioningProfile: "p.provisionprofile" } },
+    masDevCascadeIdentityNull: { mac: { identity: null }, masDev: { type: "development" } },
+    masCascadeOneFileEach: { mac: { entitlements: "e.plist" }, mas: { entitlementsInherit: "ei.plist" } },
+    masCascadeCustomSignerReplacesMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { sign: "./sign.js" } },
+    masCascadeObjectReplacesMacSigner: { mac: { sign: "./sign.js" }, mas: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
+    masDevCascadeInheritNull: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, masDev: { entitlementsInherit: null } },
+    // the build reads undefined and "" as unset: deepAssign skips undefined, and "" replaces the file before it
+    macEntitlementsUndefined: { mac: { entitlements: undefined, entitlementsInherit: "ei.plist" } },
+    macV26EntitlementsUndefinedNextToSign: { mac: { entitlements: undefined, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } },
+    masEntitlementsInheritUndefinedKeepsMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: undefined } },
+    masIdentityUndefinedKeepsMacIdentityNull: { mac: { identity: null }, mas: { identity: undefined } },
+    macEntitlementsEmpty: { mac: { entitlements: "", entitlementsInherit: "ei.plist" } },
+    masEntitlementsInheritEmptyOverMac: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, mas: { entitlementsInherit: "" } },
+    // the signing options of a mas / masDev section next to a custom signer it inherits stay in place, outside the sign its build reads
+    masFieldsNextToInheritedCustomSigner: { mac: { sign: "./sign.js" }, mas: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    masDevFieldsNextToMasCustomSigner: { mas: { sign: "./mas-sign.js" }, masDev: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } },
+    masIdentityNullNextToInheritedCustomSigner: { mac: { sign: "./sign.js" }, mas: { identity: null } },
+    masIdentityNullPassesCustomSignerToMasDev: { mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: "Dev ID" } },
+    masSignNullNextToInheritedCustomSigner: { mac: { sign: "./sign.js" }, mas: { sign: null } },
     nsisPerMachine: { win: { target: "nsis" }, nsis: { perMachine: true } },
     nsisWebPerMachine: { nsisWeb: { perMachine: true } },
     perMachineFalse: { nsis: { perMachine: false }, nsisWeb: { perMachine: false } },
@@ -1199,7 +1527,7 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     hookUndefinedSuppressors: { cscLink: undefined, win: { sign: { ...hook, publisherName: undefined, certificateFile: undefined }, verifyUpdateCodeSignature: undefined } },
     feedRootObject: { publish: feed },
     feedRootArray: { publish: [{ provider: "github", owner: "o", repo: "r" }, feed] },
-    feedPlatform: { mac: { entitlements: "e.plist", publish: feed } },
+    feedPlatform: { mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist", publish: feed } },
     feedTargetSection: { nsis: { publish: [feed] } },
     feedMacro: { linux: { publish: [{ provider: "generic", url: "https://u.example.com/?key=${env.KEY}" }] } },
     feedNoQuery: { publish: { provider: "generic", url: "https://u.example.com/app" } },
@@ -1222,6 +1550,8 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     feedSnapCustomPublishNull: { snap: { base: "custom", publish: null }, snapcraft: { publish: feed } },
     feedSnapCustomPublishUndefined: { snap: { base: "custom", publish: undefined }, snapcraft: { publish: feed } },
     feedSnapcraftBaseSection: { snapcraft: { core22: { publish: feed } } },
+    // v26 ignored a snap next to snapcraft, and migrateConfig removes it
+    feedSnapIgnoredNextToSnapcraft: { snap: { base: "core22", publish: feed }, snapcraft: { base: "core22" } },
     feedAnySection: { directories: { output: "dist" }, extraMetadata: { publish: feed } },
     feedNestedArray: { publish: [[feed]] },
     feedProviderCase: { publish: { provider: "Generic", url: feed.url } },
@@ -1258,11 +1588,17 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     // emitted where the key is removed, before the advisories of the other rules
     linuxToolsMacWithNsisWeb: { toolsets: { linuxToolsMac: "1.1.1" }, win: { target: "nsis-web" } },
     pdbFilesFileOptionsNotObject: { files: ["native/*.pdb"], fileOptions: ["x"] },
+    forceCodeSigning: { forceCodeSigning: true },
+    forceCodeSigningWin: { win: { forceCodeSigning: true } },
+    forceCodeSigningFalse: { forceCodeSigning: false, linux: { forceCodeSigning: "true" } },
+    macNotarizeTrue: { forceCodeSigning: true, mac: { notarize: true, sign: { identity: null } } },
+    // the build reads notarize of the mac section only
+    macNotarizeNotTrue: { mac: { notarize: false, sign: { identity: null } }, mas: { notarize: true, sign: { identity: null } }, masDev: { notarize: true, identity: null } },
     v26AllButEntitlements: {
       snap: { base: "custom", publish: feed },
       win: { signtoolOptions: { sign: "./sign.js" }, target: "nsis-web:x64", signExecutable: true },
       nsisWeb: { perMachine: true },
-      mac: { target: "dmg", entitlements: "e.plist", hardenedRuntime: true },
+      mac: { target: "dmg", entitlements: "e.plist", entitlementsInherit: "ei.plist", hardenedRuntime: true },
       asarUnpack: ["x"],
     },
   }
@@ -1271,12 +1607,7 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
   const toSource = (config: Record<string, any>) =>
     JSON.stringify(config, (_key, value) => (value === undefined ? "__undefined__" : value), 2).replace(/"__undefined__"/g, "undefined")
 
-  // migrateConfig removes a snap next to snapcraft and moves a snap's publish to snapcraft.publish, which the advisories then read; the
-  // codemod's ruleSnap and publishEntries do not match that yet, so these four are left out of the comparison until they do
-  const codemodSnapDiffers = new Set(["feedSnapCore22", "feedSnapNoBase", "feedSnapCustomReplacesSnapcraft", "feedSnapCustomPublishNull"])
-  const comparedConfigs = Object.entries(configs).filter(([name]) => !codemodSnapDiffers.has(name))
-
-  test.each(comparedConfigs)("%s", (_name, config) => {
+  test.each(Object.entries(configs))("%s", (_name, config) => {
     expectAdvisories(toSource(config), migrateConfig(config).advisories)
   })
 
@@ -1288,7 +1619,7 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     ["a function with a single return", body => `export default function () {\n  return ${body}\n}\n`, "electron-builder.mts"],
     ["build({ config })", body => `import { build } from "electron-builder"\nawait build({ config: ${body} })\n`, "build.mjs"],
   ])("the whole table gives the same advisories through %s", (_form, wrap, fileName) => {
-    for (const [name, config] of comparedConfigs) {
+    for (const [name, config] of Object.entries(configs)) {
       expect({ name, advisories: run(wrap(toSource(config)), fileName).advisories }).toEqual({ name, advisories: migrateConfig(config).advisories })
     }
   })
@@ -1300,11 +1631,14 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
     for (const advisory of [
       NSIS_WEB_ADVISORY,
       MAC_ENTITLEMENTS_ADVISORY,
+      MAS_ENTITLEMENTS_ADVISORY,
       NSIS_PER_MACHINE_UPDATE_ADVISORY,
       WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY,
       WIN_PUBLISHER_NAME_DN_ADVISORY,
       FEED_QUERY_ADVISORY,
       GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
+      FORCE_CODE_SIGNING_ADVISORY,
+      MAC_NOTARIZE_TRUE_ADVISORY,
     ]) {
       expect(results.some(it => it.includes(advisory))).toBe(true)
       expect(results.some(it => !it.includes(advisory))).toBe(true)
@@ -1316,6 +1650,59 @@ describe("migrateProgrammaticSource — advisories match migrateConfig (parity)"
       WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY,
       FEED_QUERY_ADVISORY,
     ])
+  })
+})
+
+describe("migrateProgrammaticSource — forceCodeSigning advisory", () => {
+  // mas and masDev apply their forceCodeSigning to the Mac App Store targets
+  test.each([
+    `{ mas: { forceCodeSigning: true, sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } }`,
+    `{ masDev: { forceCodeSigning: (true), sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } }`,
+  ])("%s emits the advisory", body => {
+    expectAdvisories(body, [FORCE_CODE_SIGNING_ADVISORY])
+  })
+
+  test.each([`{ forceCodeSigning: process.env.SIGN === "1" }`, `{ win: { forceCodeSigning: true, ...base } }`, `{ linux: base }`])("%s is not read as true", body => {
+    expectAdvisories(body, [], "const base = { forceCodeSigning: true }\n")
+  })
+})
+
+describe("migrateProgrammaticSource — mac.notarize: true advisory", () => {
+  test.each([`{ mac: { notarize: true, identity: null } }`, `{ mac: { notarize: (true), sign: { identity: null } } }`])("%s emits the advisory", body => {
+    expectAdvisories(body, [MAC_NOTARIZE_TRUE_ADVISORY])
+  })
+
+  test.each([`{ mac: { notarize: process.env.NOTARIZE === "1", identity: null } }`, `{ mac: { identity: null, notarize: true, ...base } }`, `{ mac: shared }`])(
+    "%s is not read as true",
+    body => {
+      expectAdvisories(body, [], "const base = {}\nconst shared = { notarize: true, identity: null }\n")
+    }
+  )
+})
+
+describe("migrateProgrammaticSource — default-entitlements advisory", () => {
+  // a custom signer names no entitlements file; a JS config usually passes a function or an imported module
+  test.each([
+    "{ mac: { sign: customSign } }",
+    '{ mac: { sign: require("./sign.js") } }',
+    "{ mac: { async sign(configuration) {} } }",
+    "{ mac: { sign: async configuration => {} } }",
+    "{ mac: { sign: `./sign-${process.platform}.js` } }",
+  ])("the custom signer of %s gets the advisory", body => {
+    expectAdvisories(body, [MAC_ENTITLEMENTS_ADVISORY], "const customSign = async () => {}\n")
+  })
+
+  test.each<[string, string[]]>([
+    ["{ masDev: { sign: customSign } }", [MAS_ENTITLEMENTS_ADVISORY]],
+    ['{ mac: { sign: customSign }, mas: { sign: { entitlements: "e.plist", entitlementsInherit: "ei.plist" } } }', [MAC_ENTITLEMENTS_ADVISORY]],
+    ['{ mac: { entitlements: "e.plist", entitlementsInherit: "ei.plist" }, masDev: { sign: customSign } }', [MAS_ENTITLEMENTS_ADVISORY]],
+  ])("a custom signer counts for the sections whose build reads it: %s", (body, expected) => {
+    expectAdvisories(body, expected, "const customSign = async () => {}\n")
+  })
+
+  // a getter names a file, as the string it returns does for migrateConfig
+  test("an entitlements getter names a file", () => {
+    expectAdvisories('{ mac: { get entitlements() { return "e.plist" }, entitlementsInherit: "ei.plist" } }', [])
   })
 })
 
@@ -1358,7 +1745,12 @@ describe("migrateProgrammaticSource — removed customNsisBinary / customNsisRes
       `const shared = {}\nmodule.exports = {\n  portable: {\n    ...shared,\n    customNsisBinary: { debugLogging: true },\n  },\n  nsisWeb: {\n    ...shared,\n    customNsisResources: null,\n  },\n}\n`
     )
     expect(result.code).toBe(`const shared = {}\nmodule.exports = {\n  portable: {\n    ...shared,\n  },\n  nsisWeb: {\n    ...shared,\n  },\n}\n`)
-    expect(result.warnings).toEqual([PORTABLE_DEBUG_LOGGING_DROPPED])
+    // the spread may add a customNsisBinary or customNsisResources of its own
+    expect(result.warnings).toEqual([
+      PORTABLE_DEBUG_LOGGING_DROPPED,
+      expect.stringMatching(/^nsisWeb has a spread or computed key, so migrate-schema cannot read the options it adds; /),
+      expect.stringMatching(/^portable has a spread or computed key, so migrate-schema cannot read the options it adds; /),
+    ])
   })
 })
 
@@ -1396,11 +1788,716 @@ export default {
     expect(result.warnings).toEqual(migrateConfig(objFromCjs(src)).warnings)
   })
 
+  test("a flat key in a platform section a spread may set fileOptions in is not moved", () => {
+    const src = `const base = {}\nmodule.exports = { win: { ...base, files: ["dist/**"] } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      `win.fileOptions may be set by a spread or computed key; move win.files into it manually. See ${CONFIG_CHANGES_URL}#file-options-fileoptions`,
+      // the spread may set v26 signing options of win too
+      `win has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`,
+    ])
+  })
+
   test("a fileOptions that is not an object literal is not rewritten", () => {
     const src = `const shared = { files: ["dist/**"] }\nmodule.exports = { fileOptions: shared, extraFiles: ["e"] }\n`
     const result = run(src, "electron-builder.cjs")
     expect(result.status).toBe("no-op")
     expect(result.code).toBe(src)
-    expect(result.warnings).toEqual(["fileOptions is not an object literal; move extraFiles into it manually."])
+    expect(result.warnings).toEqual([`fileOptions is not an object literal; move extraFiles into it manually. See ${CONFIG_CHANGES_URL}#file-options-fileoptions`])
+  })
+})
+
+describe("migrateProgrammaticSource — the TypeScript compiler API", () => {
+  const typescript = loadTypeScript(process.cwd())
+  // the main export of the `typescript` package of TypeScript 7
+  const typeScript7 = { version: "7.0.2", versionMajorMinor: "7.0" }
+  const notInstalled = () => {
+    throw new Error("Cannot find module")
+  }
+
+  test("a module without the compiler API is not used", () => {
+    expect(findTypeScriptCompilerApi(() => typeScript7)).toBeNull()
+    expect(findTypeScriptCompilerApi(notInstalled)).toBeNull()
+    expect(findTypeScriptCompilerApi(id => (id === "typescript" ? typescript : notInstalled()))).toBe(typescript)
+  })
+
+  test("@typescript/typescript6 is used next to the typescript package of TypeScript 7", () => {
+    expect(findTypeScriptCompilerApi(id => (id === "typescript" ? typeScript7 : id === "@typescript/typescript6" ? typescript : notInstalled()))).toBe(typescript)
+    expect(findTypeScriptCompilerApi(id => (id === "@typescript/typescript6" ? typescript : notInstalled()))).toBe(typescript)
+  })
+
+  /** A project directory whose node_modules holds `packages` (name → the source of its index.js). */
+  async function projectWith(tmpDir: TmpDir, packages: Record<string, string>): Promise<string> {
+    const projectDir = await tmpDir.getTempDir({ prefix: "migrate-schema-typescript" })
+    for (const [name, main] of Object.entries(packages)) {
+      await fs.mkdir(path.join(projectDir, "node_modules", name), { recursive: true })
+      await fs.writeFile(path.join(projectDir, "node_modules", name, "index.js"), main)
+    }
+    return projectDir
+  }
+  const compilerApi = (name: string) => `module.exports = { name: "${name}", createSourceFile() {}, ScriptKind: {}, SyntaxKind: {}, ScriptTarget: {} }\n`
+  const mainOfTypeScript7 = `module.exports = ${JSON.stringify(typeScript7)}\n`
+
+  // an electron-builder run with npx, or installed globally, has no TypeScript next to it
+  test("is looked up from the project, then where electron-builder is installed", async ({ tmpDir }) => {
+    expect(loadTypeScript(await projectWith(tmpDir, { typescript: compilerApi("typescript") })).name).toBe("typescript")
+    const nextToTypeScript7 = await projectWith(tmpDir, { typescript: mainOfTypeScript7, "@typescript/typescript6": compilerApi("@typescript/typescript6") })
+    expect(loadTypeScript(nextToTypeScript7).name).toBe("@typescript/typescript6")
+    expect(loadTypeScript(await projectWith(tmpDir, { typescript: mainOfTypeScript7 }))).toBe(typescript)
+  })
+})
+
+// A shorthand or method renamed by a move keeps its value: a shorthand becomes `newKey: variable`, a method or accessor keeps its body.
+describe("migrateProgrammaticSource — renamed shorthand, method and accessor members", () => {
+  test.each<[string, string, string]>([
+    ["nativeRebuilder", `const nativeRebuilder = "parallel"\nmodule.exports = {\n  appId: "a",\n  nativeRebuilder,\n}\n`, "rebuildMode: nativeRebuilder"],
+    ["mac.signIgnore", `const signIgnore = ["x"]\nmodule.exports = {\n  mac: {\n    signIgnore,\n  },\n}\n`, "ignore: signIgnore"],
+    ["mac.asarUnpack", `const asarUnpack = ["*.node"]\nmodule.exports = {\n  mac: {\n    asarUnpack,\n  },\n}\n`, "unpack: asarUnpack"],
+    ["mac.asarUnpack next to asar: true", `const asarUnpack = ["*.node"]\nmodule.exports = {\n  mac: {\n    asar: true,\n    asarUnpack,\n  },\n}\n`, "unpack: asarUnpack"],
+    ["mac.asarUnpack next to asar: {}", `const asarUnpack = ["*.node"]\nmodule.exports = {\n  mac: {\n    asar: {},\n    asarUnpack,\n  },\n}\n`, "unpack: asarUnpack"],
+    ["a mac.asarUnpack getter", `module.exports = {\n  mac: {\n    get asarUnpack() {\n      return ["*.node"]\n    },\n  },\n}\n`, "get unpack() {"],
+  ])("%s", (_name, src, expected) => {
+    const result = expectMigratesLikeMigrateConfig(src)
+    expect(result.code).toContain(expected)
+  })
+})
+
+// The flat value wins over the one the target object already has, as in migrateConfig; a target that cannot be read is left alone.
+describe("migrateProgrammaticSource — moves into an object that cannot be read", () => {
+  test.each<[string, string, string]>([
+    ["a conditional asar", `module.exports = { asar: process.env.NO_ASAR ? false : true, asarUnpack: ["**/*.node"] }\n`, "#asar-options-asar"],
+    ["a shorthand asar", `const asar = {}\nmodule.exports = { asar, asarUnpack: ["**/*.node"] }\n`, "#asar-options-asar"],
+    ["an asar with a spread", `const base = {}\nmodule.exports = { asar: { ...base }, disableAsarIntegrity: true }\n`, "#asar-options-asar"],
+    [
+      "an asarUnpack to merge that is not a literal",
+      `const extraUnpack = ["**/*.dll"]\nmodule.exports = { "asar-unpack": "**/*.node", asarUnpack: extraUnpack }\n`,
+      "#asar-options-asar",
+    ],
+    ["an asar.unpack to merge into that is not a literal", `const unpack = ["a"]\nmodule.exports = { asar: { unpack }, asarUnpack: ["b"] }\n`, "#asar-options-asar"],
+    ["a shorthand nativeModules", `const nativeModules = {}\nmodule.exports = { nativeModules, npmSkipBuildFromSource: true }\n`, "#native-module-options-nativemodules"],
+    ["a shorthand mac.sign", `const sign = require("./sign")\nmodule.exports = { mac: { sign, identity: "Developer ID Application: X" } }\n`, "#macos-signing-macsign"],
+    ["a mac.sign from require()", `module.exports = { mac: { sign: require("./sign.js"), identity: "Developer ID Application: X" } }\n`, "#macos-signing-macsign"],
+    ["a mac.sign from a call", `const makeSign = () => ({})\nmodule.exports = { mac: { sign: makeSign(), identity: "Developer ID Application: X" } }\n`, "#macos-signing-macsign"],
+    ["a mac a spread may set sign in", `const base = { sign: "./sign.js" }\nmodule.exports = { mac: { ...base, hardenedRuntime: true } }\n`, "#macos-signing-macsign"],
+    ["a mac.universal with a spread", `const base = {}\nmodule.exports = { mac: { universal: { ...base }, mergeASARs: true } }\n`, "#macuniversal"],
+    ["a win a spread may set sign in", `const base = {}\nmodule.exports = { win: { ...base, signtoolOptions: { certificateFile: "c.pfx" } } }\n`, "#windows-signing-winsign"],
+  ])("%s is left in place with a warning", (_name, src, anchor) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.changes).toEqual([])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(`${CONFIG_CHANGES_URL}${anchor}`)
+  })
+
+  test("the warning for a nativeModules that cannot be read says that npmSkipBuildFromSource is inverted", () => {
+    const result = run(`const nativeModules = {}\nmodule.exports = { nativeModules, npmSkipBuildFromSource: true }\n`, "electron-builder.cjs")
+    expect(result.warnings[0]).toContain("[npmSkipBuildFromSource]")
+    expect(result.warnings[0]).toContain("npmSkipBuildFromSource becomes buildDependenciesFromSource with the value inverted")
+  })
+
+  test("a shorthand mac next to helper-bundle-id is reported and left in place", () => {
+    const src = `const mac = {}\nmodule.exports = { "helper-bundle-id": "com.x.helper", mac }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings.map(w => w.split(" ")[0])).toEqual(["mac", "mac"])
+    expect(result.warnings[1]).toContain("so helper-bundle-id was left in place")
+  })
+
+  // a string path, a template, a function or a method is a custom signer, which cannot hold options
+  test.each(["sign: `./sign-${process.platform}.js`", "async sign(configuration) {}"])("mac.sign as %s is a custom signer", sign => {
+    const src = `module.exports = { mac: { ${sign}, identity: "Developer ID Application: X" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.changes).toEqual([])
+    expect(result.warnings).toEqual([expect.stringContaining("mac.sign is a custom signing function/path")])
+  })
+
+  test("a mac.sign: undefined takes the moved fields, as no custom signer", () => {
+    const result = run(`module.exports = { mac: { sign: undefined, identity: "Developer ID Application: X" } }\n`, "electron-builder.cjs")
+    expect(objFromCjs(result.code)).toEqual({ mac: { sign: { identity: "Developer ID Application: X" } } })
+  })
+})
+
+// mas inherits mac.sign, and masDev mas.sign, then mac.sign, when it sets none: a sign object of its own replaces an inherited custom signer
+describe("migrateProgrammaticSource — mas / masDev signing options next to a custom signer they inherit", () => {
+  const customSigner = { sign: "./sign.js" }
+  test.each<[string, Record<string, any>]>([
+    [
+      "options kept with the warning",
+      { mac: customSigner, mas: { identity: "Apple Distribution: Acme (TEAM)", provisioningProfile: "build/mas.provisionprofile" }, masDev: { signIgnore: ["x"] } },
+    ],
+    [
+      "a masDev next to the custom signer of mas",
+      { mac: { sign: { identity: "Developer ID Application: Acme (TEAM)" } }, mas: { sign: "./mas-sign.js" }, masDev: { identity: "Apple Development: Acme (TEAM)" } },
+    ],
+    ["a sign object of its own", { mac: customSigner, mas: { sign: { hardenedRuntime: false }, identity: "X" } }],
+    ["a sign: null of its own", { mac: customSigner, mas: { sign: null, identity: "X" } }],
+    ["an inherited sign object", { mac: { sign: { identity: "M" } }, mas: { identity: "X" } }],
+    ["identity: null alone", { mac: customSigner, mas: { identity: null } }],
+    ["a null that means unset alone", { mac: customSigner, mas: { provisioningProfile: null } }],
+    ["a null that means unset next to an option", { mac: customSigner, mas: { entitlements: "build/mas.plist", provisioningProfile: null } }],
+    ["identity: null next to a null option", { mac: customSigner, mas: { identity: null, hardenedRuntime: null } }],
+    ["identity: null next to an option", { mac: customSigner, mas: { identity: null, entitlements: "e.plist" } }],
+    ["identity: null next to an option and a null that means unset", { mac: customSigner, mas: { identity: null, entitlements: "e.plist", provisioningProfile: null } }],
+    [
+      "a masDev identity: null next to the custom signer of mas",
+      { mas: { sign: "./mas-sign.js" }, masDev: { identity: null, entitlements: "e.plist", provisioningProfile: null } },
+    ],
+    ["a mas identity: null through which masDev, with an identity, inherits the custom signer", { mac: customSigner, mas: { identity: null }, masDev: { identity: "Dev ID" } }],
+    [
+      "a mas identity: null with options through which masDev, with an identity, inherits the custom signer",
+      { mac: customSigner, mas: { identity: null, entitlements: "e.plist", type: null }, masDev: { identity: "Dev ID" } },
+    ],
+    ["a mas identity: null next to a masDev with a sign: null of its own", { mac: customSigner, mas: { identity: null }, masDev: { sign: null, identity: "Dev ID" } }],
+    ["a mas identity: null next to a masDev identity: null", { mac: customSigner, mas: { identity: null }, masDev: { identity: null } }],
+    ["a mas identity: null whose sign object masDev inherits", { mac: customSigner, mas: { identity: null }, masDev: { entitlements: "dev.plist", hardenedRuntime: null } }],
+    ["another null field", { mac: customSigner, mas: { entitlements: null } }],
+    ["a masDev next to a mas.sign: null", { mac: customSigner, mas: { sign: null }, masDev: { provisioningProfile: "build/dev.provisionprofile" } }],
+    ["a bare mas.sign: null", { mac: customSigner, mas: { sign: null } }],
+    ["a bare masDev.sign: null next to the custom signer of mas", { mas: { sign: "./mas-sign.js" }, masDev: { sign: null } }],
+    ["a bare masDev.sign: null next to the custom signer of mac, through a mas without a sign", { mac: customSigner, mas: { target: "mas" }, masDev: { sign: null } }],
+    ["a mas.sign: null next to a null that means unset", { mac: customSigner, mas: { sign: null, type: null } }],
+    ["a bare mas.sign: null next to an inherited sign object", { mac: { sign: { identity: "X" } }, mas: { sign: null } }],
+    ["a mas.sign: null next to a null that means unset, without a custom signer", { mas: { sign: null, type: null } }],
+    ["a bare sign: null in mas and masDev", { mac: customSigner, mas: { sign: null }, masDev: { sign: null } }],
+    ["a custom signer next to signing options of its own", { mac: { sign: "./sign.js", identity: "M" }, mas: { identity: "X" }, masDev: { sign: null } }],
+    ["identity: null with nulls and options", { mac: customSigner, mas: { identity: null, hardenedRuntime: null, entitlements: "e.plist", provisioningProfile: null } }],
+    [
+      "a mas.sign: null with a null that means unset, and masDev options",
+      { mac: customSigner, mas: { sign: null, type: null }, masDev: { identity: null, entitlements: "dev.plist", hardenedRuntime: null } },
+    ],
+  ])("%s migrates as migrateConfig migrates it", (_name, config) => {
+    const result = run(`module.exports = ${JSON.stringify(config)}\n`, "electron-builder.cjs")
+    const expected = migrateConfig(config)
+    expect(evalCjs(result.code)).toEqual(expected.migrated)
+    expect(result.changes).toEqual(expected.changes)
+    expect(result.warnings).toEqual(expected.warnings)
+  })
+
+  // deepAssign skips undefined, so a section with sign: undefined inherits the custom signer as one without a sign does
+  test("a mas.sign: undefined sets no sign", () => {
+    const src = `module.exports = { mac: { sign: "./sign.js" }, mas: { sign: undefined, identity: "X" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual(migrateConfig(evalCjs(src)).warnings)
+    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.sign is a custom signer and mas sets \[identity\]: /)])
+  })
+
+  // deepAssign skips undefined, so masDev takes the identity: null of mas and is not signed, and the mas.sign object replaces no signer that runs
+  test("a masDev identity: undefined sets no identity", () => {
+    const src = `module.exports = { mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: undefined, entitlements: "dev.plist" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    const expected = migrateConfig(evalCjs(src))
+    expect(evalCjs(result.code)).toEqual(expected.migrated)
+    expect(evalCjs(result.code).mas).toEqual({ sign: { identity: null } })
+    expect(result.warnings).toEqual(expected.warnings)
+  })
+
+  // a JS config usually passes a function or an imported module
+  test.each([
+    "sign: `./sign-${process.platform}.js`",
+    "sign: async configuration => {}",
+    "sign: function (configuration) {}",
+    "async sign(configuration) {}",
+    "sign: customSign",
+    "sign",
+    "sign: makeSign()",
+    'sign: require("./sign")',
+    'sign: process.env.CI ? "./sign.js" : undefined',
+  ])("a mac.sign written as %s is a custom signer that mas and masDev inherit", sign => {
+    const src = `const customSign = async () => {}\nconst sign = customSign\nconst makeSign = () => customSign\nmodule.exports = { mac: { ${sign} }, mas: { identity: "X" }, masDev: { sign: null } }\n`
+    const result = run(src, "electron-builder.cjs")
+    const expected = migrateConfig({ mac: customSigner, mas: { identity: "X" }, masDev: { sign: null } })
+    expect(result.warnings).toEqual(expected.warnings)
+    expect(result.changes).toEqual(expected.changes)
+    expect(result.code).toBe(src.replace("masDev: { sign: null }", "masDev: { sign: {} }"))
+  })
+
+  // the options of mac stay next to a sign the codemod cannot read, and mas and masDev inherit that sign as a custom signer
+  test("a shorthand mac.sign next to signing options of its own is a custom signer that mas and masDev inherit", () => {
+    const src = `const sign = async () => {}\nmodule.exports = { mac: { sign, identity: "M" }, mas: { identity: "X" }, masDev: { sign: null } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src.replace("masDev: { sign: null }", "masDev: { sign: {} }"))
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^mac\.sign is not an object literal/),
+      expect.stringMatching(/^mac\.sign is a custom signer and mas sets \[identity\]: /),
+    ])
+  })
+
+  // a sign: null before a spread is read as null, so mas and masDev inherit no custom signer from it
+  test("a mac.sign: null before a spread passes no custom signer to mas", () => {
+    const src = `const extra = {}\nmodule.exports = { mac: { sign: null, identity: "M", ...extra }, mas: { identity: "X" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(evalCjs(result.code).mas).toEqual(migrateConfig(evalCjs(src)).migrated.mas)
+    expect(result.warnings).toEqual([expect.stringMatching(/^mac\.sign is not an object literal/)])
+  })
+})
+
+describe("migrateProgrammaticSource — electronDownload and win.azureSignOptions members", () => {
+  test.each<[string, string]>([
+    ["a shorthand mirror", `const mirror = "https://m/"\nmodule.exports = { electronDownload: { mirror, isVerifyChecksum: false } }\n`],
+    ["a shorthand mirror of a hand-renamed electronGet", `const mirror = "https://m/"\nmodule.exports = { electronGet: { mirror } }\n`],
+    [
+      "shorthand Azure options",
+      `const endpoint = "https://e/"\nconst publisherName = "CN=A"\nmodule.exports = { win: { sign: null, azureSignOptions: { endpoint, certificateProfileName: "p", codeSigningAccountName: "a", publisherName } } }\n`,
+    ],
+    ["an Azure extra key from a template", 'module.exports = { win: { azureSignOptions: { endpoint: "https://e/", D: `a-${process.env.X}` } } }\n'],
+  ])("%s is moved", (_name, src) => {
+    expectMigratesLikeMigrateConfig(src)
+  })
+
+  test.each<[string, string, string]>([
+    ["electronDownload with a spread", `const shared = {}\nmodule.exports = { electronDownload: { ...shared, mirror: "https://m/" } }\n`, "#electrondownload-electronget"],
+    ["electronDownload with a method", `module.exports = { electronDownload: { get mirror() { return "https://m/" } } }\n`, "#electrondownload-electronget"],
+    [
+      "a mirrorOptions that is not an object literal",
+      `const mo = {}\nmodule.exports = { electronDownload: { mirrorOptions: mo, isVerifyChecksum: false } }\n`,
+      "#electrondownload-electronget",
+    ],
+    [
+      "a hand-renamed electronGet with a mirrorOptions that is not an object literal",
+      `const o = {}\nmodule.exports = { electronGet: { mirror: "https://m", mirrorOptions: o } }\n`,
+      "#electrondownload-electronget",
+    ],
+    [
+      "an electronDownload that is not an object literal",
+      `const dl = { mirror: "https://m/", isVerifyChecksum: false }\nmodule.exports = { electronDownload: dl }\n`,
+      "#electrondownload-electronget",
+    ],
+    ["a shorthand electronDownload", `const electronDownload = { mirror: "https://m/" }\nmodule.exports = { electronDownload }\n`, "#electrondownload-electronget"],
+    ["an electronGet that is not an object literal", `const options = { mirror: "https://m/" }\nmodule.exports = { electronGet: options }\n`, "#electrondownload-electronget"],
+    ["win.azureSignOptions with a spread", `const a = {}\nmodule.exports = { win: { azureSignOptions: { ...a, publisherName: "CN=A" } } }\n`, "#windows-signing-winsign"],
+    [
+      "an additionalMetadata that is not an object literal",
+      `const meta = { A: "a" }\nmodule.exports = { win: { azureSignOptions: { endpoint: "https://e/", additionalMetadata: meta } } }\n`,
+      "#windows-signing-winsign",
+    ],
+    // additionalMetadata takes strings, which a value the AST cannot read may not be
+    [
+      "an Azure extra key that is not a literal",
+      `module.exports = { win: { azureSignOptions: { endpoint: "https://e/", CorrelationId: process.env.CID } } }\n`,
+      "#windows-signing-winsign",
+    ],
+    [
+      "an Azure option next to win.sign: null that cannot be moved",
+      `const a = {}\nmodule.exports = { win: { sign: null, azureSignOptions: { ...a } } }\n`,
+      "#windows-signing-winsign",
+    ],
+  ])("%s is left in place with a warning", (_name, src, anchor) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(`${CONFIG_CHANGES_URL}${anchor}`)
+    expect(result.warnings[0]).not.toContain("process.env")
+  })
+
+  test.each<[string, Record<string, any>]>([
+    ["one option", { electronDownload: { mirror: "https://m/", cache: "/c" } }],
+    ["several options", { electronDownload: { customDir: "d", customFilename: "f", force: true } }],
+    ["a hand-renamed electronGet", { electronGet: { mirror: "https://m/", strictSSL: false } }],
+  ])("the electronDownload options electronGet has no key for are named as migrateConfig names them: %s", (_name, config) => {
+    const result = run(`module.exports = ${JSON.stringify(config)}\n`, "electron-builder.cjs")
+    expect(result.warnings).toEqual(migrateConfig(config).warnings)
+    expect(result.warnings).toHaveLength(1)
+  })
+
+  test("an electronDownload that cannot be reshaped names what replaces the options electronGet has no key for, as migrateConfig does", () => {
+    const result = run(`const shared = {}\nmodule.exports = { electronDownload: { ...shared, cache: "/c", force: true } }\n`, "electron-builder.cjs")
+    const dropped = migrateConfig({ electronDownload: { cache: "/c", force: true } }).warnings[0]
+    expect(result.warnings).toEqual([
+      "electronDownload has a spread, method, accessor or computed key, or a mirrorOptions that is not an object literal, which migrate-schema cannot reshape, so it was left in place; " +
+        "rewrite it by hand as electronGet (mirror → mirrorOptions.mirror, isVerifyChecksum: false → unsafelyDisableChecksums: true), " +
+        `without cache, customDir, customFilename, strictSSL, platform, arch, version, force: electronGet has no key for them. ${dropped.substring(dropped.indexOf("For customDir / customFilename"))}`,
+    ])
+    expect(result.warnings[0]).not.toContain("ELECTRON_BUILDER_CACHE")
+  })
+
+  test("a win.azureSignOptions extra key that is not a literal is named, without its value", () => {
+    const result = run(`module.exports = { win: { azureSignOptions: { endpoint: "https://e/", CorrelationId: process.env.CID } } }\n`, "electron-builder.cjs")
+    expect(result.warnings[0]).toContain("win.azureSignOptions sets CorrelationId to a value that is not a literal")
+  })
+
+  test("win.signtoolOptions or win.azureSignOptions that is not an object literal is left in place with a warning", () => {
+    for (const [key, type] of [
+      ["signtoolOptions", "signtool"],
+      ["azureSignOptions", "azure"],
+    ]) {
+      const src = `const options = {}\nmodule.exports = { win: { ${key}: options } }\n`
+      const result = run(src, "electron-builder.cjs")
+      expect(result.code).toBe(src)
+      expect(result.warnings).toEqual([
+        `win.${key} is not an object literal, so migrate-schema cannot read it; it was left in place. Move it to win.sign: { type: "${type}", … } by hand. See ${CONFIG_CHANGES_URL}#windows-signing-winsign`,
+      ])
+    }
+  })
+
+  // Azure took priority in v26
+  test("win.signtoolOptions is not migrated when win.azureSignOptions cannot be read", () => {
+    const src = `const azure = {}\nmodule.exports = { win: { azureSignOptions: azure, signtoolOptions: { certificateFile: "c.pfx" } } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([expect.stringContaining("win.azureSignOptions is not an object literal")])
+  })
+})
+
+describe("migrateProgrammaticSource — a snap the codemod cannot read", () => {
+  test.each<[string, string]>([
+    ["a variable", `const snapOptions = { confinement: "classic", grade: "stable" }\nmodule.exports = { appId: "a", snap: snapOptions }\n`],
+    ["require()", `module.exports = { appId: "a", snap: require("./snap.json") }\n`],
+    ["a shorthand", `const snap = { confinement: "classic" }\nmodule.exports = { appId: "a", snap }\n`],
+    ["an object with a spread", `const base = { base: "core22" }\nmodule.exports = { appId: "a", snap: { ...base, confinement: "classic" } }\n`],
+    ["a base that is not a string literal", `const SNAP_BASE = "core22"\nmodule.exports = { snap: { base: SNAP_BASE, confinement: "classic" } }\n`],
+  ])("snap from %s is left in place with a warning", (_name, src) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([expect.stringContaining(`See ${CONFIG_CHANGES_URL}#snap-snapcraft`)])
+  })
+
+  test("snap next to a snapcraft that is not an object literal is left in place, and the snapcraft is reported too", () => {
+    const src = `const snapcraft = { base: "core22" }\nmodule.exports = { snap: { confinement: "classic" }, snapcraft }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(/^snapcraft is not an object literal, so migrate-schema cannot read it; .*#githuboptions-gitlaboptions-vprefixedtagname$/),
+      expect.stringContaining(`See ${CONFIG_CHANGES_URL}#snap-snapcraft`),
+    ])
+  })
+
+  test("a snap next to a snapcraft is removed with a warning that names its keys, never merged", () => {
+    const result = run(`module.exports = { snap: { base: "core20", summary: "x" }, snapcraft: { base: "core22", core22: { grade: "stable" } } }\n`, "electron-builder.cjs")
+    expect(objFromCjs(result.code)).toEqual({ snapcraft: { base: "core22", core22: { grade: "stable" } } })
+    expect(result.warnings).toEqual([expect.stringContaining("snap was removed without merging [base, summary] into snapcraft")])
+  })
+})
+
+describe("migrateProgrammaticSource — values that are not literals", () => {
+  test.each(['signExecutable: process.env.SIGN === "1"', "signAndEditExecutable"])("win.%s is left in place with a warning", flag => {
+    const src = `const signAndEditExecutable = false\nmodule.exports = { win: { ${flag} } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([expect.stringContaining(`${CONFIG_CHANGES_URL}#winsignexecutable-winsignandeditexecutable-removed`)])
+  })
+
+  test("a win.signExecutable that is not a literal stays while signtoolOptions moves into win.sign", () => {
+    const result = run(`module.exports = { win: { signExecutable: process.env.SIGN === "1", signtoolOptions: { certificateFile: "c.pfx" } } }\n`, "electron-builder.cjs")
+    expect(result.code).toContain('signExecutable: process.env.SIGN === "1"')
+    expect(result.code).toContain('type: "signtool"')
+    expect(result.code).not.toContain("signtoolOptions")
+  })
+
+  test.each<[string, string, string]>([
+    [
+      "an expression",
+      `module.exports = { publish: { provider: "github", vPrefixedTagName: process.env.V_PREFIX !== "0" } }\n`,
+      `tagNamePrefix: (process.env.V_PREFIX !== "0") === false ? "" : "v"`,
+    ],
+    [
+      "a shorthand",
+      `const vPrefixedTagName = false\nmodule.exports = { publish: { provider: "github", vPrefixedTagName } }\n`,
+      `tagNamePrefix: (vPrefixedTagName) === false ? "" : "v"`,
+    ],
+    [
+      "an expression next to an empty tagNamePrefix",
+      `const flag = false\nmodule.exports = { publish: { provider: "github", tagNamePrefix: "", vPrefixedTagName: flag } }\n`,
+      `tagNamePrefix: (flag) === false ? "" : "v"`,
+    ],
+    [
+      "false next to a tagNamePrefix that is not a literal",
+      `const prefix = ""\nmodule.exports = { publish: { provider: "github", tagNamePrefix: prefix, vPrefixedTagName: false } }\n`,
+      `tagNamePrefix: (prefix) || ""`,
+    ],
+  ])("a GitHub vPrefixedTagName from %s keeps the v26 tag prefix", (_name, src, expected) => {
+    const result = expectMigratesLikeMigrateConfig(src)
+    expect(result.code).toContain(expected)
+    expect(result.code).not.toContain("vPrefixedTagName:")
+  })
+
+  test("a null tagNamePrefix next to vPrefixedTagName takes its choice, as v26 did", () => {
+    const result = expectMigratesLikeMigrateConfig(`module.exports = { publish: { provider: "github", tagNamePrefix: null, vPrefixedTagName: false } }\n`)
+    expect(result.code).toContain('tagNamePrefix: ""')
+  })
+
+  test("linux.syncDesktopName that is not literally true is removed with the warning of false", () => {
+    const result = run(`module.exports = { linux: { syncDesktopName: process.env.SYNC === "1" } }\n`, "electron-builder.cjs")
+    expect(result.code).not.toContain("syncDesktopName")
+    expect(result.warnings).toEqual([expect.stringContaining("linux.syncDesktopName: false disabled desktop-name syncing in v26")])
+  })
+
+  test.each<[string, string]>([
+    ["npmSkipBuildFromSource", `const npmSkipBuildFromSource = true\nmodule.exports = { npmSkipBuildFromSource }\n`],
+    ["squirrelWindows.noMsi", `const noMsi = true\nmodule.exports = { squirrelWindows: { noMsi } }\n`],
+    ["asarUnpack", `const asarUnpack = ["*.node"]\nmodule.exports = { asarUnpack }\n`],
+    ["disableSanityCheckAsar", `const disableSanityCheckAsar = true\nmodule.exports = { asar: { smartUnpack: false }, disableSanityCheckAsar }\n`],
+  ])("a shorthand %s is migrated as its variable", (_name, src) => {
+    expectMigratesLikeMigrateConfig(src)
+  })
+})
+
+// The build rejects the v26 options a section holds; a section the codemod cannot read gets a warning, so migrate-schema does not call the config "already up to date".
+describe("migrateProgrammaticSource — sections the codemod cannot read", () => {
+  test.each<[string, string, string]>([
+    ["a shorthand mac", `const mac = { identity: "X", hardenedRuntime: true }\nmodule.exports = { appId: "a", mac }\n`, "mac is not an object literal"],
+    ["a conditional mac", `module.exports = { mac: process.env.CI ? { identity: "X" } : { identity: null } }\n`, "mac is not an object literal"],
+    ["a toolsets from a call", `const toolsets = () => ({})\nmodule.exports = { toolsets: toolsets() }\n`, "toolsets is not an object literal"],
+    [
+      "a publish that is not a literal",
+      `const publish = { provider: "github", vPrefixedTagName: false }\nmodule.exports = { publish }\n`,
+      "publish is not an object or array literal",
+    ],
+    [
+      "a publish entry that is not a literal",
+      `const github = { provider: "github" }\nmodule.exports = { win: { publish: ["s3", github] } }\n`,
+      "win.publish is not an object or array literal",
+    ],
+  ])("%s is reported", (_name, src, warning) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings).toEqual([expect.stringContaining(warning)])
+    expect(result.warnings[0]).toContain(CONFIG_CHANGES_URL)
+  })
+
+  test.each<[string, string, string]>([
+    ["get asarUnpack()", `module.exports = { get asarUnpack() { return ["a"] } }\n`, "#asar-options-asar"],
+    ["mac()", `module.exports = { mac() { return {} } }\n`, "#macos-signing-macsign"],
+    ["get publish()", `module.exports = { get publish() { return null } }\n`, "#githuboptions-gitlaboptions-vprefixedtagname"],
+    ["get snap()", `module.exports = { get snap() { return {} } }\n`, "#snap-snapcraft"],
+    ["win.azureSignOptions get X()", `module.exports = { win: { azureSignOptions: { endpoint: "e", get X() { return "x" } } } }\n`, "#windows-signing-winsign"],
+    ["get electronDownload()", `module.exports = { get electronDownload() { return {} } }\n`, "#electrondownload-electronget"],
+    ["get electronGet()", `module.exports = { get electronGet() { return {} } }\n`, "#electrondownload-electronget"],
+    ["win get signExecutable()", `module.exports = { win: { get signExecutable() { return false } } }\n`, "#winsignexecutable-winsignandeditexecutable-removed"],
+  ])("a member written as a method or accessor is left in place with a warning: %s", (_name, src, anchor) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(`${CONFIG_CHANGES_URL}${anchor}`)
+  })
+
+  test("an asar option written as a method is named as one", () => {
+    const result = run(`module.exports = { disableAsarIntegrity() { return true } }\n`, "electron-builder.cjs")
+    expect(result.warnings).toEqual([
+      `[disableAsarIntegrity] were left in place: migrate-schema does not move a method or accessor into asar; move them into asar by hand. See ${CONFIG_CHANGES_URL}#asar-options-asar`,
+    ])
+  })
+
+  test("options assigned to the config after its declaration are reported", () => {
+    const result = run(
+      `const config = { appId: "a" }\nconfig.mac = { identity: "X" }\nconfig.win.sign = null\nObject.assign(config, { npmRebuild: false })\nmodule.exports = config\n`,
+      "electron-builder.cjs"
+    )
+    expect(result.warnings.map(w => w.split(" after the declaration")[0])).toEqual([
+      "config.mac is assigned",
+      "config.win.sign is assigned",
+      "Object.assign(config, …) adds options to config",
+    ])
+  })
+
+  test.each<[string, string, string[]]>([
+    [
+      "module.exports",
+      `module.exports = { appId: "a" }\nmodule.exports.mac = { identity: "X" }\nmodule.exports["win"] = { signExecutable: false }\nObject.assign(module.exports, { npmRebuild: false })\n`,
+      ["module.exports.mac is assigned", 'module.exports["win"] is assigned', "Object.assign(module.exports, …) adds options to module.exports"],
+    ],
+    ["exports.default", `exports.default = { appId: "a" }\nexports.default.mac.identity = "X"\n`, ["exports.default.mac.identity is assigned"]],
+  ])("options assigned to the %s a config is exported through are reported", (_name, src, expected) => {
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings.map(w => w.split(" after the declaration")[0])).toEqual(expected)
+  })
+
+  // the build rejects the GitHub vPrefixedTagName of their publish
+  test.each(["apk", "appx", "deb", "dmg", "flatpak", "freebsd", "msi", "msiWrapped", "msix", "p5p", "pacman", "pkg", "rpm", "snapcraft"])(
+    "a %s that is not an object literal is reported",
+    key => {
+      const result = run(`const options = { publish: { provider: "github", vPrefixedTagName: false } }\nmodule.exports = { ${key}: options }\n`, "electron-builder.cjs")
+      expect(result.status).toBe("no-op")
+      expect(result.warnings).toEqual([
+        `${key} is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (a GitHub vPrefixedTagName in its publish becomes tagNamePrefix). ` +
+          `See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+      ])
+    }
+  )
+
+  test.each(["core18", "core20", "core22", "core24"])("a snapcraft.%s that is not an object literal, or that has a spread, is reported", base => {
+    const prelude = `const options = { publish: { provider: "github", vPrefixedTagName: false } }\n`
+    const unread = run(`${prelude}module.exports = { snapcraft: { base: "${base}", ${base}: options } }\n`, "electron-builder.cjs")
+    expect(unread.status).toBe("no-op")
+    expect(unread.warnings).toEqual([
+      `snapcraft.${base} is not an object literal, so migrate-schema cannot read it; if it sets v26 options, move them by hand (a GitHub vPrefixedTagName in its publish becomes tagNamePrefix). ` +
+        `See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+    ])
+    const spread = run(`${prelude}module.exports = { snapcraft: { base: "${base}", ${base}: { ...options, grade: "stable" } } }\n`, "electron-builder.cjs")
+    expect(spread.status).toBe("no-op")
+    expect(spread.warnings).toEqual([
+      `snapcraft.${base} has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand ` +
+        `(a GitHub vPrefixedTagName in its publish becomes tagNamePrefix). See ${CONFIG_CHANGES_URL}#githuboptions-gitlaboptions-vprefixedtagname`,
+    ])
+  })
+})
+
+// The v26 options a spread or computed key adds to a section are not visible; the build rejects them.
+describe("migrateProgrammaticSource — a section with a spread or computed key", () => {
+  test("is reported when no v26 option of it is visible", () => {
+    const src =
+      `const base = { identity: "X", hardenedRuntime: true, entitlements: "e.plist" }\nconst winBase = { signtoolOptions: { certificateFile: "c.pfx" } }\n` +
+      `module.exports = { mac: { ...base, target: "dmg" }, win: { ...winBase, target: "nsis" } }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([
+      `mac has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signing options into mac.sign). See ${CONFIG_CHANGES_URL}#macos-signing-macsign`,
+      `win has a spread or computed key, so migrate-schema cannot read the options it adds; if they set v26 options, move them by hand (signtoolOptions / azureSignOptions into win.sign). See ${CONFIG_CHANGES_URL}#windows-signing-winsign`,
+    ])
+  })
+
+  test.each<[string, string, string]>([
+    ["linux", `{ [key]: true, target: "deb" }`, "linuxsyncdesktopname-always-synced"],
+    ["squirrelWindows", `{ ...base }`, "squirrelwindowsnomsi"],
+    ["appImage", `{ ...base, license: "l.txt" }`, "appimagesystemintegration"],
+    ["nsis", `{ ...base, oneClick: false }`, "customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis"],
+    ["toolsets", `{ ...base, nsis: "3.12" }`, "toolsets-null-rejected"],
+    ["dmg", `{ ...base, title: "t" }`, "githuboptions-gitlaboptions-vprefixedtagname"],
+    ["snapcraft", `{ ...base, base: "core22" }`, "githuboptions-gitlaboptions-vprefixedtagname"],
+  ])("a spread or computed key in %s is reported", (key, value, anchor) => {
+    const result = run(`const base = {}\nconst key = "k"\nmodule.exports = { ${key}: ${value} }\n`, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings).toEqual([
+      expect.stringMatching(new RegExp(`^${key} has a spread or computed key, so migrate-schema cannot read the options it adds; .* See ${CONFIG_CHANGES_URL}#${anchor}$`)),
+    ])
+  })
+
+  test("a warning about another option of the section does not stand for its spread", () => {
+    const result = run(`const base = {}\nmodule.exports = { win: { ...base, signExecutable: process.env.SIGN === "1" } }\n`, "electron-builder.cjs")
+    expect(result.warnings.map(w => w.split(",")[0])).toEqual(["win.signExecutable is not a literal", "win has a spread or computed key"])
+  })
+
+  // the spread of base holds v26 signing options, which only the warning for the spread of mac names
+  test.each<[string, string, string]>([
+    ["mac.universal", `mac: { ...base, mergeASARs: true }`, "#macuniversal"],
+    ["helper-bundle-id", `"helper-bundle-id": "com.x.helper", mac: { ...base }`, "#buildhelper-bundle-id"],
+    ["mac.asar", `mac: { ...base, asarUnpack: ["m/**"] }`, "#asar-options-asar"],
+    ["mac.fileOptions", `mac: { ...base, files: ["dist/**"] }`, "#file-options-fileoptions"],
+  ])("a %s warning that names the spread of mac does not stand for it", (_name, members, anchor) => {
+    const src = `const base = { identity: "X", hardenedRuntime: true }\nmodule.exports = { ${members} }\n`
+    const result = run(src, "electron-builder.cjs")
+    expect(result.code).toBe(src)
+    expect(result.warnings).toEqual([expect.stringContaining(`${CONFIG_CHANGES_URL}${anchor}`), MAC_SECTION_SPREAD])
+    expect(result.warnings[0]).toContain("spread or computed key")
+  })
+
+  test.each<[string, string]>([
+    ["mac.sign", `mac: { ...base, identity: "Developer ID Application: X" }`],
+    ["win.sign", `win: { ...base, signtoolOptions: { certificateFile: "c.pfx" } }`],
+  ])("the %s warning, which links the migration section of the spread, stands for it", (_name, members) => {
+    const result = run(`const base = {}\nmodule.exports = { ${members} }\n`, "electron-builder.cjs")
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain("spread or computed key")
+  })
+})
+
+describe("migrateProgrammaticSource — build() calls", () => {
+  const prelude = `import { build } from "electron-builder"\n`
+
+  test.each<[string, string]>([
+    ["a shorthand config", `const config = {\n  npmRebuild: true,\n}\nawait build({ config })\n`],
+    ["a config declared in a function", `async function main() {\n  const config = {\n    npmRebuild: true,\n  }\n  await build({ config })\n}\nmain()\n`],
+  ])("%s is migrated", (_name, src) => {
+    const result = run(prelude + src, "build.mjs")
+    expect(result.status).toBe("migrated")
+    expect(result.code).toMatch(/nativeModules: \{\s*npmRebuild: true,/)
+  })
+
+  test("every build() call is migrated, and the export with them; changes and warnings name the config", () => {
+    const src = `${prelude}export default {\n  electronCompile: true,\n}\nawait build({ targets: "a", config: {\n  nodeGypRebuild: true,\n} })\nawait build({ targets: "b", config: {\n  linux: { syncDesktopName: false },\n} })\n`
+    const result = run(src, "build.mjs")
+    expect(result.changes.map(c => c.description.split(":")[0])).toEqual(["export at line 2", "build() at line 5", "build() at line 8"])
+    expect(result.warnings).toEqual([expect.stringMatching(/^build\(\) at line 8: linux.syncDesktopName: false/)])
+    expect(result.code).not.toMatch(/electronCompile|nodeGypRebuild: true,\n} \}|syncDesktopName/)
+    expect(run(result.code, "build.mjs").status).toBe("no-op")
+  })
+
+  test("an advisory of several configs is listed once", () => {
+    const config = `{\n  win: { target: "nsis-web" },\n}`
+    expect(run(`${prelude}await build({ config: ${config} })\nawait build({ config: ${config} })\n`, "build.mjs").advisories).toEqual([NSIS_WEB_ADVISORY])
+  })
+
+  test("a config the export and a build() call share is migrated once", () => {
+    const result = run(`${prelude}const config = {\n  npmRebuild: true,\n}\nexport default config\nawait build({ config })\n`, "build.mjs")
+    expect(result.status).toBe("migrated")
+    expect(result.changes).toEqual([{ key: "npmRebuild", description: "moved npmRebuild → nativeModules.npmRebuild" }])
+  })
+
+  test("a build() call that loads a config file names the command that migrates it", () => {
+    const result = run(`${prelude}await build({ config: "electron-builder.yml" })\n`, "build.mjs")
+    expect(result.status).toBe("unsupported")
+    expect(result.unsupportedReason).toBe(
+      'this build() call loads its configuration from "electron-builder.yml"; run electron-builder migrate-schema --config electron-builder.yml'
+    )
+  })
+
+  test("a build() config that is not an object literal is reported next to one that is migrated", () => {
+    const result = run(`${prelude}await build({ config: {\n  npmRebuild: true,\n} })\nawait build({ config: makeConfig() })\n`, "build.mjs")
+    expect(result.status).toBe("migrated")
+    expect(result.warnings).toEqual([
+      "build() at line 5 was not migrated: config is not an object literal — migrate it manually. See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator",
+    ])
+  })
+
+  // the nearest declaration of the name is the one a build() call passes
+  test.each<[string, string]>([
+    ["a declaration without an initializer", `async function main() {\n  let config\n  config = { nodeGypRebuild: true }\n  await build({ config })\n}\n`],
+    ["a destructuring declaration", `async function main() {\n  const { config } = await import("./options.mjs")\n  await build({ config })\n}\n`],
+    ["a parameter", `export async function release(config) {\n  await build({ config })\n}\n`],
+    ["a destructured parameter", `export async function release({ targets, config }) {\n  await build({ targets, config })\n}\n`],
+    ["a for-of variable", `for (const config of [{ nodeGypRebuild: true }]) {\n  await build({ config })\n}\n`],
+    ["a for-in variable", `for (const config in { "electron-builder.yml": true }) {\n  await build({ config })\n}\n`],
+    ["a for variable", `for (let config = { nodeGypRebuild: true }; config != null; config = null) {\n  await build({ config })\n}\n`],
+    ["a catch binding", `try {\n  await main()\n} catch (config) {\n  await build({ config })\n}\n`],
+  ])("a config held in %s of the same name as the exported one is reported as not migrated", (_name, body) => {
+    const result = run(`${prelude}const config = {\n  npmRebuild: true,\n}\nexport default config\n${body}`, "build.mjs")
+    expect(result.changes).toEqual([{ key: "npmRebuild", description: "moved npmRebuild → nativeModules.npmRebuild" }])
+    expect(result.code.endsWith(`export default config\n${body}`)).toBe(true)
+    expect(result.warnings).toEqual([
+      expect.stringMatching(
+        /^build\(\) at line \d+ was not migrated: config references "config", which is not an object literal declared in this file\. See https:\/\/www\.electron\.build\/docs\/migration\/v26-to-v27#step-1-run-the-automated-migrator$/
+      ),
+    ])
+  })
+})
+
+describe("migrateProgrammaticSource — extends", () => {
+  test.each<[string, string[]]>([
+    [`extends: "./base.js"`, ["./base.js"]],
+    [`extends: ["./a.js", base, "./b.yml"]`, ["./a.js", "./b.yml"]],
+    [`extends: base`, []],
+    [`appId: "a"`, []],
+  ])("{ %s } gives %j, also when nothing is migrated", (body, expected) => {
+    const result = run(`const base = "./c.js"\nmodule.exports = { ${body} }\n`, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.extendsSpecs).toEqual(expected)
+  })
+
+  // the build resolves such a value too, and migrate-schema cannot name the file it gives
+  test.each<[string, string]>([
+    [`extends: path.join(__dirname, "base.yml")`, "extends is not a string literal"],
+    ["extends: `./${process.env.BASE}.yml`", "extends is not a string literal"],
+    [`extends: ["./a.yml", base]`, "extends has an entry that is not a string literal"],
+    [`extends: [...bases]`, "extends has an entry that is not a string literal"],
+  ])("{ %s } is reported", (body, subject) => {
+    const result = run(`const path = require("path")\nconst base = "./c.yml"\nconst bases = [base]\nmodule.exports = { ${body}, appId: "a" }\n`, "electron-builder.cjs")
+    expect(result.status).toBe("no-op")
+    expect(result.warnings).toEqual([
+      `${subject}, so migrate-schema cannot tell which config file it names; if that file sets v26 options, run \`electron-builder migrate-schema --config <file>\` for it as well. ` +
+        "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator",
+    ])
+  })
+
+  test.each([`extends: null`, `extends: undefined`, `extends: ["./a.yml", null, undefined]`])("{ %s } is not reported", body => {
+    expect(run(`module.exports = { ${body} }\n`, "electron-builder.cjs").warnings).toEqual([])
   })
 })
