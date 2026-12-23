@@ -42,6 +42,17 @@ exports[`nsis install as SYSTEM > per-machine with a publish configuration: the 
 }
 `;
 
+exports[`nsis install as SYSTEM > per-machine with a publish configuration: the installer copy stays in the SYSTEM profile 2`] = `
+{
+  "afterInstall": [
+    "<SysWOW64 systemprofile>\\AppData\\Local\\eb-nsis-e2e-updatable-updater\\installer.exe",
+  ],
+  "afterUninstall": [
+    "<SysWOW64 systemprofile>\\AppData\\Local\\eb-nsis-e2e-updatable-updater\\installer.exe",
+  ],
+}
+`;
+
 exports[`nsis install as SYSTEM > per-machine: installs into Program Files, is detected, uninstalls 1`] = `
 {
   "win": [
@@ -90,17 +101,6 @@ exports[`nsis install as SYSTEM > per-user (the default) as SYSTEM: installs int
         "size": "@size",
       },
     },
-  ],
-}
-`;
-
-exports[`nsis install as SYSTEM > per-machine with a publish configuration: the installer copy stays in the SYSTEM profile 2`] = `
-{
-  "afterInstall": [
-    "<SysWOW64 systemprofile>\\AppData\\Local\\eb-nsis-e2e-updatable-updater\\installer.exe",
-  ],
-  "afterUninstall": [
-    "<SysWOW64 systemprofile>\\AppData\\Local\\eb-nsis-e2e-updatable-updater\\installer.exe",
   ],
 }
 `;
