@@ -1,5 +1,6 @@
 import { AllPublishOptions, newError } from "builder-util-runtime"
 import { spawn } from "child_process"
+import type { Stats } from "fs"
 import * as path from "path"
 import { AppAdapter } from "./AppAdapter.js"
 import { DownloadUpdateOptions } from "./AppUpdater.js"
@@ -9,7 +10,7 @@ import { archiveFs, extractedApp, extractTarGz, extractTarGzSync, TAR_GZ_UPDATE_
 import { DOWNLOAD_PROGRESS, DownloadExecutorResult, Logger, ResolvedUpdateFileInfo } from "./types.js"
 
 // the install holds the app's app.asar, which Electron's fs would read as an archive, see archiveFs
-const { accessSync, closeSync, constants: fsConstants, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } = archiveFs
+const { accessSync, closeSync, constants: fsConstants, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } = archiveFs
 const { lstat, readdir, rm } = archiveFs.promises
 
 /**
@@ -53,7 +54,8 @@ const STALE_STAGING_MS = 10 * 60 * 1000
  * the extracted app to the install. When the second rename fails, the first one is undone, so the installed version still starts. The
  * helper deletes nothing of the user's: the updater removed its own `<install>.old` before, so one that exists now is not touched. Exit
  * codes: 3 the app did not exit in time, 4 `<install>.old` exists, 5 the install cannot be moved aside, 6 the update cannot be moved into
- * place (rolled back), 7 the rollback failed too. The app removes `<install>.old` and stale staging directories at its next start.
+ * place (rolled back), 7 the rollback failed too. After 4, 5 and 6 it relaunches the installed version, and after 3 to 6 it removes the
+ * staging directory. After 7 it leaves everything as it is: the installed version is in `<install>.old`. The app removes `<install>.old` and stale staging directories at its next start.
  * @internal
  */
 export const TAR_GZ_SWAP_SCRIPT = `
@@ -67,25 +69,33 @@ start_app() {
     exec "$@" </dev/null >/dev/null 2>&1
   ) &
 }
+# the installed version is in place: remove the update, and give the user their app back
+not_installed() {
+  status=$1
+  shift
+  rm -rf -- "$staging"
+  if [ "$relaunch" = 1 ]; then start_app "$install/$executable" "$@"; fi
+  exit "$status"
+}
 deadline=$(( $(date +%s) + timeout ))
 while kill -0 "$pid" 2>/dev/null; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
     log "the app (pid $pid) did not exit within $timeout seconds: the update is not installed"
+    rm -rf -- "$staging"
     exit 3
   fi
   sleep 0.2 2>/dev/null || sleep 1
 done
 if [ -e "$old" ] || [ -L "$old" ]; then
   log "$old exists: the update is not installed"
-  exit 4
+  not_installed 4 "$@"
 fi
 marker="$install/${REPLACED_MARKER}"
 if ! ( : > "$marker" ) || ! mv -- "$install" "$old"; then
   rm -f -- "$marker"
   log "cannot move $install aside: the update is not installed"
-  exit 5
+  not_installed 5 "$@"
 fi
-status=0
 if [ -e "$install" ] || [ -L "$install" ] || ! mv -- "$staged" "$install"; then
   log "cannot move the update into $install: rolling back"
   if [ -e "$install" ] || [ -L "$install" ] || ! mv -- "$old" "$install"; then
@@ -93,18 +103,10 @@ if [ -e "$install" ] || [ -L "$install" ] || ! mv -- "$staged" "$install"; then
     exit 7
   fi
   rm -f -- "$marker"
-  status=6
-else
-  rmdir -- "$staging" 2>/dev/null
+  not_installed 6 "$@"
 fi
-if [ "$relaunch" = 1 ]; then
-  if [ "$status" = 0 ]; then
-    start_app "$install/$executable" "$@" --updated
-  else
-    start_app "$install/$executable" "$@"
-  fi
-fi
-exit $status
+rmdir -- "$staging" 2>/dev/null
+if [ "$relaunch" = 1 ]; then start_app "$install/$executable" "$@" --updated; fi
 `
 
 /** The prefix of the staging directories next to the install `installRoot`. */
@@ -133,7 +135,10 @@ export function resolveTarGzInstallRoot(executable: string): string {
 /**
  * Why the install `installRoot` cannot be replaced by the current user, or `null` when it can: the update is extracted next to it and
  * swapped in with renames, which needs write access to its parent directory. An install the user cannot write to (an administrator's
- * `/opt` folder, a read-only mount) should be a deb, rpm or pacman package.
+ * `/opt` folder, a read-only mount) should be a deb, rpm or pacman package. Also refused, because the renames would fail or not be safe:
+ * - a parent that everyone can write to (`/tmp`): between the two renames, another user could put a folder of their own in the install's place;
+ * - an install of another user (one that was extracted or updated with `sudo`): its previous version could not be removed;
+ * - an install that is a mount point (a container volume), which cannot be renamed.
  * @internal
  */
 export function tarGzInstallAccessError(installRoot: string): Error | null {
@@ -150,7 +155,49 @@ export function tarGzInstallAccessError(installRoot: string): Error | null {
       "ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE"
     )
   }
+  const refuse = (reason: string, code: string) => newError(`The tar.gz install of the app in ${installRoot} cannot be updated: ${reason}. See ${TAR_GZ_UPDATE_DOCS}`, code)
+  let install: Stats
+  let parentStats: Stats
+  try {
+    install = statSync(installRoot)
+    parentStats = statSync(parent)
+  } catch (e: unknown) {
+    return refuse(`it cannot be read (${e instanceof Error ? e.message : String(e)})`, "ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE")
+  }
+  if ((parentStats.mode & 0o002) !== 0) {
+    return refuse(
+      `every user can write to ${parent}, so another user could replace the app during the update. Move the app into a folder that only its user can write to`,
+      "ERR_UPDATER_TAR_GZ_INSTALL_SHARED_FOLDER"
+    )
+  }
+  if (install.uid !== process.getuid?.()) {
+    return refuse(
+      `it belongs to another user (uid ${install.uid}), so its files could not be removed. Extract it again as the user who runs the app, without sudo`,
+      "ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE"
+    )
+  }
+  if (install.dev !== parentStats.dev) {
+    return refuse("it is a mount point, which cannot be replaced", "ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE")
+  }
   return null
+}
+
+/**
+ * Why an update would leave an app that does not start, or `null`: where the system does not let users create namespaces (as Ubuntu 24.04
+ * does by default), Chromium needs `chrome-sandbox` to belong to root with the setuid bit, which someone set by hand after the archive was
+ * extracted. The update, extracted by the user, cannot have either.
+ * @internal
+ */
+export function tarGzSandboxError(installRoot: string): Error | null {
+  const helper = lstatSync(path.join(installRoot, "chrome-sandbox"), { throwIfNoEntry: false })
+  if (helper == null || helper.uid !== 0 || (helper.mode & 0o4000) === 0) {
+    return null
+  }
+  return newError(
+    `The tar.gz install of the app in ${installRoot} cannot be updated: its chrome-sandbox belongs to root and has the setuid bit, which the update would not have, so the ` +
+      `updated app would not start on this system. Install the new version by hand and set up its chrome-sandbox again, or use the deb, rpm or pacman package. See ${TAR_GZ_UPDATE_DOCS}`,
+    "ERR_UPDATER_TAR_GZ_SETUID_SANDBOX"
+  )
 }
 
 /** The paths {@link PACKAGE_FILES} lists, or `null` without a valid list. */
@@ -320,7 +367,7 @@ export class TarGzUpdater extends BaseUpdater {
     } catch (e: unknown) {
       return { error: e instanceof Error ? e : new Error(String(e)) }
     }
-    const error = tarGzInstallAccessError(installRoot) ?? tarGzInstallContentError(installRoot) ?? previousVersionError(installRoot)
+    const error = tarGzInstallAccessError(installRoot) ?? tarGzSandboxError(installRoot) ?? tarGzInstallContentError(installRoot) ?? previousVersionError(installRoot)
     return error == null ? { installRoot } : { error }
   }
 

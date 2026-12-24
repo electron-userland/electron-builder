@@ -2,6 +2,7 @@ import { afterEach, vi } from "vitest"
 import * as childProcess from "child_process"
 import { spawn, spawnSync } from "child_process"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
+import { ELF_MACHINES } from "electron-updater/src/elf"
 import { extractedApp, extractTarGz, extractTarGzSync, TarGzLimits } from "electron-updater/src/tarGzExtractor"
 import {
   removeTarGzUpdateLeftovers,
@@ -10,8 +11,9 @@ import {
   TarGzUpdater,
   tarGzInstallAccessError,
   tarGzInstallContentError,
+  tarGzSandboxError,
 } from "electron-updater/src/TarGzUpdater"
-import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, utimes, writeFile } from "fs/promises"
+import { chmod, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, utimes, writeFile } from "fs/promises"
 import * as fs from "fs"
 import { existsSync } from "fs"
 import * as path from "path"
@@ -21,7 +23,16 @@ import { gzipSync } from "zlib"
 // a file is opened, and the updater tests see how the swap helper is started
 vi.mock("fs", async importOriginal => {
   const actual = await importOriginal<typeof import("fs")>()
-  return { ...actual, accessSync: vi.fn(actual.accessSync), openSync: vi.fn(actual.openSync), renameSync: vi.fn(actual.renameSync) }
+  return {
+    ...actual,
+    accessSync: vi.fn(actual.accessSync),
+    closeSync: vi.fn(actual.closeSync),
+    openSync: vi.fn(actual.openSync),
+    renameSync: vi.fn(actual.renameSync),
+    statSync: vi.fn(actual.statSync),
+    lstatSync: vi.fn(actual.lstatSync),
+    fsyncSync: vi.fn(actual.fsyncSync),
+  }
 })
 vi.mock("child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("child_process")>()
@@ -48,6 +59,14 @@ async function newDir(tmpDir: TmpDirFixture, prefix: string): Promise<string> {
   const dir = await tmpDir.getTempDir({ prefix })
   await mkdir(dir, { recursive: true })
   return dir
+}
+
+/** The header of a little-endian ELF executable for `machine`. */
+function elf(machine: number): Buffer {
+  const header = Buffer.alloc(64)
+  header.write("\x7fELF\x02\x01", "latin1")
+  header.writeUInt16LE(machine, 18)
+  return header
 }
 
 function octal(value: number, length: number): string {
@@ -254,6 +273,98 @@ describe.ifLinux("TarGzUpdater extraction", () => {
     expect(await readFile(path.join(staging, "app", "read-only", "file"), "utf8")).toBe("x")
     // owner rwx stays, so that the next update can move and remove the install
     expect((await stat(path.join(staging, "app", "read-only"))).mode & 0o777).toBe(0o755)
+  })
+
+  it("gives neither the group nor others write access", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "app/", type: "5", mode: 0o777 },
+        { name: "app/TestApp", data: "x", mode: 0o777 },
+      ])
+    )
+    extractTarGzSync(file, staging)
+    expect((await stat(path.join(staging, "app"))).mode & 0o7777).toBe(0o755)
+    expect((await stat(path.join(staging, "app", "TestApp"))).mode & 0o7777).toBe(0o755)
+  })
+
+  it("writes every file and directory to the disk", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "app/empty", data: "" },
+        { name: "app/dir/", type: "5", mode: 0o755 },
+        { name: "app/dir/file", data: "x" },
+      ])
+    )
+    const synced: Array<string> = []
+    const real = vi.mocked(fs.fsyncSync).getMockImplementation()
+    vi.mocked(fs.fsyncSync).mockImplementation(fd => {
+      synced.push(path.relative(staging, fs.readlinkSync(`/proc/self/fd/${fd}`)))
+      real?.(fd)
+    })
+    extractTarGzSync(file, staging)
+    vi.mocked(fs.fsyncSync).mockReset()
+    expect(synced.sort()).toEqual(["", "app", "app/dir", "app/dir/file", "app/empty"])
+  })
+
+  it("takes a link with a long name and a long target from GNU headers in either order", async ({ tmpDir, expect }) => {
+    const name = "n".repeat(130)
+    const target = "t".repeat(130)
+    const long = (type: string, data: string): TarEntry => ({ name: "././@LongLink", type, data: `${data}\0` })
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        long("K", target),
+        long("L", `app/a${name}`),
+        { name: `app/a${name}`.substring(0, 100), type: "2", linkname: target.substring(0, 100) },
+        long("L", `app/b${name}`),
+        long("K", target),
+        { name: `app/b${name}`.substring(0, 100), type: "2", linkname: target.substring(0, 100) },
+        // a global header does not take the name either
+        { name: "pax", type: "x", data: paxRecord("path", "app/pax") },
+        { name: "global", type: "g", data: paxRecord("comment", "x") },
+        { name: "short", data: "" },
+      ])
+    )
+    extractTarGzSync(file, staging)
+    expect(await readlink(path.join(staging, "app", `a${name}`))).toBe(target)
+    expect(await readlink(path.join(staging, "app", `b${name}`))).toBe(target)
+    expect(await readdir(path.join(staging, "app"))).toContain("pax")
+  })
+
+  it.for([
+    { name: "an entry name", entry: { name: `${"d/".repeat(128)}f`, data: "" } },
+    { name: "a link target", entry: { name: "app/link", type: "2", linkname: "x" }, linkpath: "d/".repeat(128) },
+  ])("rejects $name of too many segments", async ({ entry, linkpath }, { tmpDir, expect }) => {
+    const header: Array<TarEntry> = [{ name: "pax", type: "x", data: linkpath == null ? paxRecord("path", entry.name) : paxRecord("linkpath", linkpath) }]
+    const { staging, file } = await layout(tmpDir, tarOf([...header, { ...entry, name: entry.name.substring(0, 100) }]))
+    expect(() => extractTarGzSync(file, staging)).toThrow(/more than 128 segments/)
+  })
+
+  it("counts directories that no entry creates", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "a/b/c/file", data: "" }]))
+    expect(() => extractTarGzSync(file, staging, { maxSize: 1024 * 1024, maxEntries: 3 })).toThrow(/more than 3 entries/)
+  })
+
+  it('rejects a link with a ".." below a path that does not exist yet', async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(
+      tmpDir,
+      tarOf([
+        { name: "app/", type: "5", mode: 0o755 },
+        { name: "app/link", type: "2", linkname: "missing/../inside" },
+      ])
+    )
+    expect(() => extractTarGzSync(file, staging)).toThrow(/below a path that does not exist/)
+  })
+
+  it("closes the file of a truncated archive once", async ({ tmpDir, expect }) => {
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "app/file", data: "x".repeat(2000) }]).subarray(0, 1024))
+    const closeSync = vi.mocked(fs.closeSync)
+    closeSync.mockClear()
+    expect(() => extractTarGzSync(file, staging)).toThrow(/truncated/)
+    const closed = closeSync.mock.results.filter(it => it.type === "throw")
+    expect(closed).toEqual([])
   })
 
   it("rejects a hard link to a file outside the staging directory", async ({ tmpDir, expect }) => {
@@ -536,7 +647,7 @@ describe.ifLinux("TarGzUpdater extraction", () => {
       tmpDir,
       tarOf([
         { name: "app/", type: "5", mode: 0o755 },
-        { name: "app/TestApp", data: "not executable", mode: 0o644 },
+        { name: "app/TestApp", data: "#!/bin/sh\n", mode: 0o644 },
         { name: "app/Linked", type: "2", linkname: "TestApp" },
       ])
     )
@@ -549,14 +660,37 @@ describe.ifLinux("TarGzUpdater extraction", () => {
     expect(extractedApp(staging, "TestApp")).toBe(path.join(staging, "app"))
   })
 
+  it.for([
+    { name: "an ELF executable for this machine", content: elf(ELF_MACHINES[process.arch] ?? 0), error: null },
+    { name: "an ELF executable for another architecture", content: elf(0xffff), error: "is for another architecture" },
+    { name: "a script", content: Buffer.from("#!/bin/sh\n"), error: null },
+    { name: "neither", content: Buffer.from("not an executable file"), error: "is neither an ELF executable nor a script" },
+    { name: "an empty file", content: Buffer.alloc(0), error: "is neither an ELF executable nor a script" },
+  ])("the app's executable is $name", async ({ content, error }, { tmpDir, expect }) => {
+    const dir = await newDir(tmpDir, "tar-gz-elf")
+    await writeFile(path.join(dir, "TestApp"), content, { mode: 0o755 })
+    await writeFile(path.join(dir, "other"), "")
+    if (error == null) {
+      expect(extractedApp(dir, "TestApp")).toBe(dir)
+    } else {
+      expect(() => extractedApp(dir, "TestApp")).toThrow(expect.objectContaining({ code: "ERR_UPDATER_INVALID_UPDATE_FILE", message: expect.stringContaining(error) }))
+    }
+  })
+
   it("takes the extraction directory as the app when the files are at the top level", async ({ tmpDir, expect }) => {
-    const { staging, file } = await layout(tmpDir, tarOf([{ name: "TestApp", data: "x", mode: 0o755 }]))
+    const { staging, file } = await layout(tmpDir, tarOf([{ name: "TestApp", data: "#!/bin/sh\n", mode: 0o755 }]))
     extractTarGzSync(file, staging)
     expect(extractedApp(staging, "TestApp")).toBe(staging)
   })
 })
 
 const MARKER = ".electron-updater-replaced"
+
+/** Makes `stat` report `file` with `stats` instead of its own, which only root could give it. */
+function changeStats(stat: any, file: string, stats: Partial<fs.Stats>): void {
+  const real = stat.getMockImplementation()
+  stat.mockImplementation((it: any, options: any) => (it === file ? Object.assign(real(it, options), stats) : real(it, options)))
+}
 
 /** Fills `root` as the archive of the installed version does: an executable, a link and the list of everything the archive holds. */
 async function writeApp(root: string): Promise<void> {
@@ -637,6 +771,7 @@ describe.ifLinux("TarGzUpdater install directory", () => {
 
   it("can be updated when its parent is writable", async ({ tmpDir, expect }) => {
     const dir = await newDir(tmpDir, "tar-gz-writable")
+    await mkdir(path.join(dir, "TestApp"))
     expect(tarGzInstallAccessError(path.join(dir, "TestApp"))).toBeNull()
   })
 
@@ -651,6 +786,43 @@ describe.ifLinux("TarGzUpdater install directory", () => {
         message: expect.stringContaining("https://www.electron.build/docs/features/auto-update#linux-targz"),
       })
     )
+  })
+
+  it("cannot be updated in a folder that every user can write to", async ({ tmpDir, expect }) => {
+    const dir = await newDir(tmpDir, "tar-gz-shared")
+    await mkdir(path.join(dir, "TestApp"))
+    // as /tmp: the sticky bit does not protect a name that is free for a moment
+    await chmod(dir, 0o1777)
+    expect(tarGzInstallAccessError(path.join(dir, "TestApp"))).toEqual(expect.objectContaining({ code: "ERR_UPDATER_TAR_GZ_INSTALL_SHARED_FOLDER" }))
+  })
+
+  it.for([
+    { name: "that belongs to another user", stats: { uid: (process.getuid?.() ?? 0) + 1 }, message: "belongs to another user" },
+    { name: "that is a mount point", stats: { dev: -1 }, message: "mount point" },
+  ])("cannot be updated in an install $name", async ({ stats, message }, { tmpDir, expect }) => {
+    const install = path.join(await newDir(tmpDir, "tar-gz-foreign"), "TestApp")
+    await mkdir(install)
+    changeStats(vi.mocked(fs.statSync), install, stats)
+    const error = tarGzInstallAccessError(install)
+    vi.mocked(fs.statSync).mockReset()
+    expect(error).toEqual(expect.objectContaining({ code: "ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE", message: expect.stringContaining(message) }))
+  })
+
+  it.for([
+    { name: "root's with the setuid bit", stats: { uid: 0, mode: 0o104755 }, refused: true },
+    { name: "root's without it", stats: { uid: 0, mode: 0o100755 }, refused: false },
+    { name: "the user's", stats: { uid: 1000, mode: 0o104755 }, refused: false },
+    { name: "missing", stats: null, refused: false },
+  ])("a chrome-sandbox that is $name: refused = $refused", async ({ stats, refused }, { tmpDir, expect }) => {
+    const install = await newDir(tmpDir, "tar-gz-sandbox")
+    const helper = path.join(install, "chrome-sandbox")
+    if (stats != null) {
+      await writeFile(helper, "")
+      changeStats(vi.mocked(fs.lstatSync), helper, stats)
+    }
+    const error = tarGzSandboxError(install)
+    vi.mocked(fs.lstatSync).mockReset()
+    expect(error).toEqual(refused ? expect.objectContaining({ code: "ERR_UPDATER_TAR_GZ_SETUID_SANDBOX" }) : null)
   })
 
   // root may write to any directory
@@ -853,12 +1025,15 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect(await waitFor(launched)).toBe(false)
   })
 
-  it("changes nothing when <install>.old exists", async ({ tmpDir, expect }) => {
-    const { install, staging, staged, version } = await swapLayout(tmpDir)
+  it("changes nothing and relaunches the installed version when <install>.old exists", async ({ tmpDir, expect }) => {
+    const { install, staging, staged, launched, version } = await swapLayout(tmpDir)
     await mkdir(`${install}.old`)
     await writeFile(path.join(`${install}.old`, "version"), "mine")
-    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: false })
+    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: true })
     expect(result.status).toBe(4)
+    expect(existsSync(staging)).toBe(false)
+    expect(await waitFor(launched)).toBe(true)
+    expect((await readFile(launched, "utf8")).trim()).toBe("old --no-sandbox a b")
     expect(result.stderr).toContain(`${install}.old exists`)
     expect(await version(`${install}.old`)).toBe("mine")
     expect(await version(install)).toBe("old")
@@ -876,7 +1051,7 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
       app.kill()
     }
     expect(await version(install)).toBe("old")
-    expect(await version(staged)).toBe("new")
+    expect(existsSync(staging)).toBe(false)
     expect(existsSync(`${install}.old`)).toBe(false)
   })
 
@@ -919,19 +1094,20 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
   })
 
   it("changes nothing when the install cannot be moved aside", async ({ tmpDir, expect }) => {
-    const { dir, staging, staged, version } = await swapLayout(tmpDir)
+    const { dir, staging, staged } = await swapLayout(tmpDir)
     const result = await runSwap({ pid: exitedPid(), install: path.join(dir, "missing"), staged, staging, relaunch: false })
     expect(result.status).toBe(5)
-    expect(await version(staged)).toBe("new")
-    expect((await lstat(staging)).isDirectory()).toBe(true)
+    expect(existsSync(staging)).toBe(false)
   })
 
-  it("leaves no marker in an install that it cannot move aside", async ({ tmpDir, expect }) => {
-    const { install, staging, staged, version } = await swapLayout(tmpDir)
-    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: false, binDir: await mvWrapper(tmpDir, "exit 1") })
+  it("relaunches an install that it cannot move aside, without the marker", async ({ tmpDir, expect }) => {
+    const { install, staging, staged, launched, version } = await swapLayout(tmpDir)
+    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: true, binDir: await mvWrapper(tmpDir, "exit 1") })
     expect(result.status).toBe(5)
     expect(await version(install)).toBe("old")
     expect(existsSync(path.join(install, MARKER))).toBe(false)
+    expect(await waitFor(launched)).toBe(true)
+    expect((await readFile(launched, "utf8")).trim()).toBe("old --no-sandbox a b")
   })
 })
 
@@ -943,6 +1119,7 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
     vi.unstubAllEnvs()
     // also drops a captureSpawn that no install used
     vi.mocked(childProcess.spawn).mockReset()
+    vi.mocked(fs.lstatSync).mockReset()
     vi.mocked(fs.accessSync).mockImplementation((file, mode) => realAccessSync?.(file, mode))
   })
 
@@ -1040,6 +1217,14 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
       code: "ERR_UPDATER_TAR_GZ_INSTALL_HAS_OTHER_FILES",
     },
     { name: "<install>.old is not the updater's", prepare: (installRoot: string) => mkdir(`${installRoot}.old`), code: "ERR_UPDATER_TAR_GZ_PREVIOUS_VERSION_KEPT" },
+    {
+      name: "the update would lose the setuid chrome-sandbox",
+      prepare: async (installRoot: string) => {
+        await writeFile(path.join(installRoot, "chrome-sandbox"), "")
+        changeStats(vi.mocked(fs.lstatSync), path.join(installRoot, "chrome-sandbox"), { uid: 0, mode: 0o104755 })
+      },
+      code: "ERR_UPDATER_TAR_GZ_SETUID_SANDBOX",
+    },
   ])("neither downloads nor installs an update when $name", async ({ prepare, code }, { tmpDir, expect }) => {
     const { dir, installRoot } = await install(tmpDir)
     const updater = await updaterWithUpdate(dir, tarOf(APP))

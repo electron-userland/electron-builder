@@ -5,6 +5,7 @@ import { createRequire } from "node:module"
 import * as path from "path"
 import { kMaxLength } from "buffer"
 import { createGunzip, gunzipSync } from "zlib"
+import { ELF_HEADER_SIZE, ELF_MACHINES, elfMachine } from "./elf.js"
 
 // import.meta is empty when a bundler inlines this module into a CommonJS bundle
 const require = createRequire(import.meta.url ?? process.execPath)
@@ -37,10 +38,12 @@ const {
   constants: fsConstants,
   createReadStream,
   fchmodSync,
+  fsyncSync,
   linkSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -56,6 +59,13 @@ export const TAR_GZ_UPDATE_DOCS = "https://www.electron.build/docs/features/auto
 const BLOCK_SIZE = 512
 /** A pax extended header or a GNU long name is read into memory: a few KiB in practice, this is far above any real one. */
 const MAX_METADATA_SIZE = 1024 * 1024
+/**
+ * The permissions an archive can give a file or directory: never write access for the group or others, which an archive that was built with
+ * loose permissions would otherwise hand out, whatever the user's umask is.
+ */
+const MODE_MASK = 0o755
+/** How many segments an entry name or a link target can have: each one is resolved for every entry, so deep paths would take hours. */
+const MAX_PATH_SEGMENTS = 128
 
 /**
  * How large the content of an update archive may be once decompressed, in bytes, and how many entries it may have: far above any Electron
@@ -162,6 +172,24 @@ function parsePax(data: Buffer, overrides: EntryOverrides): void {
   }
 }
 
+/** Writes what was written to `file` to the disk, so that a power loss right after the swap does not leave an install of empty files. */
+function closeSynced(fd: number): void {
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Like {@link closeSynced} for the entries of a directory. Best effort: not every file system can sync a directory. */
+function syncDirectory(dir: string): void {
+  try {
+    closeSynced(openSync(dir, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW))
+  } catch {
+    // the files themselves are synced
+  }
+}
+
 function isWithin(root: string, file: string): boolean {
   return file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
 }
@@ -189,9 +217,11 @@ function lstatOrNull(file: string): Stats | null {
  *   leaves the app and comes back by its name in the staging directory leads elsewhere once the app is renamed to the install;
  * - a hard link must name a regular file that resolves inside the directory;
  * - device files, FIFOs and other special entries are rejected;
- * - file and directory modes keep their permission bits only: no setuid, setgid or sticky bit;
- * - an archive with more than {@link TarGzLimits.maxEntries} entries is rejected (the size limit is applied by the decompression, see
- *   {@link extractTarGz}).
+ * - file and directory modes keep only {@link MODE_MASK}: no setuid, setgid or sticky bit, and no write access for the group or others;
+ * - an archive with more than {@link TarGzLimits.maxEntries} entries, counting directories that no entry creates, or with paths of more
+ *   than {@link MAX_PATH_SEGMENTS} segments is rejected (the size limit is applied by the decompression, see {@link extractTarGz}).
+ *
+ * Every file and directory is on the disk when {@link end} returns.
  *
  * Fed with {@link write} and {@link end}; synchronous, so that both the install on quit (which cannot wait) and the asynchronous
  * install can use it.
@@ -205,6 +235,7 @@ export class TarExtractor {
   private zeroBlocks = 0
   private entries = 0
   private readonly directoryModes = new Map<string, number>()
+  private readonly directories: Array<string> = []
   private readonly links: Array<string> = []
 
   /** @param root an existing, empty directory */
@@ -242,8 +273,9 @@ export class TarExtractor {
           state.remaining -= length
           offset += length
           if (state.remaining === 0) {
-            closeSync(state.fd)
+            // first: a file that fails to close is not closed again by abort
             this.state = state.padding === 0 ? HEADER : { kind: "skip", remaining: state.padding }
+            closeSynced(state.fd)
           }
           break
         }
@@ -274,9 +306,6 @@ export class TarExtractor {
   /** Checks that the archive ended where an archive can end, sets the directory modes and verifies the symbolic links. */
   end(): void {
     const state = this.state
-    if (state.kind === "file") {
-      closeSync(state.fd)
-    }
     // GNU tar ends an archive with two zero blocks, some writers with one; an archive cut in the middle of an entry is truncated
     if (state.kind !== "end" && !(state.kind === "header" && this.headerLength === 0 && this.zeroBlocks <= 1 && Object.keys(this.overrides).length === 0)) {
       throw invalidArchive("the archive is truncated")
@@ -290,10 +319,13 @@ export class TarExtractor {
       // owner rwx stays, so that the install can be replaced and removed by the next update
       const fd = openSync(dir, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW)
       try {
-        fchmodSync(fd, (mode & 0o777) | 0o700)
+        fchmodSync(fd, (mode & MODE_MASK) | 0o700)
       } finally {
         closeSync(fd)
       }
+    }
+    for (const dir of [...this.directories, this.rootReal]) {
+      syncDirectory(dir)
     }
   }
 
@@ -321,10 +353,7 @@ export class TarExtractor {
     if (this.zeroBlocks !== 0) {
       throw invalidArchive("an entry follows an end-of-archive block")
     }
-    this.entries++
-    if (this.entries > this.maxEntries) {
-      throw invalidArchive(`it has more than ${this.maxEntries} entries`)
-    }
+    this.countEntry()
 
     let checksum = 0
     for (let i = 0; i < BLOCK_SIZE; i++) {
@@ -338,16 +367,33 @@ export class TarExtractor {
     // POSIX ustar ("ustar\0") splits long names into a prefix; the GNU format ("ustar ") has other fields there
     const prefix = magic === "ustar\0" ? readString(block, 345, 155) : ""
     const name = readString(block, 0, 100)
-    const overrides = this.overrides
-    this.overrides = {}
+    const type = String.fromCharCode(block[156])
+    // a header that describes the next entry leaves what others said about it: GNU tar writes a long link name and a long name in a row
+    const isEntry = !["x", "g", "L", "K"].includes(type)
+    const overrides = isEntry ? this.overrides : {}
+    if (isEntry) {
+      this.overrides = {}
+    }
     const header: EntryHeader = {
       name: overrides.path ?? (prefix.length === 0 ? name : `${prefix}/${name}`),
       mode: readNumber(block, 100, 8),
       size: overrides.size ?? readNumber(block, 124, 12),
-      type: String.fromCharCode(block[156]),
+      type,
       linkname: overrides.linkpath ?? readString(block, 157, 100),
     }
     this.readEntry(header)
+  }
+
+  private countEntry(): void {
+    this.entries++
+    if (this.entries > this.maxEntries) {
+      throw invalidArchive(`it has more than ${this.maxEntries} entries`)
+    }
+  }
+
+  private createDirectory(dir: string, mode: number): void {
+    mkdirSync(dir, { mode })
+    this.directories.push(dir)
   }
 
   private readEntry(header: EntryHeader): void {
@@ -422,6 +468,9 @@ export class TarExtractor {
     if (segments.includes("..")) {
       throw invalidArchive(`the entry ${JSON.stringify(name)} has a ".." segment`)
     }
+    if (segments.length > MAX_PATH_SEGMENTS) {
+      throw invalidArchive(`an entry has a path of more than ${MAX_PATH_SEGMENTS} segments`)
+    }
     return segments.length === 0 ? null : segments
   }
 
@@ -453,7 +502,8 @@ export class TarExtractor {
       const next = path.join(parent, segment)
       const stats = lstatOrNull(next)
       if (stats == null) {
-        mkdirSync(next, { mode: 0o755 })
+        this.countEntry()
+        this.createDirectory(next, 0o755)
         parent = next
         continue
       }
@@ -481,13 +531,13 @@ export class TarExtractor {
     // O_EXCL: fails on anything that appeared at the path since prepareWrite, and O_CREAT | O_EXCL never follows a symbolic link (POSIX)
     const fd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
     try {
-      fchmodSync(fd, header.mode & 0o777)
+      fchmodSync(fd, header.mode & MODE_MASK)
     } catch (e: any) {
       closeSync(fd)
       throw e
     }
     if (header.size === 0) {
-      closeSync(fd)
+      closeSynced(fd)
       this.state = HEADER
       return
     }
@@ -503,7 +553,7 @@ export class TarExtractor {
     const dir = path.join(this.resolveParent(header.name, segments), segments[segments.length - 1])
     const existing = lstatOrNull(dir)
     if (existing == null) {
-      mkdirSync(dir, { mode: 0o700 })
+      this.createDirectory(dir, 0o700)
     } else if (!existing.isDirectory()) {
       // a symbolic link too: the directory's entries would be written where it points
       throw invalidArchive(`the directory entry ${JSON.stringify(header.name)} replaces a file or a link`)
@@ -515,6 +565,9 @@ export class TarExtractor {
     const linkname = header.linkname
     if (linkname.length === 0 || linkname.includes("\0") || path.isAbsolute(linkname)) {
       throw invalidArchive(`the symbolic link ${JSON.stringify(header.name)} points to ${JSON.stringify(linkname)}, outside the update`)
+    }
+    if (linkname.split("/").length > MAX_PATH_SEGMENTS) {
+      throw invalidArchive(`a symbolic link has a target of more than ${MAX_PATH_SEGMENTS} segments`)
     }
     const target = this.prepareWrite(header.name)
     const resolved = path.resolve(path.dirname(target), linkname)
@@ -547,7 +600,8 @@ export class TarExtractor {
   /**
    * Follows the symbolic link `link` one segment of its target at a time, as the kernel resolves it, and requires every step to stay inside
    * `appRoot`: a `..` is applied to the real directory reached so far (not to the text of the target), a link on the way is replaced by
-   * its real path, and the rest of a target below a path that does not exist (a dangling link) is checked as text. So a link cannot
+   * its real path, and the rest of a target below a path that does not exist (a dangling link) is checked as text, without a `..`, which
+   * would apply to whatever is created there later. So a link cannot
    * leave the app, even to come back to it by its name in the staging directory, which the install does not have.
    */
   private verifyLink(appRoot: string, link: string): void {
@@ -564,6 +618,9 @@ export class TarExtractor {
         continue
       }
       if (segment === "..") {
+        if (!exists) {
+          throw invalidArchive(`the symbolic link ${path.relative(this.rootReal, link)} has a ".." below a path that does not exist (its target is ${JSON.stringify(target)})`)
+        }
         current = path.dirname(current)
       } else {
         current = path.join(current, segment)
@@ -603,9 +660,30 @@ function appRootOf(dir: string): string {
   return dir
 }
 
+/** Why the executable `file` does not run on this machine, or `null`: neither an ELF executable for the arch of the app nor a script. */
+function executableError(file: string): string | null {
+  const header = Buffer.alloc(ELF_HEADER_SIZE)
+  const fd = openSync(file, "r")
+  let length: number
+  try {
+    length = readSync(fd, header, 0, header.length, 0)
+  } finally {
+    closeSync(fd)
+  }
+  if (header.toString("latin1", 0, 2) === "#!") {
+    return null
+  }
+  const machine = length < header.length ? null : elfMachine(header)
+  if (machine == null) {
+    return "is neither an ELF executable nor a script"
+  }
+  const expected = ELF_MACHINES[process.arch]
+  return expected == null || machine === expected ? null : `is for another architecture (ELF machine ${machine}), not for ${process.arch} (ELF machine ${expected})`
+}
+
 /**
  * The app in an extracted archive (see {@link appRootOf}). It must hold the app's executable `executableName`
- * as an executable file, or the install would be replaced by something that does not start.
+ * as an executable file for this machine, or the install would be replaced by something that does not start.
  */
 export function extractedApp(dir: string, executableName: string): string {
   const appDir = appRootOf(dir)
@@ -619,6 +697,10 @@ export function extractedApp(dir: string, executableName: string): string {
   }
   if (!isExecutable) {
     throw invalidArchive(`it does not contain the app's executable ${executableName} as an executable file at its top level`)
+  }
+  const notRunnable = executableError(executable)
+  if (notRunnable != null) {
+    throw invalidArchive(`the app's executable ${executableName} ${notRunnable}`)
   }
   return appDir
 }

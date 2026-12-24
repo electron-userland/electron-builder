@@ -5,10 +5,11 @@ import { copyFiles, getFileMatchers } from "../fileMatcher.js"
 import { PlatformPackager, trackPackWork } from "../platformPackager.js"
 import { archive, ReplacedTarEntries, shouldPreserveSymlinks, tar } from "./archive.js"
 import { appendBlockmap, createBlockmap } from "./differentialUpdateInfoBuilder.js"
+import { hashFile } from "../util/hash.js"
 import { getTrustedSourceRoots } from "../util/trustedSourceRoots.js"
 import { getPackAppUpdatePublishConfiguration, writeAppUpdateYaml } from "../publish/PublishManager.js"
 import _fsExtra from "fs-extra"
-const { mkdir, outputFile } = _fsExtra
+const { mkdir, outputFile, stat } = _fsExtra
 
 export class ArchiveTarget extends Target {
   readonly options: TargetSpecificOptions
@@ -65,6 +66,10 @@ export class ArchiveTarget extends Target {
           archiveToolset: packager.config.toolsets?.archive,
           buildResourcesDir: packager.buildResourcesDir,
         })
+        if (replacedEntries != null) {
+          // with a size, electron-updater stops a download that gets larger than the archive
+          updateInfo = { sha512: await hashFile(artifactPath), size: (await stat(artifactPath)).size }
+        }
       } else {
         let withoutDir = !isMac
         let dirToArchive = appOutDir
