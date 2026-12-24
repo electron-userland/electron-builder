@@ -36,28 +36,6 @@ function installerVersionMismatch(reason: string, expected: string): Error {
   )
 }
 
-/**
- * Reads what a function assigned to the deprecated `verifyUpdateCodeSignature` / `_verifyUpdateCodeSignature` resolved, with the contract
- * of electron-updater 6: `null` or `undefined` when the file is verified, else the failure message (any string, the empty one included).
- * A function written for the current contract may resolve a `VerifyUpdateFileResult` instead. Anything else is a failure.
- */
-export function legacyVerifyUpdateFileResult(result: unknown): VerifyUpdateFileResult {
-  if (result == null) {
-    return { response: "success" }
-  }
-  if (typeof result === "string") {
-    return { response: "failure", message: result || "unknown error" }
-  }
-  if (typeof result === "object" && "response" in result) {
-    if (result.response === "success") {
-      return { response: "success" }
-    }
-    const message = result.response === "failure" && "message" in result && typeof result.message === "string" ? result.message : ""
-    return { response: "failure", message: message || "unknown error" }
-  }
-  return { response: "failure", message: "the verify function resolved neither null, a failure message nor a result object" }
-}
-
 export class NsisUpdater extends BaseUpdater {
   /**
    * Specify custom install directory path
@@ -183,9 +161,14 @@ export class NsisUpdater extends BaseUpdater {
    * @deprecated Use `verifyUpdateFileAuthenticodeSignature` instead, which differs in return type.
    * This is a compatibility shim that keeps the old contract: reading it returns a function that resolves null if the file is verified, else
    * the failure message, and a function assigned to it may resolve null, a failure message or a `VerifyUpdateFileResult`.
-   * Shall be deleted in electron-updater 8.
+   * Reading it logs a warning once per updater instance. Shall be deleted in electron-updater 8.
    */
   protected get _verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
+    this.limitedLogger("read-verify-update-code-signature").warn(
+      "NsisUpdater._verifyUpdateCodeSignature is deprecated: reading it returns a function that resolves null when the file is verified, else the failure message (a string), not a { response } result. " +
+        "Read this._verifyUpdateFileAuthenticodeSignature for the result object. This compatibility shim is removed in electron-updater 8. " +
+        "See https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read"
+    )
     return this.verifyUpdateCodeSignature
   }
 
@@ -236,15 +219,31 @@ export class NsisUpdater extends BaseUpdater {
     this.setLegacyVerifier(value)
   }
 
-  // a function assigned to one of the deprecated names: what it resolves is read by legacyVerifyUpdateFileResult
+  // a function assigned to one of the deprecated names may resolve with the contract of electron-updater 6: `null` or `undefined` when the
+  // file is verified, else the failure message (any string, the empty one included), or a `VerifyUpdateFileResult`. Anything else is a failure.
   private setLegacyVerifier(value: VerifyUpdateCodeSignature | VerifyUpdateFileAuthenticodeSignature | null | undefined): void {
     if (value == null) {
       this._verifyUpdateFileAuthenticodeSignature = this._defaultVerifyUpdateFileAuthenticodeSignature
       return
     }
     const verify: (publisherNames: Array<string>, unescapedTempUpdateFile: string) => Promise<unknown> = value
-    this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: Array<string>, unescapedTempUpdateFile: string) =>
-      legacyVerifyUpdateFileResult(await verify.call(this, publisherNames, unescapedTempUpdateFile))
+    this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: Array<string>, unescapedTempUpdateFile: string): Promise<VerifyUpdateFileResult> => {
+      const result = await verify.call(this, publisherNames, unescapedTempUpdateFile)
+      if (result == null) {
+        return { response: "success" }
+      }
+      if (typeof result === "string") {
+        return { response: "failure", message: result || "unknown error" }
+      }
+      if (typeof result === "object" && "response" in result) {
+        if (result.response === "success") {
+          return { response: "success" }
+        }
+        const message = result.response === "failure" && "message" in result && typeof result.message === "string" ? result.message : ""
+        return { response: "failure", message: message || "unknown error" }
+      }
+      return { response: "failure", message: "the verify function resolved neither null, a failure message nor a result object" }
+    }
   }
 
   protected findUpdateFile(files: Array<ResolvedUpdateFileInfo>): ResolvedUpdateFileInfo | null | undefined {

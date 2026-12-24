@@ -1,6 +1,5 @@
 import { GenericServerOptions } from "builder-util-runtime"
 import type { VerifyUpdateCodeSignature } from "electron-updater"
-import { legacyVerifyUpdateFileResult } from "electron-updater/src/NsisUpdater"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { createNsisUpdater, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
@@ -586,14 +585,10 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
       expect(extraCheck).toHaveBeenCalledWith("/path/to/installer.exe")
     })
 
-    describe("legacyVerifyUpdateFileResult", () => {
+    describe.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("what a function assigned to %s resolves", name => {
       const NEITHER = "the verify function resolved neither null, a failure message nor a result object"
 
       test.each([
-        ["null", null, { response: "success" }],
-        ["undefined", undefined, { response: "success" }],
-        ["a failure message", "why", { response: "failure", message: "why" }],
-        ["an empty failure message", "", { response: "failure", message: "unknown error" }],
         ["a success result", { response: "success" }, { response: "success" }],
         ["a failure result", { response: "failure", message: "why" }, { response: "failure", message: "why" }],
         ["a failure result without a message", { response: "failure" }, { response: "failure", message: "unknown error" }],
@@ -602,8 +597,92 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
         ["an object without a response", { verified: true }, { response: "failure", message: NEITHER }],
         ["false", false, { response: "failure", message: NEITHER }],
         ["a number", 0, { response: "failure", message: NEITHER }],
-      ])("reads %s", (_label, resolved, expected) => {
-        expect(legacyVerifyUpdateFileResult(resolved)).toEqual(expected)
+      ])("is read for %s", async (_label, resolved, expected) => {
+        const updater = await createNsisUpdater()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        const verifier = vi.fn(async () => resolved)
+        Reflect.set(updater, name, verifier)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual(expected)
+        expect(verifier).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
+      })
+    })
+
+    describe("announcements of the deprecated _verifyUpdateCodeSignature", () => {
+      const REDECLARED = "NsisUpdater._verifyUpdateCodeSignature is declared as a class field"
+      const READ = "NsisUpdater._verifyUpdateCodeSignature is deprecated: reading it returns a function that resolves null"
+      const DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature"
+      const READ_DOCS = "https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read"
+
+      async function createVerifiedUpdater() {
+        const updater = await createNsisUpdater()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        const logger = mockLogger()
+        updater.logger = logger
+        const verifier = vi.fn(async () => ({ response: "success" as const }))
+        updater.verifyUpdateFileAuthenticodeSignature = verifier
+        return { updater, logger, verifier }
+      }
+
+      test("a class field is not called, and the verification warns once per updater instance", async () => {
+        const redeclare = (updater: Awaited<ReturnType<typeof createNsisUpdater>>, field: () => Promise<unknown>) =>
+          // what a subclass's `_verifyUpdateCodeSignature = ...` class field does: an own data property that shadows the accessor
+          Object.defineProperty(updater, "_verifyUpdateCodeSignature", { value: field, writable: true, enumerable: true, configurable: true })
+
+        const { updater, logger, verifier } = await createVerifiedUpdater()
+        const field = vi.fn(async () => "rejected by the field")
+        redeclare(updater, field)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+        expect(field).not.toHaveBeenCalled()
+        expect(verifier).toHaveBeenCalledTimes(2)
+        const warnings = messages(logger.warn).filter(it => it.includes(REDECLARED))
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0].endsWith(DOCS)).toBe(true)
+
+        const other = await createVerifiedUpdater()
+        redeclare(other.updater, field)
+        // @ts-expect-error accessing a private method
+        await other.updater.verifySignature("/path/to/installer.exe")
+        expect(messages(other.logger.warn).filter(it => it.includes(REDECLARED))).toHaveLength(1)
+      })
+
+      test("a function assigned through the accessor is called, and neither warning is logged", async () => {
+        const { updater, logger, verifier } = await createVerifiedUpdater()
+        const legacyVerifier = vi.fn(async () => null)
+        Reflect.set(updater, "_verifyUpdateCodeSignature", legacyVerifier)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+        expect(legacyVerifier).toHaveBeenCalledTimes(1)
+        expect(verifier).not.toHaveBeenCalled()
+        expect(messages(logger.warn).filter(it => it.includes(REDECLARED) || it.includes(READ))).toEqual([])
+      })
+
+      test("reading it warns once per updater instance", async () => {
+        const { updater, logger } = await createVerifiedUpdater()
+        Reflect.get(updater, "_verifyUpdateCodeSignature")
+        Reflect.get(updater, "_verifyUpdateCodeSignature")
+        const warnings = messages(logger.warn).filter(it => it.includes(READ))
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]).toContain("Read this._verifyUpdateFileAuthenticodeSignature for the result object")
+        expect(warnings[0].endsWith(READ_DOCS)).toBe(true)
+
+        const other = await createVerifiedUpdater()
+        Reflect.get(other.updater, "_verifyUpdateCodeSignature")
+        expect(messages(other.logger.warn).filter(it => it.includes(READ))).toHaveLength(1)
       })
     })
 
