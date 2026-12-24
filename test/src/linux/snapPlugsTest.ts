@@ -226,8 +226,15 @@ describe("core24 plug notices", { concurrent: false }, () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  test("the --no-sandbox default is not a warning", ({ expect }) => {
+  test("the --no-sandbox default is logged once per project, and not as a warning", ({ expect }) => {
+    // a multi-arch build of one app resolves the descriptor once per arch
+    const notice = (scope: object) => log.once("snap-plugs:core24-no-sandbox-default", scope)
     logCore24NoSandboxDefault(project)
+    expect(notice(project).isExhausted).toBe(true)
+    const otherProject = {}
+    expect(notice(otherProject).isExhausted).toBe(false)
+    logCore24NoSandboxDefault(otherProject)
+    expect(notice(otherProject).isExhausted).toBe(true)
     expect(warn).not.toHaveBeenCalled()
   })
 

@@ -1,5 +1,6 @@
 import { Configuration, MacPackager, Platform } from "app-builder-lib"
-import { describe, test } from "vitest"
+import { log } from "builder-util"
+import { afterEach, describe, test } from "vitest"
 
 // just enough of a MacPackager for getPlatformConfig and applyCommonInfo: `config.mac` is its platform options, as in a build
 function packagerWith(config: Configuration): MacPackager {
@@ -72,6 +73,45 @@ describe("getPlatformConfig of the Mac App Store flavors", () => {
 
     const inheritedPackager = packagerWith({ mac: { sign: macSigner }, mas: { category: "public.app-category.productivity" } })
     expect(inheritedPackager.getPlatformConfig("mas").config.sign).toBe(macSigner)
+  })
+
+  // the warning is the feature here: whether it was logged is read from its once-per-process limit, not from a spy on log
+  describe("the warning that a custom signer and a sign object replace each other", () => {
+    const MAS_CUSTOM_SIGN_WARNING = "mas-custom-sign"
+
+    function warns(config: Configuration, platformType: "mas" | "mas-dev"): boolean {
+      log.resetLimits(MAS_CUSTOM_SIGN_WARNING)
+      packagerWith(config).getPlatformConfig(platformType)
+      return log.once(MAS_CUSTOM_SIGN_WARNING).isExhausted
+    }
+
+    afterEach(() => {
+      log.resetLimits(MAS_CUSTOM_SIGN_WARNING)
+    })
+
+    test("is logged when a module path signer and a sign object follow each other in the cascade", ({ expect }) => {
+      const config: Configuration = { mac: { sign: "./sign.js" }, mas: { sign: { ...masSign } } }
+      expect(warns(config, "mas")).toBe(true)
+      expect(packagerWith(config).getPlatformConfig("mas").config.sign).toEqual(masSign)
+
+      const masConfig: Configuration = { mac: { sign: { ...macSign } }, mas: { sign: "./sign-mas.js" } }
+      expect(warns(masConfig, "mas")).toBe(true)
+      expect(packagerWith(masConfig).getPlatformConfig("mas").config.sign).toBe("./sign-mas.js")
+
+      expect(warns({ mas: { sign: "./sign-mas.js" }, masDev: { sign: { type: "development" } } }, "mas-dev")).toBe(true)
+    })
+
+    test("is logged when a signing function and a sign object follow each other in the cascade", ({ expect }) => {
+      expect(warns({ mac: { sign: () => Promise.resolve() }, mas: { sign: { ...masSign } } }, "mas")).toBe(true)
+      expect(warns({ mac: { sign: { ...macSign } }, mas: { sign: () => Promise.resolve() } }, "mas")).toBe(true)
+    })
+
+    test("is not logged when the layers set sign objects only, custom signers only, or one sign", ({ expect }) => {
+      expect(warns({ mac: { sign: { ...macSign } }, mas: { sign: { ...masSign } } }, "mas")).toBe(false)
+      expect(warns({ mac: { sign: "./sign.js" }, mas: { sign: () => Promise.resolve() } }, "mas")).toBe(false)
+      expect(warns({ mac: { sign: "./sign.js" }, mas: { category: "public.app-category.productivity" } }, "mas")).toBe(false)
+      expect(warns({ mac: { sign: "./sign.js" }, mas: { sign: null } }, "mas")).toBe(false)
+    })
   })
 })
 

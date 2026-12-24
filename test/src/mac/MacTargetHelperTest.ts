@@ -657,6 +657,46 @@ ${body}
         expect(optionsForFile(appPath).entitlements).toBeUndefined()
         expect(optionsForFile(`${appPath}/Contents/Frameworks/My Helper.app`).entitlements).toBeUndefined()
       })
+
+      // the notices are the feature here: whether one was logged is read from its once-per-process limit, not from a spy on log
+      describe("the notice of the default entitlements", () => {
+        const MAC_NOTICE = "default-mac-entitlements"
+        const MAS_NOTICE = "default-mas-entitlements"
+
+        async function notices(helper: MacTargetHelper, targetPlatform: PlatformType, signOptions: Record<string, unknown> | undefined, identity: any): Promise<string[]> {
+          log.resetLimits(MAC_NOTICE)
+          log.resetLimits(MAS_NOTICE)
+          await helper.getOptionsForFile(appPath, targetPlatform, signOptions, identity)
+          return [MAC_NOTICE, MAS_NOTICE].filter(key => log.once(key).isExhausted)
+        }
+
+        afterEach(() => {
+          log.resetLimits(MAC_NOTICE)
+          log.resetLimits(MAS_NOTICE)
+        })
+
+        test("is logged for a mac app signed with the bundled default entitlements", async ({ expect }) => {
+          expect(await notices(makeHelper(), "mac", undefined, realIdentity)).toEqual([MAC_NOTICE])
+        })
+
+        test("is not logged for an ad hoc signed mac app, or one with its own entitlements", async ({ expect, tmpDir }) => {
+          expect(await notices(makeHelper(), "mac", undefined, adHocIdentity)).toEqual([])
+          const dir = await tmpDir.createTempDir()
+          await fs.writeFile(path.join(dir, "entitlements.mac.plist"), "")
+          expect(await notices(makeHelper(["entitlements.mac.plist"], dir), "mac", undefined, realIdentity)).toEqual([])
+          expect(await notices(makeHelper([], dir), "mac", { entitlements: "entitlements.mac.plist" }, realIdentity)).toEqual([])
+        })
+
+        test.for<[PlatformType]>([["mas"], ["mas-dev"]])("is logged for a %s app signed with @electron/osx-sign's default entitlements", async ([targetPlatform], { expect }) => {
+          expect(await notices(makeHelper(), targetPlatform, undefined, realIdentity)).toEqual([MAS_NOTICE])
+        })
+
+        test("is not logged for a mas app with its own entitlements", async ({ expect, tmpDir }) => {
+          const dir = await tmpDir.createTempDir()
+          await fs.writeFile(path.join(dir, "entitlements.mas.plist"), "")
+          expect(await notices(makeHelper(["entitlements.mas.plist"], dir), "mas", undefined, realIdentity)).toEqual([])
+        })
+      })
     })
   })
 
@@ -699,6 +739,8 @@ ${body}
     afterEach(() => {
       warn.mockRestore()
       readTeamId.mockRestore()
+      // the warning is logged once per list of libraries
+      log.resetLimits()
     })
 
     test("skips mas targets", async ({ expect }) => {
