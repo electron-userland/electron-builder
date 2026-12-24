@@ -179,7 +179,7 @@ A build is a pull-request build when `GITHUB_BASE_REF`, `TRAVIS_PULL_REQUEST`, `
 | Variable | Description |
 |---|---|
 | `PUBLISH_FOR_PULL_REQUEST` | `true` publishes a pull-request build; the build then gets your publish credentials. |
-| `CSC_FOR_PULL_REQUEST` | `true` (also `1` or an empty value) signs and notarizes the macOS app of a pull-request build; the build then gets your signing credentials. Windows signing does not depend on it. |
+| `CSC_FOR_PULL_REQUEST` | `true` signs and notarizes the macOS app of a pull-request build; the build then gets your signing credentials. Any other value, an empty one included, leaves it unsigned. Windows signing does not depend on it. See [the breaking-change note](./migration/v27-build-changes.md#csc-for-pull-request-true). |
 
 Set them only if untrusted forks cannot open pull requests against the repository.
 
