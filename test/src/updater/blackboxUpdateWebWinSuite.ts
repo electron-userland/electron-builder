@@ -19,8 +19,10 @@ export function registerBlackboxWebWinUpdateTests(toolsets: WebWinToolsets): voi
       await runWebInstallerUpdateTest(context, toolsets)
     })
 
-    // Per-machine: the update installer is started through elevate.exe and writes to Program Files, which needs an elevated
-    // session (see "nsis - per-machine full update cycle" in blackboxUpdateWinSuite.ts).
+    // Per-machine: the install and the update write to Program Files, which needs an elevated session. There electron-updater starts
+    // the update installer directly, not through elevate.exe (see runNsisPerMachineUpdateTest in blackboxUpdatePerMachine.ts, which
+    // "nsis - per-machine update cycle with a differential second update" of blackboxUpdateWinChecksSuite.ts runs on CI). Opt-in: no
+    // workflow sets RUN_PER_MACHINE_UPDATE_TEST.
     test.ifEnv(process.env.RUN_PER_MACHINE_UPDATE_TEST === "true")(
       "nsis-web - per-machine full update cycle",
       { ...optionsForFlakyE2E, retry: 1 },

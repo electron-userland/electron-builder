@@ -21,7 +21,7 @@ import * as path from "path"
 import { Target } from "../../../core.js"
 import { DesktopShortcutCreationPolicy, getEffectiveOptions } from "../../../options/CommonWindowsInstallerConfiguration.js"
 import { FileAssociation } from "../../../options/FileAssociation.js"
-import { chooseNotNull, computeSafeArtifactNameIfNeeded, normalizeExt } from "../../../platformPackager.js"
+import { chooseNotNull, clonePlainObjects, computeSafeArtifactNameIfNeeded, normalizeExt } from "../../../platformPackager.js"
 import { envWithoutPublishCredentials } from "../../../util/bundledTool.js"
 import { hashFile } from "../../../util/hash.js"
 import { time } from "../../../util/timer.js"
@@ -110,12 +110,13 @@ export class NsisTarget extends Target {
 
     this.packageHelper.refCount++
 
+    // nsisWeb is merged into a copy of the nsis options, so it does not change `nsis.publish` for the nsis target
     this.options =
       targetName === "portable"
         ? Object.create(null)
         : {
             preCompressedFileExtensions: [".avi", ".mov", ".m4v", ".mp4", ".m4p", ".qt", ".mkv", ".webm", ".vmdk"],
-            ...this.packager.config.nsis,
+            ...clonePlainObjects(this.packager.config.nsis),
           }
 
     if (targetName !== "nsis") {

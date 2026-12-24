@@ -34,6 +34,10 @@ export interface FixtureUpdaterKnobs {
   readonly nextLaunch?: boolean
   /** the updater's debug lines are printed as `[updater debug] …` */
   readonly debugLog?: boolean
+  /** autoUpdater.channel, which also turns autoUpdater.allowDowngrade on */
+  readonly channel?: string
+  /** autoUpdater.allowDowngrade, assigned after `channel`: false refuses the downgrade that setting a channel allows */
+  readonly allowDowngrade?: boolean
 }
 
 /** The env of a launch of the fixture app with `knobs`, for the `env` of a launch (launchAndWaitForQuit, updateHop, expectRejectedUpdate). */
@@ -49,6 +53,8 @@ export function fixtureEnv(knobs: FixtureUpdaterKnobs): Record<string, string> {
     PENDING_ONLY_QUIT_AFTER_MS: knobs.pendingOnlyQuitAfterMs?.toString(),
     NEXT_LAUNCH: knobs.nextLaunch === true ? "true" : undefined,
     DEBUG_LOG: knobs.debugLog === true ? "true" : undefined,
+    CHANNEL: knobs.channel,
+    ALLOW_DOWNGRADE: knobs.allowDowngrade?.toString(),
   }
   const env: Record<string, string> = {}
   for (const [name, value] of Object.entries(values)) {

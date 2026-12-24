@@ -31,6 +31,22 @@
     <Property Id="APPLICATIONFOLDER" Secure="yes"/>
     <SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR AND NOT Installed</SetProperty>
 
+    <!--
+    The install directory is remembered: the component below writes it to the registry, and an upgrade that passes neither property installs
+    into it again. A property on the command line wins. HKMU follows ALLUSERS at install time, which the build does not decide (ALLUSERS=1 on the
+    command line, or "everyone" on the scope page of the assisted installer, writes HKLM in a build that defaults to per-user), so both hives are
+    searched, HKLM first. Only an upgrade reads them (WIX_UPGRADE_DETECTED: FindRelatedProducts, which runs before AppSearch, found an installed
+    version in the scope of this installation): a fresh per-user installation must not go into the directory of a per-machine one.
+    -->
+    <Property Id="REMEMBEREDINSTALLDIRMACHINE" Secure="yes">
+      <RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
+    </Property>
+    <Property Id="REMEMBEREDINSTALLDIRUSER" Secure="yes">
+      <RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
+    </Property>
+    <SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
+    <SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
+
     {{ if (iconPath) { }}
     <Icon Id="${iconId}" SourceFile="${iconPath}"/>
     <Property Id="ARPPRODUCTICON" Value="${iconId}"/>
@@ -115,6 +131,10 @@
     <!-- Files -->
     <Feature Id="ProductFeature" Absent="disallow">
       <ComponentGroupRef Id="ProductComponents"/>
+      <!-- HKMU: HKLM in a per-machine installation, HKCU in a per-user one. A registry key path needs an explicit, stable GUID. -->
+      <Component Id="RememberInstallLocation" Guid="${installLocationComponentGuid}" Directory="APPLICATIONFOLDER">
+        <RegistryValue Root="HKMU" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="string" Value="[APPLICATIONFOLDER]" KeyPath="yes"/>
+      </Component>
     </Feature>
 
     {{-dirs}}

@@ -222,6 +222,19 @@ const SUITES: WindowsSuiteConfig[] = [
     "updater/blackboxUpdateWinChecksSuite",
     { name: "blackboxWin", chain: ["ifWindows"] }
   ),
+  // native Windows only, in an elevated session (skipped otherwise)
+  blackboxNsisUpdateSuite(
+    "blackboxNsisPerMachine",
+    namedFn("registerBlackboxNsisPerMachineTests" satisfies keyof typeof _BlackboxWinChecksSuite),
+    "updater/blackboxUpdateWinChecksSuite",
+    { name: "blackboxWin", chain: ["ifWindows"] }
+  ),
+  blackboxNsisUpdateSuite(
+    "blackboxNsisDowngrade",
+    namedFn("registerBlackboxNsisDowngradeTests" satisfies keyof typeof _BlackboxWinChecksSuite),
+    "updater/blackboxUpdateWinChecksSuite",
+    { name: "blackboxWin" }
+  ),
   {
     name: "winCodeSign",
     registerFn: namedFn("registerWinCodeSignTests" satisfies keyof typeof _WinCodeSignSuite),
