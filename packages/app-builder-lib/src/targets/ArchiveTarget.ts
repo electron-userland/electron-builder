@@ -126,7 +126,8 @@ export class ArchiveTarget extends Target {
 
   /**
    * The files that make an app installed from this tar.gz archive updatable by electron-updater's `TarGzUpdater` (`linux.tarGzAutoUpdate`):
-   * `resources/app-update.yml` and `resources/package-type` = `tar.gz`, or `null` without `publish`. They are written into a directory of
+   * `resources/app-update.yml`, `resources/package-type` = `tar.gz` and `resources/package-files.json` (everything the archive contains: the
+   * updater replaces the install only when it holds nothing else), or `null` without `publish`. They are written into a directory of
    * their own and put into the archive in place of the app dir's files of the same paths: the app dir is shared with the other targets of
    * the pack, which may be archiving or packaging it at the same time (an AppImage would otherwise ship this package type).
    */
@@ -143,6 +144,6 @@ export class ArchiveTarget extends Target {
     await writeAppUpdateYaml(resourcesDir, publishConfig)
     await outputFile(path.join(resourcesDir, "package-type"), "tar.gz")
     const toEntry = (name: string) => path.join(resourcesPath, name).split(path.sep).join("/")
-    return { cwd: dir, paths: [toEntry("app-update.yml"), toEntry("package-type")] }
+    return { cwd: dir, paths: [toEntry("app-update.yml"), toEntry("package-type")], fileListPath: toEntry("package-files.json") }
   }
 }

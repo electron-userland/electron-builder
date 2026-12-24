@@ -9,8 +9,20 @@ import { archiveFs, extractedApp, extractTarGz, extractTarGzSync, TAR_GZ_UPDATE_
 import { DOWNLOAD_PROGRESS, DownloadExecutorResult, Logger, ResolvedUpdateFileInfo } from "./types.js"
 
 // the install holds the app's app.asar, which Electron's fs would read as an archive, see archiveFs
-const { accessSync, closeSync, constants: fsConstants, mkdtempSync, openSync, realpathSync, rmSync } = archiveFs
+const { accessSync, closeSync, constants: fsConstants, lstatSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } = archiveFs
 const { lstat, readdir, rm } = archiveFs.promises
+
+/**
+ * What the archive of the installed version put into the install: a JSON array of every path in it, relative to the install, with `/`
+ * separators. Written by electron-builder's `tar.gz` target with `linux.tarGzAutoUpdate`.
+ */
+const PACKAGE_FILES = "resources/package-files.json"
+
+/** Marks `<install>.old` as made by the swap helper: written into the install right before it is moved aside. */
+const REPLACED_MARKER = ".electron-updater-replaced"
+
+/** How many files that are not the app's own an error names. */
+const MAX_REPORTED_FILES = 5
 
 /** Runs {@link TAR_GZ_SWAP_SCRIPT}: by absolute path, so that PATH cannot choose it. */
 const SHELL = "/bin/sh"
@@ -37,10 +49,11 @@ const STALE_STAGING_MS = 10 * 60 * 1000
  * The helper runs with `PATH=/usr/bin:/bin`, so that its own commands (`mv`, `rm`, `date`, `sleep`) come from the system directories;
  * the relaunched app gets the app's `PATH` back (`$8`, `$9`), and else the environment of the app.
  *
- * It waits for the app to exit (without killing it), then renames the install to `<install>.old` and the extracted app to the install.
- * When the second rename fails, the first one is undone, so the installed version still starts. Exit codes: 3 the app did not exit in
- * time, 4 a leftover `<install>.old` cannot be removed, 5 the install cannot be moved aside, 6 the update cannot be moved into place
- * (rolled back), 7 the rollback failed too. The app removes `<install>.old` and stale staging directories at its next start.
+ * It waits for the app to exit (without killing it), then marks the install ({@link REPLACED_MARKER}), renames it to `<install>.old` and
+ * the extracted app to the install. When the second rename fails, the first one is undone, so the installed version still starts. The
+ * helper deletes nothing of the user's: the updater removed its own `<install>.old` before, so one that exists now is not touched. Exit
+ * codes: 3 the app did not exit in time, 4 `<install>.old` exists, 5 the install cannot be moved aside, 6 the update cannot be moved into
+ * place (rolled back), 7 the rollback failed too. The app removes `<install>.old` and stale staging directories at its next start.
  * @internal
  */
 export const TAR_GZ_SWAP_SCRIPT = `
@@ -63,12 +76,12 @@ while kill -0 "$pid" 2>/dev/null; do
   sleep 0.2 2>/dev/null || sleep 1
 done
 if [ -e "$old" ] || [ -L "$old" ]; then
-  if ! rm -rf -- "$old"; then
-    log "cannot remove the leftover $old: the update is not installed"
-    exit 4
-  fi
+  log "$old exists: the update is not installed"
+  exit 4
 fi
-if ! mv -- "$install" "$old"; then
+marker="$install/${REPLACED_MARKER}"
+if ! ( : > "$marker" ) || ! mv -- "$install" "$old"; then
+  rm -f -- "$marker"
   log "cannot move $install aside: the update is not installed"
   exit 5
 fi
@@ -79,6 +92,7 @@ if [ -e "$install" ] || [ -L "$install" ] || ! mv -- "$staged" "$install"; then
     log "cannot roll back: the installed version is in $old"
     exit 7
   fi
+  rm -f -- "$marker"
   status=6
 else
   rmdir -- "$staging" 2>/dev/null
@@ -139,17 +153,119 @@ export function tarGzInstallAccessError(installRoot: string): Error | null {
   return null
 }
 
+/** The paths {@link PACKAGE_FILES} lists, or `null` without a valid list. */
+function readPackageFiles(installRoot: string): ReadonlySet<string> | null {
+  try {
+    const paths: unknown = JSON.parse(readFileSync(path.join(installRoot, PACKAGE_FILES), "utf8"))
+    return Array.isArray(paths) && paths.every((it): it is string => typeof it === "string") ? new Set(paths) : null
+  } catch {
+    return null
+  }
+}
+
 /**
- * What the start of an app installed from a tar.gz archive removes: `<install>.old`, the previous version that the last update left, and
- * the staging directories of updates that did not complete, once they are older than {@link STALE_STAGING_MS} (a younger one may be
- * the one a helper is about to move into place).
+ * What makes `installRoot` more than the app, or `null` when it holds nothing but the app. The update replaces the whole directory of
+ * the executable and the previous one is deleted, so an archive that was extracted straight into a folder with other files (`~/Downloads`)
+ * would take those with it. Only what the archive of the installed version lists is the app's: anything else, or an install without that
+ * list, must not be replaced or removed.
+ */
+function foreignContent(installRoot: string): string | null {
+  const files = readPackageFiles(installRoot)
+  if (files == null) {
+    return `${PACKAGE_FILES}, which lists the files of the app, is missing or not valid`
+  }
+  const others: Array<string> = []
+  // links are not followed: a rename moves, and a removal removes, the link and not what it leads to
+  const directories = [""]
+  try {
+    for (let dir = directories.pop(); dir !== undefined && others.length < MAX_REPORTED_FILES; dir = directories.pop()) {
+      for (const entry of readdirSync(path.join(installRoot, dir), { withFileTypes: true })) {
+        const file = path.posix.join(dir, entry.name)
+        if (files.has(file)) {
+          if (entry.isDirectory()) {
+            directories.push(file)
+          }
+        } else if (file !== REPLACED_MARKER || !entry.isFile()) {
+          others.push(file)
+        }
+      }
+    }
+  } catch (e: unknown) {
+    return `it cannot be read (${e instanceof Error ? e.message : String(e)})`
+  }
+  return others.length === 0 ? null : `it holds files that are not the app's: ${others.slice(0, MAX_REPORTED_FILES).join(", ")}`
+}
+
+/**
+ * Why the install `installRoot` must not be replaced, or `null` when it holds nothing but the app (see {@link foreignContent}).
+ * @internal
+ */
+export function tarGzInstallContentError(installRoot: string): Error | null {
+  const reason = foreignContent(installRoot)
+  return reason == null
+    ? null
+    : newError(
+        `The tar.gz install of the app in ${installRoot} cannot be updated: the update replaces this whole folder, and ${reason}. ` +
+          `Keep the app in a folder of its own. See ${TAR_GZ_UPDATE_DOCS}`,
+        "ERR_UPDATER_TAR_GZ_INSTALL_HAS_OTHER_FILES"
+      )
+}
+
+/**
+ * Why `<install>.old`, which the update needs as the name of the previous version, must stay, or `null` when there is none or it can be
+ * removed: only one that the swap helper made ({@link REPLACED_MARKER}) and that holds nothing but the app.
+ */
+function previousVersionError(installRoot: string): Error | null {
+  const old = `${installRoot}.old`
+  if (lstatSync(old, { throwIfNoEntry: false }) == null) {
+    return null
+  }
+  const isMarked = lstatSync(old).isDirectory() && lstatSync(path.join(old, REPLACED_MARKER), { throwIfNoEntry: false })?.isFile() === true
+  const reason = isMarked ? foreignContent(old) : "electron-updater did not create it"
+  return reason == null
+    ? null
+    : newError(
+        `The tar.gz install of the app in ${installRoot} cannot be updated: the update needs the name ${old}, which exists and is kept: ${reason}. ` +
+          `Move or remove it. See ${TAR_GZ_UPDATE_DOCS}`,
+        "ERR_UPDATER_TAR_GZ_PREVIOUS_VERSION_KEPT"
+      )
+}
+
+/**
+ * Moves an `<install>.old` that {@link previousVersionError} lets go into a staging directory of its own, for the caller to remove, or
+ * returns `null` without one. Moved first, so that a removal that is interrupted, or runs twice, does not leave a part of it under that name.
+ */
+function setPreviousVersionAside(installRoot: string): string | null {
+  const old = `${installRoot}.old`
+  if (lstatSync(old, { throwIfNoEntry: false }) == null) {
+    return null
+  }
+  const dir = mkdtempSync(stagingPrefix(installRoot))
+  try {
+    renameSync(old, path.join(dir, "previous"))
+  } catch (e: unknown) {
+    rmSync(dir, { recursive: true, force: true })
+    throw e
+  }
+  return dir
+}
+
+/**
+ * What the start of an app installed from a tar.gz archive removes: `<install>.old`, the previous version that the last update left (kept
+ * when it is not the updater's or holds other files, see {@link previousVersionError}), and the staging directories of updates that did not
+ * complete, once they are older than {@link STALE_STAGING_MS} (a younger one may be the one a helper is about to move into place).
  * @internal
  */
 export async function removeTarGzUpdateLeftovers(installRoot: string, log: Pick<Logger, "info">): Promise<void> {
-  const old = `${installRoot}.old`
-  if ((await lstat(old).catch(() => null)) != null) {
-    log.info(`Removing the previous version ${old}`)
-    await rm(old, { recursive: true, force: true })
+  const kept = previousVersionError(installRoot)
+  if (kept != null) {
+    log.info(kept.message)
+  } else {
+    const previous = setPreviousVersionAside(installRoot)
+    if (previous != null) {
+      log.info(`Removing the previous version ${installRoot}.old`)
+      await rm(previous, { recursive: true, force: true })
+    }
   }
   const prefix = stagingPrefix(installRoot)
   const parent = path.dirname(prefix)
@@ -170,10 +286,11 @@ export async function removeTarGzUpdateLeftovers(installRoot: string, log: Pick<
  * Updates an app installed from the Linux `tar.gz` target, into a folder the user can write to: electron-builder writes
  * `resources/package-type` = `tar.gz` into the archive when `linux.tarGzAutoUpdate` is set.
  *
- * The install is the whole directory that contains the executable (see {@link resolveTarGzInstallRoot}): everything in it is replaced.
+ * The install is the whole directory that contains the executable (see {@link resolveTarGzInstallRoot}): everything in it is replaced, so
+ * an install that holds anything but the app is not updated (see {@link tarGzInstallContentError}).
  * The archive is downloaded and verified as any update, extracted into a staging directory next to the install (by Node, with the
  * entry checks of `TarExtractor`), and swapped in by a detached helper ({@link TAR_GZ_SWAP_SCRIPT}) once the app exited. The next start
- * removes the previous version (`<install>.old`, with any file that was put into the install) and stale staging directories.
+ * removes the previous version (`<install>.old`) and stale staging directories.
  */
 export class TarGzUpdater extends BaseUpdater {
   constructor(options?: AllPublishOptions | null, app?: AppAdapter) {
@@ -203,7 +320,7 @@ export class TarGzUpdater extends BaseUpdater {
     } catch (e: unknown) {
       return { error: e instanceof Error ? e : new Error(String(e)) }
     }
-    const error = tarGzInstallAccessError(installRoot)
+    const error = tarGzInstallAccessError(installRoot) ?? tarGzInstallContentError(installRoot) ?? previousVersionError(installRoot)
     return error == null ? { installRoot } : { error }
   }
 
@@ -250,6 +367,10 @@ export class TarGzUpdater extends BaseUpdater {
     const install = this.resolveInstall()
     if ("error" in install) {
       throw install.error
+    }
+    const previous = setPreviousVersionAside(install.installRoot)
+    if (previous != null) {
+      rmSync(previous, { recursive: true, force: true })
     }
     return { installerPath, installRoot: install.installRoot }
   }

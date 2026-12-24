@@ -13,8 +13,9 @@ import { ArchiveTarget } from "app-builder-lib/src/targets/ArchiveTarget"
 import { isTarGzUpdaterSupported } from "app-builder-lib/src/util/electronUpdaterCompatibility"
 import { Arch } from "builder-util"
 import { execFileSync } from "child_process"
+import { tarGzInstallContentError } from "electron-updater/src/TarGzUpdater"
 import { readFileSync } from "fs"
-import { mkdir, readFile, writeFile } from "fs/promises"
+import { mkdir, readFile, symlink, writeFile } from "fs/promises"
 import * as path from "path"
 import type { TmpDir } from "temp-file"
 
@@ -42,6 +43,9 @@ async function buildTarGz(tmpDir: TmpDir, isWriteUpdateInfo: boolean) {
   await writeFile(path.join(appOutDir, "TestApp"), "app")
   await writeFile(path.join(appOutDir, "resources", "package-type"), "deb")
   await writeFile(path.join(appOutDir, "resources", "app-update.yml"), "provider: other\n")
+  await writeFile(path.join(appOutDir, "resources", "package-files.json"), "stale")
+  await mkdir(path.join(appOutDir, "locales"))
+  await symlink("TestApp", path.join(appOutDir, "link"))
 
   const completed: Array<{ isWriteUpdateInfo: boolean }> = []
   const packager: any = {
@@ -68,7 +72,13 @@ async function buildTarGz(tmpDir: TmpDir, isWriteUpdateInfo: boolean) {
   const extractDir = path.join(root, "extracted")
   await mkdir(extractDir)
   const entries = archivedEntries(path.join(outDir, "testapp-1.0.1.tar.gz"), extractDir)
-  return { appOutDir, completed, entries, resource: (name: string) => entries.filter(it => it.path === `testapp-1.0.1/resources/${name}`) }
+  return {
+    appOutDir,
+    completed,
+    entries,
+    installRoot: path.join(extractDir, "testapp-1.0.1"),
+    resource: (name: string) => entries.filter(it => it.path === `testapp-1.0.1/resources/${name}`),
+  }
 }
 
 describe.ifLinux("tar.gz auto-update target", () => {
@@ -84,11 +94,24 @@ describe.ifLinux("tar.gz auto-update target", () => {
     expect(completed.map(it => it.isWriteUpdateInfo)).toEqual([true])
   })
 
+  test("lists everything in the archive, so that the updater takes the install for the app's own folder", async ({ tmpDir, expect }) => {
+    publishConfig.value = { provider: "generic", url: "https://example.com/updates" }
+    const { appOutDir, installRoot, resource } = await buildTarGz(tmpDir, true)
+    expect(resource("package-files.json").map(it => JSON.parse(it.content))).toEqual([
+      ["TestApp", "link", "locales", "resources", "resources/app-update.yml", "resources/package-files.json", "resources/package-type"],
+    ])
+    expect(await readFile(path.join(appOutDir, "resources", "package-files.json"), "utf8")).toBe("stale")
+    expect(tarGzInstallContentError(installRoot)).toBeNull()
+    await writeFile(path.join(installRoot, "mine"), "")
+    expect(tarGzInstallContentError(installRoot)?.message).toContain("not the app's: mine")
+  })
+
   test("adds nothing without publish", async ({ tmpDir, expect }) => {
     publishConfig.value = null
     const { resource } = await buildTarGz(tmpDir, true)
     expect(resource("package-type")).toEqual([{ path: "testapp-1.0.1/resources/package-type", content: "deb" }])
     expect(resource("app-update.yml")[0].content).toBe("provider: other\n")
+    expect(resource("package-files.json")[0].content).toBe("stale")
   })
 
   test("is unchanged without linux.tarGzAutoUpdate", async ({ tmpDir, expect }) => {

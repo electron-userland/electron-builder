@@ -3,8 +3,15 @@ import * as childProcess from "child_process"
 import { spawn, spawnSync } from "child_process"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
 import { extractedApp, extractTarGz, extractTarGzSync, TarGzLimits } from "electron-updater/src/tarGzExtractor"
-import { removeTarGzUpdateLeftovers, resolveTarGzInstallRoot, TAR_GZ_SWAP_SCRIPT, TarGzUpdater, tarGzInstallAccessError } from "electron-updater/src/TarGzUpdater"
-import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, stat, symlink, utimes, writeFile } from "fs/promises"
+import {
+  removeTarGzUpdateLeftovers,
+  resolveTarGzInstallRoot,
+  TAR_GZ_SWAP_SCRIPT,
+  TarGzUpdater,
+  tarGzInstallAccessError,
+  tarGzInstallContentError,
+} from "electron-updater/src/TarGzUpdater"
+import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rm, stat, symlink, utimes, writeFile } from "fs/promises"
 import * as fs from "fs"
 import { existsSync } from "fs"
 import * as path from "path"
@@ -14,7 +21,7 @@ import { gzipSync } from "zlib"
 // a file is opened, and the updater tests see how the swap helper is started
 vi.mock("fs", async importOriginal => {
   const actual = await importOriginal<typeof import("fs")>()
-  return { ...actual, accessSync: vi.fn(actual.accessSync), openSync: vi.fn(actual.openSync) }
+  return { ...actual, accessSync: vi.fn(actual.accessSync), openSync: vi.fn(actual.openSync), renameSync: vi.fn(actual.renameSync) }
 })
 vi.mock("child_process", async importOriginal => {
   const actual = await importOriginal<typeof import("child_process")>()
@@ -549,6 +556,71 @@ describe.ifLinux("TarGzUpdater extraction", () => {
   })
 })
 
+const MARKER = ".electron-updater-replaced"
+
+/** Fills `root` as the archive of the installed version does: an executable, a link and the list of everything the archive holds. */
+async function writeApp(root: string): Promise<void> {
+  await mkdir(path.join(root, "resources"), { recursive: true })
+  await writeFile(path.join(root, "TestApp"), "#!/bin/sh\n", { mode: 0o755 })
+  await symlink("TestApp", path.join(root, "link"))
+  await writeFile(path.join(root, "resources", "package-files.json"), JSON.stringify(["TestApp", "link", "resources", "resources/package-files.json"]))
+}
+
+describe.ifLinux("TarGzUpdater install contents", () => {
+  it("accepts an install that holds only the app, also with files missing", async ({ tmpDir, expect }) => {
+    const root = await newDir(tmpDir, "tar-gz-own")
+    await writeApp(root)
+    expect(tarGzInstallContentError(root)).toBeNull()
+    await rm(path.join(root, "link"))
+    expect(tarGzInstallContentError(root)).toBeNull()
+  })
+
+  it.for([
+    { name: "a file next to the executable", other: "taxes.pdf" },
+    { name: "a file in a folder of the app", other: "resources/plugin.js" },
+    { name: "a folder, named without what is in it", other: "photos", isFolder: true },
+    { name: "a folder with the name of the marker", other: MARKER, isFolder: true },
+  ])("refuses an install with $name", async ({ other, isFolder }, { tmpDir, expect }) => {
+    const root = await newDir(tmpDir, "tar-gz-others")
+    await writeApp(root)
+    if (isFolder) {
+      await mkdir(path.join(root, other))
+      await writeFile(path.join(root, other, "inside"), "")
+    } else {
+      await writeFile(path.join(root, other), "")
+    }
+    const error = tarGzInstallContentError(root)
+    expect(error).toEqual(expect.objectContaining({ code: "ERR_UPDATER_TAR_GZ_INSTALL_HAS_OTHER_FILES" }))
+    expect(error?.message).toContain(`not the app's: ${other}. `)
+  })
+
+  it("names a few of many files", async ({ tmpDir, expect }) => {
+    const root = await newDir(tmpDir, "tar-gz-many")
+    await writeApp(root)
+    await Promise.all(Array.from({ length: 20 }, (_, i) => writeFile(path.join(root, `mine-${i}`), "")))
+    expect(tarGzInstallContentError(root)?.message.match(/mine-/g)).toHaveLength(5)
+  })
+
+  it("does not follow a link of the app to a folder", async ({ tmpDir, expect }) => {
+    const dir = await newDir(tmpDir, "tar-gz-link")
+    const root = path.join(dir, "TestApp")
+    await writeApp(root)
+    await mkdir(path.join(dir, "elsewhere"))
+    await writeFile(path.join(dir, "elsewhere", "mine"), "")
+    await rm(path.join(root, "link"))
+    await symlink("../elsewhere", path.join(root, "link"))
+    expect(tarGzInstallContentError(root)).toBeNull()
+  })
+
+  it.for([null, "not json", '{"TestApp":true}', '["TestApp",1]'])("refuses an install without a valid file list (%j)", async (list, { tmpDir, expect }) => {
+    const root = await newDir(tmpDir, "tar-gz-no-list")
+    await writeApp(root)
+    const file = path.join(root, "resources", "package-files.json")
+    await (list == null ? rm(file) : writeFile(file, list))
+    expect(tarGzInstallContentError(root)?.message).toContain("resources/package-files.json, which lists the files of the app, is missing or not valid")
+  })
+})
+
 describe.ifLinux("TarGzUpdater install directory", () => {
   it("is the real directory of the executable", async ({ tmpDir, expect }) => {
     const dir = await newDir(tmpDir, "tar-gz-root")
@@ -600,7 +672,8 @@ describe.ifLinux("TarGzUpdater leftovers", () => {
     const dir = await newDir(tmpDir, "tar-gz-leftovers")
     const install = path.join(dir, "TestApp")
     await mkdir(path.join(install, "resources"), { recursive: true })
-    await mkdir(path.join(`${install}.old`, "resources"), { recursive: true })
+    await writeApp(`${install}.old`)
+    await writeFile(path.join(`${install}.old`, MARKER), "")
     const stale = path.join(dir, ".TestApp.update-stale")
     const recent = path.join(dir, ".TestApp.update-recent")
     const other = path.join(dir, ".Other.update-stale")
@@ -614,6 +687,40 @@ describe.ifLinux("TarGzUpdater leftovers", () => {
     await removeTarGzUpdateLeftovers(install, { info: (message: string) => logged.push(message) })
     expect((await readdir(dir)).sort()).toEqual([".Other.update-stale", ".TestApp.update-recent", "TestApp"])
     expect(logged).toHaveLength(2)
+  })
+
+  it.for([
+    {
+      name: "that the updater did not make",
+      prepare: (old: string) => rm(path.join(old, MARKER)),
+      reason: "electron-updater did not create it",
+    },
+    {
+      name: "that files were put into since",
+      prepare: (old: string) => writeFile(path.join(old, "late.txt"), "mine"),
+      reason: "not the app's: late.txt",
+    },
+  ])("keeps an <install>.old $name", async ({ prepare, reason }, { tmpDir, expect }) => {
+    const dir = await newDir(tmpDir, "tar-gz-kept")
+    const old = path.join(dir, "TestApp.old")
+    await writeApp(old)
+    await writeFile(path.join(old, MARKER), "")
+    await prepare(old)
+    const logged: Array<string> = []
+    await removeTarGzUpdateLeftovers(path.join(dir, "TestApp"), { info: (message: string) => logged.push(message) })
+    expect(await readdir(dir)).toEqual(["TestApp.old"])
+    expect(logged).toEqual([expect.stringContaining(reason)])
+  })
+
+  it("leaves nothing behind when <install>.old cannot be moved", async ({ tmpDir, expect }) => {
+    const dir = await newDir(tmpDir, "tar-gz-stuck")
+    await writeApp(path.join(dir, "TestApp.old"))
+    await writeFile(path.join(dir, "TestApp.old", MARKER), "")
+    vi.mocked(fs.renameSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error("EACCES: permission denied, rename"), { code: "EACCES" })
+    })
+    await expect(removeTarGzUpdateLeftovers(path.join(dir, "TestApp"), { info: () => undefined })).rejects.toThrow("EACCES")
+    expect(await readdir(dir)).toEqual(["TestApp.old"])
   })
 
   it("does nothing without leftovers", async ({ tmpDir, expect }) => {
@@ -729,6 +836,9 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(800)
     expect(await version(install)).toBe("new")
     expect(await version(`${install}.old`)).toBe("old")
+    // lets the next start remove it
+    expect(existsSync(path.join(`${install}.old`, MARKER))).toBe(true)
+    expect(existsSync(path.join(install, MARKER))).toBe(false)
     expect(existsSync(staging)).toBe(false)
     expect(await waitFor(launched)).toBe(true)
     expect((await readFile(launched, "utf8")).trim()).toBe("new --no-sandbox a b --updated")
@@ -755,12 +865,16 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect(await waitFor(launched)).toBe(false)
   })
 
-  it("removes a leftover previous version first", async ({ tmpDir, expect }) => {
+  it("changes nothing when <install>.old exists", async ({ tmpDir, expect }) => {
     const { install, staging, staged, version } = await swapLayout(tmpDir)
     await mkdir(`${install}.old`)
-    await writeFile(path.join(`${install}.old`, "version"), "older")
-    expect((await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: false })).status).toBe(0)
-    expect(await version(`${install}.old`)).toBe("old")
+    await writeFile(path.join(`${install}.old`, "version"), "mine")
+    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: false })
+    expect(result.status).toBe(4)
+    expect(result.stderr).toContain(`${install}.old exists`)
+    expect(await version(`${install}.old`)).toBe("mine")
+    expect(await version(install)).toBe("old")
+    expect(existsSync(path.join(install, MARKER))).toBe(false)
   })
 
   it("gives up, changing nothing, when the app does not exit in time", async ({ tmpDir, expect }) => {
@@ -785,6 +899,7 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect(result.stderr).toContain("rolling back")
     expect(await version(install)).toBe("old")
     expect(existsSync(`${install}.old`)).toBe(false)
+    expect(existsSync(path.join(install, MARKER))).toBe(false)
     expect(await waitFor(launched)).toBe(true)
     expect((await readFile(launched, "utf8")).trim()).toBe("old --no-sandbox a b")
   })
@@ -822,6 +937,14 @@ describe.ifLinux("TarGzUpdater swap helper", () => {
     expect(await version(staged)).toBe("new")
     expect((await lstat(staging)).isDirectory()).toBe(true)
   })
+
+  it("leaves no marker in an install that it cannot move aside", async ({ tmpDir, expect }) => {
+    const { install, staging, staged, version } = await swapLayout(tmpDir)
+    const result = await runSwap({ pid: exitedPid(), install, staged, staging, relaunch: false, binDir: await mvWrapper(tmpDir, "exit 1") })
+    expect(result.status).toBe(5)
+    expect(await version(install)).toBe("old")
+    expect(existsSync(path.join(install, MARKER))).toBe(false)
+  })
 })
 
 describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
@@ -830,6 +953,8 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllEnvs()
+    // also drops a captureSpawn that no install used
+    vi.mocked(childProcess.spawn).mockReset()
     vi.mocked(fs.accessSync).mockImplementation((file, mode) => realAccessSync?.(file, mode))
   })
 
@@ -852,8 +977,7 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
   async function install(tmpDir: TmpDirFixture) {
     const dir = await newDir(tmpDir, "tar-gz-updater")
     const installRoot = path.join(dir, "TestApp-1.0.0")
-    await mkdir(installRoot)
-    await writeFile(path.join(installRoot, "TestApp"), "#!/bin/sh\n", { mode: 0o755 })
+    await writeApp(installRoot)
     vi.spyOn(process, "execPath", "get").mockReturnValue(path.join(installRoot, "TestApp"))
     return { dir, installRoot }
   }
@@ -919,6 +1043,41 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
     const executeDownload = vi.spyOn(updater as any, "executeDownload").mockResolvedValue([])
     await (updater as any).doDownloadUpdate(downloadOptions())
     expect(executeDownload).toHaveBeenCalledWith(expect.objectContaining({ fileExtension: "tar.gz" }))
+  })
+
+  it.for([
+    {
+      name: "the install holds other files",
+      prepare: (installRoot: string) => writeFile(path.join(installRoot, "taxes.pdf"), "mine"),
+      code: "ERR_UPDATER_TAR_GZ_INSTALL_HAS_OTHER_FILES",
+    },
+    { name: "<install>.old is not the updater's", prepare: (installRoot: string) => mkdir(`${installRoot}.old`), code: "ERR_UPDATER_TAR_GZ_PREVIOUS_VERSION_KEPT" },
+  ])("neither downloads nor installs an update when $name", async ({ prepare, code }, { tmpDir, expect }) => {
+    const { dir, installRoot } = await install(tmpDir)
+    const updater = await updaterWithUpdate(dir, tarOf(APP))
+    await prepare(installRoot)
+    const before = await readdir(dir)
+    const executeDownload = vi.spyOn(updater as any, "executeDownload")
+    const calls = captureSpawn()
+    await expect((updater as any).doDownloadUpdate(downloadOptions())).rejects.toThrow(expect.objectContaining({ code }))
+    // files may be put there after the download
+    await expect((updater as any).doInstallAsync({ isSilent: false, isForceRunAfter: true, isAdminRightsRequired: false })).rejects.toThrow(expect.objectContaining({ code }))
+    expect(executeDownload).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(await readdir(dir)).toEqual(before)
+  })
+
+  it("removes the previous version of the last update before it installs", async ({ tmpDir, expect }) => {
+    const { dir, installRoot } = await install(tmpDir)
+    await writeApp(`${installRoot}.old`)
+    await writeFile(path.join(`${installRoot}.old`, MARKER), "")
+    const updater = await updaterWithUpdate(dir, tarOf(APP))
+    const calls = captureSpawn()
+    expect(await (updater as any).doInstallAsync({ isSilent: false, isForceRunAfter: true, isAdminRightsRequired: false })).toBe(true)
+    expect(calls).toHaveLength(1)
+    expect(existsSync(`${installRoot}.old`)).toBe(false)
+    // only the one of this update
+    expect(await stagingDirs(dir)).toHaveLength(1)
   })
 
   const INSTALLS = [
@@ -1022,7 +1181,8 @@ describe.ifLinux("TarGzUpdater", { concurrent: false }, () => {
     { isPackaged: false, removed: false },
   ])("removes the previous version at start only in a packaged app (isPackaged: $isPackaged)", async ({ isPackaged, removed }, { tmpDir, expect }) => {
     const { installRoot } = await install(tmpDir)
-    await mkdir(`${installRoot}.old`)
+    await writeApp(`${installRoot}.old`)
+    await writeFile(path.join(`${installRoot}.old`, MARKER), "")
     new TarGzUpdater(null, stubApp(isPackaged))
     // removal starts a tick after ready
     for (let i = 0; i < 50 && existsSync(`${installRoot}.old`); i++) {

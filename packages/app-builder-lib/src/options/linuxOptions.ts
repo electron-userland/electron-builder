@@ -70,7 +70,8 @@ export interface LinuxConfiguration extends CommonLinuxOptions, PlatformSpecific
    * install and fail. Otherwise the build warns and the target is built as without it.
    *
    * The app must be installed into a folder the user can write to (e.g. `~/Applications`): the update is extracted next to it and
-   * swapped in. See [Linux tar.gz](https://www.electron.build/docs/features/auto-update#linux-targz).
+   * swapped in. That folder must hold nothing but the app: an install with other files in it is not updated, because the update replaces
+   * the whole folder. See [Linux tar.gz](https://www.electron.build/docs/features/auto-update#linux-targz).
    * @default false
    */
   readonly tarGzAutoUpdate?: boolean | null
