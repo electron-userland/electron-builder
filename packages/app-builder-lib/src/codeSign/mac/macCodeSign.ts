@@ -31,28 +31,6 @@ export interface CodeSigningInfo {
 
 const cscForPullRequestRule = `Only CSC_FOR_PULL_REQUEST=true signs a pull-request build: any other value, an empty one included, does not (${BUILD_CHANGES_URL}#csc-for-pull-request-true).`
 
-/** Set once a pull-request build has said that only `CSC_FOR_PULL_REQUEST=true` signs it; a build can sign more than one app. */
-let ignoredCscForPullRequestAnnounced = false
-
-/**
- * The rule that only `CSC_FOR_PULL_REQUEST=true` signs a pull-request build, the first time in this process that a pull-request build
- * which sets the variable to another value skips signing; `null` otherwise.
- *
- * @internal exported for tests
- */
-export function ignoredCscForPullRequestNotice(): string | null {
-  if (ignoredCscForPullRequestAnnounced || process.env.CSC_FOR_PULL_REQUEST == null || isCscForPullRequest()) {
-    return null
-  }
-  ignoredCscForPullRequestAnnounced = true
-  return cscForPullRequestRule
-}
-
-/** @internal exported for tests — lets a test re-arm the once-per-process notice. */
-export function resetIgnoredCscForPullRequestNotice(): void {
-  ignoredCscForPullRequestAnnounced = false
-}
-
 export function isSignAllowed(isPrintWarn = true): boolean {
   if (process.platform !== "darwin") {
     if (isPrintWarn) {
@@ -71,14 +49,14 @@ export function isSignAllowed(isPrintWarn = true): boolean {
         log.warn(buildForPrWarning)
       }
     } else {
+      if (process.env.CSC_FOR_PULL_REQUEST != null) {
+        // also for silent callers (a prepackaged app's DMG is signed only through signDmg), and once per process: a build can sign more than one app
+        log.once("ignored-csc-for-pull-request").warn(cscForPullRequestRule)
+      }
       if (isPrintWarn) {
         // https://github.com/electron-userland/electron-builder/issues/1524
-        const notice = ignoredCscForPullRequestNotice()
         log.warn(
-          "Current build is a part of pull request, code signing will be skipped." +
-            "\nSet CSC_FOR_PULL_REQUEST=true to sign pull-request builds." +
-            `\n${buildForPrWarning}` +
-            (notice == null ? "" : `\n${notice}`)
+          "Current build is a part of pull request, code signing will be skipped." + "\nSet CSC_FOR_PULL_REQUEST=true to sign pull-request builds." + `\n${buildForPrWarning}`
         )
       }
       return false

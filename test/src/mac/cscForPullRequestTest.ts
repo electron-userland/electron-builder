@@ -1,9 +1,12 @@
-import { ignoredCscForPullRequestNotice, isSignAllowed, macSigningUnavailableError, resetIgnoredCscForPullRequestNotice } from "app-builder-lib/src/codeSign/mac/macCodeSign.js"
+import { isSignAllowed, macSigningUnavailableError } from "app-builder-lib/src/codeSign/mac/macCodeSign.js"
+import { log } from "builder-util"
 import { isCscForPullRequest } from "app-builder-lib/src/util/flags.js"
 import { afterEach, beforeEach, describe, test, vi } from "vitest"
 
 const PULL_REQUEST_ENV = ["GITHUB_BASE_REF", "TRAVIS_PULL_REQUEST", "CIRCLE_PULL_REQUEST", "BITRISE_PULL_REQUEST", "APPVEYOR_PULL_REQUEST_NUMBER", "CSC_FOR_PULL_REQUEST"]
 const DOCS = "https://www.electron.build/docs/migration/v27-build-changes#csc-for-pull-request-true"
+// log.once key of the rule a pull-request build states when CSC_FOR_PULL_REQUEST is set to a value other than true
+const IGNORED_VALUE_NOTICE = "ignored-csc-for-pull-request"
 
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!
 
@@ -13,12 +16,13 @@ beforeEach(() => {
     vi.stubEnv(name, undefined)
   }
   Object.defineProperty(process, "platform", { value: "darwin", configurable: true })
-  resetIgnoredCscForPullRequestNotice()
+  log.resetLimits(IGNORED_VALUE_NOTICE)
 })
 
 afterEach(() => {
   Object.defineProperty(process, "platform", originalPlatform)
   vi.unstubAllEnvs()
+  log.resetLimits(IGNORED_VALUE_NOTICE)
 })
 
 describe("CSC_FOR_PULL_REQUEST", () => {
@@ -53,21 +57,31 @@ describe("CSC_FOR_PULL_REQUEST", () => {
   })
 })
 
-describe("ignoredCscForPullRequestNotice", () => {
-  test.for(["", "1", "false"])("%j gets the rule with its docs link, once per process", (value, { expect }) => {
+describe("ignored CSC_FOR_PULL_REQUEST value", () => {
+  // signDmg asks isSignAllowed(false): a pull-request build that skips signing a prepackaged app's DMG states the rule too
+  test.for(["", "1", "false"])("%j states the rule once per process, also when the caller prints no skip warning", (value, { expect }) => {
+    vi.stubEnv("GITHUB_BASE_REF", "main")
     vi.stubEnv("CSC_FOR_PULL_REQUEST", value)
-    const notice = ignoredCscForPullRequestNotice()
-    expect(notice).toContain("Only CSC_FOR_PULL_REQUEST=true signs a pull-request build")
-    expect(notice).toContain(DOCS)
-    expect(ignoredCscForPullRequestNotice()).toBeNull()
+    expect(isSignAllowed(false)).toBe(false)
+    expect(log.once(IGNORED_VALUE_NOTICE).isExhausted).toBe(true)
   })
 
-  test("nothing when the variable is unset", ({ expect }) => {
-    expect(ignoredCscForPullRequestNotice()).toBeNull()
+  test("not stated when the variable is unset", ({ expect }) => {
+    vi.stubEnv("GITHUB_BASE_REF", "main")
+    expect(isSignAllowed(false)).toBe(false)
+    expect(log.once(IGNORED_VALUE_NOTICE).isExhausted).toBe(false)
   })
 
-  test("nothing when the variable is true", ({ expect }) => {
+  test("not stated when the variable is true", ({ expect }) => {
+    vi.stubEnv("GITHUB_BASE_REF", "main")
     vi.stubEnv("CSC_FOR_PULL_REQUEST", "true")
-    expect(ignoredCscForPullRequestNotice()).toBeNull()
+    expect(isSignAllowed(false)).toBe(true)
+    expect(log.once(IGNORED_VALUE_NOTICE).isExhausted).toBe(false)
+  })
+
+  test("not stated outside a pull-request build", ({ expect }) => {
+    vi.stubEnv("CSC_FOR_PULL_REQUEST", "1")
+    expect(isSignAllowed(false)).toBe(true)
+    expect(log.once(IGNORED_VALUE_NOTICE).isExhausted).toBe(false)
   })
 })
