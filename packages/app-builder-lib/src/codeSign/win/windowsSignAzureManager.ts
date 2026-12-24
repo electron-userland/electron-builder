@@ -34,10 +34,7 @@ const azureCredentialTypes: ReadonlyArray<WindowsAzureCredentialType> = [
   "InteractiveBrowserCredential",
 ]
 const defaultAzureCredentials: ReadonlyArray<WindowsAzureCredentialType> = ["EnvironmentCredential", "WorkloadIdentityCredential"]
-const azureCredentialsDocs = "https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials"
-
-// once per process: a build signs many files and can invoke the packager more than once
-let defaultAzureCredentialsAnnounced = false
+const azureCredentialsDocs = `${BUILD_CHANGES_URL}#azure-trusted-signing-allowed-credentials`
 
 export class WindowsSignAzureManager implements SignManager {
   private readonly signing: WindowsAzureSigningConfig
@@ -129,21 +126,27 @@ export class WindowsSignAzureManager implements SignManager {
           `win.sign.allowedCredentials and win.sign.additionalMetadata.ExcludeCredentials both select the Azure credentials to use: set only allowedCredentials. See ${azureCredentialsDocs}`
         )
       }
+      // once per process, like the default notice below: a build signs many files and can invoke the packager more than once
+      log
+        .once("azure-exclude-credentials")
+        .warn(
+          "Azure Trusted Signing: win.sign.additionalMetadata.ExcludeCredentials is set without win.sign.allowedCredentials, so every DefaultAzureCredential type it does not exclude " +
+            "stays enabled, including a managed identity or an Azure CLI login of the build machine. List the credential types to sign with in win.sign.allowedCredentials " +
+            `instead. ${azureCredentialsDocs}`
+        )
     } else if (allowedCredentials != null && (allowedCredentials.length === 0 || allowedCredentials.some(it => !azureCredentialTypes.includes(it)))) {
       throw new InvalidConfigurationError(
         `win.sign.allowedCredentials must list one or more of ${azureCredentialTypes.join(", ")}, got ${JSON.stringify(allowedCredentials)}. See ${azureCredentialsDocs}`
       )
     } else {
-      if (allowedCredentials == null && !defaultAzureCredentialsAnnounced) {
-        defaultAzureCredentialsAnnounced = true
-        log.info(
-          {
-            allowed: defaultAzureCredentials.join(", "),
-            guidance: "list other credential types (e.g. ManagedIdentityCredential, AzureCliCredential) in win.sign.allowedCredentials to sign with them",
-            docs: azureCredentialsDocs,
-          },
-          "Azure Trusted Signing authenticates with environment and workload identity credentials only"
-        )
+      if (allowedCredentials == null) {
+        log
+          .once("azure-default-allowed-credentials")
+          .warn(
+            `Azure Trusted Signing tries only the credential types in win.sign.allowedCredentials, by default ${defaultAzureCredentials.join(" and ")}. ` +
+              "To sign with a managed identity, an Azure CLI or Azure PowerShell login or another DefaultAzureCredential type, list it in win.sign.allowedCredentials. " +
+              azureCredentialsDocs
+          )
       }
       const allowed = allowedCredentials ?? defaultAzureCredentials
       excludedCredentials = azureCredentialTypes.filter(it => !allowed.includes(it))

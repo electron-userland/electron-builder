@@ -1,12 +1,15 @@
+import { doMergeConfigs, getConfig } from "app-builder-lib/internal"
 import { WindowsSignAzureManager } from "app-builder-lib/src/codeSign/win/windowsSignAzureManager"
 import type { WindowsAzureSigningConfig } from "app-builder-lib/src/options/winOptions"
+import type { Configuration } from "app-builder-lib"
 import type { WinPackager } from "app-builder-lib/src/winPackager"
 import type { WindowsSignOptions } from "app-builder-lib/src/codeSign/win/windowsCodeSign"
 import { getAtsBundleDir, getDotnetRuntimeDir, getWindowsKitsBundle } from "app-builder-lib/src/toolsets/winCodeSign"
-import { InvalidConfigurationError } from "builder-util"
+import { InvalidConfigurationError, log } from "builder-util"
 import { readJson } from "fs-extra"
+import { mkdir, writeFile } from "fs/promises"
 import * as path from "path"
-import { describe, test, vi, beforeEach } from "vitest"
+import { afterEach, beforeEach, describe, test, vi } from "vitest"
 
 vi.mock("app-builder-lib/src/toolsets/winCodeSign", async importOriginal => {
   const actual = await importOriginal<typeof import("app-builder-lib/src/toolsets/winCodeSign")>()
@@ -275,6 +278,38 @@ describe("WindowsSignAzureManager allowedCredentials (legacy PowerShell)", { con
   })
 })
 
+describe("WindowsSignAzureManager credential notices", { concurrent: false }, () => {
+  const defaultNotice = "azure-default-allowed-credentials"
+  const excludeCredentialsNotice = "azure-exclude-credentials"
+
+  beforeEach(() => log.resetLimits())
+  afterEach(() => log.resetLimits())
+
+  async function signTwice(sign: WindowsAzureSigningConfig): Promise<void> {
+    for (let i = 0; i < 2; i++) {
+      await new WindowsSignAzureManager(makePackager(sign)).signFile({ path: "C:\\app.exe", options: { sign } })
+    }
+  }
+
+  test("announces the default allowed credentials once per process when allowedCredentials is unset", async ({ expect }) => {
+    await signTwice(baseAzureOpts)
+    expect(log.once(defaultNotice).isExhausted).toBe(true)
+    expect(log.once(excludeCredentialsNotice).isExhausted).toBe(false)
+  })
+
+  test("announces nothing when allowedCredentials is set", async ({ expect }) => {
+    await signTwice({ ...baseAzureOpts, allowedCredentials: ["AzureCliCredential"] })
+    expect(log.once(defaultNotice).isExhausted).toBe(false)
+    expect(log.once(excludeCredentialsNotice).isExhausted).toBe(false)
+  })
+
+  test("warns once per process that additionalMetadata.ExcludeCredentials without allowedCredentials leaves the other types enabled", async ({ expect }) => {
+    await signTwice({ ...baseAzureOpts, additionalMetadata: { ExcludeCredentials: "ManagedIdentityCredential" } })
+    expect(log.once(excludeCredentialsNotice).isExhausted).toBe(true)
+    expect(log.once(defaultNotice).isExhausted).toBe(false)
+  })
+})
+
 describe("WindowsSignAzureManager allowedCredentials validation", { concurrent: false }, () => {
   const signOptions = { path: "C:\\app.exe", options: {} }
 
@@ -286,7 +321,9 @@ describe("WindowsSignAzureManager allowedCredentials validation", { concurrent: 
     const manager = new WindowsSignAzureManager(makePackager({ ...baseAzureOpts, allowedCredentials: allowedCredentials as any }, makeVm(execSpy)))
     const error = await manager.signFile(signOptions).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(InvalidConfigurationError)
-    expect((error as Error).message).toMatch(/win\.sign\.allowedCredentials must list one or more of EnvironmentCredential, .*code-signing-win#azure-credentials$/)
+    expect((error as Error).message).toMatch(
+      /win\.sign\.allowedCredentials must list one or more of EnvironmentCredential, .* See https:\/\/www\.electron\.build\/docs\/migration\/v27-build-changes#azure-trusted-signing-allowed-credentials$/
+    )
     expect(execSpy).not.toHaveBeenCalled()
   })
 
@@ -297,6 +334,7 @@ describe("WindowsSignAzureManager allowedCredentials validation", { concurrent: 
     const error = await manager.signFile(signOptions).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect((error as Error).message).toContain("set only allowedCredentials")
+    expect((error as Error).message).toMatch(/ See https:\/\/www\.electron\.build\/docs\/migration\/v27-build-changes#azure-trusted-signing-allowed-credentials$/)
     expect(execSpy).not.toHaveBeenCalled()
   })
 })
@@ -339,5 +377,38 @@ describe("WindowsSignAzureManager allowedCredentials (signtool /dlib)", { concur
     const metadata = await signedMetadata(sign, await tmpDir.createTempDir({ prefix: "azure-dlib-credentials" }))
     expect(metadata.ExcludeCredentials).toBe("ManagedIdentityCredential")
     expect(metadata.CorrelationId).toBe("run-1")
+  })
+})
+
+describe("win.sign.allowedCredentials: a later configuration layer replaces an earlier one", () => {
+  const azure = (allowedCredentials?: WindowsAzureSigningConfig["allowedCredentials"]): WindowsAzureSigningConfig =>
+    allowedCredentials === undefined ? baseAzureOpts : { ...baseAzureOpts, allowedCredentials }
+  const allowedOf = (config: Configuration) => (config.win?.sign as WindowsAzureSigningConfig | undefined)?.allowedCredentials
+
+  test("an extends child narrows its parent's list, which stays untouched", ({ expect }) => {
+    const parent: Configuration = { win: { sign: azure(["EnvironmentCredential", "ManagedIdentityCredential", "AzureCliCredential"]) } }
+    const merged = doMergeConfigs([parent, { win: { sign: azure(["EnvironmentCredential"]) } }])
+    expect(allowedOf(merged)).toEqual(["EnvironmentCredential"])
+    expect(allowedOf(parent)).toEqual(["EnvironmentCredential", "ManagedIdentityCredential", "AzureCliCredential"])
+  })
+
+  test("a child that does not set it keeps the parent's list, and one that sets it to null resets it to the default", ({ expect }) => {
+    const parent: Configuration = { win: { sign: azure(["ManagedIdentityCredential"]) } }
+    expect(allowedOf(doMergeConfigs([parent, { win: { sign: azure() } }]))).toEqual(["ManagedIdentityCredential"])
+    expect(allowedOf(doMergeConfigs([parent, { win: { sign: azure(null) } }]))).toBeNull()
+  })
+
+  test("the config file narrows an extends parent's list, and a programmatic (or -c) configuration narrows the config file's", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.getTempDir({ prefix: "azure-allowed-credentials" })
+    await mkdir(projectDir, { recursive: true })
+    await writeFile(path.join(projectDir, "package.json"), JSON.stringify({ name: "app", version: "1.0.0" }))
+    await writeFile(path.join(projectDir, "parent.json"), JSON.stringify({ win: { sign: azure(["EnvironmentCredential", "ManagedIdentityCredential", "AzureCliCredential"]) } }))
+    await writeFile(
+      path.join(projectDir, "electron-builder.json"),
+      JSON.stringify({ extends: "./parent.json", win: { sign: azure(["EnvironmentCredential", "AzureCliCredential"]) } })
+    )
+
+    expect(allowedOf(await getConfig(projectDir, null, null))).toEqual(["EnvironmentCredential", "AzureCliCredential"])
+    expect(allowedOf(await getConfig(projectDir, null, { win: { sign: azure(["EnvironmentCredential"]) } }))).toEqual(["EnvironmentCredential"])
   })
 })

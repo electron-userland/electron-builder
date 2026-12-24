@@ -454,7 +454,8 @@ export interface WindowsAzureSigningConfig {
    * The Azure.Identity credential types Azure Trusted Signing may authenticate with. Every other
    * type of the `DefaultAzureCredential` chain is excluded, so a managed identity, an Azure CLI or
    * Azure PowerShell login, or a developer tool sign-in is used only when listed here. Cannot be
-   * combined with an `ExcludeCredentials` entry in `additionalMetadata`.
+   * combined with an `ExcludeCredentials` entry in `additionalMetadata`. A later configuration layer
+   * (`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one.
    *
    * See [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials).
    * @default ["EnvironmentCredential", "WorkloadIdentityCredential"]

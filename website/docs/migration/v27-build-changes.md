@@ -24,7 +24,6 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Toolset defaults resolve to `"latest"`](#toolset-defaults-resolve-to-latest-newest-bundle) | Info log | No action; pin to `"0.0.0"` to restore a legacy bundle. **Wine is now the host install** — building Windows targets on macOS needs Wine installed |
 | [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) | None | Intel macOS and 32-bit Linux still need `rpmbuild` installed |
 | [Azure Trusted Signing `/dlib` is the default](#azure-trusted-signing-signtool-dlib-is-the-default) | Info log | Pin `winCodeSign` below `1.3.0` only to force the legacy PowerShell path |
-| [Azure Trusted Signing authenticates with environment and workload identity credentials](../features/code-signing/code-signing-win.md#azure-credentials) | Info log | Only if you sign with a managed identity, an Azure CLI or PowerShell login, or another `DefaultAzureCredential` type: list it in `win.sign.allowedCredentials` |
 | [Toolset env-var overrides removed](#toolset-env-var-overrides-removed) | Fails build | Replace `APPIMAGE_TOOLS_PATH`, `ELECTRON_BUILDER_NSIS_DIR`, `USE_SYSTEM_WINE`, … with `toolsets.X: { url, checksum }` — setting a removed variable now **fails the build** |
 | [`CI_BUILD_TAG` env var removed](#ci_build_tag-environment-variable) | Warns, then fails | Use `CI_COMMIT_TAG` |
 | [`node_modules` arch/os-filtered on every build](#node_modules-are-now-archos-filtered-on-every-build) | Info log | Awareness — packages whose `cpu`/`os` mismatch the target are now excluded |
@@ -47,6 +46,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
+| [Azure Trusted Signing tries only the credential types in `allowedCredentials`](#azure-trusted-signing-allowed-credentials) | Warns | Only if you sign with a managed identity, an Azure CLI or PowerShell login, or another `DefaultAzureCredential` type: list it in `win.sign.allowedCredentials` |
 | [Signed update manifests are required](#signed-update-manifests-are-required) | Fails when publishing (or with `forceCodeSigning`) | Generate a key with `electron-builder create-update-key` and set `ELECTRON_BUILDER_UPDATE_SIGN_KEY` to the base64-encoded PEM file, or set `updateManifest: false` to keep publishing unsigned manifests |
 | [Signing key must be in `updateManifest.publicKey`](#signing-key-must-be-in-updatemanifestpublickey) | Fails when publishing | Only if you set `updateManifest.publicKey`: list a key the build signs with, or set `updateManifest.allowSigningKeyOutsideTrustList: true` for a deliberate cutover release |
 | [`app-update.yml` feed follows the update-writing targets](#app-updateyml-feed-follows-the-update-writing-targets) | Silent (conflicts fail) | Only with target-level `publish` (e.g. `nsis.publish`), targets of one app with different feeds, or a first provider with `publishAutoUpdate: false`: check which feed installs will poll |
@@ -533,6 +533,26 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 `mac.notarize: true` now means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity or custom signer); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. Previously `true` behaved like leaving `notarize` unset, which notarizes when the credentials are set and skips notarization with a warning otherwise; that is still the default.
 
 **Action:** if you set `mac.notarize: true` only because the docs showed it, remove it: notarization still runs whenever the credentials are set. Keep it where a build without notarization must fail, and make sure the credentials are in the environment when the build starts.
+
+### Azure Trusted Signing tries only the credential types in `allowedCredentials` {#azure-trusted-signing-allowed-credentials}
+
+**How you'll find out:** **Warns** once per build when `win.sign.allowedCredentials` is not set, and once when `win.sign.additionalMetadata.ExcludeCredentials` is set without it. An empty or unknown `allowedCredentials` list, or `allowedCredentials` combined with `ExcludeCredentials`, **fails the build**. The warnings and errors link here.
+
+Azure Trusted Signing (`win.sign: { type: "azure" }`) authenticates only with the `DefaultAzureCredential` types listed in `win.sign.allowedCredentials`, by default `EnvironmentCredential` (the `AZURE_*` variables) and `WorkloadIdentityCredential` (workload identity federation). Every other type, such as a managed identity of the build machine or an Azure CLI, Azure PowerShell or developer tool login on it, is excluded.
+
+**Action is required only if** you sign with one of those other types: list every type to allow.
+
+```jsonc
+"win": {
+  "sign": {
+    "type": "azure",
+    // ...
+    "allowedCredentials": ["ManagedIdentityCredential", "AzureCliCredential"]
+  }
+}
+```
+
+An `ExcludeCredentials` entry in `win.sign.additionalMetadata` is passed to the DLib unchanged and leaves every type it does not exclude enabled; replace it with `allowedCredentials`. A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the `allowedCredentials` list of an earlier one. See [Azure credentials](../features/code-signing/code-signing-win.md#azure-credentials) for the credential types.
 
 ---
 

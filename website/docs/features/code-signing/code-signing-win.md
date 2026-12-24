@@ -294,7 +294,7 @@ Then configure `win.sign`. The default toolset already ships the `/dlib` integra
 
 ### Azure credentials {#azure-credentials}
 
-The DLib authenticates with Azure.Identity's `DefaultAzureCredential` chain, limited to the credential types listed in `allowedCredentials`. By default that is `EnvironmentCredential` (the `AZURE_*` variables above) and `WorkloadIdentityCredential` (workload identity federation through `AZURE_FEDERATED_TOKEN_FILE`), so a managed identity of the build machine or an Azure CLI login on it is not used unless you list it. electron-builder writes every other type into the DLib's `ExcludeCredentials` (or passes the matching `-Exclude<Type>` switches on the [legacy PowerShell path](#legacy-powershell-fallback)) and logs the default selection once per build.
+The DLib authenticates with Azure.Identity's `DefaultAzureCredential` chain, limited to the credential types listed in `allowedCredentials`. By default that is `EnvironmentCredential` (the `AZURE_*` variables above) and `WorkloadIdentityCredential` (workload identity federation through `AZURE_FEDERATED_TOKEN_FILE`), so a managed identity of the build machine or an Azure CLI login on it is not used unless you list it. electron-builder writes every other type into the DLib's `ExcludeCredentials` (or passes the matching `-Exclude<Type>` switches on the [legacy PowerShell path](#legacy-powershell-fallback)) and, when `allowedCredentials` is not set, warns once per build with a link to the [migration notes](../../migration/v27-build-changes.md#azure-trusted-signing-allowed-credentials).
 
 To sign with another credential type, list every type you want to allow:
 
@@ -314,9 +314,11 @@ To sign with another credential type, list every type you want to allow:
 }
 ```
 
+A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one instead of adding to it.
+
 The types are `EnvironmentCredential`, `WorkloadIdentityCredential`, `ManagedIdentityCredential`, `SharedTokenCacheCredential`, `VisualStudioCredential`, `VisualStudioCodeCredential`, `AzureCliCredential`, `AzurePowerShellCredential`, `AzureDeveloperCliCredential` and `InteractiveBrowserCredential`. An empty list or an unknown name fails the build with an `InvalidConfigurationError`.
 
-An `ExcludeCredentials` entry in `additionalMetadata` is passed to the DLib unchanged and replaces this selection; it cannot be combined with `allowedCredentials`, and that combination fails the build.
+An `ExcludeCredentials` entry in `additionalMetadata` is passed to the DLib unchanged and replaces this selection, so every type it does not exclude stays enabled; the build warns once about it. It cannot be combined with `allowedCredentials`, and that combination fails the build. Use `allowedCredentials` instead.
 
 ### Execution flow
 

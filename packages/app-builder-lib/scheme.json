@@ -9346,7 +9346,7 @@
             "EnvironmentCredential",
             "WorkloadIdentityCredential"
           ],
-          "description": "The Azure.Identity credential types Azure Trusted Signing may authenticate with. Every other\ntype of the `DefaultAzureCredential` chain is excluded, so a managed identity, an Azure CLI or\nAzure PowerShell login, or a developer tool sign-in is used only when listed here. Cannot be\ncombined with an `ExcludeCredentials` entry in `additionalMetadata`.\n\nSee [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials)."
+          "description": "The Azure.Identity credential types Azure Trusted Signing may authenticate with. Every other\ntype of the `DefaultAzureCredential` chain is excluded, so a managed identity, an Azure CLI or\nAzure PowerShell login, or a developer tool sign-in is used only when listed here. Cannot be\ncombined with an `ExcludeCredentials` entry in `additionalMetadata`. A later configuration layer\n(`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one.\n\nSee [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials)."
         },
         "certificateProfileName": {
           "description": "The name of the Trusted Signing Certificate Profile to sign with, as created in your Azure\nCode Signing Account. Maps to the DLib metadata field `CertificateProfileName`.",
