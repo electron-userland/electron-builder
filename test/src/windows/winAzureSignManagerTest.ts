@@ -49,6 +49,8 @@ const baseAzureOpts: WindowsAzureSigningConfig = {
   codeSigningAccountName: "my-account",
 }
 
+const envAzureOpts: WindowsAzureSigningConfig = { ...baseAzureOpts, allowedCredentials: ["EnvironmentCredential"] }
+
 // Decode the -EncodedCommand Base64 argument to a plain PowerShell command string
 function decodeEncodedCommand(base64: string): string {
   return Buffer.from(base64, "base64").toString("utf16le")
@@ -103,12 +105,12 @@ describe("WindowsSignAzureManager.signFile", { concurrent: false }, () => {
   const filePath = "C:\\builds\\app\\my-app.exe"
   const signOptions: WindowsSignOptions = {
     path: filePath,
-    options: { sign: baseAzureOpts },
+    options: { sign: envAzureOpts },
   }
 
   beforeEach(() => {
     execSpy = vi.fn().mockResolvedValue("")
-    manager = new WindowsSignAzureManager(makePackager(baseAzureOpts, makeVm(execSpy)))
+    manager = new WindowsSignAzureManager(makePackager(envAzureOpts, makeVm(execSpy)))
   })
 
   test("rejects a publisherName that is not a DN before signing anything", async ({ expect }) => {
@@ -165,7 +167,7 @@ describe("WindowsSignAzureManager.signFile", { concurrent: false }, () => {
 
   test("uses caller-supplied optional params when provided", async ({ expect }) => {
     const opts: WindowsAzureSigningConfig = {
-      ...baseAzureOpts,
+      ...envAzureOpts,
       timestampRfc3161: "http://custom-tsa.example.com",
       timestampDigest: "SHA384",
       fileDigest: "SHA512",
@@ -195,14 +197,14 @@ describe("WindowsSignAzureManager.signFile", { concurrent: false }, () => {
   })
 
   test("throws when additionalMetadata contains an invalid key", async ({ expect }) => {
-    const opts = { ...baseAzureOpts, additionalMetadata: { "bad;key": "value" } as any }
+    const opts = { ...envAzureOpts, additionalMetadata: { "bad;key": "value" } as any }
     const manager2 = new WindowsSignAzureManager(makePackager(opts, makeVm(execSpy)))
     await expect(manager2.signFile({ path: filePath, options: { sign: opts } as any })).rejects.toThrow("not a valid PowerShell parameter name")
   })
 
   test("escapes single quotes in parameter values", async ({ expect }) => {
     const pathWithQuote = "C:\\user's documents\\app.exe"
-    await manager.signFile({ path: pathWithQuote, options: { sign: baseAzureOpts } })
+    await manager.signFile({ path: pathWithQuote, options: { sign: envAzureOpts } })
     const psCommand = captureEncodedCommand(execSpy.mock.calls[0] as ExecArgs)
     // PowerShell single-quote escaping: ' → ''
     expect(psCommand).toContain(`-Files 'C:\\user''s documents\\app.exe'`)
@@ -253,16 +255,11 @@ describe("WindowsSignAzureManager allowedCredentials (legacy PowerShell)", { con
     return captureEncodedCommand(execSpy.mock.calls[0] as ExecArgs)
   }
 
-  test("excludes every credential type except environment and workload identity by default", async ({ expect }) => {
-    const psCommand = await signLegacy(baseAzureOpts)
-    expect(excludeSwitches(psCommand)).toEqual(allCredentialTypes.filter(it => it !== "EnvironmentCredential" && it !== "WorkloadIdentityCredential"))
-    expect(psCommand).toContain("-ExcludeManagedIdentityCredential:$true")
-    expect(psCommand).toContain("-ExcludeAzureCliCredential:$true")
-  })
-
   test("excludes every credential type not listed in allowedCredentials", async ({ expect }) => {
     const psCommand = await signLegacy({ ...baseAzureOpts, allowedCredentials: ["AzureCliCredential"] })
     expect(excludeSwitches(psCommand)).toEqual(allCredentialTypes.filter(it => it !== "AzureCliCredential"))
+    expect(psCommand).toContain("-ExcludeManagedIdentityCredential:$true")
+    expect(psCommand).toContain("-ExcludeEnvironmentCredential:$true")
   })
 
   test("adds no exclusion when additionalMetadata sets ExcludeCredentials", async ({ expect }) => {
@@ -271,7 +268,7 @@ describe("WindowsSignAzureManager allowedCredentials (legacy PowerShell)", { con
   })
 
   test("leaves an Exclude<Type> switch set in additionalMetadata to it", async ({ expect }) => {
-    const psCommand = await signLegacy({ ...baseAzureOpts, additionalMetadata: { ExcludeAzureCliCredential: "true" } })
+    const psCommand = await signLegacy({ ...envAzureOpts, additionalMetadata: { ExcludeAzureCliCredential: "true" } })
     expect(psCommand).toContain("-ExcludeAzureCliCredential 'true'")
     expect(psCommand).not.toContain("-ExcludeAzureCliCredential:$true")
     expect(excludeSwitches(psCommand).filter(it => it === "AzureCliCredential")).toHaveLength(1)
@@ -279,7 +276,6 @@ describe("WindowsSignAzureManager allowedCredentials (legacy PowerShell)", { con
 })
 
 describe("WindowsSignAzureManager credential notices", { concurrent: false }, () => {
-  const defaultNotice = "azure-default-allowed-credentials"
   const excludeCredentialsNotice = "azure-exclude-credentials"
 
   beforeEach(() => log.resetLimits())
@@ -291,27 +287,48 @@ describe("WindowsSignAzureManager credential notices", { concurrent: false }, ()
     }
   }
 
-  test("announces the default allowed credentials once per process when allowedCredentials is unset", async ({ expect }) => {
-    await signTwice(baseAzureOpts)
-    expect(log.once(defaultNotice).isExhausted).toBe(true)
-    expect(log.once(excludeCredentialsNotice).isExhausted).toBe(false)
-  })
-
   test("announces nothing when allowedCredentials is set", async ({ expect }) => {
     await signTwice({ ...baseAzureOpts, allowedCredentials: ["AzureCliCredential"] })
-    expect(log.once(defaultNotice).isExhausted).toBe(false)
     expect(log.once(excludeCredentialsNotice).isExhausted).toBe(false)
   })
 
   test("warns once per process that additionalMetadata.ExcludeCredentials without allowedCredentials leaves the other types enabled", async ({ expect }) => {
     await signTwice({ ...baseAzureOpts, additionalMetadata: { ExcludeCredentials: "ManagedIdentityCredential" } })
     expect(log.once(excludeCredentialsNotice).isExhausted).toBe(true)
-    expect(log.once(defaultNotice).isExhausted).toBe(false)
   })
 })
 
 describe("WindowsSignAzureManager allowedCredentials validation", { concurrent: false }, () => {
   const signOptions = { path: "C:\\app.exe", options: {} }
+
+  test.for([
+    ["legacy PowerShell", { winCodeSign: "1.2.1" }],
+    ["signtool /dlib", { winCodeSign: "1.3.0" }],
+  ] as const)("rejects a configuration without allowedCredentials or ExcludeCredentials before signing (%s)", async ([, toolsets], { expect }) => {
+    const execSpy = vi.fn().mockResolvedValue("")
+    const manager = new WindowsSignAzureManager(makePackager({ ...baseAzureOpts, additionalMetadata: { CorrelationId: "run-1" } }, makeVm(execSpy), toolsets))
+    const error = await manager.signFile(signOptions).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect((error as Error).message).toBe(
+      'Azure Trusted Signing needs win.sign.allowedCredentials listing the credential types to try, e.g. ["EnvironmentCredential"] for the AZURE_* environment variables. ' +
+        "See https://www.electron.build/docs/migration/v27-build-changes#azure-trusted-signing-allowed-credentials"
+    )
+    expect(execSpy).not.toHaveBeenCalled()
+  })
+
+  test("rejects allowedCredentials reset to null by a later configuration layer", async ({ expect }) => {
+    const sign: WindowsAzureSigningConfig = { ...baseAzureOpts, allowedCredentials: null }
+    const error = await new WindowsSignAzureManager(makePackager(sign)).signFile(signOptions).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect((error as Error).message).toContain("Azure Trusted Signing needs win.sign.allowedCredentials")
+  })
+
+  test("signs without allowedCredentials when additionalMetadata sets ExcludeCredentials", async ({ expect }) => {
+    const execSpy = vi.fn().mockResolvedValue("")
+    const sign: WindowsAzureSigningConfig = { ...baseAzureOpts, additionalMetadata: { ExcludeCredentials: "ManagedIdentityCredential" } }
+    await expect(new WindowsSignAzureManager(makePackager(sign, makeVm(execSpy))).signFile(signOptions)).resolves.toBe("signed")
+    expect(execSpy).toHaveBeenCalledTimes(1)
+  })
 
   test.for([
     ["empty", []],
@@ -361,11 +378,6 @@ describe("WindowsSignAzureManager allowedCredentials (signtool /dlib)", { concur
     return readJson(args[args.indexOf("/dmdf") + 1])
   }
 
-  test("writes ExcludeCredentials for every type except environment and workload identity by default", async ({ expect, tmpDir }) => {
-    const metadata = await signedMetadata(baseAzureOpts, await tmpDir.createTempDir({ prefix: "azure-dlib-credentials" }))
-    expect(metadata.ExcludeCredentials).toEqual(allCredentialTypes.filter(it => it !== "EnvironmentCredential" && it !== "WorkloadIdentityCredential"))
-  })
-
   test("writes ExcludeCredentials for every type not listed in allowedCredentials", async ({ expect, tmpDir }) => {
     const sign: WindowsAzureSigningConfig = { ...baseAzureOpts, allowedCredentials: ["EnvironmentCredential", "ManagedIdentityCredential"] }
     const metadata = await signedMetadata(sign, await tmpDir.createTempDir({ prefix: "azure-dlib-credentials" }))
@@ -392,7 +404,7 @@ describe("win.sign.allowedCredentials: a later configuration layer replaces an e
     expect(allowedOf(parent)).toEqual(["EnvironmentCredential", "ManagedIdentityCredential", "AzureCliCredential"])
   })
 
-  test("a child that does not set it keeps the parent's list, and one that sets it to null resets it to the default", ({ expect }) => {
+  test("a child that does not set it keeps the parent's list, and one that sets it to null resets it to unset", ({ expect }) => {
     const parent: Configuration = { win: { sign: azure(["ManagedIdentityCredential"]) } }
     expect(allowedOf(doMergeConfigs([parent, { win: { sign: azure() } }]))).toEqual(["ManagedIdentityCredential"])
     expect(allowedOf(doMergeConfigs([parent, { win: { sign: azure(null) } }]))).toBeNull()
