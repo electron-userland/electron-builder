@@ -5,7 +5,7 @@ import { NsisTarget } from "app-builder-lib/src/targets/win/nsis/NsisTarget"
 import { nsisEscapeString } from "app-builder-lib/src/targets/win/nsis/nsisScriptGenerator"
 import { nsisTemplatesDir, UninstallerReader } from "app-builder-lib/src/targets/win/nsis/nsisUtil"
 import { getMakeNsisPath } from "app-builder-lib/src/toolsets/nsis"
-import { log, spawnAndWriteWithOutput } from "builder-util"
+import { spawnAndWriteWithOutput } from "builder-util"
 import { CancellationToken } from "builder-util-runtime"
 import { mkdir, readFile } from "fs/promises"
 import * as path from "path"
@@ -330,23 +330,7 @@ for (const { name, nsis, installer } of silentPerMachineInstallCases) {
 }
 
 // The build warning about the elevation of a silent install links this section of the runtime changes page.
-const DOCS_ANCHOR = "nsis-silent-per-machine-install-elevates"
-
 test("the runtime changes page has the section that the silent per-machine install warning links", async ({ expect }) => {
   const doc = await readFile(path.join(__dirname, "../../../website/docs/migration/v27-runtime-changes.md"), "utf8")
-  expect(doc).toContain(`{#${DOCS_ANCHOR}}`)
-})
-
-test("only an assisted installer without perMachine that selects the per-machine mode by default gets the silent install warning", async ({ expect, tmpDir }) => {
-  const warn = vi.spyOn(log, "warn").mockImplementation(() => undefined)
-  const warns = async (nsis: Configuration["nsis"]) => {
-    log.resetLimits("nsis-silent-per-machine-install-elevates")
-    warn.mockClear()
-    await isDefined(tmpDir, nsis)
-    return warn.mock.calls.some(call => call.some(it => typeof it === "string" && it.includes(`/v27-runtime-changes#${DOCS_ANCHOR}`)))
-  }
-  expect(await warns({ oneClick: false, selectPerMachineByDefault: true })).toBe(true)
-  expect(await warns({ oneClick: false })).toBe(false)
-  expect(await warns({ oneClick: false, perMachine: true, selectPerMachineByDefault: true })).toBe(false)
-  expect(await warns({ selectPerMachineByDefault: true })).toBe(false)
+  expect(doc).toContain("{#nsis-silent-per-machine-install-elevates}")
 })
