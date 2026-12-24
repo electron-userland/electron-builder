@@ -135,7 +135,7 @@ The `vPrefixedTagName` boolean on `GithubOptions` is removed. Use `tagNamePrefix
 
 To keep the default `v` prefix, simply remove `vPrefixedTagName` — `tagNamePrefix` defaults to `"v"`.
 
-**An empty `tagNamePrefix` is now honored.** v26 ignored `tagNamePrefix: ""` and still tagged `v1.2.3` (unless `vPrefixedTagName: false`); v27 uses it as-is and tags `1.2.3`. `migrate-schema` rewrites a GitHub `tagNamePrefix: ""` without `vPrefixedTagName: false` to `"v"` — keeping your existing tag names — and warns so you can set it back if unprefixed tags are what you wanted. A non-empty `tagNamePrefix` always won in v26 and is kept. The migrator applies to GitHub publish entries anywhere in the config (root, `mac`/`win`/`linux`, and target sections such as `nsis.publish`).
+**An empty `tagNamePrefix` is honored.** v26 ignored `tagNamePrefix: ""` and tagged `v1.2.3` (unless `vPrefixedTagName: false`); v27 uses it as-is and tags `1.2.3`. `migrate-schema` leaves a GitHub `tagNamePrefix: ""` as it is, because it cannot tell one that v26 ignored from one set for v27 or written for `vPrefixedTagName: false`, and prints an advisory: to keep `v`-prefixed tags, set `tagNamePrefix: "v"`. A non-empty `tagNamePrefix` always won in v26 and is kept. The migrator applies to GitHub publish entries anywhere in the config (root, `mac`/`win`/`linux`, target sections such as `nsis.publish`, and `snapcraft.<base>.publish`).
 
 Publishing to GitHub with `tagNamePrefix: ""` warns once, with a link to this section, when the CI tag is `v<version>`, or when the repository has releases tagged `v<version>` and none tagged with a bare version. A release or draft tagged `v<version>` is not reused.
 
@@ -483,20 +483,22 @@ All macOS code-signing options live inside a single `sign` object on `mac` (and 
 
 ```json5
 // Before
-{ "mac": { "identity": "Developer ID Application: My Company (TEAMID)", "hardenedRuntime": true, "signIgnore": ["**/*.txt"] } }
+{ "mac": { "identity": "My Company (TEAMID)", "hardenedRuntime": true, "signIgnore": ["**/*.txt"] } }
 
 // After
-{ "mac": { "sign": { "identity": "Developer ID Application: My Company (TEAMID)", "hardenedRuntime": true, "ignore": ["**/*.txt"] } } }
+{ "mac": { "sign": { "identity": "My Company (TEAMID)", "hardenedRuntime": true, "ignore": ["**/*.txt"] } } }
 ```
 
 To skip signing, use `mac.sign.identity: null` (or `mac.sign: null`); on the command line, `-c.mac.sign.identity=null`. The same structure applies to `mas` and `masDev`.
 
-In v26, `mac.sign: null` meant "no custom signer" and the app was still signed; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev`; a build that still has it skips signing with a warning that links here.
+In v26, `mac.sign: null` meant "no custom signer" and the app was signed with the standard signer; in v27 it means "do not sign". `migrate-schema` removes a bare `sign: null` from `mac`/`mas`/`masDev` in the config it rewrites, except in a `mas` or `masDev` section that would inherit a custom signer (a `mas` section without a `sign` of its own inherits `mac.sign`, and `masDev` inherits `mas.sign`, or `mac.sign` when `mas` sets none): there it writes `sign: {}`, which signs that section with the standard signer, as the `null` did in v26. It does not name a file your config `extends` for a bare `sign: null`, because a v27 file can set it to skip signing. A build whose configuration has it skips signing with a warning that links here.
 
 A few of these accepted `null` in v26 as "unset" but do not in v27 (`type`, `provisioningProfile`, `binaries`, `signIgnore`, `singleArchFiles`, `x64ArchFiles`); `migrate-schema` drops those `null`s and does not move them. `identity: null` is kept — it means "skip signing".
 
 :::warning[Custom signing functions]
 If you used `mac.sign` as a **custom signing function or module path** (`sign: "./customSign.js"`) together with sibling fields like `identity`, the two cannot be combined — `sign` is a single union. `migrate-schema` leaves your custom signer untouched and prints a warning so you can decide whether to keep the custom function or switch to an `ElectronSignOptions` object.
+
+The same applies to the signing options of a `mas` or `masDev` section that inherits a custom signer: a `sign` object of its own replaces that signer for MAS builds, so `migrate-schema` leaves the options in place with a warning, and removes the `null`s that mean "unset". A section that sets `identity: null` is not signed by any signer, so its options move into its `sign`, except in a `mas` section through which a `masDev` that sets an `identity` other than `null` inherits the custom signer: that `mas` section keeps its options in place with the warning.
 :::
 
 <details>
@@ -538,7 +540,7 @@ win.sign: { type: "signtool" | "hsm" | "pkcs11" | "azure", … } | false | null
 { "win": { "sign": { "type": "signtool", "certificateFile": "cert.pfx", "publisherName": "CN=ACME Inc" } } }     // After
 ```
 
-**`win.azureSignOptions` → `win.sign: { type: "azure", … }`** — fields move into `win.sign` with `type: "azure"`. The old index signature (`[k: string]: string`) that allowed arbitrary extra keys is replaced by an explicit `additionalMetadata` object. `migrate-schema` both restructures the key and moves any unrecognized extra keys into `additionalMetadata`.
+**`win.azureSignOptions` → `win.sign: { type: "azure", … }`** — fields move into `win.sign` with `type: "azure"`. The old index signature (`[k: string]: string | null | undefined`) that allowed arbitrary extra keys is replaced by an explicit `additionalMetadata` object of strings. `migrate-schema` both restructures the key and moves the extra keys into `additionalMetadata`: `true` or a number other than `0` as its string, which is how v26 passed it; one set to `null`, `false` or `0`, which v26 left out of the signing command, is removed.
 
 ```json5
 // Before
@@ -547,6 +549,8 @@ win.sign: { type: "signtool" | "hsm" | "pkcs11" | "azure", … } | false | null
 // After
 { "win": { "sign": { "type": "azure", "endpoint": "https://weu.codesigning.azure.net/", "certificateProfileName": "my-profile", "codeSigningAccountName": "my-account", "publisherName": "CN=My Company, O=My Company, C=US", "additionalMetadata": { "ExcludeCredentials": "ManagedIdentityCredential" } } } }
 ```
+
+`migrate-schema` removes a v26 `win.signtoolOptions: null` or `win.azureSignOptions: null` (`null` meant "not configured").
 
 #### New signing modes (beta): `hsm` and `pkcs11`
 
@@ -656,7 +660,7 @@ The top-level `snap` configuration key is removed. Use `snapcraft` with an expli
 { "build": { "snapcraft": { "base": "core22", "core22": { "confinement": "strict", "stagePackages": ["libfoo"] } } } }
 ```
 
-Supported `base` values: `"core18"`, `"core20"`, `"core22"`, `"core24"`, and `"custom"`. `migrate-schema` performs this restructuring; when the old config has no `base`, it assumes `"core20"` and warns so you can confirm. A `snap` with `base: "custom"`, which electron-builder 26 could not build, is moved to `snapcraft` unchanged: replace it with a [custom pass-through](../snap.md#custom-pass-through) `snapcraft.custom.yaml` by hand. The `SnapOptions` export is also removed — see [Removed exports](./v27-developer-changes.md#removed-exports).
+Supported `base` values: `"core18"`, `"core20"`, `"core22"`, `"core24"`, and `"custom"`. `migrate-schema` performs this restructuring; when the old config has no `base`, it assumes `"core20"` and warns so you can confirm. A `snap` with `base: "custom"`, which electron-builder 26 could not build, is moved to `snapcraft` unchanged: replace it with a [custom pass-through](../snap.md#custom-pass-through) `snapcraft.custom.yaml` by hand. `artifactName` and `publish` move to the `snapcraft` level, where the snap target reads them. When `snapcraft` is also set, `migrate-schema` removes `snap` without merging it, because v26 built from `snapcraft` and ignored `snap`. The `SnapOptions` export is also removed — see [Removed exports](./v27-developer-changes.md#removed-exports).
 
 <details>
 <summary>Why restructure <code>snap</code> into <code>snapcraft</code>?</summary>

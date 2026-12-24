@@ -79,6 +79,8 @@
     "dmg-builder": "workspace:*",
     "electron-publish": "workspace:*",
     "fs-extra": "^11.3.0",
+    "js-yaml": "^4.1.0",
+    "json5": "^2.2.3",
     "simple-update-notifier": "2.0.0",
     "yargs": "^17.6.2"
   },

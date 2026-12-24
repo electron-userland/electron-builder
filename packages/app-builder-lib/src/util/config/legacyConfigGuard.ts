@@ -1,4 +1,4 @@
-import { InvalidConfigurationError, log } from "builder-util"
+import { asArray, InvalidConfigurationError, log } from "builder-util"
 import { Configuration } from "../../configuration.js"
 import { hasFlatFileOption, isPlainObject } from "./fileOptions.js"
 import {
@@ -25,8 +25,6 @@ import {
  * any `extraMetadata`, so this pass is what rejects those two keys), nothing here rejects a value the schema
  * accepts — every other guarded path is covered by a test asserting the schema rejects it too.
  */
-
-const PLATFORMS_WITH_PUBLISH = ["mac", "win", "linux"] as const
 
 /** v26 `snap` options that belong under the base-named sub-key in v27, not directly on `snapcraft`. */
 const SNAPCRAFT_BASE_LEVEL_KEYS = new Set([
@@ -150,7 +148,16 @@ function checkSnapcraftShape(config: Record<string, any>, errors: string[]): voi
     return
   }
   const flatKeys = Object.keys(snapcraft).filter(k => SNAPCRAFT_BASE_LEVEL_KEYS.has(k))
-  if (flatKeys.length > 0) {
+  if (flatKeys.length > 0 && snapcraft.base === "custom") {
+    // the pass-through snap takes only SnapOptionsCustom.yaml, which electron-builder passes to snapcraft unchanged
+    errors.push(
+      `\`snapcraft\` sets [${flatKeys.join(", ")}] directly, which a \`base: "custom"\` snap does not take.\n` +
+        "  `snapcraft.custom` takes only `yaml`: the path of a snapcraft.yaml, relative to the build resources directory, or the snapcraft.yaml content as an object, " +
+        "which electron-builder passes to snapcraft unchanged. Write their snapcraft.yaml equivalents there, " +
+        'e.g. `{ "snapcraft": { "base": "custom", "custom": { "yaml": "snapcraft.yaml" } } }`.\n' +
+        docLink("snap-snapcraft")
+    )
+  } else if (flatKeys.length > 0) {
     errors.push(
       `\`snapcraft\` sets [${flatKeys.join(", ")}] directly, but in v27 those belong under the base-named sub-key.\n` +
         `  Move them under \`snapcraft.${snapcraft.base}\`, e.g. \`{ "snapcraft": { "base": "${snapcraft.base}", "${snapcraft.base}": { "${flatKeys[0]}": … } } }\`.\n` +
@@ -172,10 +179,14 @@ function checkPublishEntries(config: Record<string, any>, errors: string[]): voi
       if (!isPlainObject(entry) || entry.provider !== "github" || !("vPrefixedTagName" in entry)) {
         continue
       }
+      // a non-empty tagNamePrefix wins over vPrefixedTagName, as migrate-schema keeps it
+      const setsPrefix = typeof entry.tagNamePrefix === "string" && entry.tagNamePrefix !== ""
       const suggested = entry.vPrefixedTagName === false ? '""' : '"v"'
       errors.push(
         `\`${label}.vPrefixedTagName\` was removed from the GitHub publish options in v27.\n` +
-          `  Use \`tagNamePrefix: ${suggested}\` instead (it defaults to "v", so you can drop the key entirely to keep the default).\n` +
+          (setsPrefix
+            ? `  Remove it: the entry's \`tagNamePrefix: ${JSON.stringify(entry.tagNamePrefix)}\` sets the tag prefix.\n`
+            : `  Use \`tagNamePrefix: ${suggested}\` instead (it defaults to "v", so you can drop the key entirely to keep the default).\n`) +
           "  This applies to GitHub only — GitLab's `vPrefixedTagName` is unchanged.\n" +
           "  Run `electron-builder migrate-schema` to update your configuration automatically.\n" +
           docLink("githuboptions-gitlaboptions-vprefixedtagname")
@@ -183,8 +194,20 @@ function checkPublishEntries(config: Record<string, any>, errors: string[]): voi
     }
   }
   check(config.publish, "publish")
-  for (const platform of PLATFORMS_WITH_PUBLISH) {
-    check(config[platform]?.publish, `${platform}.publish`)
+  // the publish of every section (platforms, targets such as nsis, snapcraft); the schema accepts any extraMetadata, and any key in a custom
+  // provider's publish entry
+  for (const [key, value] of Object.entries(config)) {
+    if (key !== "extraMetadata" && key !== "publish" && isPlainObject(value)) {
+      check(value.publish, `${key}.publish`)
+    }
+  }
+  const snapcraft = config.snapcraft
+  if (isPlainObject(snapcraft)) {
+    for (const base of ["core18", "core20", "core22", "core24"]) {
+      if (isPlainObject(snapcraft[base])) {
+        check(snapcraft[base].publish, `snapcraft.${base}.publish`)
+      }
+    }
   }
 }
 
@@ -274,11 +297,20 @@ export function checkLegacyConfiguration(config: Configuration): void {
   if (errors.length > 0) {
     const header =
       errors.length === 1
-        ? "Your configuration uses an option that was removed in electron-builder v27:"
-        : `Your configuration uses ${errors.length} options that were removed in electron-builder v27:`
-    sections.push([header, "", ...errors.map(e => `• ${e}`), "", `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n"))
+        ? "Your configuration uses an option that electron-builder 27 does not accept:"
+        : `Your configuration uses ${errors.length} options that electron-builder 27 does not accept:`
+    // the merged configuration keeps the `extends` of the config that extends the others, so a reported option may come from one of these files
+    const parents = asArray<unknown>(raw.extends).filter((it): it is string => typeof it === "string" && it !== "react-cra")
+    const extendsNote =
+      parents.length > 0
+        ? [
+            `This configuration extends ${parents.join(", ")}: \`electron-builder migrate-schema\` rewrites one config file, so run it with \`--config <file>\` for each of these files that sets one of the options above.`,
+            "",
+          ]
+        : []
+    sections.push([header, "", ...errors.map(e => `• ${e}`), "", ...extendsNote, `Full list of breaking changes: ${BREAKING_CHANGES_URL}`].join("\n"))
   }
-  // v26 rejected these extraMetadata keys too, so they stay out of the "removed in v27" list
+  // the extraMetadata keys follow the list of options, each with its own link
   sections.push(...unsupported)
   log.error(null, "invalid configuration")
   throw new InvalidConfigurationError(sections.join("\n\n"))
