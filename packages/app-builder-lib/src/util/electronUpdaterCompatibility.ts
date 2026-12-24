@@ -58,13 +58,28 @@ export function isBinaryBlockMapSupported(range: string): boolean {
   return !semver.intersects(range, `<${BINARY_BLOCK_MAP_MIN_UPDATER}`)
 }
 
-/** The first stable electron-updater release that reads a `provider: r2` feed, for ranges (`electronUpdaterCompatibility`): 7.0.0-alpha.5 and later prereleases read it too, while electron-updater 6 and earlier and 7.0.0-alpha.0 to 7.0.0-alpha.4 fail every update check of it (ERR_UPDATER_UNSUPPORTED_PROVIDER). */
+/** electron-updater versions before this one cannot read a `provider: r2` feed (ERR_UPDATER_UNSUPPORTED_PROVIDER); for ranges (`electronUpdaterCompatibility`). */
 export const R2_FEED_MIN_UPDATER = "7.0.0"
+
+/**
+ * The first electron-updater release that reads a `provider: r2` feed: the 7.0.0 prereleases up to 7.0.0-alpha.4 (npm `next`)
+ * cannot, though a range such as `>=7` reads as electron-updater 7.
+ */
+export const R2_FEED_MIN_UPDATER_RELEASE = "7.0.0-alpha.5"
 
 /** Whether the `electronUpdaterCompatibility` range includes only electron-updater versions that read a `provider: r2` feed. */
 export function isR2FeedSupported(range: string): boolean {
   // no includePrerelease, as in isBinaryBlockMapSupported
   return !semver.intersects(range, `<${R2_FEED_MIN_UPDATER}`)
+}
+
+/**
+ * Whether the app's electron-updater (an installed version or a declared range) may be a release that cannot read a `provider: r2`
+ * feed; false when its version cannot be read (`catalog:`, a dist-tag), where `electronUpdaterCompatibility` alone decides.
+ */
+export function mayRejectR2Feed(updater: Pick<AppElectronUpdater, "version" | "isUnresolvable">): boolean {
+  const range = updater.isUnresolvable ? null : semver.validRange(updater.version, { includePrerelease: true })
+  return range != null && semver.intersects(range, `<${R2_FEED_MIN_UPDATER_RELEASE}`, { includePrerelease: true })
 }
 
 /**

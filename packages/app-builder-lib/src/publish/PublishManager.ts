@@ -74,7 +74,8 @@ import { safeStringifyConfig } from "../util/config/config.js"
 import { parseUrl } from "../util/pathManager.js"
 import { isPublishForPullRequest } from "../util/flags.js"
 import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
-import { isR2FeedSupported, resolveElectronUpdaterCompatibility } from "../util/electronUpdaterCompatibility.js"
+import { isR2FeedSupported, mayRejectR2Feed, resolveElectronUpdaterCompatibility } from "../util/electronUpdaterCompatibility.js"
+import { findAppElectronUpdater } from "../util/packageMetadata.js"
 
 const publishForPrWarning =
   "There are serious security concerns with PUBLISH_FOR_PULL_REQUEST=true (see the  CircleCI documentation (https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests) for details)" +
@@ -662,13 +663,15 @@ async function createAppUpdateConfiguration(
     return null
   }
 
-  const firstConfig = stripBuildTimeOnlyPublishOptions(publishConfigs[0])
-  const publishConfig = {
-    ...(firstConfig.provider === "r2" && !isR2FeedSupported(resolveElectronUpdaterCompatibility(packager.platformOptions, packager.config))
-      ? r2GenericFeed(firstConfig as R2Options)
-      : firstConfig),
-    updaterCacheDirName: packager.appInfo.updaterCacheDirName,
+  let feedConfig = stripBuildTimeOnlyPublishOptions(publishConfigs[0])
+  if (feedConfig.provider === "r2") {
+    // the range, and the app's own electron-updater: ">=7" admits the 7.0.0 prereleases that read no r2 feed
+    const updater = findAppElectronUpdater(packager.metadata, packager.devMetadata, packager.projectDir)
+    if (!isR2FeedSupported(resolveElectronUpdaterCompatibility(packager.platformOptions, packager.config)) || (updater != null && mayRejectR2Feed(updater))) {
+      feedConfig = r2GenericFeed(feedConfig as R2Options)
+    }
   }
+  const publishConfig = { ...feedConfig, updaterCacheDirName: packager.appInfo.updaterCacheDirName }
   warnAboutGenericFeedQuery(publishConfig)
   warnAboutInsecureFeed(publishConfig)
 
@@ -720,8 +723,8 @@ async function createAppUpdateConfiguration(
 
 /**
  * The `generic` feed electron-updater 7 reads a `provider: r2` feed as (see its providerFactory): the getS3LikeProviderBaseUrl URL
- * (`publicUrl` and `path`), without multiple range requests. electron-updater before 7 rejects `provider: r2` (ERR_UPDATER_UNSUPPORTED_PROVIDER),
- * and every electron-updater reads this feed. The options electron-updater reads from any feed (`channel`, `maxUpdateInfoSize`, ...) are kept.
+ * (`publicUrl` and `path`), without multiple range requests. electron-updater before 7.0.0-alpha.5 rejects `provider: r2`
+ * (ERR_UPDATER_UNSUPPORTED_PROVIDER), and every electron-updater reads this feed. The options electron-updater reads from any feed (`channel`, `maxUpdateInfoSize`, ...) are kept.
  */
 function r2GenericFeed(config: R2Options): GenericServerOptions {
   const { bucket: _bucket, accountId: _accountId, publicUrl: _publicUrl, jurisdiction: _jurisdiction, path: _path, acl: _acl, ...common } = config
