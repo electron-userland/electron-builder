@@ -173,7 +173,7 @@ export function warnAboutInsecureFeed(publishConfig: PublishConfiguration): void
     )
 }
 
-// the variables resolvePublishConfigurations selects a provider by when no level configures `publish`
+// the variables resolvePublishConfigurations selects a provider by when no level configures the `publish` of a target
 const PROVIDER_BY_TOKEN: ReadonlyArray<[string, PublishProvider]> = [
   ["GH_TOKEN", "github"],
   ["GITHUB_TOKEN", "github"],
@@ -182,35 +182,38 @@ const PROVIDER_BY_TOKEN: ReadonlyArray<[string, PublishProvider]> = [
   ["BITBUCKET_TOKEN", "bitbucket"],
 ]
 
+/** The `publish` settings of one planned target, as written: target-level (the `publish` of its options) and platform-level. */
+export interface PlannedPublishSettings {
+  readonly targetPublish: unknown
+  readonly platformPublish: unknown
+  readonly isSnap: boolean
+}
+
 /**
  * Why a build that is given no publish policy looks like a release that is meant to publish: a CI tag, an npm script named `release`,
  * or a CI build with a GitHub or Bitbucket provider (`onTagOrDraft` uploads to those without a tag). `null` when none applies, or when
- * the build has no provider that uploads: the providers are the `publish` of the root, platform and target sections (a `generic`
- * server receives no uploads), or, when no section configures `publish` and the root does not set it to `null`, the one a token
- * variable selects. Without any of them, a planned snap target still uploads, to the Snap Store, its default.
+ * no planned target has a provider that uploads. A target's providers are selected as getPublishConfigs selects them: by its
+ * target-level `publish`, else the platform-level one, else `rootPublish`; `null` at the first level that sets it selects none, and
+ * when no level sets it, a token variable selects one. A `generic` server receives no uploads. A planned snap target uploads to the
+ * Snap Store, its default.
  *
- * @internal exported for tests. `onCi` is ci-info's `isCI`, which ci-info reads from the environment when it is loaded. `plansSnap` is
- * whether the build plans a snap target.
+ * @internal exported for tests. `onCi` is ci-info's `isCI`, which ci-info reads from the environment when it is loaded.
  */
-export function implicitPublishTrigger(config: Configuration, onCi: boolean, plansSnap: boolean): string | null {
-  const sections: Array<{ publish?: unknown }> = [
-    config,
-    ...Object.entries(config)
-      .filter(([key, value]) => key !== "extraMetadata" && isPlainObject(value))
-      .map(([, value]) => value),
-  ]
-  const configured = sections.flatMap(section => (section.publish == null ? [] : asArray(section.publish)))
-  let providers: Array<unknown>
-  if (configured.length > 0 || config.publish === null) {
-    providers = configured.map(it => (isPlainObject(it) ? it.provider : it))
-  } else {
-    const inferred = PROVIDER_BY_TOKEN.find(([name]) => !isEmptyOrSpaces(process.env[name]))
-    providers = inferred == null ? [] : [inferred[1]]
-  }
-  providers = providers.filter(it => typeof it === "string" && it !== "generic")
+export function implicitPublishTrigger(rootPublish: unknown, onCi: boolean, planned: ReadonlyArray<PlannedPublishSettings>): string | null {
+  const providers = planned
+    .filter(it => !it.isSnap)
+    .flatMap(it => {
+      const publish = [it.targetPublish, it.platformPublish, rootPublish].find(value => value !== undefined)
+      if (publish === undefined) {
+        const inferred = PROVIDER_BY_TOKEN.find(([name]) => !isEmptyOrSpaces(process.env[name]))
+        return inferred == null ? [] : [inferred[1]]
+      }
+      return publish === null ? [] : asArray(publish).map(entry => (isPlainObject(entry) ? entry.provider : entry))
+    })
+    .filter(it => typeof it === "string" && it !== "generic")
   // the Snap Store is the fallback of SnapTarget.findSnapPublishConfig; onTagOrDraft skips it without a tag, like every provider other
   // than GitHub and Bitbucket
-  if (providers.length === 0 && !plansSnap) {
+  if (providers.length === 0 && !planned.some(it => it.isSnap)) {
     return null
   }
 
@@ -227,9 +230,9 @@ export function implicitPublishTrigger(config: Configuration, onCi: boolean, pla
 /** Called at build start, once the configuration is loaded, for a build that is given no publish policy and is not skipped as a pull-request build. */
 function warnIfImplicitPublishExpected(packager: Packager, plan: ReadonlyArray<PlannedTargets>): void {
   const trigger = implicitPublishTrigger(
-    packager.config,
+    packager.config.publish,
     isCI,
-    plan.some(it => it.targets.some(target => target.name === "snap"))
+    plan.flatMap(it => it.targets.map(target => ({ targetPublish: target.options?.publish, platformPublish: it.packager.platformOptions.publish, isSnap: target.name === "snap" })))
   )
   if (trigger == null) {
     return

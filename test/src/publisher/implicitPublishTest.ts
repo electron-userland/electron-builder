@@ -1,5 +1,5 @@
 import { Configuration } from "app-builder-lib"
-import { createPublisher, implicitPublishTrigger, PublishManager } from "app-builder-lib/src/publish/PublishManager"
+import { createPublisher, implicitPublishTrigger, PlannedPublishSettings, PublishManager } from "app-builder-lib/src/publish/PublishManager"
 import { InvalidConfigurationError } from "builder-util"
 import { CancellationToken, PublishConfiguration } from "builder-util-runtime"
 import { afterEach, beforeEach, describe, vi } from "vitest"
@@ -38,95 +38,113 @@ afterEach(() => {
 
 const s3 = { provider: "s3", bucket: "updates" } as const
 
+// a planned target with the target- and platform-level publish settings given (undefined: the level does not set publish)
+function target(targetPublish?: unknown, platformPublish?: unknown): PlannedPublishSettings {
+  return { targetPublish, platformPublish, isSnap: false }
+}
+const snap: PlannedPublishSettings = { targetPublish: undefined, platformPublish: undefined, isSnap: true }
+
 describe("implicitPublishTrigger", () => {
   test("a CI tag, with a provider at the root", ({ expect }) => {
     vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
-    expect(implicitPublishTrigger({ publish: "github" }, false, false)).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger("github", false, [target()])).toBe("CI tag v1.0.0")
   })
 
   test("a GitHub Actions tag build", ({ expect }) => {
     vi.stubEnv("GITHUB_REF_TYPE", "tag")
     vi.stubEnv("GITHUB_REF_NAME", "v1.0.0")
-    expect(implicitPublishTrigger({ publish: [s3] }, true, false)).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger([s3], true, [target()])).toBe("CI tag v1.0.0")
   })
 
   test("an npm script named release", ({ expect }) => {
     vi.stubEnv("npm_lifecycle_event", "release")
-    expect(implicitPublishTrigger({ publish: s3 }, false, false)).toBe('npm script "release"')
+    expect(implicitPublishTrigger(s3, false, [target()])).toBe('npm script "release"')
   })
 
   test.for([
     { title: "github", publish: "github" },
     { title: "bitbucket", publish: { provider: "bitbucket", owner: "o", slug: "s" } },
   ])("a CI build without a tag that publishes to $title (onTagOrDraft uploads there without a tag)", ({ publish }, { expect }) => {
-    expect(implicitPublishTrigger({ publish: [s3, publish] } as Configuration, true, false)).toBe("CI build")
+    expect(implicitPublishTrigger([s3, publish], true, [target()])).toBe("CI build")
   })
 
   test("a CI build without a tag that publishes neither to GitHub nor to Bitbucket", ({ expect }) => {
-    expect(implicitPublishTrigger({ publish: [s3, { provider: "gitlab" }] }, true, false)).toBeNull()
+    expect(implicitPublishTrigger([s3, { provider: "gitlab" }], true, [target()])).toBeNull()
   })
 
   test("no CI tag, no release script and not on CI", ({ expect }) => {
     vi.stubEnv("npm_lifecycle_event", "dist")
-    expect(implicitPublishTrigger({ publish: "github" }, false, false)).toBeNull()
+    expect(implicitPublishTrigger("github", false, [target()])).toBeNull()
   })
 
-  test("a provider set only at the platform or target level", ({ expect }) => {
+  test("a provider set only at the platform or target level of a planned target", ({ expect }) => {
     vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
-    expect(implicitPublishTrigger({ nsis: { publish: s3 } }, false, false)).toBe("CI tag v1.0.0")
-    expect(implicitPublishTrigger({ linux: { publish: [s3] } }, false, false)).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger(undefined, false, [target(s3)])).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger(undefined, false, [target(undefined, [s3])])).toBe("CI tag v1.0.0")
   })
 
-  test("a provider that a token selects when no level configures publish", ({ expect }) => {
+  test("only the targets the build plans count", ({ expect }) => {
+    // a win.publish or nsis.publish of a build that plans no Windows target is not read: the planned targets have no publish settings
+    expect(implicitPublishTrigger(undefined, true, [target()])).toBeNull()
+    expect(implicitPublishTrigger(undefined, true, [target(), target(undefined, "github")])).toBe("CI build")
+    expect(implicitPublishTrigger(undefined, false, [])).toBeNull()
+  })
+
+  test("publish: null at the first level that sets it selects no provider, also none by token", ({ expect }) => {
     vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
-    expect(implicitPublishTrigger({}, false, false)).toBeNull()
     vi.stubEnv("GH_TOKEN", "token")
-    expect(implicitPublishTrigger({}, false, false)).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger(undefined, true, [target(undefined, null)])).toBeNull()
+    expect(implicitPublishTrigger("github", true, [target(null)])).toBeNull()
+    expect(implicitPublishTrigger(null, true, [target()])).toBeNull()
+    // a lower level that sets publish decides before a null above it
+    expect(implicitPublishTrigger(null, false, [target(s3)])).toBe("CI tag v1.0.0")
+  })
+
+  test("a provider that a token selects when no level configures the publish of a planned target", ({ expect }) => {
+    vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
+    expect(implicitPublishTrigger(undefined, false, [target()])).toBeNull()
+    vi.stubEnv("GH_TOKEN", "token")
+    expect(implicitPublishTrigger(undefined, false, [target()])).toBe("CI tag v1.0.0")
   })
 
   test("a token-selected GitHub provider on CI without a tag", ({ expect }) => {
     vi.stubEnv("GITHUB_TOKEN", "token")
-    expect(implicitPublishTrigger({}, true, false)).toBe("CI build")
+    expect(implicitPublishTrigger(undefined, true, [target()])).toBe("CI build")
   })
 
-  test("root publish: null selects no provider by token, but target-level providers count", ({ expect }) => {
-    vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
+  test("a token selects the provider of a planned target that no level configures, beside one that is configured", ({ expect }) => {
     vi.stubEnv("GH_TOKEN", "token")
-    expect(implicitPublishTrigger({ publish: null }, true, false)).toBeNull()
-    expect(implicitPublishTrigger({ publish: null, dmg: { publish: s3 } }, false, false)).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger(undefined, true, [target(s3)])).toBeNull()
+    expect(implicitPublishTrigger(undefined, true, [target(s3), target()])).toBe("CI build")
   })
 
   test("a configured provider is not replaced by the one a token selects", ({ expect }) => {
     vi.stubEnv("GH_TOKEN", "token")
-    expect(implicitPublishTrigger({ publish: s3 }, true, false)).toBeNull()
+    expect(implicitPublishTrigger(s3, true, [target()])).toBeNull()
   })
 
   test("a generic server receives no uploads", ({ expect }) => {
     vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
     vi.stubEnv("npm_lifecycle_event", "release")
-    expect(implicitPublishTrigger({ publish: { provider: "generic", url: "https://example.com/updates" } }, true, false)).toBeNull()
-  })
-
-  test("a publish key in extraMetadata is package.json content, not a provider", ({ expect }) => {
-    vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
-    expect(implicitPublishTrigger({ extraMetadata: { publish: "github" } }, true, false)).toBeNull()
+    expect(implicitPublishTrigger({ provider: "generic", url: "https://example.com/updates" }, true, [target()])).toBeNull()
   })
 
   // a snap target publishes to the Snap Store unless snapcraft.publish names its providers, also when the root sets publish: null
   test.for([
-    { title: "no publish configuration", config: {} },
-    { title: "root publish: null", config: { publish: null } },
-    { title: "only a generic server", config: { publish: { provider: "generic", url: "https://example.com/updates" } } },
-  ])("a planned snap target publishes to the Snap Store with $title", ({ config }, { expect }) => {
+    { title: "no publish configuration", publish: undefined },
+    { title: "root publish: null", publish: null },
+    { title: "only a generic server", publish: { provider: "generic", url: "https://example.com/updates" } },
+  ])("a planned snap target publishes to the Snap Store with $title", ({ publish }, { expect }) => {
     vi.stubEnv("CI_COMMIT_TAG", "v1.0.0")
-    expect(implicitPublishTrigger(config as Configuration, false, false)).toBeNull()
-    expect(implicitPublishTrigger(config as Configuration, false, true)).toBe("CI tag v1.0.0")
+    expect(implicitPublishTrigger(publish, false, [target()])).toBeNull()
+    expect(implicitPublishTrigger(publish, false, [target(), snap])).toBe("CI tag v1.0.0")
   })
 
   test("a planned snap target in an npm script named release, and on CI without a tag (onTagOrDraft skips the Snap Store)", ({ expect }) => {
-    expect(implicitPublishTrigger({}, true, true)).toBeNull()
+    vi.stubEnv("GH_TOKEN", "token")
+    expect(implicitPublishTrigger(undefined, true, [snap])).toBeNull()
     vi.stubEnv("npm_lifecycle_event", "release")
-    expect(implicitPublishTrigger({}, true, true)).toBe('npm script "release"')
+    expect(implicitPublishTrigger(undefined, true, [snap])).toBe('npm script "release"')
   })
 })
 
