@@ -212,7 +212,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
     })
 
     it("does not use a helper that is only in the user's PATH, and says so once", async () => {
-      // `command -v pkexec` finds the one in the user's PATH, spawned by name it would get the user's password
+      // `command -v pkexec` finds a pkexec in the user's PATH, outside the system directories: the sudo in the system directories is used
       await installHelpers(outsideDir, "pkexec")
       await installHelpers(systemDir, "sudo")
       vi.spyOn(updater as any, "hasCommand").mockImplementation((...args: unknown[]) => args[0] === "pkexec")
@@ -285,7 +285,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       expect(["/usr/bin/sh", "/bin/sh", "/usr/sbin/sh", "/sbin/sh"]).toContain((updater as any).resolveTrustedCommand("sh"))
     })
 
-    it.skipIf(process.platform === "win32")("ignores the caller's PATH, which can hold user-writable directories", async ({ tmpDir }) => {
+    it.skipIf(process.platform === "win32")("does not find a command that is only in the caller's PATH", async ({ tmpDir }) => {
       const dir = await tmpDir.getTempDir({ prefix: "user-bin" })
       await mkdir(dir, { recursive: true })
       const name = "electron-updater-test-package-manager"
@@ -1091,8 +1091,9 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
   describe("an installer path with quotes and other shell metacharacters", () => {
     const options = { isSilent: true, isForceRunAfter: false, isAdminRightsRequired: false }
 
-    // a shell would end its quoting at a quote in the path, and run what follows a semicolon or stands in backquotes
-    const unsafePaths = ["/tmp/a';touch PWNED;'b.deb", "/tmp/a`touch${IFS}PWNED`b.deb", "/tmp/a;touch PWNED;b.deb", "/home/o'brien/.cache/x-updater/pending/x.deb"]
+    // installer paths with quotes, semicolons and backquotes, and an apostrophe in a home directory: the package reaches root on stdin,
+    // and its path is on no command line
+    const unsafePaths = ["/tmp/a'b;c.deb", "/tmp/a`b`c.deb", "/tmp/a;b.deb", "/home/o'brien/.cache/x-updater/pending/x.deb"]
 
     beforeEach(() => {
       updater.logger = new NoOpLogger()
@@ -1232,7 +1233,7 @@ describe("LinuxUpdater unit tests", { concurrent: false }, () => {
       await mkdir(dir, { recursive: true })
       const packageFile = path.join(dir, "update-1.0.2.deb")
       await writeFile(packageFile, "deb package")
-      // the package manager appends to the downloaded package, which stays writable by the app's user, then reads its stdin
+      // the package manager appends to the downloaded package, then reads its stdin
       const packageManager = ["/bin/sh", "-c", `printf 'y\\n' >> "$0"; cat > "$0.stdin"`, packageFile]
       const fd = openSync(packageFile, "r")
       try {

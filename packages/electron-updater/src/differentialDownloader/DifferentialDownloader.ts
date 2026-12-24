@@ -46,9 +46,8 @@ export const ERR_UPDATER_INVALID_BLOCKMAP = "ERR_UPDATER_INVALID_BLOCKMAP"
 /**
  * The most bytes a compressed (v2 or embedded) block map of a `fileSize`-byte file may inflate to, and the most compressed bytes of
  * an embedded one that are read. A v2 map costs about 33 bytes of JSON per block, so even the finest chunker for file data (stored
- * archive members, 8 KiB average) writes about fileSize / 250: the limit leaves ample headroom, while a body crafted to inflate
- * to gigabytes is rejected once it passes the limit, before it can exhaust the memory of (or block) the main process. 64 MiB
- * when the size is unknown. A v3 map, about 10 bytes per block, is held to the same limit.
+ * archive members, 8 KiB average) writes about fileSize / 250: the limit leaves ample headroom, and a map is rejected as soon as its
+ * inflated size passes the limit. 64 MiB when the size is unknown. A v3 map, about 10 bytes per block, is held to the same limit.
  * @internal
  */
 export function blockMapSizeLimit(fileSize: number | null | undefined): number {
@@ -107,7 +106,7 @@ export abstract class DifferentialDownloader {
     readonly httpExecutor: HttpExecutor<any>,
     readonly options: DifferentialDownloaderOptions
   ) {
-    // logging runs in stream and response callbacks, where a throwing logger would escape as an uncaught exception
+    // logging runs in stream and response callbacks, so a logger call that throws is ignored
     this.logger = nonThrowingLogger(options.logger)
     this.isUseMultipleRangeRequest = options.isUseMultipleRangeRequest === true
   }
@@ -243,8 +242,8 @@ export abstract class DifferentialDownloader {
   }
 
   private writeNewFile(tasks: Array<Operation>, oldFileFd: number, fileOut: WriteStream, streams: Array<any>, newSize: number): Promise<void> {
-    // A cancel is otherwise only noticed by the progress transform when data flows, so a stalled range request would never
-    // settle: createPromise rejects on cancel (and unsubscribes once settled), and the requests in flight are aborted.
+    // createPromise rejects on cancel (and unsubscribes once settled), and the requests in flight are aborted: a cancel settles the
+    // download also while a range request stalls (the progress transform notices a cancel only when data flows).
     return this.options.cancellationToken.createPromise<void>((resolve, reject, onCancel) => {
       onCancel(() => this.abortRequestsInFlight())
 

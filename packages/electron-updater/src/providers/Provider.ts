@@ -147,9 +147,9 @@ export abstract class Provider<T extends UpdateInfo> {
   }
 
   /**
-   * {@link httpRequest} for a channel file (`latest*.yml`), which is read into memory and parsed before anything verifies it: a response
-   * larger than `maxUpdateInfoSize` fails with `ERR_UPDATER_RESPONSE_TOO_LARGE` (see ApiRequestOptions.maxResponseSize). Channel files are
-   * a few KB. Release feeds and API responses (release listings and lookups) are not limited: their size depends on the release history.
+   * {@link httpRequest} for a channel file (`latest*.yml`): a response larger than `maxUpdateInfoSize` fails with
+   * `ERR_UPDATER_RESPONSE_TOO_LARGE` (see ApiRequestOptions.maxResponseSize). Channel files are a few KB. Release feeds and API responses
+   * (release listings and lookups) are not limited: their size depends on the release history.
    */
   protected async channelFileRequest(url: URL, headers?: OutgoingHttpHeaders | null, cancellationToken?: CancellationToken): Promise<string | null> {
     const options: ApiRequestOptions = this.createRequestOptions(url, headers)
@@ -266,8 +266,7 @@ export function findFile(files: Array<ResolvedUpdateFileInfo>, extension: string
   return filteredFiles.find(it => namesArch(it, process.arch)) ?? filteredFiles.find(it => !FILE_NAME_ARCHS.some(arch => namesArch(it, arch))) ?? filteredFiles.shift()
 }
 
-// The channel file URL as error messages name it: newUrlFromBase copies the feed URL's query (which may carry a token such as `?token=`)
-// onto it, and the updater logs these errors, so only its origin and path are named.
+// The channel file URL as error messages name it: its origin and path, without the query that newUrlFromBase copies from the feed URL.
 function describeChannelFileUrl(channelFileUrl: URL): string {
   return `${channelFileUrl.origin}${channelFileUrl.pathname}`
 }
@@ -278,15 +277,13 @@ export function parseUpdateInfo(rawData: string | null, channelFile: string, cha
     throw newError(`Cannot parse update info from ${channelFile} in the latest release artifacts (${location}): rawData: null`, "ERR_UPDATER_INVALID_UPDATE_INFO")
   }
 
-  // js-yaml returns an aliased node by reference, so a few hundred bytes of nested aliases can reach a value exponentially often,
-  // and a long string referenced by many aliases is read in full each time.
-  // Anything that walks the update info (a deep comparison, JSON serialization) would then block the main process.
-  // Without aliases, a document's keys and values, a string counted by its length, add up to at most its number of characters, so a legitimate channel file is never rejected.
+  // js-yaml returns an aliased node by reference. The update info is limited to `budget` values and string characters, an aliased value
+  // counted each time it is referenced. A channel file as electron-builder writes it has no aliases and only string keys: its keys and
+  // values, a string counted by its length, add up to at most its number of characters, so it stays within the budget.
   const budget = Math.max(100_000, rawData.length)
   const budgetExceeded = (): Error => yamlAliasBudgetError(channelFile, location, budget)
 
-  // js-yaml itself expands aliases while loading: it converts a complex mapping key (`? [*a, *a]`) to a string,
-  // so a few hundred KB of aliases in keys would build strings of hundreds of MB before load returns.
+  // js-yaml expands the aliases of a complex mapping key while loading, as it converts the key to a string.
   // Each alias is charged with everything it reaches as soon as js-yaml reads it, before the key that holds it is converted,
   // and at least as much as it adds to that string: an aliased timestamp becomes about 60 characters of key text.
   let aliasTotal = 0
@@ -314,7 +311,7 @@ export function parseUpdateInfo(rawData: string | null, channelFile: string, cha
     )
   }
 
-  // the update info as a whole is charged by what walking it costs, so a manifest without aliases stays within the budget
+  // the update info as a whole is charged by what walking it costs; a channel file as electron-builder writes it stays within the budget
   if (chargeExpansion(result, 0, budget, valueCost) > budget) {
     throw budgetExceeded()
   }
@@ -324,8 +321,8 @@ export function parseUpdateInfo(rawData: string | null, channelFile: string, cha
 // location: the channel file URL without its query (describeChannelFileUrl)
 function yamlAliasBudgetError(channelFile: string, location: string, budget: number): Error {
   return newError(
-    `Cannot parse update info from ${channelFile} in the latest release artifacts (${location}): YAML aliases expand to more than ${budget} values and string characters. ` +
-      `electron-updater 7 (electron-builder v27) rejects such a manifest: publish it without YAML aliases (js-yaml \`dump\` with \`noRefs: true\`, as electron-builder writes it) ` +
+    `Cannot parse update info from ${channelFile} in the latest release artifacts (${location}): the update info expands to more than ${budget} values and string characters. ` +
+      `Such a manifest is rejected: publish it without YAML aliases (js-yaml \`dump\` with \`noRefs: true\`, as electron-builder writes it) ` +
       `or with the shared values repeated inline. https://www.electron.build/docs/migration/v27-runtime-changes#update-manifest-yaml-aliases-are-limited`,
     "ERR_UPDATER_INVALID_UPDATE_INFO"
   )
@@ -354,7 +351,7 @@ function chargeExpansion(root: unknown, total: number, budget: number, cost: (va
   return total
 }
 
-// a string its length, anything else 1: without aliases, a document's values and keys never add up to more than its number of characters
+// a string its length, anything else 1: in a channel file as electron-builder writes it, values and keys add up to at most its number of characters
 function valueCost(value: unknown): number {
   return typeof value === "string" ? Math.max(1, value.length) : 1
 }
@@ -414,7 +411,7 @@ export function resolveFiles(updateInfo: UpdateInfo, baseUrl: URL, pathTransform
   const files = getFileList(updateInfo)
   const result: Array<ResolvedUpdateFileInfo> = files.map(fileInfo => {
     if ((fileInfo as any).sha2 == null && fileInfo.sha512 == null) {
-      // the file URL without its query: a pre-signed URL's signature is in it
+      // the file URL without its query
       throw newError(`Update info doesn't contain nor sha256 neither sha512 checksum for ${urlWithoutQuery(fileInfo.url)}`, "ERR_UPDATER_NO_CHECKSUM")
     }
     return {

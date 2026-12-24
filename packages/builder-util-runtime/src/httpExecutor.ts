@@ -133,9 +133,9 @@ export interface RequestHeaders extends OutgoingHttpHeaders {
 /** The options of an API request, see {@link HttpExecutor.request}. */
 export interface ApiRequestOptions extends RequestOptions {
   /**
-   * The largest body, in bytes, read into memory (set by electron-updater for update info, which is parsed before it is verified):
-   * a larger response fails the request with `ERR_UPDATER_RESPONSE_TOO_LARGE` and aborts it. Applies when it is a finite number of at
-   * least 0, and is kept on redirects, whose options are copied from these.
+   * The largest body, in bytes, read into memory (electron-updater sets it for update info): a larger response fails the request with
+   * `ERR_UPDATER_RESPONSE_TOO_LARGE` and aborts it. Applies when it is a finite number of at least 0, and is kept on redirects, whose
+   * options are copied from these.
    */
   maxResponseSize?: number
 
@@ -373,7 +373,7 @@ Please double check that your authentication token is correct. Due to security r
           data = ""
           reject(
             newError(
-              // the path without its query, which can carry credentials
+              // the path without its query
               `Response from ${options.protocol || "https:"}//${options.hostname}${options.port ? `:${options.port}` : ""}${(options.path ?? "").replace(/[?#].*$/s, "")} exceeds the maximum allowed size of ${maxResponseSize} bytes`,
               "ERR_UPDATER_RESPONSE_TOO_LARGE"
             )
@@ -493,7 +493,7 @@ Please double check that your authentication token is correct. Due to security r
       if (code >= 400) {
         // the body is not used: drain it, so the response ends and releases its socket (see the redirect below)
         response.resume()
-        // the path without its query, which can carry credentials (e.g. a signed release asset link)
+        // the path without its query
         const url = `${requestOptions.protocol || "https:"}//${requestOptions.hostname}${urlWithoutQuery(requestOptions.path ?? "")}`
         options.callback(new HttpError(code, `Cannot download "${url}", status ${code}: ${response.statusMessage}`))
         return
@@ -507,15 +507,14 @@ Please double check that your authentication token is correct. Due to security r
       // addRedirectHandlers) and any other 3xx as a response: a Location on a response that is not 3xx is ignored
       const redirectUrl = code >= 300 && code < 400 ? safeGetHeader(response, "location") : null
       if (redirectUrl != null) {
-        // the body of the redirect is not used: drain it, so the response ends and releases its socket, whose timeout would otherwise
-        // call back a second time
+        // the body of the redirect is not used: drain it, so the response ends and releases its socket, and its timeout does not call back
+        // a second time
         response.resume()
         if (redirectCount >= this.maxRedirects) {
           options.callback(this.createMaxRedirectError())
           return
         }
-        // a response listener: a throw (from preparing the options, or from sending the new request) would escape as an uncaught
-        // exception and the download would never settle
+        // a response listener: a throw (from preparing the options, or from sending the new request) fails the download through the callback
         try {
           const redirectOptions = HttpExecutor.prepareRedirectUrlOptions(redirectUrl, requestOptions, this.crossOriginHeaderPolicy)
           if (redirectOptions.protocol !== "http:" && redirectOptions.protocol !== "https:") {
@@ -712,9 +711,8 @@ export interface DownloadCallOptions {
 }
 
 /**
- * `url` as logs and error messages name it: without its query and fragment, which can carry a credential (such as the signature of a
- * pre-signed URL or a feed token), nor its user info. A relative URL or a request path (such as a `files[].url` of `latest*.yml`) keeps its
- * path.
+ * `url` as logs and error messages name it: without its query, fragment and user info. A relative URL or a request path (such as a
+ * `files[].url` of `latest*.yml`) keeps its path.
  */
 export function urlWithoutQuery(url: URL | string): string {
   if (url instanceof URL) {
@@ -865,12 +863,12 @@ export function safeGetHeader(response: any, headerKey: string) {
  * Detection is unambiguous: base64-encoded sha512 is always 88 characters ending in "==", so it can never match the
  * strict 128-hex-character pattern (and a wrong pick would only fail closed with ERR_CHECKSUM_MISMATCH).
  *
- * Hex-encoded sha512 manifest values are deprecated and support will be removed in v28 — emit base64 instead.
+ * Hex-encoded sha512 manifest values are deprecated and support will be removed in electron-updater 8 — emit base64 instead.
  */
 export function detectSha512Encoding(sha512: string): BinaryToTextEncoding {
   const isLegacyHex = sha512.length === 128 && /^[0-9a-fA-F]{128}$/.test(sha512)
   if (isLegacyHex) {
-    debug("Deprecation warning: hex-encoded sha512 detected in the update manifest. Hex support is deprecated and will be removed in v28 — emit base64 instead.")
+    debug("Deprecation warning: hex-encoded sha512 detected in the update manifest. Hex support is deprecated and will be removed in electron-updater 8 — emit base64 instead.")
     return "hex"
   }
   return "base64"
@@ -932,10 +930,9 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
   const fileOut = createWriteStream(destination)
   streams.push(fileOut)
 
-  // A failure is reported once the destination is closed. createWriteStream opens the file asynchronously: reported before, a caller
-  // that removes the partly written file (electron-updater empties pending/) can run before that open creates it and leave it behind,
-  // and on Windows a file that is still open cannot be removed. The first failure is the download's: the abort that a failed stream
-  // leads to (the size limit's) fails the response and the request too.
+  // A failure is reported once the destination is closed (createWriteStream opens the file asynchronously), so a caller that removes
+  // the partly written file on the failure (electron-updater empties pending/) finds it created and closed. The first failure is the
+  // download's: the abort that a failed stream leads to (the size limit's) fails the response and the request too.
   let failure: Error | null = null
   const fail = (error: Error) => {
     if (failure != null) {
@@ -957,8 +954,8 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
   }
 
   // .pipe() does not pass a failure of its source on: a response that errors or is aborted before its end (lost connection,
-  // a request timeout, Electron's request.abort() destroying it) would leave the transforms and fileOut, and with it the
-  // destination's file descriptor, open for the life of the process. The error itself is reported by whoever ended it.
+  // a request timeout, Electron's request.abort() destroying it) destroys the transforms and fileOut here, which closes the
+  // destination's file descriptor. The error itself is reported by whoever ended it.
   let isResponseEnded = false
   response.on("end", () => {
     isResponseEnded = true
@@ -1031,16 +1028,15 @@ let fingerprintKey: Buffer | null = null
 /** What a sensitive value is logged as when its fingerprint cannot be computed. */
 export const REDACTED_VALUE = "<redacted>"
 
-// The data given to safeStringifyJson can come from a server (an error response body or its headers), with any number of sensitive
-// values: each fingerprint takes a few milliseconds of synchronous work, so one call computes at most this many
+// Each fingerprint takes a few milliseconds of synchronous work, so one safeStringifyJson call computes at most this many by default
+// and writes the further sensitive strings as REDACTED_VALUE
 const MAX_FINGERPRINTS_PER_CALL = 16
 
 /**
- * Stands in for a secret (a password, token or key) in logs and error messages: a fingerprint that is the same for the same
- * value within this process, so log lines can be compared, but that cannot be checked against guesses offline, since it is
- * keyed with a random secret of this process. Derived with scrypt at a low cost: it runs whenever a secret is logged, and
- * {@link safeStringifyJson} computes at most 16 fingerprints per call by default, logging the other values
- * as {@link REDACTED_VALUE}. Never throws: it returns {@link REDACTED_VALUE} when the fingerprint cannot be computed.
+ * Stands in for a secret (a password, token or key) in logs and error messages: a fingerprint keyed with a random secret of this
+ * process, the same for the same value within this process, so log lines can be compared. Derived with scrypt at a low cost: it runs
+ * whenever a secret is logged, and {@link safeStringifyJson} computes at most 16 fingerprints per call by default, logging the other
+ * values as {@link REDACTED_VALUE}. Never throws: it returns {@link REDACTED_VALUE} when the fingerprint cannot be computed.
  */
 export function hashSensitiveValue(value: string): string {
   try {

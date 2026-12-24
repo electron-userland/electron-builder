@@ -1,13 +1,14 @@
 import { GenericServerOptions } from "builder-util-runtime"
+import type { VerifyUpdateCodeSignature } from "electron-updater"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { createNsisUpdater, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
-// NsisUpdater.verifySignature guard: an app-update.yml without publisherName used to skip verification (including custom
-// verifyUpdateCodeSignature hooks), first silently, then with a deprecation warning. Since electron-updater 7 it fails closed:
-// the update is rejected unless the config opts out explicitly with `verifyUpdateCodeSignature: false` (written by electron-builder
-// for win.verifyUpdateCodeSignature: false), or the app sets NsisUpdater.publisherName. An unpackaged app (dev mode) without any update
-// config file is not verified. A packaged app whose update config file is missing (e.g. updateConfigPath names a missing file) is verified
-// against NsisUpdater.publisherName, else the update is rejected (ERR_UPDATER_NO_PUBLISHER_NAME) without calling a custom verifier.
+// NsisUpdater.verifySignature guard: an update is verified against the publisherName of the update config, else NsisUpdater.publisherName.
+// Without either, no custom verifyUpdateCodeSignature hook is called, and the update is rejected unless the config opts out explicitly with
+// `verifyUpdateCodeSignature: false` (written by electron-builder for win.verifyUpdateCodeSignature: false). An unpackaged app (dev mode)
+// without any update config file is not verified. A packaged app whose update config file is missing (e.g. updateConfigPath names a
+// missing file) is verified against NsisUpdater.publisherName, else the update is rejected (ERR_UPDATER_NO_PUBLISHER_NAME) without calling
+// a custom verifier.
 
 const MISSING_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#missing-publishername-fails-update-verification"
 const DISABLED_FRAGMENT = "disabled by configuration"
@@ -327,10 +328,10 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
     expect(verifyHook).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
   })
 
-  // electron-updater 7 matches a publisherName only when it is a distinguished name. An app-update.yml written by electron-builder v26
-  // (the certificate's CN), a dev-app-update.yml or a publisherName passed to the verifier may still carry other entries.
+  // The default verifier matches a publisherName only when it is a distinguished name. An app-update.yml, a dev-app-update.yml or a
+  // publisherName passed to the verifier can carry other entries, such as a bare name.
   describe("default verifier: publisherName that is not a distinguished name", () => {
-    const DN_WARNING = "electron-updater 7 (electron-builder v27)"
+    const DN_WARNING = "only when it is in distinguished name (DN) format"
     const DOCS = "https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name"
     const dnWarnings = (logger: ReturnType<typeof mockLogger>) => logger.warn.mock.calls.map(call => String(call[0])).filter(message => message.includes(DN_WARNING))
     // The real verifier runs after the warning: on Windows Get-AuthenticodeSignature fails for the missing file, elsewhere there is no
@@ -416,8 +417,8 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
       updater.verifyUpdateCodeSignature = verifyHook
 
       // Assert the CALL COUNT after each hop, not just toHaveBeenCalledWith: toHaveBeenCalledWith matches any
-      // recorded call, so repeating it proves nothing after the first hop. (Before v27 the built-in verifier also
-      // failed open off Windows to exactly the values asserted below; it now rejects when PowerShell cannot run.)
+      // recorded call, so repeating it proves nothing after the first hop. The built-in verifier cannot verify this
+      // missing file, so the success results asserted below come from the hook.
       // @ts-expect-error accessing a private method
       const innerMethodResult = await updater.verifySignature("/path/to/installer.exe")
       expect(innerMethodResult).toEqual({ response: "success" }) // private method uses new interface internally
@@ -507,6 +508,182 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
       // @ts-expect-error accessing a private method
       await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "from the protected field" })
       expect(nativeVerifier).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
+    })
+
+    // the electron-updater 6 contract: null or undefined when the file is verified, else the failure message (any string, the empty one included)
+    describe.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("a function assigned to %s keeps the electron-updater 6 contract", name => {
+      test.each([
+        ["null", null, { response: "success" }],
+        ["undefined", undefined, { response: "success" }],
+        ["a failure message", "why", { response: "failure", message: "why" }],
+        ["an empty failure message", "", { response: "failure", message: "unknown error" }],
+      ])("resolving %s", async (_label, resolved, expected) => {
+        const updater = await createNsisUpdater()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        const legacyVerifier = vi.fn(async () => resolved)
+        // the protected member is assigned the way a subclass would
+        Reflect.set(updater, name, legacyVerifier)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual(expected)
+        expect(legacyVerifier).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
+      })
+    })
+
+    test.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("assigning null to %s restores the default verify function", async name => {
+      const updater = await createNsisUpdater()
+      const defaultVerifier = updater.verifyUpdateFileAuthenticodeSignature
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "success" as const }))
+
+      Reflect.set(updater, name, null)
+      expect(updater.verifyUpdateFileAuthenticodeSignature).toBe(defaultVerifier)
+    })
+
+    test("reading _verifyUpdateCodeSignature returns a function that resolves null for a verified file, else the failure message", async () => {
+      const updater = await createNsisUpdater()
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "success" as const }))
+      // @ts-expect-error reading the deprecated protected member the way a subclass would
+      const verified: VerifyUpdateCodeSignature = updater._verifyUpdateCodeSignature
+      await expect(verified(["Acme Corp"], "/path/to/installer.exe")).resolves.toBeNull()
+
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "failure" as const, message: "nope" }))
+      // @ts-expect-error reading the deprecated protected member the way a subclass would
+      const rejected: VerifyUpdateCodeSignature = updater._verifyUpdateCodeSignature
+      await expect(rejected(["Acme Corp"], "/path/to/installer.exe")).resolves.toBe("nope")
+    })
+
+    test("a subclass that wraps the function it reads from _verifyUpdateCodeSignature runs its own check only for a verified file", async () => {
+      const updater = await createNsisUpdater()
+      updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+        provider: "generic",
+        url: "https://example.com/updates",
+        publisherName: ["Acme Corp"],
+      })
+      const extraCheck = vi.fn(async (_file: string) => "rejected by the extra check")
+      // the electron-updater 6 pattern: call the function in place, and run the own check when it resolved null
+      const wrap = () => {
+        // @ts-expect-error reading the deprecated protected member the way a subclass would
+        const original: VerifyUpdateCodeSignature = updater._verifyUpdateCodeSignature
+        // @ts-expect-error assigning the deprecated protected member the way a subclass would
+        updater._verifyUpdateCodeSignature = async (publisherNames: Array<string>, file: string) => (await original(publisherNames, file)) ?? extraCheck(file)
+      }
+
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "failure" as const, message: "wrong signer" }))
+      wrap()
+      // @ts-expect-error accessing a private method
+      await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "wrong signer" })
+      expect(extraCheck).not.toHaveBeenCalled()
+
+      updater.verifyUpdateFileAuthenticodeSignature = vi.fn(async () => ({ response: "success" as const }))
+      wrap()
+      // @ts-expect-error accessing a private method
+      await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "rejected by the extra check" })
+      expect(extraCheck).toHaveBeenCalledWith("/path/to/installer.exe")
+    })
+
+    describe.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("what a function assigned to %s resolves", name => {
+      const NEITHER = "the verify function resolved neither null, a failure message nor a result object"
+
+      test.each([
+        ["a success result", { response: "success" }, { response: "success" }],
+        ["a failure result", { response: "failure", message: "why" }, { response: "failure", message: "why" }],
+        ["a failure result without a message", { response: "failure" }, { response: "failure", message: "unknown error" }],
+        ["a failure result with an empty message", { response: "failure", message: "" }, { response: "failure", message: "unknown error" }],
+        ["a result with another response", { response: "verified" }, { response: "failure", message: "unknown error" }],
+        ["an object without a response", { verified: true }, { response: "failure", message: NEITHER }],
+        ["false", false, { response: "failure", message: NEITHER }],
+        ["a number", 0, { response: "failure", message: NEITHER }],
+      ])("is read for %s", async (_label, resolved, expected) => {
+        const updater = await createNsisUpdater()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        const verifier = vi.fn(async () => resolved)
+        Reflect.set(updater, name, verifier)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual(expected)
+        expect(verifier).toHaveBeenCalledWith(["Acme Corp"], "/path/to/installer.exe")
+      })
+    })
+
+    describe("announcements of the deprecated _verifyUpdateCodeSignature", () => {
+      const REDECLARED = "NsisUpdater._verifyUpdateCodeSignature is declared as a class field"
+      const READ = "NsisUpdater._verifyUpdateCodeSignature is deprecated: reading it returns a function that resolves null"
+      const DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature"
+      const READ_DOCS = "https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read"
+
+      async function createVerifiedUpdater() {
+        const updater = await createNsisUpdater()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        const logger = mockLogger()
+        updater.logger = logger
+        const verifier = vi.fn(async () => ({ response: "success" as const }))
+        updater.verifyUpdateFileAuthenticodeSignature = verifier
+        return { updater, logger, verifier }
+      }
+
+      test("a class field is not called, and the verification warns once per updater instance", async () => {
+        const redeclare = (updater: Awaited<ReturnType<typeof createNsisUpdater>>, field: () => Promise<unknown>) =>
+          // what a subclass's `_verifyUpdateCodeSignature = ...` class field does: an own data property that shadows the accessor
+          Object.defineProperty(updater, "_verifyUpdateCodeSignature", { value: field, writable: true, enumerable: true, configurable: true })
+
+        const { updater, logger, verifier } = await createVerifiedUpdater()
+        const field = vi.fn(async () => "rejected by the field")
+        redeclare(updater, field)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+        expect(field).not.toHaveBeenCalled()
+        expect(verifier).toHaveBeenCalledTimes(2)
+        const warnings = messages(logger.warn).filter(it => it.includes(REDECLARED))
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0].endsWith(DOCS)).toBe(true)
+
+        const other = await createVerifiedUpdater()
+        redeclare(other.updater, field)
+        // @ts-expect-error accessing a private method
+        await other.updater.verifySignature("/path/to/installer.exe")
+        expect(messages(other.logger.warn).filter(it => it.includes(REDECLARED))).toHaveLength(1)
+      })
+
+      test("a function assigned through the accessor is called, and neither warning is logged", async () => {
+        const { updater, logger, verifier } = await createVerifiedUpdater()
+        const legacyVerifier = vi.fn(async () => null)
+        Reflect.set(updater, "_verifyUpdateCodeSignature", legacyVerifier)
+
+        // @ts-expect-error accessing a private method
+        await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+        expect(legacyVerifier).toHaveBeenCalledTimes(1)
+        expect(verifier).not.toHaveBeenCalled()
+        expect(messages(logger.warn).filter(it => it.includes(REDECLARED) || it.includes(READ))).toEqual([])
+      })
+
+      test("reading it warns once per updater instance", async () => {
+        const { updater, logger } = await createVerifiedUpdater()
+        Reflect.get(updater, "_verifyUpdateCodeSignature")
+        Reflect.get(updater, "_verifyUpdateCodeSignature")
+        const warnings = messages(logger.warn).filter(it => it.includes(READ))
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]).toContain("Read this._verifyUpdateFileAuthenticodeSignature for the result object")
+        expect(warnings[0].endsWith(READ_DOCS)).toBe(true)
+
+        const other = await createVerifiedUpdater()
+        Reflect.get(other.updater, "_verifyUpdateCodeSignature")
+        expect(messages(other.logger.warn).filter(it => it.includes(READ))).toHaveLength(1)
+      })
     })
 
     test("preserves updater this-binding in both directions", async () => {

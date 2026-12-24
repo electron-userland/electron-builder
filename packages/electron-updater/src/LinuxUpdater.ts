@@ -11,10 +11,8 @@ import { nonThrowingLogger } from "./util.js"
 const SAFE_PM_REGEX = /^[a-zA-Z0-9_-]+$/
 
 /**
- * Where the elevation helper and the privileged command it runs are looked up. Node and the elevation helper resolve a
- * relative program name with the caller's PATH, which can hold user-writable directories (`~/.local/bin`): a program
- * planted there would get the user's password, or run as root once the user authenticates. A relative name is resolved in
- * these system directories instead.
+ * Where the elevation helper and the privileged command it runs are looked up: a relative program name is resolved in these
+ * system directories only, and the program is run by the absolute path found there.
  */
 const TRUSTED_COMMAND_DIRS: readonly string[] = ["/usr/sbin", "/usr/bin", "/sbin", "/bin"]
 
@@ -103,8 +101,7 @@ interface PackageInput {
  * Whether `candidate`, a path in a trusted directory, is an executable regular file, symlinks followed. Trust comes from
  * the directory the command is found in: only root can create or change an entry in a trusted directory, so a symlink
  * there (`/bin` → `/usr/bin` on merged-/usr systems, `/usr/bin/sudo` → `/etc/alternatives/sudo` → sudo-rs) was put
- * there by root, and checking where it leads adds nothing. A command planted in a user-writable directory of PATH is
- * never looked up.
+ * there by root, and checking where it leads adds nothing. A command is looked up in the trusted directories only.
  */
 function isTrustedExecutable(candidate: string): boolean {
   try {
@@ -396,7 +393,7 @@ export abstract class LinuxUpdater extends BaseUpdater {
     let fd: number | null = null
     try {
       fd = openSync(checkedPackage.path, "r")
-      // the verified size, where the update info has one, bounds root's copy: the file at the path may have been replaced by a larger one
+      // the verified size, where the update info has one, bounds root's copy; else the size of the opened file
       return { fd, size: checkedPackage.size ?? fstatSync(fd).size, checksum }
     } catch (e: unknown) {
       if (fd != null) {
@@ -633,10 +630,9 @@ export abstract class LinuxUpdater extends BaseUpdater {
   }
 
   /**
-   * The absolute path of the elevation helper, found in {@link trustedCommandDirs} like the package manager: spawned by a
-   * bare name, it would be looked up in the user's PATH, where a planted helper would get the user's password. pkexec, the
-   * maintained, polkit-based mechanism, else sudo: both take an argv array, so the install runs the checked copy. Throws when
-   * neither is there.
+   * The absolute path of the elevation helper, found in {@link trustedCommandDirs} like the package manager and spawned by that
+   * path. pkexec, the maintained, polkit-based mechanism, else sudo: both take an argv array, so the install runs the checked copy.
+   * Throws when neither is there.
    */
   protected determineSudoCommand(): string {
     return this.chooseElevationHelper().helper

@@ -15,8 +15,8 @@ import { afterEach, describe, test, vi } from "vitest"
 import { createLocalServer } from "../helpers/launchAppCrossPlatform.js"
 import { createNsisUpdater, createTestAppAdapter, trackEvents, tuneTestUpdater, windowsExecutable, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
-// An update manifest that is not signed binds the installer only by a checksum it chooses itself, so NsisUpdater also requires the
-// ProductVersion of a signed installer to be the update version (the version electron-builder writes into both).
+// For an update whose manifest signature is not verified, NsisUpdater requires the ProductVersion of an installer it verifies against a publisherName
+// to be the update version (the version electron-builder writes into both).
 
 const DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#nsis-update-installers-must-carry-the-updates-version"
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -318,7 +318,7 @@ describe("NsisUpdater installer version check", () => {
       return { events, result: await updater.checkForUpdates() }
     }
 
-    test("a signed installer of an older release served under a newer version is rejected", async ({ expect, tmpDir }) => {
+    test("a signed installer whose ProductVersion is not the update version is rejected", async ({ expect, tmpDir }) => {
       const { events, result } = await checkForUpdates(tmpDir, windowsExecutable(["1.0.0"]))
       await expect(result?.downloadPromise).rejects.toMatchObject({ code: "ERR_UPDATER_INSTALLER_VERSION_MISMATCH" })
       expect(events).toEqual(["checking-for-update", "update-available", "error"])
@@ -330,8 +330,8 @@ describe("NsisUpdater installer version check", () => {
       expect(events).toEqual(["checking-for-update", "update-available", "update-downloaded"])
     })
 
-    // the cache is matched by the installer's sha512 only, so a manifest of a newer version could otherwise reuse a cached older installer
-    test("a cached installer of an older release is not reused for a newer version", async ({ expect, tmpDir }) => {
+    // a cached installer is verified as a downloaded one is: its ProductVersion must be the version of the update
+    test("a cached installer whose ProductVersion is not the update version is rejected without a download", async ({ expect, tmpDir }) => {
       const root = await tmpDir.getTempDir({ prefix: "installer-version-server" })
       const installer = windowsExecutable(["1.1.0"])
       const sha512 = createHash("sha512").update(installer).digest("base64")
@@ -473,8 +473,8 @@ describe("NsisUpdater installer version check", () => {
       expect(errors).toEqual([])
     })
 
-    // the pending installer is matched to the latest update info by sha512 only, so a manifest of a newer version could otherwise install it
-    test("a pending installer is not installed on the next launch when the manifest announces it under a newer version", async ({ expect, tmpDir }) => {
+    // a pending installer is verified before it is installed on the next launch: its ProductVersion must be the version of the update
+    test("a pending installer whose ProductVersion is not the update version is not installed on the next launch", async ({ expect, tmpDir }) => {
       const root = await tmpDir.getTempDir({ prefix: "installer-version-server" })
       const installer = windowsExecutable(["1.1.0"])
       const sha512 = createHash("sha512").update(installer).digest("base64")

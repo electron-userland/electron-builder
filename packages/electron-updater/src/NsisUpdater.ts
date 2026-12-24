@@ -159,14 +159,21 @@ export class NsisUpdater extends BaseUpdater {
 
   /**
    * @deprecated Use `verifyUpdateFileAuthenticodeSignature` instead, which differs in return type.
-   * Shall be deleted in electron-builder v28.
+   * This is a compatibility shim that keeps the old contract: reading it returns a function that resolves null if the file is verified, else
+   * the failure message, and a function assigned to it may resolve null, a failure message or a `VerifyUpdateFileResult`.
+   * Reading it logs a warning once per updater instance. Shall be deleted in electron-updater 8.
    */
-  protected get _verifyUpdateCodeSignature(): VerifyUpdateFileAuthenticodeSignature {
-    return this._verifyUpdateFileAuthenticodeSignature
+  protected get _verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
+    this.limitedLogger("read-verify-update-code-signature").warn(
+      "NsisUpdater._verifyUpdateCodeSignature is deprecated: reading it returns a function that resolves null when the file is verified, else the failure message (a string), not a { response } result. " +
+        "Read this._verifyUpdateFileAuthenticodeSignature for the result object. This compatibility shim is removed in electron-updater 8. " +
+        "See https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read"
+    )
+    return this.verifyUpdateCodeSignature
   }
 
-  protected set _verifyUpdateCodeSignature(value: VerifyUpdateFileAuthenticodeSignature) {
-    this._verifyUpdateFileAuthenticodeSignature = value
+  protected set _verifyUpdateCodeSignature(value: VerifyUpdateCodeSignature | VerifyUpdateFileAuthenticodeSignature | null | undefined) {
+    this.setLegacyVerifier(value)
   }
 
   /**
@@ -194,7 +201,7 @@ export class NsisUpdater extends BaseUpdater {
   /**
    * @deprecated Use verifyUpdateFileAuthenticodeSignature instead, which differs in return type.
    * This is a compatibility shim that keeps the old return type: returns null if verify signature succeeds or returns error message if it failed.
-   * Shall be deleted in electron-builder v28.
+   * Shall be deleted in electron-updater 8.
    */
   get verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
     const implementation = this._verifyUpdateFileAuthenticodeSignature
@@ -209,15 +216,33 @@ export class NsisUpdater extends BaseUpdater {
   }
 
   set verifyUpdateCodeSignature(value: VerifyUpdateCodeSignature | null | undefined) {
+    this.setLegacyVerifier(value)
+  }
+
+  // a function assigned to one of the deprecated names may resolve with the contract of electron-updater 6: `null` or `undefined` when the
+  // file is verified, else the failure message (any string, the empty one included), or a `VerifyUpdateFileResult`. Anything else is a failure.
+  private setLegacyVerifier(value: VerifyUpdateCodeSignature | VerifyUpdateFileAuthenticodeSignature | null | undefined): void {
     if (value == null) {
       this._verifyUpdateFileAuthenticodeSignature = this._defaultVerifyUpdateFileAuthenticodeSignature
       return
     }
-    this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: string[], unescapedTempUpdateFile: string) => {
-      const message = await value.call(this, publisherNames, unescapedTempUpdateFile)
-      // the legacy contract is "falsy means verified", so an empty message has to stay a success rather than become a
-      // failure with no reason
-      return message ? { response: "failure", message } : { response: "success" }
+    const verify: (publisherNames: Array<string>, unescapedTempUpdateFile: string) => Promise<unknown> = value
+    this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: Array<string>, unescapedTempUpdateFile: string): Promise<VerifyUpdateFileResult> => {
+      const result = await verify.call(this, publisherNames, unescapedTempUpdateFile)
+      if (result == null) {
+        return { response: "success" }
+      }
+      if (typeof result === "string") {
+        return { response: "failure", message: result || "unknown error" }
+      }
+      if (typeof result === "object" && "response" in result) {
+        if (result.response === "success") {
+          return { response: "success" }
+        }
+        const message = result.response === "failure" && "message" in result && typeof result.message === "string" ? result.message : ""
+        return { response: "failure", message: message || "unknown error" }
+      }
+      return { response: "failure", message: "the verify function resolved neither null, a failure message nor a result object" }
     }
   }
 
@@ -275,10 +300,8 @@ export class NsisUpdater extends BaseUpdater {
       fileExtension: "exe",
       downloadUpdateOptions,
       fileInfo,
-      // a cached installer is verified as a downloaded one is (see task): its signature, then its ProductVersion. Its signature, because it
-      // sat in the pending directory since an earlier launch, and the checksum check right before the install (see startInstaller) pins the
-      // installer to a file verified in this session. Its ProductVersion, because the cache is matched by sha512 only, and an installer
-      // cached for another version (e.g. an older release, kept after it was installed) must not be reused for this one.
+      // a cached installer is verified as a downloaded one is (see task): its signature, then its ProductVersion, which must be the version
+      // of this update. The checksum check right before the install (see startInstaller) pins the installer to a file verified in this session.
       // The installer this session already verified (a later update check found the same update) keeps that verification, and its signature
       // is not checked again here: a periodic update check must not remove an update that is ready to install when the check cannot run.
       // doInstallAsync checks it again before the install, against the update it was verified with
@@ -374,6 +397,15 @@ export class NsisUpdater extends BaseUpdater {
   // `update` is the update the file belongs to: the default verify function accepts a catalog signature for it when its verified manifest
   // allows one (see allowCatalogSignature). Without it, only NsisUpdater.allowCatalogSignature does.
   private async verifySignature(tempUpdateFile: string, update: UpdateInfoAndProvider | null = null): Promise<VerifyUpdateFileResult> {
+    // a subclass that redeclares the deprecated _verifyUpdateCodeSignature as a class field shadows its accessor, so the field is never called
+    const field = Object.getOwnPropertyDescriptor(this, "_verifyUpdateCodeSignature")
+    if (field != null && "value" in field) {
+      this.limitedLogger("redeclared-verify-update-code-signature").warn(
+        "NsisUpdater._verifyUpdateCodeSignature is declared as a class field, which electron-updater 7 does not call: updates are verified with _verifyUpdateFileAuthenticodeSignature. " +
+          'Remove the field and assign the function to this._verifyUpdateCodeSignature in the constructor, or rename the field to _verifyUpdateFileAuthenticodeSignature and resolve { response: "success" } or { response: "failure", message }. ' +
+          "See https://www.electron.build/docs/migration/v27-runtime-changes#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature"
+      )
+    }
     const resolved = await this.resolveUpdatePublisherNames()
     if (resolved == null) {
       // no dev-app-update.yml in dev mode: nothing to verify against, stay silent
@@ -429,10 +461,8 @@ export class NsisUpdater extends BaseUpdater {
     return { publisherNames, config, hasConfigFile }
   }
 
-  // A signature proves that the installer is a release of the app, not which one: an update manifest that is not signed could announce a
-  // newer version and serve the signed installer of an older release, or a web installer built for another version. The ProductVersion
-  // that electron-builder writes into the installer (the app version, also the version of latest.yml) must therefore be the version of the
-  // update. Checked whenever verifySignature verifies the signature against a publisherName (of the update config, or the app's
+  // The ProductVersion that electron-builder writes into the installer (the app version, also the version of latest.yml) must be the version
+  // of the update. Checked whenever verifySignature verifies the signature against a publisherName (of the update config, or the app's
   // `publisherName` property). Not checked when the manifest signature was verified (it binds the installer by its sha512), and not
   // without a publisherName: the signature is then not verified (dev mode, `verifyUpdateCodeSignature: false`) or the update is rejected.
   private async verifyInstallerVersion(installerPath: string, update: UpdateInfoAndProvider): Promise<void> {
@@ -631,9 +661,8 @@ export class NsisUpdater extends BaseUpdater {
     )
   }
 
-  // elevate.exe starts the update installer with administrator rights, so it is run only when the current user cannot modify it, the
-  // folder that holds it or the install folder of the app (the folder of process.execPath): only then can nobody but an administrator
-  // replace it. Returns why it may not run, or null when it may.
+  // elevate.exe, which starts the update installer with administrator rights, is run only when the current user cannot modify it, the
+  // folder that holds it or the install folder of the app (the folder of process.execPath). Returns why it may not run, or null when it may.
   //
   // Node's fs.access does not read Windows ACLs, so writing is attempted for real: elevate.exe is opened for writing (r+, which neither
   // truncates nor changes it) and a file with a unique name is created (wx) and removed in each folder. EACCES, EPERM and EROFS (a

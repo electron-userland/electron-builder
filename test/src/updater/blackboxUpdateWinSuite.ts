@@ -128,11 +128,10 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
     })
 
     // Regression test for https://github.com/electron-userland/electron-builder/issues/6865:
-    // The NSIS installer must not show the "cannot be closed" dialog when a process whose
+    // The NSIS installer shows no "cannot be closed" dialog when a process whose
     // IMAGE NAME *contains* the app exe name (but is not the app itself) is running.
     // The test spawns "TestApp-helper.exe" (copied from cmd.exe) before triggering the
-    // auto-update install cycle.  If the false-positive process detection were still present
-    // the installer would block on the dialog and the test would time out.
+    // auto-update install cycle; a dialog would block the installer and time the test out.
     test("nsis - installer succeeds with sibling process running", optionsForFlakyE2E, async (context: TestContext) => {
       const vm = await windowsVmPromise
       if (process.platform !== "win32" && vm == null) {
@@ -232,15 +231,13 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
     // The per-machine update cycle (install, two update hops, HKLM registration) is "nsis - per-machine update cycle with a differential
     // second update" in blackboxUpdateWinChecksSuite.ts: one generated file, native Windows in an elevated session.
 
-    // Same regression test for the per-machine (INSTALL_MODE_PER_ALL_USERS) code path.
-    // That path previously used nsProcess::FindProcess which performs prefix/partial matching
-    // and falsely detects "TestApp-helper.exe" as "TestApp.exe".
+    // Same regression test for the per-machine (INSTALL_MODE_PER_ALL_USERS) code path: its running-app
+    // check counts "TestApp.exe" alone, not "TestApp-helper.exe".
     //
-    // The installer is run as SYSTEM via vm.spawn (prlctl exec without --current-user).
-    // With the old code a MessageBox opens inside Windows Session 0 (non-interactive) and
-    // hangs indefinitely — our 180 s PS timeout surfaces this as a failure (RED).
-    // The running-app check does not count the sibling as the app, so no false positive is generated,
-    // the installer completes normally, and assertAlive() confirms the sibling survived (GREEN).
+    // The installer is run as SYSTEM via vm.spawn (prlctl exec without --current-user), inside
+    // Windows Session 0 (non-interactive), where a message box cannot be dismissed: our 180 s PS
+    // timeout turns one into a failure. The installer completes, and assertAlive() confirms the
+    // sibling survived.
     //
     // We bypass the full auto-update cycle here because the detached update installer
     // does not survive parent-process exit in Session 0; the initial install is sufficient
@@ -262,8 +259,7 @@ export function registerBlackboxWinTests(toolsets: Required<Pick<ToolsetConfig, 
       const { cleanup, assertAlive } = await spawnSiblingProcess(vm, "TestApp.exe")
       try {
         // installWindowsVm runs the NSIS installer as SYSTEM (vm.spawn).
-        // With old code: nsProcess::FindProcess detects sibling → dialog hangs in Session 0 → timeout → throws (RED)
-        // The running-app check ignores the sibling → install completes → assertAlive passes (GREEN)
+        // The running-app check ignores the sibling → install completes → assertAlive passes
         await installWindowsVm(outDirs[0].dir, Arch.x64, vm, true /* perMachine */)
         await assertAlive()
       } finally {

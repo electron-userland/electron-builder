@@ -434,7 +434,7 @@ class BlockMapV3Fetcher {
       try {
         request.abort()
       } catch (e: unknown) {
-        // runs in a response handler, where a throw would escape as an unhandled rejection
+        // runs in a response handler: a failed abort is logged, not thrown
         this.options.logger?.warn?.(`Cannot abort block map request: ${e}`)
       }
     }
@@ -498,7 +498,7 @@ class BlockMapV3Fetcher {
             reject(new Error(`Too many redirects (> ${MAX_REDIRECTS})`))
             return
           }
-          // a response listener: a throw (a malformed Location) would escape as an uncaught exception and never settle the request
+          // a response listener: a throw (a malformed Location) rejects the request
           let redirectOptions: ApiRequestOptions
           try {
             redirectOptions = prepareRedirect(new URL(location, this.currentUrl), requestOptions, httpExecutor.crossOriginHeaderPolicy)
