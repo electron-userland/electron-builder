@@ -204,7 +204,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    *   explicitly at a moment the app controls.
    * - `"manual"` — never auto-install; the downloaded update stays cached until an explicit `quitAndInstall()`.
    *
-   * `"onNextLaunch"` is planned to become the DEFAULT in v28 to resolve this class of bug once and for all.
+   * `"onNextLaunch"` is planned to become the DEFAULT in electron-updater 8 to resolve this class of bug once and for all.
    * @default "onQuit"
    */
   autoInstallEvent: AutoInstallEvent = "onQuit"
