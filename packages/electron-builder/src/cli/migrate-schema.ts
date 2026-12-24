@@ -589,7 +589,8 @@ export function migrateConfig(raw: Record<string, any>): MigrationResult {
       if (val === false) {
         warnings.push(
           "win.signAndEditExecutable: false skipped both resource editing and signing. " +
-            "Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed."
+            "Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed. " +
+            "See https://www.electron.build/docs/migration/v27-config-changes#winsignexecutable-winsignandeditexecutable-removed"
         )
       }
       changes.push({ key: "win.signAndEditExecutable", description: "removed win.signAndEditExecutable (resource editing always runs in v27)" })

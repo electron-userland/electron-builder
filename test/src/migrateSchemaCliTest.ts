@@ -325,6 +325,16 @@ describe("parentConfigWarnings", () => {
     expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./unsigned.json", "./unsigned.cjs"], new Set())).toEqual([])
   })
 
+  // with several configs in one file, each change is labelled with its config and keeps whether it is valid in v27
+  test("a JS/TS parent with several configs whose only rewrites are valid in v27 is not named", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    const prelude = `const { build } = require("electron-builder")\n`
+    await fs.writeFile(path.join(projectDir, "current.cjs"), `${prelude}module.exports = { asar: true }\nbuild({ config: { mac: { sign: null } } })\n`)
+    await fs.writeFile(path.join(projectDir, "v26.cjs"), `${prelude}module.exports = { asar: true }\nbuild({ config: { npmRebuild: false } })\n`)
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", ["./current.cjs", "./v26.cjs"], new Set())
+    expect(warnings.map(it => it.split(",")[0])).toEqual(["electron-builder.yml extends ./v26.cjs"])
+  })
+
   test.for([
     ["a file that does not parse", "bad.yml", "mac: [unclosed\n"],
     ["a file that is not an object", "scalar.yml", "just a string\n"],

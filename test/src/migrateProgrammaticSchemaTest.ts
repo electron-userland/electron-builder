@@ -2297,6 +2297,27 @@ describe("migrateProgrammaticSource — sections the codemod cannot read", () =>
     ])
   })
 
+  // after the rewrite, config.files is undefined and config.files.push(…) throws when the script runs
+  test("a later use of an option the codemod moved or removed is reported", () => {
+    const src =
+      `const config = { appId: "a", files: ["dist/**"], npmRebuild: false, mac: { identity: "X" } }\n` +
+      `if (process.env.EXTRA) config.files.push("extra/**")\ndelete config["npmRebuild"]\nconsole.log(config.mac.identity, config.appId, config.mac.target, config[key].files)\n` +
+      `if (config.files === undefined) {}\nbuild({ config })\n`
+    const result = run(`const { build } = require("electron-builder")\n${src}`, "build.cjs")
+    expect(result.status).toBe("migrated")
+    expect(result.warnings.map(w => w.split(", which migrate-schema moved or removed")[0])).toEqual([
+      "config.files.push uses files",
+      'config["npmRebuild"] uses npmRebuild',
+      "config.mac.identity uses mac.identity",
+      "config.files uses files",
+    ])
+  })
+
+  test("a later use of module.exports is reported, and an option the codemod left in place is not", () => {
+    const result = run(`module.exports = { files: ["dist/**"], appId: "a" }\nmodule.exports.files.push("x")\nconsole.log(module.exports.appId)\n`, "electron-builder.cjs")
+    expect(result.warnings).toEqual([`module.exports.files.push uses files, which migrate-schema moved or removed; update it by hand. See ${CONFIG_CHANGES_URL}`])
+  })
+
   test.each<[string, string, string[]]>([
     [
       "module.exports",
