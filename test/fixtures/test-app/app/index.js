@@ -64,6 +64,10 @@ function readUpdaterKnobs() {
     // no update check: the launch only runs the install at launch of a pending update, and quits after this many milliseconds otherwise
     pendingOnlyQuitAfterMs: pendingOnlyQuitAfterMs == null ? null : Number(pendingOnlyQuitAfterMs),
     debugLog: flag("DEBUG_LOG"),
+    // autoUpdater.channel, which also turns autoUpdater.allowDowngrade on
+    channel: read("CHANNEL"),
+    // autoUpdater.allowDowngrade, assigned after the channel: "false" refuses the downgrade that setting a channel allows
+    allowDowngrade: oneOf("ALLOW_DOWNGRADE", ["true", "false"]),
   }
 }
 
@@ -166,6 +170,13 @@ async function isReady() {
     }
     if (knobs.publisherName != null) {
       autoUpdater.publisherName = knobs.publisherName
+    }
+    if (knobs.channel != null) {
+      autoUpdater.channel = knobs.channel
+    }
+    // after the channel, whose setter turns it on
+    if (knobs.allowDowngrade != null) {
+      autoUpdater.allowDowngrade = knobs.allowDowngrade === "true"
     }
     if (knobs.authenticodeStub) {
       autoUpdater.verifyUpdateFileAuthenticodeSignature = async publisherNames => {

@@ -2,7 +2,17 @@ import { execFileSync } from "child_process"
 import { writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, expect, vi } from "vitest"
-import { decodeMsiLog, describeMsiexecResult, parseMsiUninstallEntries, parseWindowsSession, readMsiLogTail, runMsiexec, uninstallMsiProducts } from "../helpers/msiexec"
+import {
+  decodeMsiLog,
+  describeMsiexecResult,
+  parseMsiUninstallEntries,
+  parseScheduledTaskResult,
+  parseWindowsSession,
+  readMsiLogTail,
+  runMsiexec,
+  uninstallMsiProducts,
+  windowsCommandLine,
+} from "../helpers/msiexec"
 import { runWindowsInstaller } from "../updater/blackboxInstallWindows"
 
 vi.mock("../updater/blackboxInstallWindows", () => ({ runWindowsInstaller: vi.fn() }))
@@ -146,6 +156,90 @@ describe("runMsiexec", () => {
   })
 })
 
+describe("windowsCommandLine", () => {
+  test("quotes an argument with a space, a tab or a quote, and an empty one", () => {
+    expect(windowsCommandLine(["/i", "C:\\tmp\\EB MSI 1.0.0.msi", "/qn", "/l*v", "C:\\tmp\\install.log"])).toBe('/i "C:\\tmp\\EB MSI 1.0.0.msi" /qn /l*v C:\\tmp\\install.log')
+    expect(windowsCommandLine(["a\tb", ""])).toBe('"a\tb" ""')
+  })
+
+  test("escapes a quote, and the backslashes before a quote or before the closing quote", () => {
+    expect(windowsCommandLine(['say "hi"'])).toBe('"say \\"hi\\""')
+    expect(windowsCommandLine(['a\\"b'])).toBe('"a\\\\\\"b"')
+    expect(windowsCommandLine(["C:\\my dir\\"])).toBe('"C:\\my dir\\\\"')
+    // without a quote to escape, backslashes stay as they are
+    expect(windowsCommandLine(["C:\\dir\\"])).toBe("C:\\dir\\")
+  })
+})
+
+describe("scheduled task result", () => {
+  test("the exit code of the program, with or without a byte order mark", () => {
+    expect(parseScheduledTaskResult('{"lastTaskResult":0}\r\n')).toBe(0)
+    expect(parseScheduledTaskResult('\uFEFF{"lastTaskResult":1603}')).toBe(1603)
+    // ERROR_FILE_NOT_FOUND as an HRESULT: the Task Scheduler could not start the program
+    expect(parseScheduledTaskResult('{"lastTaskResult":2147942402}')).toBe(2147942402)
+  })
+
+  test("an answer of another shape is an error, not an exit code", () => {
+    expect(() => parseScheduledTaskResult('{"lastTaskResult":"0"}')).toThrow("Unexpected scheduled task result")
+    expect(() => parseScheduledTaskResult("{}")).toThrow("Unexpected scheduled task result")
+    expect(() => parseScheduledTaskResult("Register-ScheduledTask : Access is denied.")).toThrow(SyntaxError)
+  })
+})
+
+describe("runMsiexec as SYSTEM", () => {
+  const installer = vi.mocked(runWindowsInstaller)
+  const powershell = vi.mocked(execFileSync)
+
+  afterEach(() => {
+    vi.useRealTimers()
+    installer.mockReset()
+    powershell.mockReset()
+  })
+
+  test("runs msiexec through a scheduled task with its arguments on one command line", async () => {
+    powershell.mockReturnValue('{"lastTaskResult":0}')
+
+    const result = await runMsiexec(["/i", "C:\\tmp\\EB MSI 1.0.0.msi"], "C:\\tmp\\install.log", 60 * 1000, "system")
+
+    expect(result).toEqual({ args: ["/i", "C:\\tmp\\EB MSI 1.0.0.msi", "/qn", "/norestart", "/l*v", "C:\\tmp\\install.log"], code: 0, logFile: "C:\\tmp\\install.log" })
+    expect(installer).not.toHaveBeenCalled()
+    expect(powershell).toHaveBeenCalledTimes(1)
+    const [file, args, options] = powershell.mock.calls[0]
+    expect(file).toBe("powershell.exe")
+    const script = Buffer.from(String(args?.[args.length - 1]), "base64").toString("utf16le")
+    expect(script).toContain("New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\\SYSTEM'")
+    expect(script).toContain("Unregister-ScheduledTask")
+    expect(options?.env?.EB_TASK_FILE).toBe("msiexec.exe")
+    expect(options?.env?.EB_TASK_ARGUMENTS).toBe('/i "C:\\tmp\\EB MSI 1.0.0.msi" /qn /norestart /l*v C:\\tmp\\install.log')
+    expect(options?.env?.EB_TASK_TIMEOUT_SECONDS).toBe("60")
+    expect(options?.env?.EB_TASK_NAME).toMatch(/^electron-builder-test-\d+-\d+$/)
+    // the task outlasts the deadline of the script, which stops it and reports the timeout itself
+    expect(script).toContain("-ExecutionTimeLimit (New-TimeSpan -Seconds ($timeout + 60))")
+    // and PowerShell outlasts the task
+    expect(options?.timeout).toBe(180 * 1000)
+  })
+
+  test("runs again while another installation is in progress (1618)", async () => {
+    vi.useFakeTimers()
+    powershell.mockReturnValueOnce('{"lastTaskResult":1618}').mockReturnValueOnce('{"lastTaskResult":1603}')
+
+    const pending = runMsiexec(["/x", "app.msi"], "uninstall.log", undefined, "system")
+    await vi.advanceTimersByTimeAsync(10 * 1000)
+
+    expect((await pending).code).toBe(1603)
+    expect(powershell).toHaveBeenCalledTimes(2)
+  })
+
+  test("a task that cannot be registered or does not end is an error, not an exit code", async () => {
+    powershell.mockImplementation(() => {
+      throw new Error("Command failed: powershell.exe ... did not end within 300 s as SYSTEM")
+    })
+
+    await expect(runMsiexec(["/i", "app.msi"], "install.log", undefined, "system")).rejects.toThrow("did not end within 300 s as SYSTEM")
+    expect(powershell).toHaveBeenCalledTimes(1)
+  })
+})
+
 // Runs in `finally` blocks, where it must not replace the error of the test: whatever goes wrong, it resolves.
 describe("uninstallMsiProducts", () => {
   const installer = vi.mocked(runWindowsInstaller)
@@ -172,6 +266,7 @@ describe("uninstallMsiProducts", () => {
     expect(powershell).toHaveBeenCalledTimes(2)
     expect(powershell.mock.calls[1][0]).toBe("powershell.exe")
     expect(powershell.mock.calls[1][2]?.env?.EB_MSI_DISPLAY_NAME).toBe("EB MSI")
+    expect(powershell.mock.calls[1][2]?.env?.EB_MSI_USER_UNINSTALL_KEY).toBe("HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
     expect(installer).not.toHaveBeenCalled()
   })
 
@@ -205,5 +300,19 @@ describe("uninstallMsiProducts", () => {
     await expect(uninstallMsiProducts("EB MSI", logDir)).resolves.toBeUndefined()
     expect(installer).toHaveBeenCalledTimes(4)
     expect(installer.mock.calls[3][1].slice(0, 2)).toEqual(["/x", second.productCode])
+  })
+
+  test("uninstalls as SYSTEM, which alone can remove a per-user installation of SYSTEM", async ({ tmpDir }) => {
+    const logDir = await tmpDir.createTempDir({ prefix: "msi-cleanup" })
+    powershell.mockReturnValueOnce(JSON.stringify([{ ...first, hive: "HKCU" }])).mockReturnValueOnce('{"lastTaskResult":0}')
+
+    await expect(uninstallMsiProducts("EB MSI", logDir, "system")).resolves.toBeUndefined()
+
+    expect(installer).not.toHaveBeenCalled()
+    expect(powershell).toHaveBeenCalledTimes(2)
+    // the products are listed with the Uninstall key of SYSTEM, where a per-user product of SYSTEM is registered, not of the runner user
+    expect(powershell.mock.calls[0][2]?.env?.EB_MSI_DISPLAY_NAME).toBe("EB MSI")
+    expect(powershell.mock.calls[0][2]?.env?.EB_MSI_USER_UNINSTALL_KEY).toBe("Registry::HKEY_USERS\\S-1-5-18\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
+    expect(powershell.mock.calls[1][2]?.env?.EB_TASK_ARGUMENTS).toMatch(/^\/x \{0A1B2C3D-0000-1111-2222-333344445555\} \/qn \/norestart \/l\*v /)
   })
 })
