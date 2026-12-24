@@ -236,8 +236,8 @@ A caller that quotes the whole argument (`"/D=C:\Program Files\My App"`, as Node
 - **Launch.** A silent install does not start the app, whatever `runAfterFinish` says. Pass `--force-run` to start it. The app is started through `StdUtils.ExecShellAsUser`, which asks the desktop shell (Explorer) to start it, so the app runs as the user signed in to that shell, not elevated. When no desktop shell can be reached (for example, an install as SYSTEM before anyone signs in), the plugin starts the app itself, as the account that runs the installer, such as SYSTEM. Do not pass `--force-run` in a deployment that runs as SYSTEM.
 - **One at a time.** A second installer of the same app started in the same Windows session quits with exit code `2` while the first one is still running. Installers in different sessions, such as one running as SYSTEM and one in the user's session, are not kept apart.
 
-:::warning[`selectPerMachineByDefault` and silent installs]
-With `selectPerMachineByDefault: true`, a silent assisted installer that gets no switch and finds no installation selects the per-machine mode, but does not elevate for it. Run without administrator rights, it cannot write to Program Files or `HKLM`: the app is not installed, and the exit code is still `0`. Pass `/allusers`, which makes the installer elevate when it needs to.
+:::note[`selectPerMachineByDefault` and silent installs]
+With `selectPerMachineByDefault: true`, a silent assisted installer that gets no switch and finds no installation installs per-machine. Run without administrator rights, it asks for elevation with a UAC prompt; when the prompt is declined, nothing is installed and the exit code is `1223`. With `allowElevation: false` it does not ask: it installs nothing and quits with exit code `740`. Pass `/currentuser` to install per-user, without elevation. electron-builder 26 did not elevate in this case: the app was not installed, and the exit code was still `0`.
 :::
 
 ### Exit codes
@@ -251,6 +251,7 @@ The script sets these exit codes itself:
 | `2` | The uninstaller of the installed version failed (after five attempts). |
 | `2` | `nsis-web`: the app package is missing, does not match or cannot be downloaded, see [Web Installer](#web-installer). |
 | `2` | An app package in zip format cannot be decompressed. |
+| `740` | An assisted installer with `allowElevation: false` would install per-machine for the first time, silently and without administrator rights. |
 
 Everything else follows the [stock NSIS error levels](https://nsis.sourceforge.io/Docs/AppendixD.html#errorlevels): `0` for a normal end (also of the assisted installer and uninstaller), `1` when the user cancels the wizard, `2` when the script aborts. Treat any non-zero exit code as a failure.
 
