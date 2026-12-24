@@ -18,49 +18,57 @@ function createLogger() {
   return { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }
 
-/** Minimal stand-in exercising the accessor and normalizer without booting a real updater. */
-class FakeUpdater {
-  autoInstallEvent: "manual" | "onQuit" | "onNextLaunch" = "onQuit"
-  logger = createLogger()
-
-  get autoInstallOnAppQuit(): boolean {
-    return this.autoInstallEvent === "onQuit"
+// a DebUpdater stands in for every updater: the accessor and the normalizer are AppUpdater's
+async function createDebUpdater(tmpDir: TmpDir) {
+  const userDataPath = await tmpDir.getTempDir({ prefix: "updater-legacy-shims" })
+  const app: AppAdapter = {
+    name: "TestApp",
+    version: "1.0.0",
+    isPackaged: true,
+    appUpdateConfigPath: path.join(userDataPath, "app-update.yml"),
+    userDataPath,
+    baseCachePath: userDataPath,
+    whenReady: () => Promise.resolve(),
+    relaunch: () => {},
+    quit: () => {},
+    onQuit: () => {},
   }
-
-  set autoInstallOnAppQuit(value: boolean) {
-    const mapped = value ? "onQuit" : "manual"
-    this.logger.warn(
-      `autoInstallOnAppQuit was removed in electron-updater 7 — use autoInstallEvent instead. ` +
-        `Mapping autoInstallOnAppQuit = ${value} to autoInstallEvent = "${mapped}". ` +
-        `This compatibility shim is removed in electron-updater 8. ` +
-        `https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit`
-    )
-    this.autoInstallEvent = mapped as any
-  }
+  const logger = createLogger()
+  const updater = new DebUpdater(null, app)
+  updater.logger = logger
+  const warnings = (fragment: string) => logger.warn.mock.calls.map(it => String(it[0])).filter(it => it.includes(fragment))
+  return { updater, warnings }
 }
 
 describe("autoInstallOnAppQuit shim", () => {
-  test("setting false maps to autoInstallEvent 'manual' and warns", () => {
-    const updater = new FakeUpdater()
+  const REMOVED = "autoInstallOnAppQuit was removed in electron-updater 7"
+
+  test("each assignment maps to autoInstallEvent, and the first one warns once per updater instance", async ({ tmpDir }) => {
+    const { updater, warnings } = await createDebUpdater(tmpDir)
     updater.autoInstallOnAppQuit = false
     // Without the shim this assignment is a no-op and the app installs on quit anyway —
     // the exact opposite of what the caller asked for.
     expect(updater.autoInstallEvent).toBe("manual")
-    expect(updater.logger.warn).toHaveBeenCalledWith(expect.stringContaining("autoInstallEvent"))
-  })
-
-  test("setting true maps to 'onQuit'", () => {
-    const updater = new FakeUpdater()
-    updater.autoInstallEvent = "manual"
     updater.autoInstallOnAppQuit = true
     expect(updater.autoInstallEvent).toBe("onQuit")
+    updater.autoInstallOnAppQuit = false
+    expect(updater.autoInstallEvent).toBe("manual")
+
+    expect(warnings(REMOVED)).toHaveLength(1)
+    expect(warnings(REMOVED)[0]).toContain('Mapping autoInstallOnAppQuit = false to autoInstallEvent = "manual"')
+    expect(warnings(REMOVED)[0]).toContain("https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit")
+
+    const other = await createDebUpdater(tmpDir)
+    other.updater.autoInstallOnAppQuit = true
+    expect(other.warnings(REMOVED)).toHaveLength(1)
   })
 
-  test("the getter reflects autoInstallEvent", () => {
-    const updater = new FakeUpdater()
+  test("the getter reflects autoInstallEvent and does not warn", async ({ tmpDir }) => {
+    const { updater, warnings } = await createDebUpdater(tmpDir)
     expect(updater.autoInstallOnAppQuit).toBe(true)
     updater.autoInstallEvent = "onNextLaunch"
     expect(updater.autoInstallOnAppQuit).toBe(false)
+    expect(warnings(REMOVED)).toEqual([])
   })
 })
 
@@ -110,7 +118,7 @@ describe("the downloadUpdate() result read as the v26 array", () => {
   }
 
   // runs AppUpdater's executeDownload, which resolves every download with the result, on a task that writes the file without a request
-  async function download(tmpDir: TmpDir, options: { webInstaller?: boolean } = {}) {
+  async function download(tmpDir: TmpDir, options: { webInstaller?: boolean; logger?: ReturnType<typeof createLogger> } = {}) {
     const cacheDir = await tmpDir.getTempDir({ prefix: "updater-legacy-array" })
     const app: AppAdapter = {
       name: "TestApp",
@@ -125,7 +133,7 @@ describe("the downloadUpdate() result read as the v26 array", () => {
       onQuit: () => {},
     }
     const updater = new DebUpdater(null, app)
-    updater.logger = null
+    updater.logger = options.logger ?? null
     // set directly, so that getOrCreateDownloadHelper does not read app-update.yml
     ;(updater as any).downloadedUpdateHelper = new DownloadedUpdateHelper(cacheDir, new NoOpLogger())
     const taskOptions: DownloadExecutorTask = {
@@ -145,9 +153,36 @@ describe("the downloadUpdate() result read as the v26 array", () => {
       done: () => Promise.resolve(),
     }
     // AppUpdater's implementation: BaseUpdater.executeDownload would replace `done`
-    const result: DownloadExecutorResult = await (AppUpdater.prototype as any).executeDownload.call(updater, taskOptions)
-    return { result, pendingDir: path.join(cacheDir, "pending") }
+    const execute = (): Promise<DownloadExecutorResult> => (AppUpdater.prototype as any).executeDownload.call(updater, taskOptions)
+    const result = await execute()
+    return { result, execute, pendingDir: path.join(cacheDir, "pending") }
   }
+
+  test("reading the result as an array warns once per updater instance; reading the object does not warn", async ({ tmpDir }) => {
+    const REMOVED = "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7, not an array"
+    const warnings = (logger: ReturnType<typeof createLogger>) => logger.warn.mock.calls.map(it => String(it[0])).filter(it => it.includes(REMOVED))
+    const logger = createLogger()
+    const { result, execute } = await download(tmpDir, { webInstaller: true, logger })
+
+    const { updateFile, packageFile } = result
+    expect([updateFile, packageFile].every(it => typeof it === "string")).toBe(true)
+    expect(warnings(logger)).toEqual([])
+
+    const files: any = result
+    void files[0]
+    void files[1]
+    void [...files]
+    // a later download of the same updater
+    const [again] = (await execute()) as any
+    expect(again).toBe(updateFile)
+    expect(warnings(logger)).toHaveLength(1)
+    expect(warnings(logger)[0]).toContain("https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object")
+
+    const otherLogger = createLogger()
+    const other = await download(tmpDir, { logger: otherLogger })
+    void (other.result as any)[0]
+    expect(warnings(otherLogger)).toHaveLength(1)
+  })
 
   test("indexing returns updateFile and packageFile in the v26 order", async ({ tmpDir }) => {
     const webInstaller = await download(tmpDir, { webInstaller: true })
@@ -185,43 +220,37 @@ describe("the downloadUpdate() result read as the v26 array", () => {
 })
 
 describe("quitAndInstall positional-argument normalization", () => {
-  // Mirrors AppUpdater.normalizeQuitAndInstallOptions.
-  function normalize(logger: ReturnType<typeof createLogger>, options?: any, legacyIsForceRunAfter?: boolean) {
-    if (typeof options !== "boolean" && typeof legacyIsForceRunAfter !== "boolean") {
-      return options ?? {}
-    }
-    const isSilent = typeof options === "boolean" ? options : false
-    const isForceRunAfter = legacyIsForceRunAfter === true
-    logger.warn("quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter })")
-    return { isSilent, isForceRunAfter }
-  }
+  const REPLACED = "quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter })"
 
-  test("quitAndInstall(true, false) maps to the options object and warns", () => {
-    const logger = createLogger()
+  // AppUpdater.normalizeQuitAndInstallOptions, which BaseUpdater.quitAndInstall and MacUpdater.quitAndInstall call first
+  const normalize = (updater: DebUpdater, options?: unknown, legacyIsForceRunAfter?: boolean) => (updater as any).normalizeQuitAndInstallOptions(options, legacyIsForceRunAfter)
+
+  test("each positional call maps to the options object, and the first one warns once per updater instance", async ({ tmpDir }) => {
+    const { updater, warnings } = await createDebUpdater(tmpDir)
     // Without the shim the boolean lands in the destructured parameter, every field reads back
     // undefined, and a caller asking for a SILENT install silently gets a non-silent one.
-    expect(normalize(logger, true, false)).toEqual({ isSilent: true, isForceRunAfter: false })
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("quitAndInstall({ isSilent, isForceRunAfter })"))
+    expect(normalize(updater, true, false)).toEqual({ isSilent: true, isForceRunAfter: false })
+    expect(normalize(updater, true)).toEqual({ isSilent: true, isForceRunAfter: false })
+    expect(normalize(updater, false, true)).toEqual({ isSilent: false, isForceRunAfter: true })
+
+    expect(warnings(REPLACED)).toHaveLength(1)
+    expect(warnings(REPLACED)[0]).toContain("https://www.electron.build/docs/migration/v27-runtime-changes#quitandinstall-takes-an-options-object")
+
+    const other = await createDebUpdater(tmpDir)
+    normalize(other.updater, true)
+    expect(other.warnings(REPLACED)).toHaveLength(1)
   })
 
-  test("quitAndInstall(true) maps isSilent and defaults isForceRunAfter", () => {
-    expect(normalize(createLogger(), true)).toEqual({ isSilent: true, isForceRunAfter: false })
+  test("the options object passes through untouched and does not warn", async ({ tmpDir }) => {
+    const { updater, warnings } = await createDebUpdater(tmpDir)
+    expect(normalize(updater, { isSilent: true, waitUntilNextLaunch: true })).toEqual({ isSilent: true, waitUntilNextLaunch: true })
+    expect(warnings(REPLACED)).toEqual([])
   })
 
-  test("quitAndInstall(false, true) preserves both positional values", () => {
-    expect(normalize(createLogger(), false, true)).toEqual({ isSilent: false, isForceRunAfter: true })
-  })
-
-  test("the v27 object form passes through untouched and does not warn", () => {
-    const logger = createLogger()
-    expect(normalize(logger, { isSilent: true, waitUntilNextLaunch: true })).toEqual({ isSilent: true, waitUntilNextLaunch: true })
-    expect(logger.warn).not.toHaveBeenCalled()
-  })
-
-  test("no arguments produces an empty options object and does not warn", () => {
-    const logger = createLogger()
-    expect(normalize(logger)).toEqual({})
-    expect(logger.warn).not.toHaveBeenCalled()
+  test("no arguments produces an empty options object and does not warn", async ({ tmpDir }) => {
+    const { updater, warnings } = await createDebUpdater(tmpDir)
+    expect(normalize(updater)).toEqual({})
+    expect(warnings(REPLACED)).toEqual([])
   })
 })
 
