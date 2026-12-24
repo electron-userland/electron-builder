@@ -201,6 +201,14 @@ describe("checkLegacyConfiguration — structural checks", () => {
     expect(expectRejected({ win: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } })).toContain("win.publish.vPrefixedTagName")
   })
 
+  test("next to a non-empty tagNamePrefix, which wins over vPrefixedTagName, vPrefixedTagName is to be removed, not replaced", () => {
+    const message = expectRejected({ publish: { provider: "github", owner: "o", repo: "r", tagNamePrefix: "release-", vPrefixedTagName: false } })
+    expect(message).toContain('Remove it: the entry\'s `tagNamePrefix: "release-"` sets the tag prefix.')
+    expect(message).not.toContain('Use `tagNamePrefix: ""`')
+    // an empty tagNamePrefix does not win, so vPrefixedTagName: false still maps to ""
+    expect(expectRejected({ publish: { provider: "github", owner: "o", repo: "r", tagNamePrefix: "", vPrefixedTagName: false } })).toContain('Use `tagNamePrefix: ""` instead')
+  })
+
   test.each([
     ["nsis.publish", { nsis: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } }],
     ["snapcraft.publish", { snapcraft: { base: "core22", publish: [{ provider: "github", owner: "o", repo: "r", vPrefixedTagName: true }] } }],

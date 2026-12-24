@@ -179,10 +179,14 @@ function checkPublishEntries(config: Record<string, any>, errors: string[]): voi
       if (!isPlainObject(entry) || entry.provider !== "github" || !("vPrefixedTagName" in entry)) {
         continue
       }
+      // a non-empty tagNamePrefix wins over vPrefixedTagName, as migrate-schema keeps it
+      const setsPrefix = typeof entry.tagNamePrefix === "string" && entry.tagNamePrefix !== ""
       const suggested = entry.vPrefixedTagName === false ? '""' : '"v"'
       errors.push(
         `\`${label}.vPrefixedTagName\` was removed from the GitHub publish options in v27.\n` +
-          `  Use \`tagNamePrefix: ${suggested}\` instead (it defaults to "v", so you can drop the key entirely to keep the default).\n` +
+          (setsPrefix
+            ? `  Remove it: the entry's \`tagNamePrefix: ${JSON.stringify(entry.tagNamePrefix)}\` sets the tag prefix.\n`
+            : `  Use \`tagNamePrefix: ${suggested}\` instead (it defaults to "v", so you can drop the key entirely to keep the default).\n`) +
           "  This applies to GitHub only — GitLab's `vPrefixedTagName` is unchanged.\n" +
           "  Run `electron-builder migrate-schema` to update your configuration automatically.\n" +
           docLink("githuboptions-gitlaboptions-vprefixedtagname")
