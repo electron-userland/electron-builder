@@ -47,6 +47,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Quotes in a Windows `publisherName` value](#windows-publishername-value-syntax) | Fails build | Only if a pinned value holds a quote: write it as the certificate subject shows it (`CN="Acme ""Corp"""`; `CN=Acme Corp` does not match), or remove `publisherName` to let the build derive it |
 | [A missing Windows `publisherName` fails update verification](#missing-publishername-fails-update-verification) | Fails build, advisory | A Windows build that writes `app-update.yml` without a `publisherName` (`win.sign: false` / `null`, no certificate, `publisherName: null`) now **fails the build**, and electron-updater 7 rejects updates whose `app-update.yml` has none. Sign the build, set `win.sign.publisherName`, or set `win.verifyUpdateCodeSignature: false` (the only opt-out of the build failure; at runtime, `autoUpdater.publisherName` verifies such updates) |
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
+| [`CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true`](#csc-for-pull-request-true) | Warns; with `forceCodeSigning`, fails build | Only if a pipeline sets `CSC_FOR_PULL_REQUEST` to `1` or an empty value to sign pull-request builds: set it to `true` |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
 | [The macOS `.pkg` installer is signed with `pkg.identity`](#pkg-installer-identity) | Warns | Only if `mac.sign.identity` names the identity and `pkg.identity` is unset: set `pkg.identity` to the same name |
@@ -518,6 +519,14 @@ For testing updates in development (`forceDevUpdateConfig`), put the certificate
 electron-builder 26 skipped the timestamp server for signtool and osslsigncode signing only when `ELECTRON_BUILDER_OFFLINE` was exactly `true`. v27 skips it for signtool, osslsigncode, HSM and PKCS#11 signing when the variable is `true` or `1`, like most of electron-builder's other boolean environment variables; an empty value keeps timestamping on. A signature without a timestamp stops validating once the signing certificate expires.
 
 **Action:** unset `ELECTRON_BUILDER_OFFLINE` for release builds. Keep it only for builds that must sign without network access.
+
+### `CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true` {#csc-for-pull-request-true}
+
+**How you'll find out:** **Warns** once, with a link here, when a pull-request build that sets `CSC_FOR_PULL_REQUEST` to another value skips signing; with `forceCodeSigning`, the build fails with the same link.
+
+electron-builder signs and notarizes the macOS app of a pull-request build only when `CSC_FOR_PULL_REQUEST` is `true` (surrounding whitespace ignored). Any other value leaves the app unsigned: `1`, and an empty value, which a CI template that maps an unset variable into the environment exports. A pull-request build gets your signing credentials only when the pipeline asks for it by name.
+
+**Action:** set `CSC_FOR_PULL_REQUEST=true` where a pipeline sets it to `1` or an empty value to sign pull-request builds. Set it only if untrusted forks cannot open pull requests against the repository.
 
 ### `forceCodeSigning` covers notarization and update manifests, and verifies signatures {#forcecodesigning-covers-notarization-and-update-manifests}
 
