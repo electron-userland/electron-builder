@@ -201,16 +201,16 @@ rpm:
   afterRemove: build/scripts/after-remove.sh
 ```
 
-On an rpm upgrade the **old** version's after-remove script runs after the **new** version's after-install script (deb runs them the other way round). rpm passes the number of versions that stay installed as `$1`, so a custom after-remove script has to skip its cleanup unless `$1` is `0`:
+On an rpm upgrade the **old** version's after-remove script runs after the **new** version's after-install script (deb runs them the other way round). rpm passes the number of versions that stay installed as `$1`, so a custom after-remove script has to skip its cleanup on an upgrade. The second condition still cleans up after a version that renamed or moved the executable:
 
 ```bash
-# upgrade, not removal
-if [ "$1" -ge 1 ] 2>/dev/null; then
+# upgrade, not removal (electron-builder fills in the path)
+if [ "$1" -ge 1 ] 2>/dev/null && [ -e '/opt/${sanitizedProductName}/${executable}' ]; then
   exit 0
 fi
 ```
 
-The default scripts handle this: the default after-remove script skips an upgrade, and the default after-install script runs again at the end of the transaction (`%posttrans`), because the after-remove script of an already installed older version cannot be changed. With a custom `afterInstall` there is no such second run. If the first upgrade from a version without the check has to keep its files, pass a script that restores them. electron-builder does not interpolate variables in this one, and it also runs on a fresh install:
+The default scripts handle this: the default after-remove script skips an upgrade as long as the new version still ships the executable at the same path, and the default after-install script runs again at the end of the transaction (`%posttrans`), because the after-remove script of an already installed older version cannot be changed. With a custom `afterInstall`, or an `--after-install` in the `fpm` option, there is no such second run. If the first upgrade from a version without the check has to keep its files, pass a script that restores them. electron-builder does not interpolate variables in this one, and it also runs on a fresh install:
 
 ```yaml
 rpm:

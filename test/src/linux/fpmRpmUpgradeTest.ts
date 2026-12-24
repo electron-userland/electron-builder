@@ -95,6 +95,14 @@ describe("FpmTarget rpm maintainer scripts (#7326)", () => {
     }
   })
 
+  test("the default after-install script does not run when the fpm option replaces it", async ({ tmpDir }) => {
+    for (const fpm of [["--after-install=user.sh"], ["--after-install", "user.sh"], ["--post-install=user.sh"]]) {
+      expect(await fpmArgsFor(tmpDir, "rpm", { fpm })).not.toContain("--rpm-posttrans")
+    }
+    // other script flags do not replace it
+    expect(await fpmArgsFor(tmpDir, "rpm", { fpm: ["--after-remove=user.sh"] })).toContain("--rpm-posttrans")
+  })
+
   test("deb, pacman and other targets get the plain templates", async ({ tmpDir }) => {
     for (const target of ["deb", "pacman", "freebsd"]) {
       const args = await fpmArgsFor(tmpDir, target)

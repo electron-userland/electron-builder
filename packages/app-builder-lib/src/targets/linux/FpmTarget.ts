@@ -244,8 +244,9 @@ export default class FpmTarget extends Target {
         args.push("--rpm-summary", smarten(synopsis))
       }
       // The last step of an upgrade: redo what the after-remove script of an already released version, which has no
-      // RPM_UPGRADE_GUARD, or a custom one just removed. A custom after-install script may not be safe to run twice.
-      if (options.afterInstall == null) {
+      // RPM_UPGRADE_GUARD, or a custom one just removed. A custom after-install script may not be safe to run twice, and the
+      // default one must not run at all when the `fpm` option replaces it (--post-install is fpm's deprecated alias).
+      if (options.afterInstall == null && !options.fpm?.some(it => /^--(after|post)-install(=|$)/.test(it))) {
         args.push("--rpm-posttrans", scripts.afterInstall)
       }
     }
