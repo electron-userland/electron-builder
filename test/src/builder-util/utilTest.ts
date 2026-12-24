@@ -329,7 +329,7 @@ describe("removePassword: -k / -key single-letter and pkcs11 stems (string form,
 })
 
 describe("removePasswordFromArgs (per-argument redaction)", () => {
-  test("hashes a whitespace-containing password in full — no tail leak", ({ expect }) => {
+  test("hashes a whitespace-containing password in full", ({ expect }) => {
     const out = removePasswordFromArgs(["signtool", "-P", "my pass phrase", "/some/keychain"])
     expect(out).not.toContain("pass phrase")
     expect(out).not.toContain("my pass")
@@ -420,7 +420,7 @@ describe("resolveEnvShellValue", () => {
 // ─── exec ───────────────────────────────────────────────────────────────────
 
 describe("exec failure", () => {
-  // a value with spaces, so a redaction that only sees the joined command line would leak its tail
+  // a value with spaces: every part of it is redacted
   const secret = "s3cret token value"
   const secretParts = ["s3cret", "token value", "hunter2"]
   // `--` ends node's own options, so the flags reach the script as its arguments

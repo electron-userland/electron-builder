@@ -463,7 +463,7 @@ describe("MSI project (.wxs)", () => {
 })
 
 describe("arm64 with the legacy WiX bundle", () => {
-  test("fails before the bundle is resolved or anything runs, instead of building an x64 MSI", async ({ expect, tmpDir }) => {
+  test("fails before the bundle is resolved or anything runs", async ({ expect, tmpDir }) => {
     const { target, appOutDir, fakePackagerInfo } = await createTarget(tmpDir, { schema: "v4-preview", toolsets: { wix: "0.0.0" } })
     const vm = { toVmFile: (file: string) => file, exec: vi.fn().mockResolvedValue("") }
     ;(target as any).vm = vm

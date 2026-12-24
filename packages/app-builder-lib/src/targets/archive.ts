@@ -290,7 +290,8 @@ export async function archive(format: string, outFile: string, dirToArchive: str
 
   if (use7z) {
     if (!options.preserveSymlinks) {
-      // 7za stores what a symlink points to: one that leaves the archived directory would package files from elsewhere
+      // 7za stores what a symlink points to: a symlink that leaves the archived directory fails the archive unless
+      // fileOptions.allowExternalLinks allows it
       await assertNoSymlinkLeaves(dirToArchive, `the ${format} archive "${path.basename(outFile)}"`, options.externalLinks)
     }
     const args = compute7zCompressArgs(format, options)

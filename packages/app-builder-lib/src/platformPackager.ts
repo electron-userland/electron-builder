@@ -36,7 +36,7 @@ import type { ArtifactBuildStarted, ArtifactCreated } from "./packagerApi.js"
 import { AppInfo } from "./appInfo.js"
 import { isSignResultSigned, SigningResult } from "./codeSign/signResult.js"
 import { FORCE_CODE_SIGNING_DOCS, forceCodeSigningOverrideHint } from "./codeSign/forceCodeSigning.js"
-import { BUILD_CHANGES_URL } from "./util/config/legacyOptions.js"
+import { BUILD_CHANGES_URL, DEVELOPER_CHANGES_URL } from "./util/config/legacyOptions.js"
 import { checkFilesInArchive } from "./asar/asarFileChecker.js"
 import { AsarPackager } from "./asar/asarUtil.js"
 import { AsarIntegrity, computeData } from "./asar/integrity.js"
@@ -739,7 +739,13 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
     if (isSignResultSigned(signResult)) {
       await this.info.emitAfterSign(packContext)
     } else if (this.info.filterPackagerEventListeners("afterSign", "user").length) {
-      log.warn(null, `skipping "afterSign" hook as no signing occurred, perhaps you intended "afterPack"?`)
+      log
+        .once("after-sign-skipped")
+        .warn(
+          null,
+          `skipping "afterSign" hook as no signing occurred: since electron-builder v27, afterSign runs only after something was signed. ` +
+            `Move steps that must also run in unsigned builds to "afterPack". See ${DEVELOPER_CHANGES_URL}#aftersign-runs-only-when-signed`
+        )
     }
   }
 

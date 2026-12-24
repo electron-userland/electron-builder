@@ -333,8 +333,8 @@ export class AsarPackager {
       return { path: destination, unpacked, type: "directory" }
     }
 
-    // verify that the file is not a direct link or symlinked to a file outside the workspace and the package-manager store,
-    // before any content is used: the transformer (e.g. for a node_modules package.json) reads the file through its symlinks too
+    // verify, before any of its content is used (transformed content included), that the file is not a direct link or symlinked to
+    // a file outside the workspace and the package-manager store
     await assertSourceFileInTrustedRoots(file, await getTrustedSourceRoots(this.packager), await this.packager.getExternalLinkPolicy())
 
     // Handle transformed data (pre-processed content)

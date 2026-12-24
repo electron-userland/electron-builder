@@ -1379,7 +1379,7 @@ describe("importCertificate", () => {
   })
 
   test("rejects an https link that is not a valid URL without showing it", async ({ expect, tmpDir }) => {
-    // the TypeError of new URL holds the whole link in its input property
+    // no property of the error holds the link
     const error = (await importCertificate("https://user:SECRET@exa mple.com/certificate.p12?X-Amz-Signature=SECRET", tmpDir, process.cwd()).then(
       () => null,
       (e: unknown) => e

@@ -145,7 +145,7 @@ export function registerMsiTests(toolsets: ToolsetConfig): void {
       }
     ))
 
-  // WiX 3 builds a native arm64 MSI; the legacy bundle has no arm64, so the build fails instead of packaging the arm64 app in an x64 MSI
+  // WiX 3 builds a native arm64 MSI; the legacy bundle has no arm64, so the build fails
   test("arm64", ({ expect }) => {
     const packagerOptions = {
       targets: Platform.WINDOWS.createTarget("msi", Arch.arm64),

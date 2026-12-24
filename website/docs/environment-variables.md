@@ -78,7 +78,7 @@ The Ed25519 private key that signs `latest*.yml`, required on publishing builds 
 
 Publish providers read their credentials from the environment. Publishing is **never** automatic — you must pass `--publish` explicitly (see [Publish](./publish.md)).
 
-These publish credentials and the update-manifest signing key are not passed to the Windows signing tools (signtool, osslsigncode) or to makensis, including the `!finalize` / `!uninstfinalize` commands makensis runs: `GH_TOKEN`, `GITHUB_TOKEN`, `GITHUB_RELEASE_TOKEN`, `GITLAB_TOKEN`, `BITBUCKET_TOKEN`, `BT_TOKEN`, `KEYGEN_TOKEN`, `CF_R2_ACCESS_KEY_ID`, `CF_R2_SECRET_ACCESS_KEY`, `DO_KEY_ID`, `DO_SECRET_KEY`, `SNAP_CSC_LINK`, `SNAPCRAFT_STORE_CREDENTIALS`, `SNAPCRAFT_STORE_AUTH` and `ELECTRON_BUILDER_UPDATE_SIGN_KEY`. Names match case-insensitively. All other variables are passed, including `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` (a path, not the key), the code-signing variables (`CSC_*`, `WIN_CSC_*`) and the variables a signing provider reads to authenticate. This includes the S3 variables `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, because an AWS KMS signing module reads the same names, and `AZURE_*` for a cloud key store.
+These publish credentials and the update-manifest signing key are not passed to the Windows signing tools (signtool, osslsigncode) or to makensis, including the `!finalize` / `!uninstfinalize` commands makensis runs: `GH_TOKEN`, `GITHUB_TOKEN`, `GITHUB_RELEASE_TOKEN`, `GITLAB_TOKEN`, `BITBUCKET_TOKEN`, `BT_TOKEN`, `KEYGEN_TOKEN`, `CF_R2_ACCESS_KEY_ID`, `CF_R2_SECRET_ACCESS_KEY`, `DO_KEY_ID`, `DO_SECRET_KEY`, `SNAP_CSC_LINK`, `SNAPCRAFT_STORE_CREDENTIALS`, `SNAPCRAFT_STORE_AUTH` and `ELECTRON_BUILDER_UPDATE_SIGN_KEY`. Names match case-insensitively. All other variables are passed, including `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` (a path, not the key), the code-signing variables (`CSC_*`, `WIN_CSC_*`) and the variables a signing provider reads to authenticate. This includes the S3 variables `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, because an AWS KMS signing module reads the same names, and `AZURE_*` for a cloud key store. The environment of the other programs electron-builder starts is described under [Programs electron-builder starts](#programs-electron-builder-starts).
 
 ### GitHub
 
@@ -149,6 +149,20 @@ Since v27, `AWS_PROFILE`, `AWS_SDK_LOAD_CONFIG`, `AWS_CONFIG_FILE` and `AWS_SHAR
 | `SNAPCRAFT_STORE_CREDENTIALS` | Plain-text macaroon, read directly by `snapcraft`. |
 
 See [Snap → Authentication](./snap.md#authentication) for the credential resolution order.
+
+---
+
+## Programs electron-builder starts {#programs-electron-builder-starts}
+
+The programs electron-builder starts itself get the build's environment without the variables whose names contain `KEY`, `TOKEN`, `SECRET`, `PASS`, `CREDENTIAL`, `CSC` or `AUTH` (ignoring case), on every platform, with these exceptions:
+
+- signtool, osslsigncode and makensis get every variable except the publish credentials listed under [Publishing](#publishing).
+- Azure Trusted Signing also gets the `AZURE_*` variables.
+- `snapcraft` gets the Snap Store credentials of `snapcraft.cscLink` / `SNAP_CSC_LINK` as `SNAPCRAFT_STORE_CREDENTIALS`; without them, a remote build gets `SNAPCRAFT_STORE_CREDENTIALS` from the environment. `snapcraft upload` also gets `SNAPCRAFT_STORE_CREDENTIALS` and `SNAPCRAFT_STORE_AUTH` from the environment.
+- A Yarn Berry dependency install also gets the variables that `npmAuthToken` / `npmAuthIdent` in `.yarnrc.yml` reference.
+- `dmgbuild`, and `flatpak-builder` for a manifest with `modules`, get the whole environment.
+
+The libraries electron-builder calls (`@electron/osx-sign` for `codesign`, `@electron/notarize` for `notarytool`, `@electron/rebuild`, `@electron/universal`) start their programs with the whole environment. Hooks run in electron-builder's own process and see the whole environment.
 
 ---
 

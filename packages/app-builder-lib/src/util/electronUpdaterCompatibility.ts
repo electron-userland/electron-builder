@@ -32,10 +32,7 @@ export function mayRequireCrossOriginHeaders(updater: Pick<AppElectronUpdater, "
   return mayBeAtLeast(updater, CROSS_ORIGIN_HEADERS_MIN_UPDATER_RELEASE)
 }
 
-/**
- * The first electron-updater release with `autoUpdater.allowUnverifiedLinuxPackages`: before it, the property does nothing and rpm
- * updates install with the package manager's signature check bypassed.
- */
+/** The first electron-updater release that reads `autoUpdater.allowUnverifiedLinuxPackages`; earlier releases ignore the property. */
 export const ALLOW_UNVERIFIED_LINUX_PACKAGES_MIN_UPDATER_RELEASE = "7.0.0-alpha.5"
 
 /**

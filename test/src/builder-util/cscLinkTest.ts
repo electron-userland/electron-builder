@@ -82,6 +82,9 @@ describe("decodeCscLinkBase64", () => {
       }
       expect(error, link.substring(0, 40)).toBeInstanceOf(InvalidConfigurationError)
       expect(error!.message).toContain("is not valid standard base64 (the value is not shown)")
+      expect(error!.message).toContain(
+        "See https://www.electron.build/docs/features/code-signing#base64-certificate-values and https://www.electron.build/docs/migration/v27-build-changes#csc-link-standard-base64"
+      )
       expect(error!.message).not.toContain(certificateBase64.substring(100, 164))
     }
   })
@@ -103,7 +106,7 @@ describe("loadCscLink", () => {
     await expect(loadCscLink("login.txt", dir)).resolves.toBe("store credentials")
   })
 
-  // a value that is not read as base64 is read as a path, and can be a credential (a Snap Store login that is not base64)
+  // a value that is not read as base64 is read as a path; no error shows the value
   test("rejects a path that is missing, a directory or relative without a base directory, without showing the value", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.getTempDir({ prefix: "csc" })
     await fs.mkdir(dir, { recursive: true })

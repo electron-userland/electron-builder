@@ -8,7 +8,8 @@ import { parsePlistFile } from "../../util/mac/plist.js"
 /**
  * Marks the slot Electron (>= 41) reserves in the `Electron Framework` binary for the digest of the
  * `ElectronAsarIntegrity` Info.plist dictionary. The sentinel is followed by `used` (1 byte), `version` (1 byte) and
- * the SHA-256 digest (32 bytes); Electron skips the check (fails open) while `used` is 0.
+ * the SHA-256 digest (32 bytes); with the `enableEmbeddedAsarIntegrityValidation` fuse, Electron checks the dictionary against the digest
+ * when `used` is not 0.
  * @see https://github.com/electron/electron/blob/main/shell/common/asar/integrity_digest.mm
  */
 export const ASAR_INTEGRITY_DIGEST_SENTINEL = "AGbevlPCksUGKNL8TSn7wGmJEuJsXb2A"

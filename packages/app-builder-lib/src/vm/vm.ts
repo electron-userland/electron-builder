@@ -3,6 +3,7 @@ import { ExecFileOptions, SpawnOptions } from "child_process"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { ToolsetConfig } from "../configuration.js"
+import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 import { ParallelsVm } from "./ParallelsVm.js"
 
 export class VmManager {
@@ -69,7 +70,8 @@ export async function getWindowsVm(debugLogger: DebugLogger, wineToolset?: Tools
   }
   if (vmList.length === 0) {
     throw new InvalidConfigurationError(
-      `Cannot find suitable Parallels Desktop virtual machine (Windows 10 is required) and cannot find \`pwsh\` and \`wine\` locally. electron-builder starts them only from an absolute path, never from PATH: from their default install locations, or from toolsets.executables.pwsh and toolsets.executables.wine`
+      `Cannot find suitable Parallels Desktop virtual machine (Windows 10 is required) and cannot find \`pwsh\` and \`wine\` locally. electron-builder starts them only from an absolute path, never from PATH: from their default install locations, or from toolsets.executables.pwsh and toolsets.executables.wine. ` +
+        `See https://www.electron.build/docs/toolsets#executables and ${BUILD_CHANGES_URL}#host-programs-absolute-paths`
     )
   }
 

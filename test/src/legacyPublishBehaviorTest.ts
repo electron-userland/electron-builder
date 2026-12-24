@@ -28,7 +28,7 @@ describe("electronUpdaterCompatibility legacy pin", () => {
   test("warns when the range still includes electron-updater < 2.16", async () => {
     const source = await read("app-builder-lib", "src", "publish", "updateInfoBuilder.ts")
     expect(source).toContain("warnAboutLegacyUpdaterCompatibility")
-    expect(source).toContain("v28 will reject it")
+    expect(source).toContain("electron-updater 8 will reject it")
     // Gated on needsLegacyPathSha512, so the default ">=2.16" stays silent.
     expect(source).toContain("if (!needsLegacyPathSha512) {")
     expect(source).toContain('.once("legacy-updater-compatibility")')

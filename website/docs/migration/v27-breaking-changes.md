@@ -105,6 +105,7 @@ The quickest way through an upgrade is:
 | [`node_modules` are filtered by `cpu` / `os` (except macOS `universal`)](./v27-build-changes.md#node_modules-are-now-archos-filtered-on-every-build) | You bundle a cross-arch or cross-OS optional binary on purpose | Build |
 | [`electron` / `electron-builder` are excluded from the copied `node_modules`](./v27-build-changes.md#redundant-production-dependencies-are-excluded-not-rejected) | You need `electron-builder` inside the app | Build |
 | [Programs started through builder-util or `packager.vm` get no credential variables](./v27-developer-changes.md#child-processes-get-no-credential-variables) | A hook or plugin of yours starts a program on Windows through builder-util's `exec` / `spawn` or `packager.vm` without an `env`, and the program reads a credential such as an API key from the environment | Developer |
+| [Snap core24: no `allow-sandbox` by default](./v27-runtime-changes.md#snap-core24-no-allow-sandbox-by-default) | Your publisher has been granted `allow-sandbox` and your core24 snap leaves `snapcraft.core24.plugs` unset (request `allow-sandbox` explicitly to keep Chromium's sandbox) | Runtime |
 
 ### Silent in the common case {#silent-in-the-common-case}
 

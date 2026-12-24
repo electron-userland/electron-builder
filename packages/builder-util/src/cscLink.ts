@@ -32,7 +32,7 @@ export function decodeCscLinkBase64(link: string): Buffer | null {
           '(in cmd.exe, write `set "CSC_LINK=…"`, not `set CSC_LINK="…"`), stray characters, URL-safe base64 (`-` and `_`) or a truncated value, ' +
           "and re-encode the file on one line: `base64 < certificate.p12 | tr -d '\\n'` (macOS, Linux) or " +
           "`[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path certificate.p12)))` (PowerShell). " +
-          "See https://www.electron.build/docs/features/code-signing#base64-certificate-values"
+          "See https://www.electron.build/docs/features/code-signing#base64-certificate-values and https://www.electron.build/docs/migration/v27-build-changes#csc-link-standard-base64"
       )
     }
     return decoded
@@ -56,7 +56,7 @@ export function resolveCscLinkPath(cscLink: string, resourcesDir: string | undef
     return link
   }
   if (baseDir == null) {
-    // no base directory to resolve a relative path against; never include the link: it can be a credential read as a path
+    // no base directory to resolve a relative path against; the error does not show the link
     throw new Error("CSC link is a relative path but no resourcesDir provided (the link is not shown)")
   }
   return path.resolve(baseDir, link)
@@ -78,8 +78,7 @@ export async function loadCscLink(link: string, resourcesDir: string | undefined
   }
 
   const filePath = resolveCscLinkPath(trimmed, resourcesDir)
-  // the value can be a credential read as a path (a Snap Store login that is not base64, a truncated base64 value): no error shows it, not
-  // even an error of readFile, which names the path, only that error's code (ENOENT, EISDIR for a directory)
+  // an unreadable path fails with only the error code (ENOENT, EISDIR for a directory); no error shows the value
   return readFile(filePath, "utf8").catch((e: any) => {
     throw new InvalidConfigurationError(
       `A cscLink or SNAP_CSC_LINK value is not a base64 value or a path to a file (${typeof e?.code === "string" ? e.code : "cannot read it"}; the value is not shown)`

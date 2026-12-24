@@ -26,7 +26,7 @@ export class Pkcs11SignManager extends SigntoolBaseSignManager {
 
     // publisherName == null means "auto-discover", but for PKCS#11 without a certificateFile
     // the cert lives inside the hardware token and cannot be read at build time. The result would be
-    // a null publisherName in app-update.yml, with which electron-updater 7 rejects every update.
+    // a null publisherName in app-update.yml, with which electron-updater rejects every update.
     if (signing.publisherName == null && !signing.certificateFile) {
       throw new InvalidConfigurationError(
         "PKCS#11 signing requires either `win.sign.publisherName` or `win.sign.certificateFile` to be set. " +

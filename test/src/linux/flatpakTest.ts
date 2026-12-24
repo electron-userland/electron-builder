@@ -180,8 +180,9 @@ describe.ifNotWindows("flatpak", { concurrent: false }, () => {
     expect(reported).toHaveLength(1)
     expect(reported[0][0]).toEqual({ reason: "flatpak.finishArgs is not set", docs: "https://www.electron.build/docs/flatpak#finish-args-permissions" })
     expect(reported[0][1]).toBe(
-      "electron-builder v27 narrowed the default flatpak.finishArgs: --filesystem=home -> --filesystem=xdg-download, and --talk-name=org.freedesktop.Notifications only for the base app org.electronjs.Electron2.BaseApp before 23.08. " +
-        "The app can no longer reach the home directory outside Downloads. Set flatpak.finishArgs to grant more (the v26 list is in the migration guide). " +
+      "the default flatpak.finishArgs give the app read/write access to the Downloads folder (--filesystem=xdg-download) and to no other part of the home directory, " +
+        "and include --talk-name=org.freedesktop.Notifications only for the base app org.electronjs.Electron2.BaseApp older than 23.08. " +
+        "Set flatpak.finishArgs to grant the permissions the app needs. " +
         `See ${RUNTIME_CHANGES_DOCS}#flatpak-default-permissions`
     )
   })
