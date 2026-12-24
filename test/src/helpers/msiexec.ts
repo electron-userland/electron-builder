@@ -62,6 +62,25 @@ export async function readMsiLogTail(logFile: string, lineCount = 60): Promise<s
   return failures.length === 0 ? tail : `${failures.join("\n")}\n[...]\n${tail}`
 }
 
+/** What Windows Installer logs when it decides not to install a file, or finds one in use by a running process. */
+const SKIPPED_OR_IN_USE_LINE = /Disallowing installation|Won't Overwrite|RESTART MANAGER|in use|requires? a (?:system )?(?:reboot|restart)|ReplacedInUseFiles|SystemReboot/i
+
+/**
+ * The lines of an msiexec log that tell why an installed file is not the expected one: a component or a file that was not
+ * installed, a file in use, and every line that names one of `fileNames`. At most `limit` lines, without the property dump. Never
+ * throws: a missing log is reported as text.
+ */
+export async function readMsiLogFileLines(logFile: string, fileNames: ReadonlyArray<string>, limit = 150): Promise<string> {
+  let log: string
+  try {
+    log = decodeMsiLog(await readFile(logFile))
+  } catch (error: any) {
+    return `(no msiexec log at ${logFile}: ${error.code ?? error.message})`
+  }
+  const lines = log.split(/\r?\n/).filter(line => !PROPERTY_DUMP_LINE.test(line) && (SKIPPED_OR_IN_USE_LINE.test(line) || fileNames.some(it => line.includes(it))))
+  return lines.length <= limit ? lines.join("\n") : `${lines.slice(0, limit).join("\n")}\n[... ${lines.length - limit} more lines]`
+}
+
 /**
  * The account msiexec runs as. "current": the account of the test process. "system": LocalSystem, as a device management tool or
  * a Group Policy startup script runs it, through a scheduled task (see {@link runAsSystem}).
@@ -237,6 +256,49 @@ export function queryMsiUninstallEntries(displayName: string, account: MsiexecAc
       EB_MSI_USER_UNINSTALL_KEY: `${account === "system" ? LOCAL_SYSTEM_USER_KEY : "HKCU:"}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`,
     })
   )
+}
+
+/** What Windows does with a file at its next start: it renames `from` to `to`, or deletes it when `to` is null. */
+export interface PendingFileRename {
+  readonly from: string
+  readonly to: string | null
+}
+
+/**
+ * Parses what the script of {@link queryPendingFileRenames} prints: the strings of the PendingFileRenameOperations value, which
+ * alternate between a file and its new name, empty for a deletion. A name starts with `\??\`, after a `!` if it replaces a file, or
+ * after `*1` or the like, which newer Windows versions write.
+ */
+export function parsePendingFileRenames(json: string): Array<PendingFileRename> {
+  const names = JSON.parse(json.trim()) as Array<string>
+  const toPath = (name: string) => name.replace(/^(?:\*\d+|!)*\\\?\?\\/, "")
+  const result: Array<PendingFileRename> = []
+  for (let i = 0; i < names.length; i += 2) {
+    const to = names[i + 1] ?? ""
+    result.push({ from: toPath(names[i]), to: to.length === 0 ? null : toPath(to) })
+  }
+  return result
+}
+
+/** The files of `files` that are gone after the next start of Windows: the last operation of `renames` on them takes them away. */
+export function filesLostAtRestart(files: ReadonlyArray<string>, renames: ReadonlyArray<PendingFileRename>): Array<string> {
+  return files.filter(file => {
+    const isFile = (name: string | null) => name?.toLowerCase() === file.toLowerCase()
+    const last = renames.findLast(it => isFile(it.from) || isFile(it.to))
+    return last != null && !isFile(last.to)
+  })
+}
+
+const QUERY_PENDING_FILE_RENAMES_SCRIPT = [
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "$names = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager', 'PendingFileRenameOperations', $null)",
+  "if ($null -eq $names) { $names = @() }",
+  "ConvertTo-Json -InputObject ([string[]]$names) -Compress",
+].join("\n")
+
+/** What Windows does at its next start with the files that an installation found in use (MoveFileEx with MOVEFILE_DELAY_UNTIL_REBOOT). */
+export function queryPendingFileRenames(): Array<PendingFileRename> {
+  return parsePendingFileRenames(runPowerShell(QUERY_PENDING_FILE_RENAMES_SCRIPT))
 }
 
 /** What an install test needs to know about the Windows session it runs in, as {@link queryWindowsSession} finds it. */

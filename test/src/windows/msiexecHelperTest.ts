@@ -5,7 +5,9 @@ import { afterEach, expect, vi } from "vitest"
 import {
   decodeMsiLog,
   describeMsiexecResult,
+  filesLostAtRestart,
   parseMsiUninstallEntries,
+  parsePendingFileRenames,
   parseScheduledTaskResult,
   parseWindowsSession,
   readMsiLogTail,
@@ -98,6 +100,37 @@ describe("Uninstall registry entries", () => {
     expect(() => parseMsiUninstallEntries(JSON.stringify([{ ...entry, hive: "HKU" }]))).toThrow("Unexpected Uninstall registry entry")
     expect(() => parseMsiUninstallEntries(JSON.stringify([{ hive: "HKLM" }]))).toThrow("Unexpected Uninstall registry entry")
     expect(() => parseMsiUninstallEntries("Get-ChildItem : Access denied")).toThrow(SyntaxError)
+  })
+})
+
+describe("pending file renames", () => {
+  const dll = "C:\\Program Files\\App\\a.dll"
+  const rollback = "C:\\Config.Msi\\1a2b.rbf"
+
+  test("renames and deletions, with the prefixes of the registry value", () => {
+    expect(parsePendingFileRenames("[]\r\n")).toEqual([])
+    expect(parsePendingFileRenames(JSON.stringify([`\\??\\${rollback}`, "", `*1\\??\\${rollback}`, `!\\??\\${dll}`, `\\??\\${dll}`, `*2!\\??\\${rollback}`]))).toEqual([
+      { from: rollback, to: null },
+      { from: rollback, to: dll },
+      { from: dll, to: rollback },
+    ])
+  })
+
+  test("a file is lost when the last operation on it takes it away", () => {
+    const upperCase = dll.toUpperCase()
+    expect(filesLostAtRestart([dll], [{ from: rollback, to: null }])).toEqual([])
+    expect(filesLostAtRestart([dll], [{ from: upperCase, to: null }])).toEqual([dll])
+    expect(filesLostAtRestart([dll], [{ from: dll, to: rollback }])).toEqual([dll])
+    // deleted, then replaced
+    expect(
+      filesLostAtRestart(
+        [dll],
+        [
+          { from: dll, to: null },
+          { from: rollback, to: upperCase },
+        ]
+      )
+    ).toEqual([])
   })
 })
 
