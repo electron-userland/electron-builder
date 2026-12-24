@@ -79,7 +79,7 @@ For other commands please see help using `--help` arg, e.g. `./node_modules/.bin
 :::
 
 :::note[Requirements]
-electron-builder v27 requires **Node.js >=22.12.0**. Upgrading from v26? Review the [v27 breaking changes](./migration/v27-breaking-changes), then follow the [migration walkthrough](./migration/v26-to-v27).
+electron-builder v27 requires **Node.js >=22.12.0**. Upgrading from v26? Review the [v27 breaking changes](./migration/v27-breaking-changes.md), then follow the [migration walkthrough](./migration/v26-to-v27.md).
 :::
 
 ## `sign-update-manifest`
@@ -102,7 +102,7 @@ See [Re-signing a published manifest](./features/signed-update-manifests.md#re-s
 
 ## `migrate-schema`
 
-New in v27. Rewrites your build configuration from the v26 shape to the v27 shape **in place**, applying every config-level breaking change (see the [walkthrough](./migration/v26-to-v27#step-1-run-the-automated-migrator)).
+New in v27. Rewrites your build configuration from the v26 shape to the v27 shape **in place**, applying every config-level breaking change (see the [walkthrough](./migration/v26-to-v27.md#step-1-run-the-automated-migrator)).
 
 ```bash
 electron-builder migrate-schema            # apply changes in place
@@ -112,10 +112,10 @@ electron-builder migrate-schema --dry-run  # preview without writing (alias: -n)
 - Auto-detects your config: the `package.json` `build` key, or `electron-builder.{yml,yaml,json,json5,toml,js,cjs,mjs,ts}`. Pass `--config <path>` for a non-default file and `--project-dir <dir>` for the project root.
 - Rewrites **static** configs (`json`/`json5`/`yaml`/`package.json`) and **programmatic** ones (`.js`/`.ts`/`.cjs`/`.mjs`, via an AST codemod that preserves comments and formatting when the config reduces to a single object literal).
 - **TOML** is detected but not rewritten (the `toml` library is read-only) — it prints the required changes for you to apply. **JSON5** is re-serialized as JSON (comments are not preserved).
-- Prints a **warning** for anything it cannot rewrite mechanically (e.g. `squirrelWindows.customSquirrelVendorDir`) and an **advisory** for runtime defaults and behavior changes worth checking (an `nsis-web` target, a per-machine `nsis` / `nsisWeb` installer, a custom `win.sign.sign` hook without a publisher name, a `generic` publish `url` with a query string, a publish feed over plain `http` to a host that is not loopback ([update requests require https](./migration/v27-runtime-changes.md#update-requests-require-https)), macOS configs relying on the default entitlements, `forceCodeSigning`). Advisories never change the file. See [what it does and does not do](./migration/v27-breaking-changes.md#new-command-migrate-schema).
+- Prints a **warning** for anything it cannot rewrite mechanically (e.g. `squirrelWindows.customSquirrelVendorDir`) and an **advisory** for runtime defaults and behavior changes worth checking (an `nsis-web` target, a per-machine `nsis` / `nsisWeb` installer, a custom `win.sign.sign` hook without a publisher name, a `generic` publish `url` with a query string, a publish feed over plain `http` to a host that is not loopback ([update requests require https](./migration/v27-runtime-changes.md#update-requests-require-https)), macOS configs relying on the default entitlements, `forceCodeSigning`, `mac.notarize: true` in a static config). Advisories never change the file. See [what it does and does not do](./migration/v27-breaking-changes.md#new-command-migrate-schema).
 
 :::note[Removed CLI flags]
-The v22-era `--em.build` / `--em.directories` flags were removed — pass build config inline with `-c` (e.g. `-c.directories.output=dist`). Implicit publishing was also removed: pass [`--publish`](./publish) explicitly.
+The v22-era `--em.build` / `--em.directories` flags were removed — pass build config inline with `-c` (e.g. `-c.directories.output=dist`). Implicit publishing was also removed: pass [`--publish`](./publish.md) explicitly.
 :::
 
 ## `verify`
