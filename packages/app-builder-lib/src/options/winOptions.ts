@@ -57,7 +57,8 @@ export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
    * - `{ type: "azure", ... }` — Sign via Azure Trusted Signing (cloud service). Authenticates
    *   through Azure.Identity's `DefaultAzureCredential`: the first credential source that
    *   authenticates, starting with the `AZURE_*` environment variables, then a managed identity
-   *   and the sign-ins of the build machine, such as an `az login` session.
+   *   and the sign-ins of the build machine, such as an `az login` session. On macOS and Linux the
+   *   signer runs under Wine and does not see the sign-ins of the host: set the `AZURE_*` variables.
    *
    * See [Code Signing](https://www.electron.build/docs/features/code-signing).
    */
@@ -419,7 +420,8 @@ export interface WindowsAzureSigningConfig {
    * ([`EnvironmentCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.environmentcredential?view=azure-dotnet#definition),
    * then workload identity), a managed identity, and the sign-ins of the build machine, such as an
    * `az login` session. electron-builder passes the `AZURE_*` variables to the signer and does not
-   * check them.
+   * check them. On macOS and Linux the signer runs under Wine and does not see the sign-ins of the
+   * host, so set the `AZURE_*` variables or use a managed identity there.
    */
   readonly endpoint: string
 

@@ -263,6 +263,11 @@ The signer — the DLib, or `Invoke-TrustedSigning` on the [legacy path](#legacy
 
 electron-builder passes the `AZURE_*` variables to the signer and does not check them, so a build without them signs with the first other source that authenticates on the build machine. To sign as a particular identity, such as the App registration above, set its variables for the signing step: they come first in the chain.
 
+Where the signer runs decides which sign-ins it can reach:
+
+- **macOS and Linux**: the DLib runs as a Windows program under Wine, which does not see the sign-ins of the host (an `az login` or `azure/login` session, Azure PowerShell, Visual Studio). Set the `AZURE_*` variables of the App registration (a client secret or certificate), or use a managed identity of the build machine.
+- **Legacy path in a Parallels Windows VM**: `Invoke-TrustedSigning` runs in the VM, and the `AZURE_*` variables of the build are not passed into it. It authenticates with the credential sources of the VM's Windows user, so set the variables (or sign in) there.
+
 ### Setup
 
 Set the environment variables (descriptions from [Azure.Identity — EnvironmentCredential](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.environmentcredential?view=azure-dotnet#definition)):
