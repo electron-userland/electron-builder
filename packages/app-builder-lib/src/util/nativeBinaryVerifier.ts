@@ -518,7 +518,7 @@ export async function findUnusedAppFiles(sources: ReadonlyArray<NativeBinarySour
 }
 
 /** Below this many bytes in one category, files the app never loads are not worth a warning. */
-export const UNUSED_APP_FILES_WARNING_THRESHOLD = 1024 * 1024
+const UNUSED_APP_FILES_WARNING_THRESHOLD = 1024 * 1024
 
 const UNUSED_APP_FILES_DOCS_URL = "https://www.electron.build/docs/file-patterns#files-the-app-never-loads"
 
