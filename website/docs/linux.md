@@ -201,6 +201,23 @@ rpm:
   afterRemove: build/scripts/after-remove.sh
 ```
 
+On an rpm upgrade the **old** version's after-remove script runs after the **new** version's after-install script (deb runs them the other way round). rpm passes the number of versions that stay installed as `$1`, so a custom after-remove script has to skip its cleanup unless `$1` is `0`:
+
+```bash
+# upgrade, not removal
+if [ "$1" -ge 1 ] 2>/dev/null; then
+  exit 0
+fi
+```
+
+The default scripts handle this: the default after-remove script skips an upgrade, and the default after-install script runs again at the end of the transaction (`%posttrans`), because the after-remove script of an already installed older version cannot be changed. With a custom `afterInstall` there is no such second run. If the first upgrade from a version without the check has to keep its files, pass a script that restores them. electron-builder does not interpolate variables in this one, and it also runs on a fresh install:
+
+```yaml
+rpm:
+  fpm:
+    - "--rpm-posttrans=build/scripts/restore-links.sh"
+```
+
 :::note[v27: maintainer-script variable syntax]
 electron-builder interpolates variables into maintainer scripts (`afterInstall` / `afterRemove`) using shell-style `${var}`. The legacy EJS `<%= var %>` interpolation was **removed** in v27 — update any templated maintainer scripts to `${var}`. See [v27 Breaking Changes → Linux maintainer-script EJS syntax](./migration/v27-developer-changes.md#linux-maintainer-script-ejs-template-syntax).
 :::
