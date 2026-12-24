@@ -18,6 +18,7 @@ import { TmpDir } from "temp-file"
 import { beforeEach, ExpectStatic } from "vitest"
 import { diffFileLists, FileList, FileListDiff, listFiles } from "../helpers/installedFiles"
 import {
+  addedFileRenames,
   decodeMsiLog,
   describeMsiexecResult,
   filesLostAtRestart,
@@ -381,7 +382,7 @@ describe.heavy.ifWindows("msi install", () => {
   // not install a file that is there with a higher version, so such a file can go with the old product although msiexec succeeds. An
   // update of Electron can lower the version of a file: dxil.dll went from 101.7.2308.24 (Electron 41) to 1.8.2502.11 (Electron 42).
   // The other two DLLs are the common cases, which have to work in the same installation: a higher version, and a changed file that
-  // keeps its version, as many native modules do.
+  // keeps its version.
   test("per-machine: upgrade installs every file, also one whose file version goes down", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const layout = perMachineLayout(PER_MACHINE)
@@ -602,6 +603,8 @@ describe.heavy.ifWindows("msi install", () => {
   // How a managed device gets an update: SYSTEM upgrades (session 0) while the app runs in the session of a user, whom nobody asks to
   // close it. Whether Windows Installer closes the app or replaces files that are in use is not asserted, but reported: either way the
   // user must have a complete new version that starts, now and after the restart that 3010 asks for. /qn is /q.
+  // The app runs in the session of the test process. If that is session 0 too, the test still checks an upgrade over a running app, but
+  // not one across sessions; the report says which of the two it was.
   test("SYSTEM: upgrade while the app is running in a user session installs every file", options, ({ expect, tmpDir }) =>
     withCleanMachine(tmpDir, PER_MACHINE, async () => {
       const layout = perMachineLayout(PER_MACHINE)
@@ -614,18 +617,21 @@ describe.heavy.ifWindows("msi install", () => {
         const running = await startApp(tmpDir, layout.exe)
         expect(running.version).toBe("1.0.0")
 
+        const { sessionId } = windowsSession()
+        const renamesBefore = queryPendingFileRenames()
         const upgrade = await runMsiexec(["/i", newMsi.file], await tmpDir.getTempFile({ prefix: "upgrade-system", suffix: ".log" }), undefined, "system")
         // runMsiexec blocks the event loop when it runs as SYSTEM: let the exit of the app arrive
         await new Promise(resolve => setTimeout(resolve, 1000))
         const survived = running.child.exitCode == null && running.child.signalCode == null
         const installed = await listFiles(layout.installDir)
         const diff = diffFileLists(newMsi.files, installed)
-        const pendingRenames = queryPendingFileRenames()
+        const pendingRenames = addedFileRenames(renamesBefore, queryPendingFileRenames())
         const report = [
+          `the app runs in session ${sessionId}, msiexec in session 0${sessionId === 0 ? ": THE SAME SESSION, SO AN UPGRADE ACROSS SESSIONS WAS NOT TESTED" : ""}`,
           `msiexec exited with ${upgrade.code}; the running app ${survived ? "survived the upgrade" : `ended (${running.child.exitCode ?? running.child.signalCode})`}`,
           `files in ${layout.installDir}: ${installed.size} installed, ${newMsi.files.size} in the build`,
           await describeFileListDiff(diff, newMsi.files, installed, null),
-          "pending until Windows restarts:",
+          "added by this upgrade to what Windows does at its next restart:",
           ...pendingRenames.map(it => `  ${it.from} -> ${it.to ?? "(deleted)"}`),
           "the log of msiexec about files it did not install or found in use:",
           await readMsiLogFileLines(

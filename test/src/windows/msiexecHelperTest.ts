@@ -3,6 +3,7 @@ import { writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, expect, vi } from "vitest"
 import {
+  addedFileRenames,
   decodeMsiLog,
   describeMsiexecResult,
   filesLostAtRestart,
@@ -132,10 +133,19 @@ describe("pending file renames", () => {
       )
     ).toEqual([])
   })
+
+  test("only the operations added since an earlier query count, also a repeated one", () => {
+    const leftover = { from: dll, to: null }
+    const added = { from: rollback, to: null }
+    expect(addedFileRenames([leftover], [leftover, added])).toEqual([added])
+    expect(addedFileRenames([leftover], [leftover, added, leftover])).toEqual([added, leftover])
+    // the leftover entry is gone: nothing that was added may be dropped with it
+    expect(addedFileRenames([leftover], [added])).toEqual([added])
+  })
 })
 
 describe("Windows session", () => {
-  const session = { elevated: false, desktop: "C:\\Users\\tést\\OneDrive\\Desktop", commonDesktop: "C:\\Users\\Public\\Desktop" }
+  const session = { elevated: false, sessionId: 1, desktop: "C:\\Users\\tést\\OneDrive\\Desktop", commonDesktop: "C:\\Users\\Public\\Desktop" }
 
   test("elevation and the Desktop folders, with or without a byte order mark", () => {
     expect(parseWindowsSession(`${JSON.stringify(session)}\r\n`)).toEqual(session)
@@ -144,8 +154,9 @@ describe("Windows session", () => {
 
   test("an answer of another shape is an error, not a session that is not elevated", () => {
     expect(() => parseWindowsSession(JSON.stringify({ ...session, elevated: "True" }))).toThrow("Unexpected Windows session")
+    expect(() => parseWindowsSession(JSON.stringify({ ...session, sessionId: null }))).toThrow("Unexpected Windows session")
     expect(() => parseWindowsSession(JSON.stringify({ ...session, desktop: "" }))).toThrow("Unexpected Windows session")
-    expect(() => parseWindowsSession(JSON.stringify({ elevated: true, desktop: session.desktop }))).toThrow("Unexpected Windows session")
+    expect(() => parseWindowsSession(JSON.stringify({ elevated: true, sessionId: 1, desktop: session.desktop }))).toThrow("Unexpected Windows session")
   })
 })
 

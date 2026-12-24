@@ -280,6 +280,23 @@ export function parsePendingFileRenames(json: string): Array<PendingFileRename> 
   return result
 }
 
+/**
+ * The entries of `after` that are not in `before`. Windows keeps an entry until it restarts, so an earlier installation, also one of
+ * a failed first attempt of the same test, can have left some that name the same files.
+ */
+export function addedFileRenames(before: ReadonlyArray<PendingFileRename>, after: ReadonlyArray<PendingFileRename>): Array<PendingFileRename> {
+  const known = [...before]
+  return after.filter(it => {
+    const index = known.findIndex(old => old.from === it.from && old.to === it.to)
+    if (index === -1) {
+      return true
+    }
+    // an entry of `before` accounts for one of `after`: a second one for the same file is new
+    known.splice(index, 1)
+    return false
+  })
+}
+
 /** The files of `files` that are gone after the next start of Windows: the last operation of `renames` on them takes them away. */
 export function filesLostAtRestart(files: ReadonlyArray<string>, renames: ReadonlyArray<PendingFileRename>): Array<string> {
   return files.filter(file => {
@@ -305,6 +322,8 @@ export function queryPendingFileRenames(): Array<PendingFileRename> {
 export interface WindowsSession {
   /** Whether the process has the Administrators group enabled: `msiexec /qn` cannot ask for elevation, so a per-machine install needs it. */
   readonly elevated: boolean
+  /** The Windows session of the process and of every program it starts. 0 is the session of services, where SYSTEM runs msiexec. */
+  readonly sessionId: number
   /** DesktopFolder of a per-user installation: the Desktop of the user, wherever it is redirected to. */
   readonly desktop: string
   /** DesktopFolder of a per-machine installation: the Desktop of all users. */
@@ -314,11 +333,18 @@ export interface WindowsSession {
 /** Parses what the script of {@link queryWindowsSession} prints. */
 export function parseWindowsSession(json: string): WindowsSession {
   // trim: also removes a byte order mark, which JSON.parse does not accept
-  const { elevated, desktop, commonDesktop } = JSON.parse(json.trim()) as Record<string, unknown>
-  if (typeof elevated !== "boolean" || typeof desktop !== "string" || desktop.length === 0 || typeof commonDesktop !== "string" || commonDesktop.length === 0) {
+  const { elevated, sessionId, desktop, commonDesktop } = JSON.parse(json.trim()) as Record<string, unknown>
+  if (
+    typeof elevated !== "boolean" ||
+    typeof sessionId !== "number" ||
+    typeof desktop !== "string" ||
+    desktop.length === 0 ||
+    typeof commonDesktop !== "string" ||
+    commonDesktop.length === 0
+  ) {
     throw new Error(`Unexpected Windows session: ${json.trim()}`)
   }
-  return { elevated, desktop, commonDesktop }
+  return { elevated, sessionId, desktop, commonDesktop }
 }
 
 const QUERY_WINDOWS_SESSION_SCRIPT = [
@@ -326,6 +352,7 @@ const QUERY_WINDOWS_SESSION_SCRIPT = [
   "$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()",
   "$session = [pscustomobject]@{",
   "  elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+  "  sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId",
   "  desktop = [Environment]::GetFolderPath('DesktopDirectory')",
   "  commonDesktop = [Environment]::GetFolderPath('CommonDesktopDirectory')",
   "}",
