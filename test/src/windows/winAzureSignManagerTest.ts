@@ -2,7 +2,16 @@ import { WindowsSignAzureManager } from "app-builder-lib/src/codeSign/win/window
 import type { WindowsAzureSigningConfig } from "app-builder-lib/src/options/winOptions"
 import type { WinPackager } from "app-builder-lib/src/winPackager"
 import type { WindowsSignOptions } from "app-builder-lib/src/codeSign/win/windowsCodeSign"
+import { getAtsBundleDir, getDotnetRuntimeDir, getWindowsKitsBundle } from "app-builder-lib/src/toolsets/winCodeSign"
+import { InvalidConfigurationError } from "builder-util"
+import { readJson } from "fs-extra"
+import * as path from "path"
 import { describe, test, vi, beforeEach } from "vitest"
+
+vi.mock("app-builder-lib/src/toolsets/winCodeSign", async importOriginal => {
+  const actual = await importOriginal<typeof import("app-builder-lib/src/toolsets/winCodeSign")>()
+  return { ...actual, getWindowsKitsBundle: vi.fn(), getAtsBundleDir: vi.fn(), getDotnetRuntimeDir: vi.fn() }
+})
 
 // ─── Test helpers ─────────────────────────────────────────────────────────────
 
@@ -210,5 +219,125 @@ describe("WindowsSignAzureManager.signFile", { concurrent: false }, () => {
     const decoded = decodeEncodedCommand(base64)
     expect(decoded).not.toContain("�")
     expect(decoded.startsWith("Invoke-TrustedSigning")).toBe(true)
+  })
+})
+
+// ─── allowedCredentials ───────────────────────────────────────────────────────
+
+const allCredentialTypes = [
+  "EnvironmentCredential",
+  "WorkloadIdentityCredential",
+  "ManagedIdentityCredential",
+  "SharedTokenCacheCredential",
+  "VisualStudioCredential",
+  "VisualStudioCodeCredential",
+  "AzureCliCredential",
+  "AzurePowerShellCredential",
+  "AzureDeveloperCliCredential",
+  "InteractiveBrowserCredential",
+]
+
+function excludeSwitches(psCommand: string): string[] {
+  return [...psCommand.matchAll(/-Exclude(\w+Credential)\b/g)].map(it => it[1])
+}
+
+describe("WindowsSignAzureManager allowedCredentials (legacy PowerShell)", { concurrent: false }, () => {
+  const filePath = "C:\\builds\\app\\my-app.exe"
+
+  async function signLegacy(sign: WindowsAzureSigningConfig): Promise<string> {
+    const execSpy = vi.fn().mockResolvedValue("")
+    await new WindowsSignAzureManager(makePackager(sign, makeVm(execSpy))).signFile({ path: filePath, options: { sign } })
+    return captureEncodedCommand(execSpy.mock.calls[0] as ExecArgs)
+  }
+
+  test("excludes every credential type except environment and workload identity by default", async ({ expect }) => {
+    const psCommand = await signLegacy(baseAzureOpts)
+    expect(excludeSwitches(psCommand)).toEqual(allCredentialTypes.filter(it => it !== "EnvironmentCredential" && it !== "WorkloadIdentityCredential"))
+    expect(psCommand).toContain("-ExcludeManagedIdentityCredential:$true")
+    expect(psCommand).toContain("-ExcludeAzureCliCredential:$true")
+  })
+
+  test("excludes every credential type not listed in allowedCredentials", async ({ expect }) => {
+    const psCommand = await signLegacy({ ...baseAzureOpts, allowedCredentials: ["AzureCliCredential"] })
+    expect(excludeSwitches(psCommand)).toEqual(allCredentialTypes.filter(it => it !== "AzureCliCredential"))
+  })
+
+  test("adds no exclusion when additionalMetadata sets ExcludeCredentials", async ({ expect }) => {
+    const psCommand = await signLegacy({ ...baseAzureOpts, additionalMetadata: { ExcludeCredentials: "ManagedIdentityCredential" } })
+    expect(excludeSwitches(psCommand)).toEqual([])
+  })
+
+  test("leaves an Exclude<Type> switch set in additionalMetadata to it", async ({ expect }) => {
+    const psCommand = await signLegacy({ ...baseAzureOpts, additionalMetadata: { ExcludeAzureCliCredential: "true" } })
+    expect(psCommand).toContain("-ExcludeAzureCliCredential 'true'")
+    expect(psCommand).not.toContain("-ExcludeAzureCliCredential:$true")
+    expect(excludeSwitches(psCommand).filter(it => it === "AzureCliCredential")).toHaveLength(1)
+  })
+})
+
+describe("WindowsSignAzureManager allowedCredentials validation", { concurrent: false }, () => {
+  const signOptions = { path: "C:\\app.exe", options: {} }
+
+  test.for([
+    ["empty", []],
+    ["unknown type", ["EnvironmentCredential", "DefaultAzureCredential"]],
+  ] as const)("rejects an allowedCredentials list that is %s before signing", async ([, allowedCredentials], { expect }) => {
+    const execSpy = vi.fn().mockResolvedValue("")
+    const manager = new WindowsSignAzureManager(makePackager({ ...baseAzureOpts, allowedCredentials: allowedCredentials as any }, makeVm(execSpy)))
+    const error = await manager.signFile(signOptions).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect((error as Error).message).toMatch(/win\.sign\.allowedCredentials must list one or more of EnvironmentCredential, .*code-signing-win#azure-credentials$/)
+    expect(execSpy).not.toHaveBeenCalled()
+  })
+
+  test("rejects allowedCredentials combined with additionalMetadata.ExcludeCredentials before signing", async ({ expect }) => {
+    const execSpy = vi.fn().mockResolvedValue("")
+    const sign: WindowsAzureSigningConfig = { ...baseAzureOpts, allowedCredentials: ["EnvironmentCredential"], additionalMetadata: { ExcludeCredentials: "AzureCliCredential" } }
+    const manager = new WindowsSignAzureManager(makePackager(sign, makeVm(execSpy)))
+    const error = await manager.signFile(signOptions).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(InvalidConfigurationError)
+    expect((error as Error).message).toContain("set only allowedCredentials")
+    expect(execSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("WindowsSignAzureManager allowedCredentials (signtool /dlib)", { concurrent: false }, () => {
+  beforeEach(() => {
+    vi.mocked(getWindowsKitsBundle).mockResolvedValue({ kit: path.resolve("/mock-kits", "x64"), appxAssets: path.resolve("/mock-kits") })
+    vi.mocked(getAtsBundleDir).mockResolvedValue("/mock-ats-bundle")
+    vi.mocked(getDotnetRuntimeDir).mockResolvedValue("/mock-dotnet-runtime")
+  })
+
+  async function signedMetadata(sign: WindowsAzureSigningConfig, tempDir: string): Promise<Record<string, unknown>> {
+    const execSpy = vi.fn().mockResolvedValue("")
+    const packager = {
+      platformOptions: { sign },
+      config: { toolsets: { winCodeSign: "1.3.0" } },
+      buildResourcesDir: "",
+      getTempFile: (ext: string) => Promise.resolve(path.join(tempDir, `metadata${ext}`)),
+    } as unknown as WinPackager
+    const manager = new WindowsSignAzureManager(packager)
+    ;(manager as any).vm = { toVmFile: (f: string) => f, exec: execSpy }
+    await manager.signFile({ path: path.join(tempDir, "app.exe"), options: { sign } })
+    const args = execSpy.mock.calls[0][1] as string[]
+    return readJson(args[args.indexOf("/dmdf") + 1])
+  }
+
+  test("writes ExcludeCredentials for every type except environment and workload identity by default", async ({ expect, tmpDir }) => {
+    const metadata = await signedMetadata(baseAzureOpts, await tmpDir.createTempDir({ prefix: "azure-dlib-credentials" }))
+    expect(metadata.ExcludeCredentials).toEqual(allCredentialTypes.filter(it => it !== "EnvironmentCredential" && it !== "WorkloadIdentityCredential"))
+  })
+
+  test("writes ExcludeCredentials for every type not listed in allowedCredentials", async ({ expect, tmpDir }) => {
+    const sign: WindowsAzureSigningConfig = { ...baseAzureOpts, allowedCredentials: ["EnvironmentCredential", "ManagedIdentityCredential"] }
+    const metadata = await signedMetadata(sign, await tmpDir.createTempDir({ prefix: "azure-dlib-credentials" }))
+    expect(metadata.ExcludeCredentials).toEqual(allCredentialTypes.filter(it => it !== "EnvironmentCredential" && it !== "ManagedIdentityCredential"))
+  })
+
+  test("keeps the ExcludeCredentials value set in additionalMetadata", async ({ expect, tmpDir }) => {
+    const sign: WindowsAzureSigningConfig = { ...baseAzureOpts, additionalMetadata: { ExcludeCredentials: "ManagedIdentityCredential", CorrelationId: "run-1" } }
+    const metadata = await signedMetadata(sign, await tmpDir.createTempDir({ prefix: "azure-dlib-credentials" }))
+    expect(metadata.ExcludeCredentials).toBe("ManagedIdentityCredential")
+    expect(metadata.CorrelationId).toBe("run-1")
   })
 })

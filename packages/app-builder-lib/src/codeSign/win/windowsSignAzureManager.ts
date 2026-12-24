@@ -1,10 +1,10 @@
-import { Arch, isEmptyOrSpaces, log, sanitizeDirPath } from "builder-util"
+import { Arch, InvalidConfigurationError, isEmptyOrSpaces, log, sanitizeDirPath } from "builder-util"
 import { asArray, MemoLazy } from "builder-util-runtime"
 import _fsExtra from "fs-extra"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { Target } from "../../core.js"
-import { resolveWindowsSigningConfiguration, WindowsAzureSigningConfig, WindowsConfiguration } from "../../options/winOptions.js"
+import { resolveWindowsSigningConfiguration, WindowsAzureCredentialType, WindowsAzureSigningConfig, WindowsConfiguration } from "../../options/winOptions.js"
 import { getAtsBundleDir, getDotnetRuntimeDir, getWindowsKitsBundle, WIN_CODESIGN_LATEST } from "../../toolsets/winCodeSign.js"
 import { resolveToolsetVersion } from "../../toolsets/version.js"
 import { VmManager } from "../../vm/vm.js"
@@ -19,6 +19,26 @@ import semver from "semver"
 import { BUILD_CHANGES_URL } from "../../util/config/legacyOptions.js"
 
 const minimumWinCodeSignVersionForDlib = "1.3.0"
+
+// The credential types of DefaultAzureCredential that Azure Trusted Signing can exclude (DLib `ExcludeCredentials`, PowerShell `-Exclude<Type>`)
+const azureCredentialTypes: ReadonlyArray<WindowsAzureCredentialType> = [
+  "EnvironmentCredential",
+  "WorkloadIdentityCredential",
+  "ManagedIdentityCredential",
+  "SharedTokenCacheCredential",
+  "VisualStudioCredential",
+  "VisualStudioCodeCredential",
+  "AzureCliCredential",
+  "AzurePowerShellCredential",
+  "AzureDeveloperCliCredential",
+  "InteractiveBrowserCredential",
+]
+const defaultAzureCredentials: ReadonlyArray<WindowsAzureCredentialType> = ["EnvironmentCredential", "WorkloadIdentityCredential"]
+const azureCredentialsDocs = "https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials"
+
+// once per process: a build signs many files and can invoke the packager more than once
+let defaultAzureCredentialsAnnounced = false
+
 export class WindowsSignAzureManager implements SignManager {
   private readonly signing: WindowsAzureSigningConfig
 
@@ -98,10 +118,41 @@ export class WindowsSignAzureManager implements SignManager {
   async signFile(options: WindowsSignOptions): Promise<SignFileResult> {
     // validate publisherName before the first file is signed, like the signtool-family managers do, even when no publish config exists
     this.resolvePublisherName()
-    return this.isLegacyMode() ? this.signFileLegacy(options) : this.signFileWithDlib(options)
+
+    // Credential types of the DefaultAzureCredential chain to exclude: every type not in allowedCredentials.
+    // null when additionalMetadata sets ExcludeCredentials itself.
+    let excludedCredentials: Array<WindowsAzureCredentialType> | null = null
+    const { allowedCredentials, additionalMetadata } = this.signing
+    if (additionalMetadata?.ExcludeCredentials != null) {
+      if (allowedCredentials != null) {
+        throw new InvalidConfigurationError(
+          `win.sign.allowedCredentials and win.sign.additionalMetadata.ExcludeCredentials both select the Azure credentials to use: set only allowedCredentials. See ${azureCredentialsDocs}`
+        )
+      }
+    } else if (allowedCredentials != null && (allowedCredentials.length === 0 || allowedCredentials.some(it => !azureCredentialTypes.includes(it)))) {
+      throw new InvalidConfigurationError(
+        `win.sign.allowedCredentials must list one or more of ${azureCredentialTypes.join(", ")}, got ${JSON.stringify(allowedCredentials)}. See ${azureCredentialsDocs}`
+      )
+    } else {
+      if (allowedCredentials == null && !defaultAzureCredentialsAnnounced) {
+        defaultAzureCredentialsAnnounced = true
+        log.info(
+          {
+            allowed: defaultAzureCredentials.join(", "),
+            guidance: "list other credential types (e.g. ManagedIdentityCredential, AzureCliCredential) in win.sign.allowedCredentials to sign with them",
+            docs: azureCredentialsDocs,
+          },
+          "Azure Trusted Signing authenticates with environment and workload identity credentials only"
+        )
+      }
+      const allowed = allowedCredentials ?? defaultAzureCredentials
+      excludedCredentials = azureCredentialTypes.filter(it => !allowed.includes(it))
+    }
+
+    return this.isLegacyMode() ? this.signFileLegacy(options, excludedCredentials) : this.signFileWithDlib(options, excludedCredentials)
   }
 
-  private async signFileLegacy(options: WindowsSignOptions): Promise<SignFileResult> {
+  private async signFileLegacy(options: WindowsSignOptions, excludedCredentials: Array<WindowsAzureCredentialType> | null): Promise<SignFileResult> {
     const { signing } = this
     const vm = await this.packager.vm.value
     const ps = await vm.powershellCommand.value
@@ -129,10 +180,14 @@ export class WindowsSignAzureManager implements SignManager {
       Files: vm.toVmFile(options.path),
     }
 
-    const paramsString = Object.entries(params)
-      .filter(([, value]) => value != null)
-      .map(([field, value]) => `-${field} '${String(value).replace(/'/g, "''")}'`)
-      .join(" ")
+    // Invoke-TrustedSigning takes a switch per excluded credential type; one already in additionalMetadata is left to it
+    const excludeSwitches = (excludedCredentials ?? []).map(it => `Exclude${it}`).filter(it => signing.additionalMetadata?.[it] == null)
+    const paramsString = [
+      ...Object.entries(params)
+        .filter(([, value]) => value != null)
+        .map(([field, value]) => `-${field} '${String(value).replace(/'/g, "''")}'`),
+      ...excludeSwitches.map(it => `-${it}:$true`),
+    ].join(" ")
 
     // Use -EncodedCommand (Base64 UTF-16LE) so the command string is opaque to any
     // intermediate shell or argument parser — no cmd.exe / ConHost escaping needed.
@@ -143,7 +198,7 @@ export class WindowsSignAzureManager implements SignManager {
     return "signed"
   }
 
-  private async signFileWithDlib(options: WindowsSignOptions): Promise<SignFileResult> {
+  private async signFileWithDlib(options: WindowsSignOptions, excludedCredentials: Array<WindowsAzureCredentialType> | null): Promise<SignFileResult> {
     const { signing } = this
     const winCodeSign = this.packager.config.toolsets?.winCodeSign
     const isCustom = typeof winCodeSign === "object" && winCodeSign != null
@@ -181,6 +236,7 @@ export class WindowsSignAzureManager implements SignManager {
       Endpoint: signing.endpoint,
       CodeSigningAccountName: signing.codeSigningAccountName,
       CertificateProfileName: signing.certificateProfileName,
+      ExcludeCredentials: excludedCredentials ?? undefined,
       ...signing.additionalMetadata,
     })
 

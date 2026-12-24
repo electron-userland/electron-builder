@@ -9306,13 +9306,47 @@
       },
       "type": "object"
     },
+    "WindowsAzureCredentialType": {
+      "description": "A credential type of the Azure.Identity `DefaultAzureCredential` chain, named as Azure Trusted Signing's `ExcludeCredentials` names it.",
+      "enum": [
+        "AzureCliCredential",
+        "AzureDeveloperCliCredential",
+        "AzurePowerShellCredential",
+        "EnvironmentCredential",
+        "InteractiveBrowserCredential",
+        "ManagedIdentityCredential",
+        "SharedTokenCacheCredential",
+        "VisualStudioCodeCredential",
+        "VisualStudioCredential",
+        "WorkloadIdentityCredential"
+      ],
+      "type": "string"
+    },
     "WindowsAzureSigningConfig": {
       "additionalProperties": false,
       "description": "The `signtool /dlib` Azure Trusted Signing integration was introduced in `toolsets.winCodeSign: 1.3.0`.\nThe legacy PowerShell integration is deprecated, but leverages the same underlying Azure APIs, so both interfaces share the same config shape.",
       "properties": {
         "additionalMetadata": {
           "$ref": "#/definitions/Record<string,string>",
-          "description": "Additional fields to include verbatim in the `metadata.json` file passed to\n`Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options\nnot covered by the typed fields above (e.g. `ExcludeCredentials`, `CorrelationId`)."
+          "description": "Additional fields to include verbatim in the `metadata.json` file passed to\n`Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options\nnot covered by the typed fields above (e.g. `CorrelationId`)."
+        },
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/WindowsAzureCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": [
+            "EnvironmentCredential",
+            "WorkloadIdentityCredential"
+          ],
+          "description": "The Azure.Identity credential types Azure Trusted Signing may authenticate with. Every other\ntype of the `DefaultAzureCredential` chain is excluded, so a managed identity, an Azure CLI or\nAzure PowerShell login, or a developer tool sign-in is used only when listed here. Cannot be\ncombined with an `ExcludeCredentials` entry in `additionalMetadata`.\n\nSee [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials)."
         },
         "certificateProfileName": {
           "description": "The name of the Trusted Signing Certificate Profile to sign with, as created in your Azure\nCode Signing Account. Maps to the DLib metadata field `CertificateProfileName`.",

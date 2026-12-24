@@ -63,6 +63,7 @@ export { AsarOptions, AsarStableLayoutOptions, FileSet, FilesBuildOptions, Platf
 export { PlugDescriptor, RemoteBuildOptions, SlotDescriptor, SnapcraftOptions, SnapOptions24, SnapOptionsCustom, SnapOptionsLegacy } from "./options/SnapOptions.js"
 export { SquirrelWindowsOptions } from "./options/SquirrelWindowsOptions.js"
 export {
+  WindowsAzureCredentialType,
   WindowsAzureSigningConfig,
   WindowsConfiguration,
   WindowsHsmSigningConfig,

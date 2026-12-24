@@ -451,12 +451,36 @@ export interface WindowsAzureSigningConfig {
   readonly timestampDigest?: string
 
   /**
+   * The Azure.Identity credential types Azure Trusted Signing may authenticate with. Every other
+   * type of the `DefaultAzureCredential` chain is excluded, so a managed identity, an Azure CLI or
+   * Azure PowerShell login, or a developer tool sign-in is used only when listed here. Cannot be
+   * combined with an `ExcludeCredentials` entry in `additionalMetadata`.
+   *
+   * See [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials).
+   * @default ["EnvironmentCredential", "WorkloadIdentityCredential"]
+   */
+  readonly allowedCredentials?: Array<WindowsAzureCredentialType> | null
+
+  /**
    * Additional fields to include verbatim in the `metadata.json` file passed to
    * `Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options
-   * not covered by the typed fields above (e.g. `ExcludeCredentials`, `CorrelationId`).
+   * not covered by the typed fields above (e.g. `CorrelationId`).
    */
   readonly additionalMetadata?: Record<string, string>
 }
+
+/** A credential type of the Azure.Identity `DefaultAzureCredential` chain, named as Azure Trusted Signing's `ExcludeCredentials` names it. */
+export type WindowsAzureCredentialType =
+  | "EnvironmentCredential"
+  | "WorkloadIdentityCredential"
+  | "ManagedIdentityCredential"
+  | "SharedTokenCacheCredential"
+  | "VisualStudioCredential"
+  | "VisualStudioCodeCredential"
+  | "AzureCliCredential"
+  | "AzurePowerShellCredential"
+  | "AzureDeveloperCliCredential"
+  | "InteractiveBrowserCredential"
 
 // ─── Discriminated union ──────────────────────────────────────────────────────
 
