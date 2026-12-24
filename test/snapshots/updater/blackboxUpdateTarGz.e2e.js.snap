@@ -6,6 +6,10 @@ exports[`linux > tar.gz - update, relaunch and remove the previous version - x64
     {
       "arch": "x64",
       "file": "TestApp.tar.gz",
+      "updateInfo": {
+        "sha512": "@sha512",
+        "size": "@size",
+      },
     },
     {
       "file": "latest-linux.yml",
@@ -13,6 +17,7 @@ exports[`linux > tar.gz - update, relaunch and remove the previous version - x64
         "files": [
           {
             "sha512": "@sha512",
+            "size": "@size",
             "url": "TestApp.tar.gz",
           },
         ],
@@ -30,6 +35,10 @@ exports[`linux > tar.gz - update, relaunch and remove the previous version - x64
     {
       "arch": "x64",
       "file": "TestApp.tar.gz",
+      "updateInfo": {
+        "sha512": "@sha512",
+        "size": "@size",
+      },
     },
     {
       "file": "latest-linux.yml",
@@ -37,6 +46,7 @@ exports[`linux > tar.gz - update, relaunch and remove the previous version - x64
         "files": [
           {
             "sha512": "@sha512",
+            "size": "@size",
             "url": "TestApp.tar.gz",
           },
         ],
