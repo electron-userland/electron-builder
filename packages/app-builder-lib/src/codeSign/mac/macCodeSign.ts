@@ -1,6 +1,6 @@
 import type { SignOptions } from "@electron/osx-sign"
 import { sign as _sign } from "@electron/osx-sign"
-import { copyFile, exec, Executables, Fields, InvalidConfigurationError, isEmptyOrSpaces, isPullRequest, log, Logger, retry, TmpDir, unlinkIfExists } from "builder-util"
+import { copyFile, exec, Executables, Fields, InvalidConfigurationError, isEmptyOrSpaces, isEnvTrue, isPullRequest, log, Logger, retry, TmpDir, unlinkIfExists } from "builder-util"
 import { Nullish } from "builder-util-runtime"
 import { createHash, randomBytes } from "crypto"
 import { rename } from "fs/promises"
@@ -49,8 +49,9 @@ export function isSignAllowed(isPrintWarn = true): boolean {
         log.warn(buildForPrWarning)
       }
     } else {
-      if (process.env.CSC_FOR_PULL_REQUEST != null) {
-        // also for silent callers (a prepackaged app's DMG is signed only through signDmg), and once per process: a build can sign more than one app
+      // a value isEnvTrue counts as on ("" or "1") is ignored here; "false" is a deliberate off and needs no notice.
+      // Also for silent callers (a prepackaged app's DMG is signed only through signDmg), and once per process: a build can sign more than one app
+      if (isEnvTrue(process.env.CSC_FOR_PULL_REQUEST)) {
         log.once("ignored-csc-for-pull-request").warn(cscForPullRequestRule)
       }
       if (isPrintWarn) {

@@ -59,11 +59,18 @@ describe("CSC_FOR_PULL_REQUEST", () => {
 
 describe("ignored CSC_FOR_PULL_REQUEST value", () => {
   // signDmg asks isSignAllowed(false): a pull-request build that skips signing a prepackaged app's DMG states the rule too
-  test.for(["", "1", "false"])("%j states the rule once per process, also when the caller prints no skip warning", (value, { expect }) => {
+  test.for(["", "  ", "1"])("%j states the rule once per process, also when the caller prints no skip warning", (value, { expect }) => {
     vi.stubEnv("GITHUB_BASE_REF", "main")
     vi.stubEnv("CSC_FOR_PULL_REQUEST", value)
     expect(isSignAllowed(false)).toBe(false)
     expect(log.once(IGNORED_VALUE_NOTICE).isExhausted).toBe(true)
+  })
+
+  test("not stated for false, a deliberate off", ({ expect }) => {
+    vi.stubEnv("GITHUB_BASE_REF", "main")
+    vi.stubEnv("CSC_FOR_PULL_REQUEST", "false")
+    expect(isSignAllowed(false)).toBe(false)
+    expect(log.once(IGNORED_VALUE_NOTICE).isExhausted).toBe(false)
   })
 
   test("not stated when the variable is unset", ({ expect }) => {

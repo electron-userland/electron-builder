@@ -522,7 +522,7 @@ electron-builder 26 skipped the timestamp server for signtool and osslsigncode s
 
 ### `CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true` {#csc-for-pull-request-true}
 
-**How you'll find out:** **Warns** once, with a link here, when a pull-request build that sets `CSC_FOR_PULL_REQUEST` to another value skips signing; with `forceCodeSigning`, the build fails with the same link.
+**How you'll find out:** **Warns** once, with a link here, when a pull-request build that sets `CSC_FOR_PULL_REQUEST` to `1` or an empty value skips signing; with `forceCodeSigning`, the build fails with the same link.
 
 electron-builder signs and notarizes the macOS app of a pull-request build only when `CSC_FOR_PULL_REQUEST` is `true` (surrounding whitespace ignored). Any other value leaves the app unsigned: `1`, and an empty value, which a CI template that maps an unset variable into the environment exports. A pull-request build gets your signing credentials only when the pipeline asks for it by name.
 
