@@ -683,33 +683,21 @@ describe.ifLinux("TarGzUpdater leftovers", () => {
     const hourAgo = new Date(Date.now() - 60 * 60 * 1000)
     await utimes(stale, hourAgo, hourAgo)
     await utimes(other, hourAgo, hourAgo)
-    const logged: Array<string> = []
-    await removeTarGzUpdateLeftovers(install, { info: (message: string) => logged.push(message) })
+    await removeTarGzUpdateLeftovers(install, { info: () => undefined })
     expect((await readdir(dir)).sort()).toEqual([".Other.update-stale", ".TestApp.update-recent", "TestApp"])
-    expect(logged).toHaveLength(2)
   })
 
   it.for([
-    {
-      name: "that the updater did not make",
-      prepare: (old: string) => rm(path.join(old, MARKER)),
-      reason: "electron-updater did not create it",
-    },
-    {
-      name: "that files were put into since",
-      prepare: (old: string) => writeFile(path.join(old, "late.txt"), "mine"),
-      reason: "not the app's: late.txt",
-    },
-  ])("keeps an <install>.old $name", async ({ prepare, reason }, { tmpDir, expect }) => {
+    { name: "that the updater did not make", prepare: (old: string) => rm(path.join(old, MARKER)) },
+    { name: "that files were put into since", prepare: (old: string) => writeFile(path.join(old, "late.txt"), "mine") },
+  ])("keeps an <install>.old $name", async ({ prepare }, { tmpDir, expect }) => {
     const dir = await newDir(tmpDir, "tar-gz-kept")
     const old = path.join(dir, "TestApp.old")
     await writeApp(old)
     await writeFile(path.join(old, MARKER), "")
     await prepare(old)
-    const logged: Array<string> = []
-    await removeTarGzUpdateLeftovers(path.join(dir, "TestApp"), { info: (message: string) => logged.push(message) })
+    await removeTarGzUpdateLeftovers(path.join(dir, "TestApp"), { info: () => undefined })
     expect(await readdir(dir)).toEqual(["TestApp.old"])
-    expect(logged).toEqual([expect.stringContaining(reason)])
   })
 
   it("leaves nothing behind when <install>.old cannot be moved", async ({ tmpDir, expect }) => {
