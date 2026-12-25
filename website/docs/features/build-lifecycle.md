@@ -57,7 +57,7 @@ electron-builder build
 
 ### Phase 1 — Configuration & Validation
 
-electron-builder reads and merges configuration from (in priority order): CLI flags, `electron-builder.config.*`, `package.json#build`. Platform-specific options (`mac`, `win`, `linux`) are overlaid on top of the base config. Output directories are resolved and created.
+electron-builder reads the configuration from [one place](/docs/configuration): the `--config` file, the `build` key of `package.json` or an `electron-builder.*` file. `-c` flags are merged over it. Platform-specific options (`mac`, `win`, `linux`) are overlaid on top of the base config. Output directories are resolved and created.
 
 No hooks fire here.
 
@@ -246,7 +246,7 @@ Standard notarization needs no hook — electron-builder notarizes automatically
 For a fully custom signing implementation (replacing the built-in signer):
 
 ```yaml
-# electron-builder.config.yml
+# electron-builder.yml
 mac:
   sign: ./scripts/custom-sign.js
 win:
@@ -420,7 +420,7 @@ Each target runs inside Phase 2h. Here is what happens inside each one:
 By default electron-builder packs one platform/architecture combination at a time (`concurrency.jobs: 1`). Raising this value runs multiple platform × arch pack operations in parallel using an async pool.
 
 ```yaml
-# electron-builder.config.yml
+# electron-builder.yml
 concurrency:
   jobs: 2   # pack up to 2 platform/arch combos simultaneously
 ```

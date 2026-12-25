@@ -42,7 +42,7 @@ Hooks can be defined in three ways:
 ### 1. Inline Function (JS/TS config only)
 
 ```js
-// electron-builder.config.js
+// electron-builder.config.js, used with --config electron-builder.config.js
 module.exports = {
   afterPack: async (context) => {
     console.log("afterPack:", context.appOutDir)
