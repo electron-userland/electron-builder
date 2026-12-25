@@ -76,7 +76,7 @@ Run `electron-builder install-app-deps` in the app's package too, for example fr
 
 ## Yarn and bun
 
-- **Yarn 2 and later:** electron-builder needs a `node_modules` directory and does not support Plug'n'Play, Yarn's default. Set [`nodeLinker: node-modules`](https://yarnpkg.com/configuration/yarnrc#nodeLinker) in `.yarnrc.yml`.
+- **Yarn 2 and later:** electron-builder needs a `node_modules` directory and does not support Plug'n'Play, Yarn's default. Set [`nodeLinker: node-modules`](https://yarnpkg.com/configuration/yarnrc#field-nodelinker) in `.yarnrc.yml`.
 - **bun:** electron-builder reads the dependencies from `node_modules`, so run `bun install` first.
 
 ## Packages with Per-Platform Binaries {#per-platform-binaries}
@@ -91,9 +91,9 @@ Install the packages for the target before you build. These examples prepare Win
 
 | Package manager | How |
 |---|---|
-| npm | [`npm install --os=win32 --cpu=x64`](https://docs.npmjs.com/cli/using-npm/config#cpu), build x64, then repeat both for `arm64` |
-| pnpm | [`supportedArchitectures`](https://pnpm.io/settings#supportedarchitectures) in `pnpm-workspace.yaml` (below), then `pnpm install` |
-| Yarn 2 and later | [`supportedArchitectures`](https://yarnpkg.com/configuration/yarnrc#supportedArchitectures) in `.yarnrc.yml` (below), then `yarn install` |
+| npm | [`npm install --os=win32 --cpu=x64`](https://docs.npmjs.com/cli/using-npm/config), build x64, then repeat both for `arm64` |
+| pnpm | [`supportedArchitectures`](https://pnpm.io/settings) in `pnpm-workspace.yaml` (below), then `pnpm install` |
+| Yarn 2 and later | [`supportedArchitectures`](https://yarnpkg.com/configuration/yarnrc#field-supportedarchitectures) in `.yarnrc.yml` (below), then `yarn install` |
 | Yarn 1 | delete `node_modules`, then `yarn install --ignore-platform` (installs all platforms) |
 | bun | [`bun install --os=win32 --cpu=x64 --cpu=arm64`](https://bun.com/docs/pm/cli/install) |
 
