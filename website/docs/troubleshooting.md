@@ -234,14 +234,14 @@ See [Building in unprivileged containers](flatpak.md#building-in-unprivileged-co
 : The file was damaged or cut off after the build. Compare its SHA-512 with the one of the file you built, then upload or download it again.
 
 **NSIS installer: "MyApp cannot be closed. Please close it manually and click Retry to continue."**
-: A process still runs from the installation directory after the installer tried to end it, or a file there is locked. The process can have another name than the app, such as a helper program or a service, or run elevated. To list such processes in PowerShell, with your installation directory:
+: A process still runs from the installation directory after the installer tried to end it, or a file there is locked. The process can have another name than the app, such as a helper program or a service, or run elevated. To list such processes, run PowerShell as administrator, which also shows the paths of elevated processes, with your installation directory:
 ```powershell
 Get-CimInstance Win32_Process | Where-Object { $_.Path -like "$env:LOCALAPPDATA\Programs\MyApp\*" } | Select-Object ProcessId, Name, Path
 ```
 Make the app end its helper processes before it quits for the update. See [Application-running checks](nsis.md#application-running-checks).
 
 **NSIS installer: "Failed to uninstall old application files. Please try running the installer again.: 2"**
-: The number is the exit code of the uninstaller of the **installed** version, which the installer runs first. Most often a file in the installation directory is in use, as in the entry above. A fix in the uninstaller, from you or from a newer electron-builder, therefore helps only from the update after the next one. An affected user can restart Windows, so that nothing holds the files, and run the installer of the new version again.
+: The number is the exit code of the uninstaller of the **installed** version, which the installer runs first. `2` means that it could not close the app or remove a file in use, see the entry above. A fix in the uninstaller, from you or from a newer electron-builder, takes effect only when a version that contains it is updated. An affected user can restart Windows, so that nothing holds the files, and run the installer of the new version again.
 
 **Antivirus reports the installer as malware (false positive)**
 : First make sure that the reported file is the one you built: compare its SHA-512. Then [submit it to Microsoft](https://learn.microsoft.com/en-us/defender-xdr/submission-guide#how-do-i-dispute-the-detection-of-my-program) as a software developer, or to the vendor that reports it, and [sign](features/code-signing/code-signing-win.md) every release. Don't ask users to turn off their antivirus.

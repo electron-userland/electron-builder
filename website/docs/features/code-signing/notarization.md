@@ -206,11 +206,11 @@ codesign --verify --deep --strict --verbose=2 dist/mac/MyApp.app
 : Your Developer ID certificate is not in the system keychain or hasn't been trusted. On CI, ensure the keychain setup step completed correctly and that you ran `security set-key-partition-list`.
 
 **Notarization hangs indefinitely**
-: electron-builder waits until Apple has processed the upload. Apple says that this takes [less than 15 minutes for 98 percent of software](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow), but the first submission of a new account has been [reported to take more than a day](https://github.com/electron-userland/electron-builder/issues/9638). Look at the submission before you start another build, which uploads the app again:
+: electron-builder waits until Apple has processed the upload. Apple says that this takes [less than 15 minutes for 98 percent of software](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow), but the first submission of a new account has been [reported to take more than a day](https://github.com/electron-userland/electron-builder/issues/9638). Look at the submission before you start another build, which uploads the app again. With an API key, where `--key` is the path of the `.p8` file:
 ```bash
-xcrun notarytool history --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+xcrun notarytool history --key AuthKey_KEYID.p8 --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
 # the result, once the status is no longer "In Progress"
-xcrun notarytool log SUBMISSION_ID --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+xcrun notarytool log SUBMISSION_ID --key AuthKey_KEYID.p8 --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
 ```
 If it is "In Progress", wait, and check Apple's [system status](https://developer.apple.com/system-status/). Notarize a first build well before your release day, give the CI job a time limit that leaves room for it, and set `mac.notarize: false` for test builds that you don't distribute.
 

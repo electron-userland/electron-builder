@@ -11,17 +11,17 @@ autoUpdater.on("error", error => {
   if (error.code === "ERR_UPDATER_MAC_READ_ONLY_VOLUME") {
     // for example, ask the user to move the app to the Applications folder
   }
-  log.error(error.code, error.message)
+  console.error(error.code, error.message)
 })
 ```
 
-`error.message` names the file, URL or setting. No code needs a retry loop: the next update check starts again, and downloads a rejected file again. To get a log file, set a [logger](./auto-update.md#debugging).
+`error.message` has the details. No code needs a retry loop: the next update check starts again, and downloads a rejected file again. To get a log file, set a [logger](./auto-update.md#debugging).
 
 ## Errors without an updater code
 
 | Code or message | Meaning | What to do |
 | --- | --- | --- |
-| `net::ERR_…`, `ECONNREFUSED`, `ETIMEDOUT` | The network or the server cannot be reached. | Check again later. |
+| `net::ERR_…`, `Request timed out` | The network or the server cannot be reached. | Check again later. |
 | `HTTP_ERROR_<status>` | The server answered with an error; `error.statusCode` has the status. | `401`, `403`: check the credentials, also [after a redirect](./auto-update.md#cross-origin-host-changes). `404` for `releases.atom`: `owner` or `repo` is wrong, or the GitHub repository is [private](./auto-update.md#private-github-update-repo). |
 | `ENOENT` … `app-update.yml` | The app was built without an update feed. Calling `setFeedURL` does not replace the file for downloads. | Configure [`publish`](../publish.md#app-update-yml-feed) and build an [auto-updatable target](./auto-update.md#auto-updatable-targets). |
 | `ERR_CHECKSUM_MISMATCH` | The file does not have the checksum in `latest*.yml`. | Publish the `.yml` and the files of the same build. Don't change a file, for example by signing it, after the `.yml` was written. |
@@ -34,9 +34,9 @@ autoUpdater.on("error", error => {
 | Code | Meaning | What to do |
 | --- | --- | --- |
 | `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND` | The release or the server has no `latest*.yml` for the platform, arch and channel. | Upload the file named in the message, see [Cannot find latest.yml](../troubleshooting.md#auto-update). |
-| `ERR_UPDATER_LATEST_VERSION_NOT_FOUND` | Private GitHub, GitLab, Bitbucket, Keygen: the request for the latest release or its `latest*.yml` failed. | The message has the cause: a network error, a wrong token, or no published release. |
-| `ERR_UPDATER_INVALID_RELEASE_FEED` | GitHub: the latest release cannot be read. | The message has the cause, such as a network error, or a `404` when all releases are drafts or pre-releases. |
-| `ERR_UPDATER_NO_PUBLISHED_VERSIONS` | GitHub, GitLab: no release fits the app's channel. | Publish the draft, or check `allowPrerelease` and `channel`. |
+| `ERR_UPDATER_LATEST_VERSION_NOT_FOUND` | Private GitHub, GitLab: the request for the latest release failed. Bitbucket, Keygen: the request for `latest*.yml` failed. | The message has the cause: a network error, a wrong token, no published release, or a missing `latest*.yml`. |
+| `ERR_UPDATER_INVALID_RELEASE_FEED` | GitHub: the latest release cannot be read. | The message has the cause, such as a network error, or a `406` when all releases are pre-releases: publish a full release, or set `allowPrerelease`. |
+| `ERR_UPDATER_NO_PUBLISHED_VERSIONS` | GitHub: no published release fits the app's channel. GitLab: there is no release. | Publish the draft, or check `allowPrerelease` and `channel`. |
 | `ERR_UPDATER_ASSET_NOT_FOUND` | Private GitHub, GitLab: the release lacks a file that `latest*.yml` lists. | Upload it under the name in the `.yml`. |
 | `ERR_UPDATER_INVALID_TAG` | GitHub: the tag of the release has a `.` or `..` path segment. | Rename the tag. |
 | `ERR_UPDATER_INVALID_UPDATE_INFO` | `latest*.yml` is empty or no valid YAML, or its [aliases expand too far](../migration/v27-runtime-changes.md#update-manifest-yaml-aliases-are-limited). | Publish the file as electron-builder writes it. Check that the server does not answer with an HTML page. |
