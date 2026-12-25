@@ -95,16 +95,18 @@ You can use macros in the file patterns, artifact file name patterns and publish
 * `${env.ENV_NAME}` — any environment variable.
 * Any property of [AppInfo](./api/index.md) (e.g. `buildVersion`, `buildNumber`).
 
-To pack only the prebuilt binaries of the target, name the platform in its section instead of using `${platform}`:
+To pack only the prebuilt binaries of the target, exclude `prebuilds` and add the target's directory back in the platform section, by name instead of with `${platform}`:
 
 ```yaml
+fileOptions:
+  files:
+    - "!prebuilds"
 win:
   fileOptions:
     files:
-      - prebuilds/win32-${arch}/**
+      - from: prebuilds/win32-${arch}
+        to: prebuilds/win32-${arch}
 ```
-
-Exclude the other `prebuilds` in the root `fileOptions.files`, for example with `!prebuilds`.
 
 ### `${arch}` in Artifact Names {#arch-in-artifact-names}
 

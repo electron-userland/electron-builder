@@ -39,7 +39,7 @@ fileOptions:
     - "!src/**"           # exclude source files
     - "!tests/**"         # exclude test directory
     - "!**/*.map"         # exclude source maps
-    - "dist/**"           # include dist directory
+    - "out/**"            # include out directory
 ```
 
 **Important behavior:**
@@ -63,7 +63,7 @@ fileOptions:
 ```yaml
 fileOptions:
   files:
-    - dist/**
+    - out/**
     - assets/**
     - node_modules/**     # production node_modules (already automatic)
     - package.json        # always included, but can be explicit
@@ -89,7 +89,7 @@ For advanced scenarios, use FileSet objects instead of (or alongside) glob strin
 ```yaml
 fileOptions:
   files:
-    - from: dist
+    - from: out
       to: .
       filter:
         - "**/*"
@@ -109,7 +109,7 @@ fileOptions:
 ```yaml
 fileOptions:
   files:
-    - from: dist/main.js
+    - from: out/main.js
       to: app.js
 ```
 

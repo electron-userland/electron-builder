@@ -20,10 +20,10 @@ The log shows the result:
 • searching for node modules  pm=pnpm searchDir=/repo/apps/desktop
 ```
 
-To pin the package manager, set `packageManager` in the `package.json` of the project directory and, in a monorepo, of the workspace root. Delete lockfiles of other package managers.
+To pin the package manager, set `packageManager` in the `package.json` of the project directory and, in a monorepo, of the workspace root.
 
 :::warning[pnpm workspaces]
-In a workspace package there is usually neither a lockfile nor a `packageManager` field. Started with `npx` there, electron-builder assumes npm, does not find the workspace root, and fails on the first linked workspace package with `Cannot copy file … outside the package`. Start it from a script with `pnpm run`, with `pnpm exec electron-builder`, or pin the package manager as above.
+A workspace package usually has neither a lockfile nor a `packageManager` field. Started with `npx` there, electron-builder assumes npm and fails on the first linked workspace package with `Cannot copy file … outside the package`. Use `pnpm run` or `pnpm exec electron-builder`, or pin the package manager.
 :::
 
 ## Monorepos
@@ -72,7 +72,7 @@ Alternatively, set `electronVersion` in the build configuration, and change it w
 
 ### `install-app-deps`
 
-Run `electron-builder install-app-deps` in the app's package too, for example from its `postinstall` script. The command takes only `--platform` and `--arch`. It has no `--config` option: options such as `nativeModules`, `electronVersion` and `directories.app` apply only if they are in a configuration that electron-builder finds by itself.
+Run `electron-builder install-app-deps` in the app's package too, for example from its `postinstall` script. It has no `--config` option: `nativeModules`, `electronVersion` and `directories.app` apply only from a [configuration that electron-builder finds by itself](./configuration.md).
 
 ## Yarn and bun
 
@@ -129,7 +129,6 @@ Point `main` in `package.json` at the bundle and pack only its directory:
 fileOptions:
   files:
     - out/**
-    - package.json
 ```
 
-Do not write the bundle to `dist`, Vite's default: it is also electron-builder's output directory, which is never packed, so the build fails with `Application entry file … was not found in this archive`. Use another directory for the bundle, or change `directories.output`.
+Do not write the bundle to `dist`, Vite's default: electron-builder writes its output there too. Without a `files` entry for `dist`, the bundle is left out and the build fails with `Application entry file … was not found in this archive`. With `dist/**`, the build succeeds, but it can pack the unpacked Electron app and earlier installers into `app.asar`. Use another directory for the bundle, or change `directories.output`.
