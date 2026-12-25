@@ -6686,7 +6686,7 @@
     },
     "Protocol": {
       "additionalProperties": false,
-      "description": "URL protocol schemes to associate the app with. macOS, AppX, MSIX and the Linux packages register them; NSIS, MSI and Squirrel.Windows do not.\n\nSee [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for what the app has to do on each platform.",
+      "description": "URL protocol schemes to associate the app with. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for the targets that register them and what the app has to do.",
       "properties": {
         "name": {
           "description": "The name. e.g. `IRC server URL`.",

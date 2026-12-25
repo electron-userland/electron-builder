@@ -544,9 +544,7 @@ export interface ReleaseInfo {
 }
 
 /**
- * URL protocol schemes to associate the app with. macOS, AppX, MSIX and the Linux packages register them; NSIS, MSI and Squirrel.Windows do not.
- *
- * See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for what the app has to do on each platform.
+ * URL protocol schemes to associate the app with. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for the targets that register them and what the app has to do.
  */
 export interface Protocol {
   /**
