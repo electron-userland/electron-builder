@@ -3,7 +3,7 @@
 import { Executables, spawn, TmpDir } from "builder-util"
 import * as fs from "fs/promises"
 import * as path from "node:path"
-import plist from "plist"
+import { parse as parsePlist } from "plist"
 import * as semver from "semver"
 
 export interface AssetCatalogResult {
@@ -26,7 +26,7 @@ async function checkActoolVersion(actool: string, tmpDir: string) {
     acToolOutputFile = await fs.open(acToolOutputFileName, "w")
     await spawn(actool, ["--version"], { stdio: ["ignore", acToolOutputFile.fd, acToolOutputFile.fd] })
     const acToolVersionOutput = await fs.readFile(acToolOutputFileName, "utf8")
-    versionInfo = plist.parse(acToolVersionOutput) as Record<string, Record<string, string>>
+    versionInfo = parsePlist(acToolVersionOutput) as Record<string, Record<string, string>>
   } catch (e: any) {
     errorQueued = e
   } finally {

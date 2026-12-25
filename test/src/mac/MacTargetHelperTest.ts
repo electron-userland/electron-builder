@@ -1032,10 +1032,20 @@ ${body}
       const date = new Date("2024-01-02T03:04:05Z")
       await savePlistFile(file, { CFBundleIdentifier: "com.example.app", SomeData: data, SomeDate: date })
       const parsed = await parsePlistFile<Record<string, any>>(file)
-      expect(Buffer.isBuffer(parsed.SomeData)).toBe(true)
-      expect((parsed.SomeData as Buffer).toString()).toBe("ABCD")
+      expect(parsed.SomeData).toBeInstanceOf(Uint8Array)
+      expect(Buffer.from(parsed.SomeData as Uint8Array).toString()).toBe("ABCD")
       expect(parsed.SomeDate).toBeInstanceOf(Date)
       expect((parsed.SomeDate as Date).toISOString()).toBe(date.toISOString())
+    })
+
+    // A parsed `<data>` value is a plain Uint8Array (not a Buffer), so re-saving an already-parsed plist must keep it as `<data>`
+    test("preserves parsed <data> values when re-saved", async ({ tmpDir }) => {
+      const file = path.join(await tmpDir.createTempDir(), "Info.plist")
+      await savePlistFile(file, { CFBundleIdentifier: "com.example.app", SomeData: Buffer.from("ABCD") })
+      await savePlistFile(file, await parsePlistFile<PlistObject>(file))
+      const reparsed = await parsePlistFile<Record<string, any>>(file)
+      expect(reparsed.SomeData).toBeInstanceOf(Uint8Array)
+      expect(Buffer.from(reparsed.SomeData as Uint8Array).toString()).toBe("ABCD")
     })
   })
 })
