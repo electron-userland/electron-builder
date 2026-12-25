@@ -138,7 +138,7 @@ The AppImage build tools are configured via the top-level [`toolsets.appimage`](
 
 | `toolsets.appimage` | Runtime | Notes |
 |---|---|---|
-| unset / `"latest"` → `1.1.0` | Static runtime (no host FUSE needed) | **Default in v27** |
+| unset / `"latest"` | Static runtime (no host FUSE needed) | **Default in v27** |
 | `"0.0.0"` | Legacy FUSE2 | Opt-in only — requires `libfuse.so.2` on the host |
 
 ### Default — static runtime

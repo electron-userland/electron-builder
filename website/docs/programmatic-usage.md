@@ -6,7 +6,7 @@ title: "Programmatic Usage"
 **Node.js >=22.12.0 required.** electron-builder v27 ships as native ESM. CJS `require()` continues to work on Node >=22.12 via Node's stable `require(esm)` support.
 :::
 
-The example below uses ESM syntax (recommended). A CJS equivalent is shown at the bottom.
+The example below uses ESM syntax (recommended). Replace the paths with files of your project. A CJS equivalent is shown at the bottom.
 
 ```javascript
 import { build, Platform } from "electron-builder"
@@ -18,7 +18,6 @@ import { build, Platform } from "electron-builder"
 const options = {
   protocols: {
     name: "Your Deeplink Example",
-    // Don't forget to set `MimeType: "x-scheme-handler/yourdeeplink"` for `linux.desktop` entry!
     schemes: [
       "yourdeeplink"
     ]
@@ -28,17 +27,8 @@ const options = {
   compression: "normal",
   removePackageScripts: true,
 
-  afterSign: async (context) => {
-    // Mac releases require hardening+notarization: https://developer.apple.com/documentation/xcode/notarizing_macos_software_before_distribution
-    if (!isDebug && context.electronPlatformName === "darwin") {
-      await notarizeMac(context)
-    }
-  },
   artifactBuildStarted: (context) => {
-    identifyLinuxPackage(context)
-  },
-  afterAllArtifactBuild: (buildResult) => {
-    return stampArtifacts(buildResult)
+    console.log(`Building ${context.file}`)
   },
 
   directories: {
@@ -52,7 +42,7 @@ const options = {
     extraFiles: [
       {
         from: "build/Release",
-        to: nodeAddonDir,
+        to: "native",
         filter: "*.node"
       }
     ],
@@ -101,9 +91,9 @@ const options = {
 
   linux: {
     desktop: {
-      StartupNotify: "false",
-      Encoding: "UTF-8",
-      MimeType: "x-scheme-handler/yourdeeplink"
+      entry: {
+        StartupNotify: "false"
+      }
     },
     target: ["AppImage", "rpm", "deb", "pacman"]
   },

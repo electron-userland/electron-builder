@@ -1154,7 +1154,8 @@ export interface Hooks {
    * Called for every file inside each `node_modules` package directory as electron-builder
    * decides whether to include it in the packaged app.
    *
-   * Return `true` to force-include the file regardless of the default exclusion rules.
+   * Return `true` to force-include the file regardless of the default exclusion rules. This works only if
+   * `fileOptions.files` is set, for example to `["**\/*"]`.
    * Return `false` or `undefined` to let electron-builder apply its normal filtering logic.
    *
    * Receives the absolute path of the file as a string.
@@ -1162,15 +1163,12 @@ export interface Hooks {
   readonly onNodeModuleFile?: Hook<string, void | boolean> | string | null
 
   /**
-   * Called before dependencies are installed or native modules are rebuilt.
+   * Called after `beforePack`, before dependencies are installed or native modules are rebuilt.
+   * Not called with `nativeModules.npmRebuild: false`.
    *
-   * Return `false` (or a `Promise` that resolves to `false`) to skip the install/rebuild step
-   * entirely — useful when you manage `node_modules` externally (e.g. in a CI pipeline that
-   * restores them from cache). When not set, electron-builder proceeds with the normal
-   * install/rebuild flow.
-   *
-   * If this hook is provided and `node_modules` is missing, electron-builder will not perform
-   * the production-dependencies check.
+   * Return `true` (or a `Promise` that resolves to `true`) to proceed with the normal install/rebuild flow.
+   * Any falsy result, also returning nothing, skips it and leaves `node_modules` out of the app: see
+   * [`beforeBuild`](https://www.electron.build/docs/features/hooks#beforebuild) for how to copy them yourself.
    *
    * Receives a {@link BeforeBuildContext}.
    */

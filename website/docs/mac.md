@@ -179,7 +179,7 @@ Common entitlements for Electron apps:
 | `com.apple.security.network.server` | Listening for connections (sandboxed apps) |
 | `com.apple.security.files.user-selected.read-write` | Open/save panels (sandboxed apps) |
 | `com.apple.security.device.camera` | Camera access |
-| `com.apple.security.device.microphone` | Microphone access |
+| `com.apple.security.device.audio-input` | Microphone access |
 | `com.apple.security.app-sandbox` | Required for Mac App Store — see [MAS](mas.md) |
 
 :::info[Entitlements and Notarization]

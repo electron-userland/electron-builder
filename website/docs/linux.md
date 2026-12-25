@@ -173,7 +173,7 @@ rpm:
     - libappindicator
     - nss
     - gtk3
-  compression: xz     # gz | bzip2 | xz | lzo (default: xz)
+  compression: xzmt   # gzip | bzip2 | xz | xzmt (default: xzmt)
   packageCategory: Applications/Internet
 ```
 
@@ -293,3 +293,11 @@ All [LinuxTargetSpecificOptions](linux.md#linuxtargetspecificoptions-apk-freebsd
 The top-level `apk`, `freebsd`, `pacman`, `p5p` and `rpm` keys contain options for their respective Linux targets.
 
 {!./app-builder-lib.Interface.LinuxTargetSpecificOptions.md!}
+
+The `compression` values depend on the target; `apk`, `freebsd` and `p5p` ignore the option:
+
+| Target | Values | Default |
+|---|---|---|
+| `deb` | `gz`, `bzip2`, `xz`, `zst` | `xz` |
+| `rpm` | `gzip`, `bzip2`, `xz`, `xzmt` | `xzmt` |
+| `pacman` | `gz`, `bzip2`, `xz`, `zstd` | `xz` |

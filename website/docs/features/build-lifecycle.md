@@ -12,11 +12,11 @@ electron-builder build
 │
 ├─ 2. For each Platform × Architecture
 │   │
-│   ├─ 2a. Install / Rebuild Native Deps
-│   │   └─ 🪝 beforeBuild
-│   │
-│   ├─ 2b. Pre-Pack
+│   ├─ 2a. Pre-Pack
 │   │   └─ 🪝 beforePack
+│   │
+│   ├─ 2b. Install / Rebuild Native Deps
+│   │   └─ 🪝 beforeBuild
 │   │
 │   ├─ 2c. Extract Electron Binary → staging dir
 │   │   └─ 🪝 afterExtract
@@ -57,45 +57,22 @@ electron-builder build
 
 ### Phase 1 — Configuration & Validation
 
-electron-builder reads and merges configuration from (in priority order): CLI flags, `electron-builder.config.*`, `package.json#build`. Platform-specific options (`mac`, `win`, `linux`) are overlaid on top of the base config. Output directories are resolved and created.
+electron-builder reads the configuration from [one place](/docs/configuration): the `--config` file, the `build` key of `package.json` or an `electron-builder.*` file. `-c` flags are merged over it. Platform-specific options (`mac`, `win`, `linux`) are overlaid on top of the base config. Output directories are resolved and created.
 
 No hooks fire here.
 
 ---
 
-### Phase 2a — Install / Rebuild Native Dependencies
+### Phase 2a — Pre-Pack
 
-Before staging the app, electron-builder optionally rebuilds native Node.js add-ons (`node-gyp rebuild`) for the target platform and architecture. This happens once per platform/arch combination.
-
-#### 🪝 `beforeBuild`
-
-| Property | Value |
-|---|---|
-| **Fires** | Before native dependency install/rebuild |
-| **Return `false`** | Skips native dependency installation entirely |
-| **Context type** | `BeforeBuildContext` |
-
-```js
-beforeBuild: async ({ appDir, electronVersion, platform, arch }) => {
-  console.log(`Building native deps for ${platform.name} ${arch}`)
-  // return false to skip; useful when node_modules are managed externally
-}
-```
-
-See also: [Loading App Dependencies Manually](/docs/tutorials/loading-app-dependencies-manually)
-
----
-
-### Phase 2b — Pre-Pack
-
-Fires before any file copying begins. The staging directory (`appOutDir`) has been created but is empty.
+Fires before the dependencies are rebuilt and any file is copied. The staging directory (`appOutDir`) does not exist yet, or still holds the output of a previous build.
 
 #### 🪝 `beforePack`
 
 | Property | Value |
 |---|---|
 | **Fires** | Before files are copied into the app bundle |
-| **Staging dir state** | Empty |
+| **Staging dir state** | Not created yet |
 | **Context type** | `BeforePackContext` |
 
 ```js
@@ -103,6 +80,30 @@ beforePack: async ({ outDir, appOutDir, packager, electronPlatformName, arch, ta
   // Generate files that need to be in the build
 }
 ```
+
+---
+
+### Phase 2b — Install / Rebuild Native Dependencies
+
+Before staging the app, electron-builder optionally rebuilds native Node.js add-ons (`node-gyp rebuild`) for the target platform and architecture. This happens for every app that is packed: see [How Often Pack Hooks Run](/docs/features/hooks#how-often-pack-hooks-run).
+
+#### 🪝 `beforeBuild`
+
+| Property | Value |
+|---|---|
+| **Fires** | Before native dependency install/rebuild |
+| **Return `true`** | Continues with the install or rebuild |
+| **Return `false` or nothing** | Skips it and leaves [`node_modules` out of the app](/docs/features/hooks#beforebuild) |
+| **Context type** | `BeforeBuildContext` |
+
+```js
+beforeBuild: async ({ appDir, electronVersion, platform, arch }) => {
+  console.log(`Building native deps for ${platform.name} ${arch}`)
+  return true
+}
+```
+
+See also: [Loading App Dependencies Manually](/docs/tutorials/loading-app-dependencies-manually)
 
 ---
 
@@ -156,17 +157,18 @@ This is the main packaging phase. electron-builder:
 | Property | Value |
 |---|---|
 | **Fires** | Once per file inside `node_modules` during packaging |
-| **Return `true`** | Force-include the file |
-| **Return `false`** | Force-exclude the file |
-| **Return `undefined`/`void`** | Use default inclusion logic |
+| **Return `true`** | Keep a file that is excluded by default, if `fileOptions.files` is set |
+| **Any other result** | Use default inclusion logic |
 
 ```js
+fileOptions: { files: ["**/*"] },
 onNodeModuleFile: (filePath) => {
-  if (filePath.includes("__tests__") || filePath.endsWith(".test.js")) {
-    return false  // exclude test files from all modules
-  }
+  // keep the type definitions
+  return filePath.endsWith(".d.ts")
 }
 ```
+
+To exclude files, use a pattern in `fileOptions.files`, such as `"!**/node_modules/**/*.test.js"`.
 
 No other hooks fire during file copying. Use `afterPack` (next phase) to inspect or modify the result.
 
@@ -195,8 +197,10 @@ afterPack: async ({ outDir, appOutDir, packager, electronPlatformName, arch, tar
 
 **Common uses:**
 - Inject a `VERSION` or `BUILD_ID` file into the bundle
-- Modify `Info.plist` (macOS) or `resources/app.asar` contents
+- Modify `Info.plist` (macOS)
 - Strip debug symbols / strip binaries before signing
+
+Don't change `app.asar` here: on macOS and Windows, electron-builder has already computed its integrity hash, and with the `enableEmbeddedAsarIntegrityValidation` fuse the app then fails to start. Change the source files in `beforePack` instead.
 
 ---
 
@@ -243,7 +247,7 @@ Standard notarization needs no hook — electron-builder notarizes automatically
 For a fully custom signing implementation (replacing the built-in signer):
 
 ```yaml
-# electron-builder.config.yml
+# electron-builder.yml
 mac:
   sign: ./scripts/custom-sign.js
 win:
@@ -273,7 +277,7 @@ Two hooks bracket every target build:
 | **Context type** | `ArtifactBuildStarted` |
 
 ```js
-artifactBuildStarted: async ({ targetPresentableName, file, safeArtifactName, packager, arch }) => {
+artifactBuildStarted: async ({ targetPresentableName, file, arch }) => {
   console.log(`Starting: ${targetPresentableName}`)
 }
 ```
@@ -286,8 +290,8 @@ artifactBuildStarted: async ({ targetPresentableName, file, safeArtifactName, pa
 | **Context type** | `ArtifactCreated` |
 
 ```js
-artifactBuildCompleted: async ({ file, safeArtifactName, target, packager, arch, sha512 }) => {
-  console.log(`Done: ${file}  SHA512: ${sha512}`)
+artifactBuildCompleted: async ({ file, safeArtifactName, target, packager, arch }) => {
+  console.log(`Done: ${file}`)
 }
 ```
 
@@ -340,12 +344,6 @@ Every platform, architecture, and target has finished. All artifacts are on disk
 
 ```js
 afterAllArtifactBuild: async ({ outDir, artifactPaths, platformToTargets, configuration }) => {
-  // Upload debug symbols
-  const dsymPaths = artifactPaths.filter(p => p.endsWith(".dSYM"))
-  for (const p of dsymPaths) {
-    await uploadToSentry(p)
-  }
-
   // Return extra files to include in the publish step
   const changelog = `${outDir}/CHANGELOG.md`
   writeChangelog(changelog)
@@ -369,11 +367,11 @@ See [Publish Configuration](/docs/publish) for provider setup.
 
 | Hook | Phase | What the filesystem looks like | Common use |
 |---|---|---|---|
-| `beforeBuild` | 2a | Source tree only | Skip or customize native rebuild |
-| `beforePack` | 2b | Empty staging dir | Inject generated source files |
+| `beforePack` | 2a | Source tree only | Inject generated source files |
+| `beforeBuild` | 2b | Source tree only | Skip or customize native rebuild |
 | `afterExtract` | 2c | Staging: Electron binary only | Modify the Electron binary |
 | `electronDist` | 2c | _(before extraction)_ | Supply a custom Electron build |
-| `onNodeModuleFile` | 2d | _(during file copy)_ | Filter node_modules inclusions |
+| `onNodeModuleFile` | 2d | _(during file copy)_ | Keep `node_modules` files excluded by default |
 | `afterPack` | 2e | Staging: full app bundle, unsigned | Modify bundle before signing |
 | `afterSign` | 2g | Staging: full app bundle, signed | Custom post-sign steps |
 | `artifactBuildStarted` | 2h | Target build starting | Logging, timing |
@@ -381,7 +379,7 @@ See [Publish Configuration](/docs/publish) for provider setup.
 | `appxManifestCreated` | 2h (AppX) | `AppxManifest.xml` on disk | Edit AppX manifest |
 | `pkgDistributionCreated` | 2h (PKG) | `distribution.xml` on disk | Edit the installer distribution |
 | `artifactBuildCompleted` | 2h | Artifact file on disk | Checksums, per-artifact upload |
-| `afterAllArtifactBuild` | 3 | All artifacts on disk | Symbol upload, extra publish paths |
+| `afterAllArtifactBuild` | 3 | All artifacts on disk | Checksums, extra publish paths |
 
 ---
 
@@ -423,7 +421,7 @@ Each target runs inside Phase 2h. Here is what happens inside each one:
 By default electron-builder packs one platform/architecture combination at a time (`concurrency.jobs: 1`). Raising this value runs multiple platform × arch pack operations in parallel using an async pool.
 
 ```yaml
-# electron-builder.config.yml
+# electron-builder.yml
 concurrency:
   jobs: 2   # pack up to 2 platform/arch combos simultaneously
 ```

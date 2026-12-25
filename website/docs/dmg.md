@@ -103,22 +103,22 @@ dmg:
   iconTextSize: 12
 ```
 
-The default `title` is `${productName} ${version}`. The default `iconSize` is 80 pixels.
+The default `title` is `${productName} ${shortVersion}${arch}`: `${shortVersion}` is `mac.bundleShortVersion` or else the version, and `${arch}` is a suffix such as `-arm64`, empty for the default architecture. A custom `title` can use the same macros, `${version}` and `${name}`. The default `iconSize` is 80 pixels.
 
 ## Disk Image Format
 
-The `format` option controls the compression algorithm:
+The `format` option controls the compression algorithm. The default follows the [`compression`](configuration.md) option: `UDRO` for `store`, `UDBZ` for `maximum`, else `UDZO`.
 
 | Format | Description | Use Case |
 |---|---|---|
-| `UDZO` | zlib-compressed (default) | Good balance of size and compatibility |
+| `UDZO` | zlib-compressed | Good balance of size and compatibility |
 | `ULFO` | LZFSE-compressed | Faster decompression, macOS 10.11+ only |
 | `ULMO` | LZMA-compressed | Best compression, slower to mount, macOS 10.15+ only |
 | `UDBZ` | bzip2-compressed | Better compression than UDZO, slower |
 | `UDRO` | Read-only, uncompressed | Largest size, fastest to open |
 | `UDRW` | Read-write | Only for development/testing |
 
-For most cases, leave `format` at the default `UDZO`. Use `ULFO` if you are targeting macOS 10.11+ and want faster mount times for large apps. Use `ULMO` if you are targeting macOS 10.15+ and want the smallest download — it typically compresses an Electron app's DMG ~30% smaller than `UDZO`, at the cost of a few extra seconds to mount and copy at install time.
+For most cases, leave `format` at the default. Use `ULFO` if you are targeting macOS 10.11+ and want faster mount times for large apps. Use `ULMO` if you are targeting macOS 10.15+ and want the smallest download — it typically compresses an Electron app's DMG ~30% smaller than `UDZO`, at the cost of a few extra seconds to mount and copy at install time.
 
 ## Volume Filesystem
 
@@ -161,15 +161,6 @@ dmg:
 :::note
 The app bundle inside the DMG is always signed (when signing is configured). The `sign` option here refers to signing the DMG container file itself. Signing the DMG is not required for Gatekeeper but may be requested in some enterprise environments.
 :::
-
-## Internet-Enabled DMGs
-
-```yaml
-dmg:
-  internetEnabled: true   # Default: false
-```
-
-Internet-enabled DMGs automatically extract their contents and eject after first open. This is an older pattern and is no longer recommended for modern apps.
 
 ## DMG License
 

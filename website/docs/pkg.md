@@ -96,7 +96,7 @@ pkg:
 For anything these options do not cover (for example, the installer window's `<title>`), the `pkgDistributionCreated` [hook](/docs/features/hooks#pkgdistributioncreated) receives the path to the generated `distribution.xml` before `productbuild` uses it:
 
 ```js
-// electron-builder.config.js
+// electron-builder.config.js, used with --config electron-builder.config.js
 pkgDistributionCreated: async (distributionPath) => {
   const fs = require("fs")
   const xml = fs.readFileSync(distributionPath, "utf8")

@@ -8,14 +8,14 @@ Hooks fire in this order during every build. Pick the hook that runs at the righ
 
 | Hook | When it fires | Common use |
 |---|---|---|
-| `beforeBuild` | Before native deps are installed/rebuilt | Skip or customize native module rebuild |
 | `beforePack` | Before files are copied into the app bundle | Inject generated files, modify source before pack |
+| `beforeBuild` | Before native deps are installed/rebuilt | Skip or customize native module rebuild |
 | `afterExtract` | After Electron binary is extracted | Modify the Electron binary or its resources |
 | `afterPack` | After files are packaged, **before signing** | Modify app bundle structure, add unpacked files |
 | `afterSign` | After signing, **before distributable is created** | Custom post-sign steps, extra notarization workflows |
 | `artifactBuildStarted` | When each installer/image starts building | Per-artifact logging or tracking |
 | `artifactBuildCompleted` | When each installer/image finishes | Checksum capture, per-artifact upload |
-| `afterAllArtifactBuild` | After **all** artifacts are done | Upload debug symbols, generate changelogs, return extra publish paths |
+| `afterAllArtifactBuild` | After **all** artifacts are done | Write checksums, generate changelogs, return extra publish paths |
 
 Hook execution is serial within each platform/arch combination. Async hooks are awaited before the build proceeds.
 
@@ -24,7 +24,16 @@ Hook execution is serial within each platform/arch combination. Async hooks are 
 - `msiProjectCreated` — edit WiX XML before MSI compilation
 - `appxManifestCreated` — edit AppX manifest XML before packaging
 - `pkgDistributionCreated` — edit the macOS PKG `distribution.xml` before `productbuild`
-- `onNodeModuleFile` — filter which `node_modules` files are included in the bundle
+- `onNodeModuleFile` — keep `node_modules` files that are excluded by default
+
+### How Often Pack Hooks Run {#how-often-pack-hooks-run}
+
+`beforePack`, `beforeBuild`, `afterExtract`, `afterPack` and `afterSign` run for every app that is packed, not once per build:
+
+- A macOS `universal` build packs an x64 and an arm64 app, then merges them. `beforePack`, `beforeBuild` and `afterExtract` run for each of the two. `afterPack` runs three times: for each of the two, whose `appOutDir` ends in `-x64-temp` and `-arm64-temp`, and for the merged app. `afterSign` runs for the merged app only.
+- `mas` and `mas-dev` are packed separately from the other macOS targets, with `mas` as `electronPlatformName`.
+
+`context.arch` is a number; `Arch[context.arch]` gives the name (`Arch` is exported by `electron-builder`). Only `beforeBuild` gets the name itself.
 
 ## Defining Hooks
 
@@ -33,7 +42,7 @@ Hooks can be defined in three ways:
 ### 1. Inline Function (JS/TS config only)
 
 ```js
-// electron-builder.config.js
+// electron-builder.config.js, used with --config electron-builder.config.js
 module.exports = {
   afterPack: async (context) => {
     console.log("afterPack:", context.appOutDir)
@@ -71,15 +80,27 @@ afterPack: my-electron-builder-plugin
 
 ### `beforeBuild`
 
-Runs before native dependencies are installed or rebuilt (before `npm rebuild`). Resolving to `false` skips dependency installation entirely.
+Runs after `beforePack`, before native dependencies are installed or rebuilt (before `npm rebuild`). Not called with `nativeModules.npmRebuild: false`.
+
+Return `true` to continue with the install or rebuild. Any falsy result, **also returning nothing**, skips it and leaves `node_modules` out of the app.
 
 ```js
 beforeBuild: async (context) => {
   // context: BeforeBuildContext
   // { appDir, electronVersion, platform, arch }
   console.log("Building for:", context.platform.name, context.arch)
-  // return false to skip dependency install
+  return true
 }
+```
+
+Return `false` only if the app needs no `node_modules` (for example, because its dependencies are bundled) or if you copy them yourself. A pattern such as `node_modules/**` does not bring them back; a file set does, and copies the whole directory, development dependencies included:
+
+```yaml
+fileOptions:
+  files:
+    - "**/*"
+    - from: node_modules
+      to: node_modules
 ```
 
 ### `beforePack`
@@ -110,6 +131,8 @@ Runs after the app is fully packaged but before code signing. This is the ideal 
 - Modifying the app bundle structure
 - Adding files that should not be ASAR-archived
 - Running post-processing on the packaged app
+
+Don't change `app.asar` here: on macOS and Windows, electron-builder has already computed its integrity hash, and with the `enableEmbeddedAsarIntegrityValidation` [fuse](/docs/tutorials/adding-electron-fuses) the app then fails to start. Change the source files in `beforePack` instead.
 
 ```js
 afterPack: async (context) => {
@@ -146,7 +169,7 @@ Runs when an individual artifact (e.g., a DMG, an NSIS installer) starts being b
 ```js
 artifactBuildStarted: async (context) => {
   // context: ArtifactBuildStarted
-  // { targetPresentableName, file, safeArtifactName, packager, arch }
+  // { targetPresentableName, file, arch }
   console.log("Building artifact:", context.targetPresentableName)
 }
 ```
@@ -158,8 +181,8 @@ Runs when an individual artifact finishes building.
 ```js
 artifactBuildCompleted: async (context) => {
   // context: ArtifactCreated
-  // { file, safeArtifactName, target, packager, publishConfig, isWriteUpdateInfo, updateInfo, sha2, sha512, artifactName, arch }
-  console.log("Built:", context.file, "SHA512:", context.sha512)
+  // { file, arch, target, packager, safeArtifactName, publishConfig, isWriteUpdateInfo, updateInfo }
+  console.log("Built:", context.file)
 }
 ```
 
@@ -172,15 +195,20 @@ afterAllArtifactBuild: async (buildResult) => {
   // buildResult: BuildResult
   // { outDir, artifactPaths, platformToTargets, configuration }
 
-  // Example: upload debug symbols to Sentry
-  for (const artifactPath of buildResult.artifactPaths) {
-    if (artifactPath.endsWith('.dSYM') || artifactPath.endsWith('.pdb')) {
-      await uploadSymbols(artifactPath)
-    }
-  }
+  const { createHash } = require("crypto")
+  const fs = require("fs")
+  const path = require("path")
+
+  // Example: write the checksums of the artifacts to a file
+  const lines = buildResult.artifactPaths.map(file => {
+    const hash = createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+    return `${hash}  ${path.basename(file)}\n`
+  })
+  const checksumFile = path.join(buildResult.outDir, "SHA256SUMS.txt")
+  fs.writeFileSync(checksumFile, lines.join(""))
 
   // Return additional files to publish
-  return ["/path/to/additional-artifact.zip"]
+  return [checksumFile]
 }
 ```
 
@@ -235,16 +263,19 @@ pkgDistributionCreated: async (distributionPath) => {
 
 ### `onNodeModuleFile`
 
-Called for each file in `node_modules` during packaging. Return `true` to force-include, `false` to force-exclude, or `undefined`/`void` to use default behavior.
+Called for each file and directory in `node_modules` during packaging. Return `true` to keep one that is excluded by default, such as a `README.md` or `.d.ts` file. This works only if `fileOptions.files` is set, for example to `["**/*"]`. Any other result, also `false`, applies the default rules.
 
 ```js
+fileOptions: {
+  files: ["**/*"]
+},
 onNodeModuleFile: async (filePath) => {
-  // Exclude test files from all node_modules
-  if (filePath.includes("__tests__") || filePath.endsWith(".test.js")) {
-    return false
-  }
+  // Keep the type definitions
+  return filePath.endsWith(".d.ts")
 }
 ```
+
+To exclude files, use a pattern in `fileOptions.files`, such as `"!**/node_modules/**/*.test.js"`.
 
 ## Common Hook Patterns
 
@@ -272,7 +303,7 @@ afterPack: async (context) => {
 
 ### Custom Code Signing
 
-```js
+```yaml
 mac:
   sign: "./scripts/sign.js"
 ```
@@ -280,22 +311,24 @@ mac:
 ```js
 // scripts/sign.js
 exports.default = async function(configuration) {
-  // configuration: CustomMacSign
-  // { path, packager, entitlements, ... }
+  // configuration: SignOptions of @electron/osx-sign
+  // { app, identity, platform, ... }
+  if (configuration.identity == null) {
+    throw new Error("No signing identity found")
+  }
   const { execSync } = require("child_process")
-  execSync(`codesign --deep --sign "${configuration.identity}" "${configuration.path}"`)
+  execSync(`codesign --force --deep --sign "${configuration.identity}" "${configuration.app}"`)
 }
 ```
 
 ### Uploading Symbols to Sentry
 
+`artifactPaths` in `afterAllArtifactBuild` lists the built artifacts, not debug symbols. Upload the symbols of a native module from its build directory, after it was rebuilt for the architecture:
+
 ```js
-afterAllArtifactBuild: async (buildResult) => {
+afterPack: async () => {
   const { execSync } = require("child_process")
-  const dsymPaths = buildResult.artifactPaths.filter(p => p.endsWith(".dSYM"))
-  for (const dsym of dsymPaths) {
-    execSync(`sentry-cli upload-dif ${dsym}`)
-  }
+  execSync("sentry-cli debug-files upload node_modules/my-native-module/build/Release", { stdio: "inherit" })
 }
 ```
 
