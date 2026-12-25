@@ -355,14 +355,9 @@ A pattern that names an excluded extension includes only the files it matches: `
 
 ## Troubleshooting
 
-**File is missing from packaged app:** Check if the file is being excluded by a pattern. Run `DEBUG=electron-builder electron-builder build` to see detailed file collection output.
+**File is missing from packaged app:** List the archive and read the resolved patterns, see ["ENOENT: no such file or directory" at runtime](./troubleshooting.md#asar-and-file-packaging).
 
-**Native module crashes at runtime:** The module likely needs to be outside the ASAR archive. Add it to `asar.unpack`:
-```yaml
-asar:
-  unpack:
-    - "node_modules/better-sqlite3/**"
-```
+**Native module crashes at runtime:** [Smart unpack](#smart-unpack) already unpacks it, so check first that it was built for the packaged Electron version, platform and architecture. See [Troubleshooting](./troubleshooting.md#asar-and-file-packaging).
 
 **App directory is too large:** Profile what's included by examining the app bundle after building. Common culprits: source maps (`*.map`), TypeScript source files (`*.ts`), and large test fixtures.
 

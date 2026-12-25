@@ -29,8 +29,4 @@ Set [`autoUpdater.crossOriginHeaders`](../features/auto-update.md#crossoriginhea
 
 ## 3. Bump the version and test
 
-Update the `version` field in `package.json` to a higher number than the installed app, then install the previously built app and launch it. The updater should detect and apply the update from your local Minio bucket. Logs are written to:
-
-- **Windows:** `%AppData%\Roaming\<appname>\log.log`
-- **macOS:** `~/Library/Logs/<appname>/main.log`
-- **Linux:** `~/.config/<appname>/log.log`
+Update the `version` field in `package.json` to a higher number than the installed app, then install the previously built app and launch it. The updater should detect and apply the update from your local Minio bucket. electron-updater writes no log file by itself: to get one, set a logger as described in [Debugging](../features/auto-update.md#debugging).

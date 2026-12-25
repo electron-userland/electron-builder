@@ -206,7 +206,13 @@ codesign --verify --deep --strict --verbose=2 dist/mac/MyApp.app
 : Your Developer ID certificate is not in the system keychain or hasn't been trusted. On CI, ensure the keychain setup step completed correctly and that you ran `security set-key-partition-list`.
 
 **Notarization hangs indefinitely**
-: Apple's notarization service may be slow. electron-builder polls for completion. If it consistently times out, check your network connection and Apple's [developer system status](https://developer.apple.com/system-status/).
+: electron-builder waits until Apple has processed the upload. Apple says that this takes [less than 15 minutes for 98 percent of software](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow), but the first submission of a new account has been [reported to take more than a day](https://github.com/electron-userland/electron-builder/issues/9638). Look at the submission before you start another build, which uploads the app again. With an API key, where `--key` is the path of the `.p8` file:
+```bash
+xcrun notarytool history --key AuthKey_KEYID.p8 --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+# the result, once the status is no longer "In Progress"
+xcrun notarytool log SUBMISSION_ID --key AuthKey_KEYID.p8 --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER"
+```
+If it is "In Progress", wait, and check Apple's [system status](https://developer.apple.com/system-status/). Notarize a first build well before your release day, give the CI job a time limit that leaves room for it, and set `mac.notarize: false` for test builds that you don't distribute.
 
 **"Package Invalid: the binary is not signed with a valid Developer ID certificate"**
 : You used a Mac App Store certificate for direct distribution, or vice versa. Direct distribution requires a "Developer ID Application" certificate, not "Apple Distribution."
