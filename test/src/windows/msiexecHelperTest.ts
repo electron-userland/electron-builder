@@ -12,6 +12,7 @@ import {
   parseScheduledTaskResult,
   parseWindowsSession,
   readMsiLogTail,
+  replacementAtRestart,
   runMsiexec,
   uninstallMsiProducts,
   windowsCommandLine,
@@ -132,6 +133,14 @@ describe("pending file renames", () => {
         ]
       )
     ).toEqual([])
+  })
+
+  test("replacementAtRestart follows the last operation on the file", () => {
+    const deleted = { from: dll, to: null }
+    const replaced = { from: rollback, to: dll.toUpperCase() }
+    expect(replacementAtRestart(dll, [deleted, replaced])).toBe(rollback)
+    expect(replacementAtRestart(dll, [replaced, deleted])).toBeNull()
+    expect(replacementAtRestart(dll, [{ from: rollback, to: null }])).toBeNull()
   })
 
   test("only the operations added since an earlier query count, also a repeated one", () => {

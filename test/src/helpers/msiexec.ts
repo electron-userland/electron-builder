@@ -297,13 +297,22 @@ export function addedFileRenames(before: ReadonlyArray<PendingFileRename>, after
   })
 }
 
+/** The last operation of `renames` on `file`, which decides what is there after the next start of Windows. */
+function lastRename(file: string, renames: ReadonlyArray<PendingFileRename>): { readonly from: string; readonly replaces: boolean } | null {
+  const isFile = (name: string | null) => name?.toLowerCase() === file.toLowerCase()
+  const last = renames.findLast(it => isFile(it.from) || isFile(it.to))
+  return last == null ? null : { from: last.from, replaces: isFile(last.to) }
+}
+
 /** The files of `files` that are gone after the next start of Windows: the last operation of `renames` on them takes them away. */
 export function filesLostAtRestart(files: ReadonlyArray<string>, renames: ReadonlyArray<PendingFileRename>): Array<string> {
-  return files.filter(file => {
-    const isFile = (name: string | null) => name?.toLowerCase() === file.toLowerCase()
-    const last = renames.findLast(it => isFile(it.from) || isFile(it.to))
-    return last != null && !isFile(last.to)
-  })
+  return files.filter(file => lastRename(file, renames)?.replaces === false)
+}
+
+/** The file that takes the place of `file` at the next start of Windows, null if none does. */
+export function replacementAtRestart(file: string, renames: ReadonlyArray<PendingFileRename>): string | null {
+  const last = lastRename(file, renames)
+  return last?.replaces === true ? last.from : null
 }
 
 const QUERY_PENDING_FILE_RENAMES_SCRIPT = [

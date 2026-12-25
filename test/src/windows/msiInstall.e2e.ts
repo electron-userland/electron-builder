@@ -28,6 +28,7 @@ import {
   queryPendingFileRenames,
   queryWindowsSession,
   readMsiLogFileLines,
+  replacementAtRestart,
   runMsiexec,
   uninstallMsiProducts,
   WindowsSession,
@@ -254,6 +255,8 @@ async function withCleanMachine(tmpDir: TmpDir, product: MsiProduct, run: () => 
     await run()
   } finally {
     await uninstallMsiProducts(product.productName, logDir, account)
+    // an uninstall leaves the files that wait for a restart of Windows, and the next test expects only its own
+    await rm((product.perMachine ? perMachineLayout(product) : perUserLayout(product)).installDir, { recursive: true, force: true })
   }
 }
 
@@ -601,8 +604,9 @@ describe.heavy.ifWindows("msi install", () => {
   )
 
   // How a managed device gets an update: SYSTEM upgrades (session 0) while the app runs in the session of a user, whom nobody asks to
-  // close it. Whether Windows Installer closes the app or replaces files that are in use is not asserted, but reported: either way the
-  // user must have a complete new version that starts, now and after the restart that 3010 asks for. /qn is /q.
+  // close it. The app usually keeps running, because the Restart Manager of a SYSTEM installation does not reach the session of the user:
+  // msiexec exits with 3010 and a file in use (app.asar) is replaced at the next restart. Whether the app survives is not asserted, but
+  // reported: either way the app must start, and every file must be there, now or after the restart that 3010 asks for. /qn is /q.
   // The app runs in the session of the test process. If that is session 0 too, the test still checks an upgrade over a running app, but
   // not one across sessions; the report says which of the two it was.
   test("SYSTEM: upgrade while the app is running in a user session installs every file", options, ({ expect, tmpDir }) =>
@@ -642,14 +646,19 @@ describe.heavy.ifWindows("msi install", () => {
         console.log(report)
 
         expect([0, 3010], `${report}\n${await describeMsiexecResult(upgrade)}`).toContain(upgrade.code)
-        // a file of the old version that is in use may stay until the restart, so only the files of the build are asserted
-        expect({ missing: diff.missing, changed: diff.changed }, report).toEqual({ missing: [], changed: [] })
+        // a file of the old version that is in use may stay until the restart, but only if the file of the build then takes its place
+        const outdated = diff.changed.filter(it => {
+          const replacement = upgrade.code === 3010 ? replacementAtRestart(path.join(layout.installDir, it), pendingRenames) : null
+          return replacement == null || installed.get(path.relative(layout.installDir, replacement).split(path.sep).join("/")) !== newMsi.files.get(it)
+        })
+        expect({ missing: diff.missing, outdated }, report).toEqual({ missing: [], outdated: [] })
         const newFiles = [...newMsi.files.keys()].map(it => path.join(layout.installDir, it))
         expect(filesLostAtRestart(newFiles, pendingRenames), report).toEqual([])
         expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
 
         await killApp(PER_MACHINE)
-        expect((await startApp(tmpDir, layout.exe)).version).toBe("1.0.1")
+        // the version comes from app.asar
+        expect((await startApp(tmpDir, layout.exe)).version).toBe(diff.changed.includes(ASAR) ? "1.0.0" : "1.0.1")
       } finally {
         // the uninstall that follows must not find the app running; a failure here must not replace the error of the test
         await killApp(PER_MACHINE).catch((error: any) => console.warn(error.message))
