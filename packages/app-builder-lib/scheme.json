@@ -105,7 +105,7 @@
           "description": "The executable parameters. Pass to executableName"
         },
         "license": {
-          "description": "The path to EULA license file. Defaults to `license.txt` or `eula.txt` (or uppercase variants). Only plain text is supported.",
+          "description": "The path to the EULA license file, `.txt` or `.html`. Defaults to `license` or `eula` with one of these extensions (or uppercase variants) in the build resources directory. See [License Agreement](https://www.electron.build/docs/appimage#license-agreement-eula) for when it is shown.",
           "type": [
             "null",
             "string"
@@ -727,21 +727,21 @@
       "additionalProperties": false,
       "properties": {
         "afterInstall": {
-          "description": "File path to script to be passed to FPM for `--after-install` arg.",
+          "description": "The path to the after-install script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which links the command in `/usr/bin` and sets up Chromium's sandbox: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "afterRemove": {
-          "description": "File path to script to be passed to FPM for `--after-remove` arg.",
+          "description": "The path to the after-remove script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which removes what the after-install script created: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "appArmorProfile": {
-          "description": "File path to custom AppArmor profile (Ubuntu 24+)",
+          "description": "The path to an AppArmor profile (Ubuntu 24+), relative to the project directory. It replaces the [default profile](https://www.electron.build/docs/linux#apparmor-profile-ubuntu-24), which allows the user namespaces that Chromium's sandbox needs.",
           "type": [
             "null",
             "string"
@@ -3160,7 +3160,7 @@
             }
           ],
           "default": "AppImage",
-          "description": "Target package type: list of `AppImage`, `flatpak`, `snap`, `deb`, `rpm`, `freebsd`, `pacman`, `p5p`, `apk`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.\n\nelectron-builder [docker image](https://www.electron.build/docs/features/multi-platform-build#docker) can be used to build Linux targets on any platform.\n\nPlease [do not put an AppImage into another archive](https://github.com/probonopd/AppImageKit/wiki/Creating-AppImages#common-mistake) like a .zip or .tar.gz."
+          "description": "Target package type: list of `AppImage`, `flatpak`, `snap`, `deb`, `rpm`, `freebsd`, `pacman`, `p5p`, `apk`, `sh`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.\n\nelectron-builder [docker image](https://www.electron.build/docs/features/multi-platform-build#docker) can be used to build Linux targets on any platform.\n\nPlease [do not put an AppImage into another archive](https://github.com/probonopd/AppImageKit/wiki/Creating-AppImages#common-mistake) like a .zip or .tar.gz."
         },
         "updateManifest": {
           "anyOf": [
@@ -3219,21 +3219,21 @@
       "additionalProperties": false,
       "properties": {
         "afterInstall": {
-          "description": "File path to script to be passed to FPM for `--after-install` arg.",
+          "description": "The path to the after-install script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which links the command in `/usr/bin` and sets up Chromium's sandbox: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "afterRemove": {
-          "description": "File path to script to be passed to FPM for `--after-remove` arg.",
+          "description": "The path to the after-remove script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which removes what the after-install script created: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "appArmorProfile": {
-          "description": "File path to custom AppArmor profile (Ubuntu 24+)",
+          "description": "The path to an AppArmor profile (Ubuntu 24+), relative to the project directory. It replaces the [default profile](https://www.electron.build/docs/linux#apparmor-profile-ubuntu-24), which allows the user namespaces that Chromium's sandbox needs.",
           "type": [
             "null",
             "string"
@@ -6066,21 +6066,21 @@
       "additionalProperties": false,
       "properties": {
         "afterInstall": {
-          "description": "File path to script to be passed to FPM for `--after-install` arg.",
+          "description": "The path to the after-install script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which links the command in `/usr/bin` and sets up Chromium's sandbox: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "afterRemove": {
-          "description": "File path to script to be passed to FPM for `--after-remove` arg.",
+          "description": "The path to the after-remove script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which removes what the after-install script created: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "appArmorProfile": {
-          "description": "File path to custom AppArmor profile (Ubuntu 24+)",
+          "description": "The path to an AppArmor profile (Ubuntu 24+), relative to the project directory. It replaces the [default profile](https://www.electron.build/docs/linux#apparmor-profile-ubuntu-24), which allows the user namespaces that Chromium's sandbox needs.",
           "type": [
             "null",
             "string"
@@ -7002,21 +7002,21 @@
       "additionalProperties": false,
       "properties": {
         "afterInstall": {
-          "description": "File path to script to be passed to FPM for `--after-install` arg.",
+          "description": "The path to the after-install script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which links the command in `/usr/bin` and sets up Chromium's sandbox: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "afterRemove": {
-          "description": "File path to script to be passed to FPM for `--after-remove` arg.",
+          "description": "The path to the after-remove script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which removes what the after-install script created: start from a copy of it.",
           "type": [
             "null",
             "string"
           ]
         },
         "appArmorProfile": {
-          "description": "File path to custom AppArmor profile (Ubuntu 24+)",
+          "description": "The path to an AppArmor profile (Ubuntu 24+), relative to the project directory. It replaces the [default profile](https://www.electron.build/docs/linux#apparmor-profile-ubuntu-24), which allows the user namespaces that Chromium's sandbox needs.",
           "type": [
             "null",
             "string"
@@ -10505,7 +10505,7 @@
           "type": "null"
         }
       ],
-      "description": "FreeBSD `pkg` package options.\n\nProduces a `.pkg` archive for the FreeBSD package manager."
+      "description": "FreeBSD `pkg` package options.\n\nProduces a `.freebsd` archive in the format of the FreeBSD package manager. It contains the Linux build of Electron unless `electronDist` points at another one."
     },
     "generateUpdatesFilesForAllChannels": {
       "default": false,
@@ -10700,7 +10700,7 @@
           "type": "null"
         }
       ],
-      "description": "Solaris IPS package options.\n\nProduces a `.p5p` archive for the Solaris Image Packaging System (`pkg`)."
+      "description": "Solaris IPS package options.\n\nProduces a `.p5p` archive for the Solaris Image Packaging System (`pkg`). It contains the Linux build of Electron, and the build needs `pkgsend` on the host."
     },
     "pacman": {
       "anyOf": [
@@ -10851,7 +10851,7 @@
           "type": "null"
         }
       ],
-      "description": "Snapcraft configuration.\n\nSelects the snapcraft base and provides per-core options:\n- `base: \"core18\" | \"core20\" | \"core22\"` — legacy bases; still functional but not recommended\n  for new apps.\n- `base: \"core24\"` — modern base with the GNOME extension (recommended, requires Electron 25+).\n- `base: \"custom\"` — pass an existing `snapcraft.yaml` through unchanged; no plugs, extensions,\n  or desktop files are injected."
+      "description": "Snapcraft configuration. Without it, electron-builder builds a `core20` snap.\n\nSelects the snapcraft base and provides per-core options:\n- `base: \"core18\" | \"core20\" | \"core22\"` — legacy bases; still functional but not recommended\n  for new apps.\n- `base: \"core24\"` — modern base with the GNOME extension (recommended, requires Electron 25+).\n- `base: \"custom\"` — pass an existing `snapcraft.yaml` through unchanged; no plugs, extensions,\n  or desktop files are injected."
     },
     "squirrelWindows": {
       "anyOf": [

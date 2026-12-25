@@ -137,10 +137,10 @@ Standard consumer distribution?
 | `rpm` | `.rpm` | Fedora, RHEL, openSUSE | No | RPM-based |
 | `snap` | Snap package | Ubuntu-primary, Store distribution | Yes | Any (snapd) |
 | `flatpak` | Flatpak bundle | Cross-distro sandboxed | Yes | Any (flatpak) |
-| `pacman` | `.pkg.tar.zst` | Arch Linux, Manjaro | No | Arch-based |
-| `apk` | `.apk` | Alpine Linux, Docker | No | Alpine |
-| `freebsd` | `.pkg` | FreeBSD | No | FreeBSD |
-| `p5p` | IPS package | Solaris / illumos | No | Solaris-based |
+| `pacman` | `.pacman` | Arch Linux, Manjaro | No | Arch-based |
+| `apk` | `.apk` | Alpine Linux, with a musl build of Electron | No | Alpine |
+| `freebsd` | `.freebsd` | Packaging only: wraps the Linux app | No | FreeBSD |
+| `p5p` | `.p5p` | Packaging only: wraps the Linux app | No | Solaris-based |
 | `zip`, `tar.gz` | Archive | CDN / custom deployment | No | Universal |
 
 ### When to Use Each Linux Target
@@ -177,8 +177,8 @@ Standard consumer distribution?
 - Beta status — test thoroughly
 - See [Linux Configuration → Pacman](linux.md#pacman-package-pacman)
 
-**APK** — use for Alpine Linux or Docker container base images.
-- Alpine uses musl libc; some native modules need recompilation
+**APK** — use for Alpine Linux, only with your own musl build of Electron.
+- The official Electron builds need glibc and do not start on Alpine
 - See [Linux Configuration → Alpine APK](linux.md#alpine-apk-package-apk)
 
 ### Linux Decision Tree
@@ -202,8 +202,8 @@ Fedora/RHEL/openSUSE dnf repository?
 Arch Linux?
   → Pacman (beta)
 
-Alpine / Docker?
-  → APK
+Alpine?
+  → APK, with a musl build of Electron
 ```
 
 ---

@@ -18,9 +18,10 @@ electron-builder supports a wide range of Linux package formats. Choose based on
 | `snap` | Snap package | Ubuntu-primary | Any (snapd required) |
 | `flatpak` | Flatpak | Cross-distro sandboxed | Any (flatpak required) |
 | `pacman` | Arch package | Arch Linux, Manjaro | Arch-based |
-| `apk` | Alpine package | Alpine Linux, containers | Alpine |
-| `freebsd` | FreeBSD pkg | FreeBSD | FreeBSD |
-| `p5p` | Solaris IPS | Solaris, illumos | Solaris-based |
+| `apk` | Alpine package | Alpine Linux, [with a musl build of Electron](#alpine-apk-package-apk) | Alpine |
+| `freebsd` | FreeBSD pkg | [Packaging only](#freebsd-package-freebsd), wraps the Linux app | FreeBSD |
+| `p5p` | Solaris IPS | [Packaging only](#solaris-package-p5p), wraps the Linux app | Solaris-based |
+| `sh` | Self-extracting script | [Prefer a tar archive](#self-extracting-script-sh) | Universal |
 | `zip`, `7z`, `tar.*` | Archive | Custom CDN distribution | Universal |
 | `dir` | Directory | Development/debugging | N/A |
 
@@ -126,38 +127,56 @@ Files must be named `NxN.png` (e.g., `256x256.png`, `512x512.png`). If not speci
 
 Recommended sizes: 16, 24, 32, 48, 64, 96, 128, 256, 512 pixels.
 
+## What a Package Installs {#installed-files}
+
+`deb`, `rpm` and `pacman` packages install these files, here for the product name `My App` and the executable name `my-app`:
+
+| Path | Content |
+|---|---|
+| `/opt/My App/` | the app |
+| `/opt/My App/my-app-launcher` | the script the menu entry starts, which adds `executableArgs` |
+| `/usr/bin/my-app` | the command, a link to `/opt/My App/my-app` |
+| `/usr/share/applications/my-app.desktop` | the menu entry, named after [`desktopName`](#window-association-desktopname) if set |
+| `/usr/share/icons/hicolor/<size>/apps/my-app.png` | the icons |
+| `/usr/share/mime/packages/my-app.xml` | the MIME types, with `fileAssociations` that set a `mimeType` |
+| `/etc/apparmor.d/my-app` | the [AppArmor profile](#apparmor-profile-ubuntu-24), where AppArmor supports it |
+
+The command in `/usr/bin` starts the app directly, without `executableArgs`. The [after-install script](#maintainer-scripts) creates it and the AppArmor profile.
+
+Install and remove a package with the package manager, which also installs the dependencies (`dpkg -i` and `rpm -i` do not):
+
+| | Install | Remove |
+|---|---|---|
+| Debian, Ubuntu | `sudo apt install ./my-app_1.0.0_amd64.deb` | `sudo apt remove my-app` |
+| Fedora, RHEL | `sudo dnf install ./my-app-1.0.0.x86_64.rpm` | `sudo dnf remove my-app` |
+| Arch Linux | `sudo pacman -U ./my-app-1.0.0.pacman` | `sudo pacman -R my-app` |
+
+The package name is `packageName`, by default the `name` in `package.json` (for a scoped name, the product name; a deb writes it in lower case, with `-` for spaces). Removing the package keeps the data the app wrote to each user's home directory, by default in `~/.config/<app name>` ([`userData`](https://www.electronjs.org/docs/latest/api/app#appgetpathname)).
+
+## Dependencies (`depends`) {#dependencies}
+
+`deb`, `rpm` and `pacman` packages depend on the libraries a typical Electron app needs. A `depends` list replaces these defaults; to add to them, start the list with `"default"`:
+
+```yaml
+deb:
+  depends:
+    - default
+    - my-extra-lib
+```
+
+The defaults are in the option tables for [`deb`](#debian-package-options) and [the other targets](#linuxtargetspecificoptions-apk-freebsd-pacman-p5p-and-rpm-options). `apk`, `freebsd` and `p5p` have none.
+
 ## Debian Package (`deb`)
 
 The `deb` target creates a `.deb` package installable via `apt` on Debian, Ubuntu, Mint, and other Debian-based distributions.
 
 ```yaml
 deb:
-  depends:
-    - libgtk-3-0
-    - libnotify4
-    - libnss3
-    - libxss1
-    - libxtst6
-    - xdg-utils
-    - libatspi2.0-0
-    - libuuid1
-    - libsecret-1-0
   recommends:
-    - libappindicator3-1    # system tray support
+    - libappindicator3-1     # system tray support (the default)
   packageCategory: utils
   priority: optional
 ```
-
-**Common `depends` packages for Electron apps:**
-- `libgtk-3-0` — GTK3 (required)
-- `libnotify4` — desktop notifications
-- `libnss3` — NSS (Chromium networking)
-- `libxss1` — screen saver extension
-- `libxtst6` — X test extension
-- `xdg-utils` — desktop integration utilities
-- `libatspi2.0-0` — accessibility
-- `libuuid1` — UUID support
-- `libsecret-1-0` — keychain/Secret Service
 
 **Priority values:** `required`, `important`, `standard`, `optional` (use `optional` for most apps)
 
@@ -167,21 +186,23 @@ The `rpm` target creates a `.rpm` package for Fedora, RHEL, CentOS, openSUSE, an
 
 ```yaml
 rpm:
-  depends:
-    - libXScrnSaver
-    - libnotify
-    - libappindicator
-    - nss
-    - gtk3
   compression: xz     # gz | bzip2 | xz | lzo (default: xz)
   packageCategory: Applications/Internet
 ```
 
-**Common `depends` for Electron on RPM systems:**
-- `gtk3` — GTK3
-- `libnotify` — notifications
-- `libXScrnSaver` — screen saver
-- `nss` — networking
+**RHEL 10:** the default dependency `libXScrnSaver` is not in its repositories, so installing the package fails with `nothing provides libXScrnSaver` ([#9352](https://github.com/electron-userland/electron-builder/issues/9352)). List the other defaults instead:
+
+```yaml
+rpm:
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - (libXtst or libXtst6)
+    - xdg-utils
+    - at-spi2-core
+    - (libuuid or libuuid1)
+```
 
 **Build-id links and package format:** RPMs are built without `/usr/lib/.build-id` links and with the v4 package format, so the output is the same whichever `rpm` version is installed on the build host. Without this, rpm 4.x adds a build-id link for every bundled ELF file, and two apps that ship the same Electron binaries conflict on install. To restore the links, override the define through `fpm` (user args come last, so they win):
 
@@ -193,7 +214,7 @@ rpm:
 
 **`rpmbuild`:** fpm runs the `rpmbuild` (rpm 6.1.0) from the [`toolsets.archive`](./toolsets.md) toolset on Linux x64 and arm64 and macOS arm64, so those hosts need no `rpm` package. On Intel macOS and 32-bit Linux the toolset has no `rpmbuild`: install one (`brew install rpm`, `apt-get install rpm`) and fpm uses the host `rpmbuild` on `PATH`.
 
-**After-install/after-remove scripts:**
+**After-install/after-remove scripts** replace the default ones, see [Maintainer Scripts](#maintainer-scripts):
 
 ```yaml
 rpm:
@@ -211,52 +232,52 @@ electron-builder interpolates variables into maintainer scripts (`afterInstall` 
 The `pacman` target is in beta. Test thoroughly before distributing.
 :::
 
-Creates a `.pkg.tar.zst` package for Arch Linux and Arch-based distributions (Manjaro, EndeavourOS, etc.):
+Creates a `.pacman` package for Arch Linux and Arch-based distributions (Manjaro, EndeavourOS, etc.):
 
 ```yaml
 pacman:
   depends:
-    - gtk3
-    - libnotify
-    - nss
-    - libxss
-    - libxtst
-    - xdg-utils
-    - at-spi2-core
+    - default
     - libsecret
 ```
 
 ## Alpine APK Package (`apk`)
 
-Creates an `.apk` package for Alpine Linux, commonly used in Docker containers:
+:::warning[Needs a musl build of Electron]
+Alpine uses musl libc, and the official Electron builds need glibc: an app built from them does not start (`Error relocating …: symbol not found`, [#8998](https://github.com/electron-userland/electron-builder/issues/8998)). Point [`electronDist`](features/hooks.md#electrondist) at a build of Electron for musl, and build native modules for musl as well. The target is not covered by electron-builder's tests.
+:::
 
 ```yaml
+electronDist: ./electron-musl    # directory with the unpacked musl build
 apk:
   depends:
+    - bash          # the default after-install and after-remove scripts need it
     - gtk+3.0
     - libnotify
     - nss
 ```
 
-:::note[musl libc]
-Alpine uses musl libc rather than glibc. Electron bundles its own copy of glibc-dependent libraries, but some native modules may not be compatible with Alpine without recompilation.
-:::
-
 ## FreeBSD Package (`freebsd`)
 
-Creates a `.pkg` package (not to be confused with macOS PKG) for FreeBSD systems:
+Creates a `.freebsd` file in the FreeBSD `pkg` format. Electron has no official FreeBSD build, and electron-builder packages the Linux one: point [`electronDist`](features/hooks.md#electrondist) at a FreeBSD build for a native app. The package is marked for FreeBSD 13; set another version through `fpm`:
 
 ```yaml
 freebsd:
-  depends:
-    - gtk3
-    - libnotify
-    - nss
+  fpm:
+    - "--freebsd-osversion=14"
 ```
+
+## Solaris Package (`p5p`)
+
+Packages the Linux app in the Solaris IPS format. The build needs the `pkgsend` command of Solaris and illumos and fails on a host without it (`Need executable 'pkgsend' to convert dir to p5p`).
+
+## Self-Extracting Script (`sh`)
+
+Not recommended: use an AppImage or a `tar.gz` where no package fits. The script has no uninstaller, dependencies or auto-update, and by default unpacks into a new `/<date and time>` directory, where the menu entry and the command do not find the app. It also saves the environment variables it runs with, secrets included, in the world-readable `/.install-metadata`. The next install reads that file as shell code and can fail on its content.
 
 ## FPM Passthrough Options
 
-The DEB, RPM, Pacman, APK, FreeBSD, and P5P targets are built using [FPM](https://github.com/jordansissel/fpm) internally. Pass additional FPM command-line arguments:
+The DEB, RPM, Pacman, APK, FreeBSD, P5P and `sh` targets are built using [FPM](https://github.com/jordansissel/fpm) internally. Pass additional FPM command-line arguments:
 
 ```yaml
 deb:
@@ -265,16 +286,51 @@ deb:
     - "--deb-no-default-config-files"
 ```
 
-## AppArmor Profile (Ubuntu 24+)
+## Maintainer Scripts (`afterInstall`, `afterRemove`) {#maintainer-scripts}
 
-Ubuntu 24.04 introduced mandatory AppArmor profiles for application sandboxing. Specify a custom profile:
+The default scripts, [`after-install.tpl`](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/templates/linux/after-install.tpl) and [`after-remove.tpl`](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/templates/linux/after-remove.tpl), run as root. After the install:
+
+- link the command in `/usr/bin`, through `update-alternatives` where it exists;
+- make `chrome-sandbox` setuid root on systems without user namespaces, so that Chromium's sandbox starts;
+- update the MIME and desktop databases;
+- install and load the [AppArmor profile](#apparmor-profile-ubuntu-24).
+
+After the removal, the command and the AppArmor profile are removed.
+
+**A script of your own replaces the default one**, and nothing in this list happens unless your script does it. To extend a default script, copy it from `templates/linux` in the `app-builder-lib` package you build with, add your commands at the end, and compare the copy with the default when you upgrade electron-builder:
+
+```yaml
+deb:
+  afterInstall: build/after-install.sh
+  afterRemove: build/after-remove.sh
+```
+
+electron-builder replaces `${executable}`, `${sanitizedProductName}`, `${productFilename}` and the names of `linux` options in the script. Any other `${name}` made of letters fails the build (`Macro name is not defined`), so write shell variables as `$name`.
+
+- **deb and rpm also run the after-remove script on every upgrade**, so check its first argument before you delete user data: on a removal it is `remove` or `purge` for deb and `0` for rpm.
+- rpm runs the scripts with `/bin/sh`, whatever their first line says.
+- pacman runs the after-install script on the first install only, not on [upgrades](https://wiki.archlinux.org/title/PKGBUILD#install).
+
+For work that can run before the files are unpacked, keep the default scripts and add a before-install script through `fpm`. Its path is relative to the directory you run electron-builder in, and electron-builder replaces nothing in it:
+
+```yaml
+deb:
+  fpm:
+    - "--before-install=build/before-install.sh"
+```
+
+## AppArmor Profile (Ubuntu 24+) {#apparmor-profile-ubuntu-24}
+
+Ubuntu 23.10 and later [restrict unprivileged user namespaces](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces), which Chromium's sandbox uses, to apps whose AppArmor profile allows them. The fpm targets package such a [default profile](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/templates/linux/apparmor-profile.tpl), and the default after-install script installs it where AppArmor is enabled and supports it. It allows user namespaces and restricts nothing, so most apps need no profile of their own.
+
+`appArmorProfile` replaces it. Start from a copy of the default and keep the `userns` rule, or the sandbox cannot start:
 
 ```yaml
 deb:
   appArmorProfile: build/apparmor-profile
 ```
 
-Without a profile, the app may be restricted by Ubuntu's default profile. See the [AppArmor documentation](https://ubuntu.com/server/docs/how-to/security/apparmor/) for profile syntax.
+An AppImage or an archive (`zip`, `tar.gz`) installs no profile. An AppImage then [starts without the sandbox](appimage.md#default--static-runtime); for an app run from an archive, the user can [add a profile or set up the setuid sandbox](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
 
 ## Base Linux Configuration
 

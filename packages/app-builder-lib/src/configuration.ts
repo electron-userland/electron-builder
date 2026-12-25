@@ -247,7 +247,7 @@ export interface CommonConfiguration {
    */
   readonly deb?: DebOptions | null
   /**
-   * Snapcraft configuration.
+   * Snapcraft configuration. Without it, electron-builder builds a `core20` snap.
    *
    * Selects the snapcraft base and provides per-core options:
    * - `base: "core18" | "core20" | "core22"` — legacy bases; still functional but not recommended
@@ -304,13 +304,13 @@ export interface CommonConfiguration {
   /**
    * FreeBSD `pkg` package options.
    *
-   * Produces a `.pkg` archive for the FreeBSD package manager.
+   * Produces a `.freebsd` archive in the format of the FreeBSD package manager. It contains the Linux build of Electron unless `electronDist` points at another one.
    */
   readonly freebsd?: LinuxTargetSpecificOptions | null
   /**
    * Solaris IPS package options.
    *
-   * Produces a `.p5p` archive for the Solaris Image Packaging System (`pkg`).
+   * Produces a `.p5p` archive for the Solaris Image Packaging System (`pkg`). It contains the Linux build of Electron, and the build needs `pkgsend` on the host.
    */
   readonly p5p?: LinuxTargetSpecificOptions | null
   /**

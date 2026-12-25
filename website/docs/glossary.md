@@ -89,7 +89,7 @@ Quick reference for terms used throughout the electron-builder documentation.
 ## I
 
 **IDP (Installer Data Package / P5P)**
-: Solaris IPS (Image Packaging System) package format. electron-builder's `p5p` target produces packages for Solaris and illumos-based distributions.
+: Solaris IPS (Image Packaging System) package format. electron-builder's `p5p` target [wraps the Linux app](linux.md#solaris-package-p5p) in this format.
 
 ---
 
