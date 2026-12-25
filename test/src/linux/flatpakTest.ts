@@ -144,6 +144,7 @@ describe.ifNotWindows("flatpak", { concurrent: false }, () => {
       flatpakBuilderArgs: [],
       buildExportArgs: [],
       buildBundleArgs: [],
+      hasMetainfo: false,
     })
     expect(path.isAbsolute(options.artifactPath)).toBe(true)
     // a scratch directory of its own, outside of the output and stage directories
