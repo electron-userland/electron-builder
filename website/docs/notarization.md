@@ -128,7 +128,7 @@ Leave `build/entitlements.mac.inherit.plist` absent unless you truly need it. Wi
 | `com.apple.security.files.user-selected.read-write` | Read/write files the user selects |
 | `com.apple.security.files.downloads.read-write` | Read/write the Downloads folder |
 | `com.apple.security.device.camera` | Camera access |
-| `com.apple.security.device.audio-input` | Microphone access |
+| `com.apple.security.device.microphone` | Microphone access |
 | `com.apple.security.personal-information.location` | Location services |
 
 ## Notarization in GitHub Actions
