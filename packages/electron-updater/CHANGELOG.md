@@ -1,5 +1,24 @@
 ## 7.0.0-alpha.13
 
+## 7.0.0-alpha.18
+### Minor Changes
+
+- Feat(mac): tell before the download when the current user cannot replace the app bundle _[`#10739`](https://github.com/electron-userland/electron-builder/pull/10739) [`754daa4`](https://github.com/electron-userland/electron-builder/commit/754daa45c548cea2080792931aa1cfd9013d70c9)_
+
+  When the current user cannot write to the app bundle or its folder (an app installed by an MDM tool or an administrator, from a `pkg`, or any app in `/Applications` for a standard user), Squirrel.Mac asks for an administrator's name and password once the update is downloaded; a user who has none can only cancel, and the `error` does not say why.
+
+  - `MacUpdater.installAccess()` reports `writable`, `administrator-required` or `read-only-volume` for the running app, without downloading or changing anything, so a managed build can hide its update UI. The `SquirrelMacEnableDirectContentsWrite` user default is honoured from Electron 44 on, as in Squirrel.Mac; an ACL that denies `delete_child` is not detected.
+  - `MacUpdater.allowAdministratorPrompt = false` (defaults to `true`, the behavior so far) makes `downloadUpdate` reject with `ERR_UPDATER_MAC_INSTALL_NEEDS_ADMINISTRATOR` before anything is downloaded or handed to Squirrel.Mac, so the prompt is never shown. With the default, a warning is logged before the download.
+  - An app on a read-only volume (started from its disk image, or translocated by macOS) no longer downloads an update that Squirrel.Mac refuses to install: `downloadUpdate` rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` before the download. With `autoInstallEvent: "manual"` it resolved before and now rejects.
+  - An app reaches `installAccess()` and `allowAdministratorPrompt` on the exported `autoUpdater` through `autoUpdater instanceof MacUpdater`.
+
+  See https://www.electron.build/docs/features/auto-update#macos-install-access
+
+### Patch Changes
+
+- Fix(updater): the exported `autoUpdater` behaves like the updater it stands for: `instanceof`, the `in` operator, `Object.keys`, property descriptors and repeated reads of a method give the same results as on that updater; methods stay bound to the export, so `setInterval(autoUpdater.checkForUpdates, ms)` keeps working and a listener added with `autoUpdater.quitAndInstall` can be removed with it _[`#10795`](https://github.com/electron-userland/electron-builder/pull/10795) [`acc9f45`](https://github.com/electron-userland/electron-builder/commit/acc9f458ec821e5b8a563a0b8abc279de1e241d8)_
+- Fix(updater): electron-updater reads `stagingPercentage` from `latest*.yml` with `Number()`, so a fraction such as `12.5` is kept, and a string that `Number()` cannot read, such as `"10%"`, with `parseFloat`: the update rolls out to the percentage the string starts with, and a warning is logged. A value with no finite percentage in it, such as `"abc"`, a list or a mapping, offers the update to every user, with a warning _[`#10799`](https://github.com/electron-userland/electron-builder/pull/10799) [`94f5606`](https://github.com/electron-userland/electron-builder/commit/94f56067357d424dfcf6cb24d4eb773275a826dd)_
+
 ## 7.0.0-alpha.17
 ### Major Changes
 

@@ -1,5 +1,36 @@
 # app-builder-lib
 
+## 27.0.0-alpha.19
+### Major Changes
+
+- Fix(msi): fail an `arm64` `msi` or `msiWrapped` build with the legacy WiX bundle instead of building an x64 MSI (#10765) _[`#10774`](https://github.com/electron-userland/electron-builder/pull/10774) [`73cea80`](https://github.com/electron-userland/electron-builder/commit/73cea80c6b8863ab56263ec67cebf1fc4da8c297)_
+
+  BREAKING CHANGE: with `toolsets.wix: "0.0.0"` (the WiX 4.0.0.5512 preview, which has no arm64), an `arm64` MSI build now fails with an `InvalidConfigurationError` that names the toolset, instead of silently packaging the arm64 app in an x64 MSI. Remove the pin or set `toolsets.wix: "latest"` to build a native arm64 MSI with WiX 3.14.1, or build the MSI for x64 only. x64 and ia32 builds with the legacy bundle are unchanged. See https://www.electron.build/docs/migration/v27-build-changes#msi-arm64-requires-wix-3
+
+### Minor Changes
+
+- Feat(msi): remember the install directory across upgrades. The MSI writes the directory to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` per-machine, `HKCU` per-user; an upgrade searches both, `HKLM` first) and an upgrade that passes neither `INSTALLDIR` nor `APPLICATIONFOLDER` installs into it again (a first installation does not read it); before, such an upgrade moved the app back to the default directory. A property on the command line still wins. _[`#10746`](https://github.com/electron-userland/electron-builder/pull/10746) [`4d08fd3`](https://github.com/electron-userland/electron-builder/commit/4d08fd395850a7667e60bf7704082c3548f5d750)_
+
+### Patch Changes
+
+- Fix(mac): building a `mas` or `mas-dev` target leaves `mac.sign` and `mas.sign` unchanged, so the macOS app built next to it is signed with the `mac` signing options, and a `mas` app built after a `mas-dev` one with the `mas` ones; a custom signing function in `mac`, `mas` or `masDev` replaces the `sign` before it and is replaced by a `sign` after it, instead of being merged into or dropped (with a one-time warning); the `mas` and `mas-dev` apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from the `mac` → `mas` (→ `masDev`) cascade (with a one-time warning), the macOS app from `mac` _[`#10797`](https://github.com/electron-userland/electron-builder/pull/10797) [`62ad12b`](https://github.com/electron-userland/electron-builder/commit/62ad12bd7ea6ffefae67bda7486098bb51cf1200)_
+- Fix(pkg): warn at build time when no Developer ID Installer identity is found but notarization is configured, since the unsigned package will be rejected by notarization _[`#10777`](https://github.com/electron-userland/electron-builder/pull/10777) [`4496944`](https://github.com/electron-userland/electron-builder/commit/4496944274cf2163e74df90927307f86aa860249)_
+- Docs(updater): block map compatibility matrix and measured differential download sizes _[`#10742`](https://github.com/electron-userland/electron-builder/pull/10742) [`ffa3f15`](https://github.com/electron-userland/electron-builder/commit/ffa3f15b6e6e96c5ecc06d88025de158cffb008a)_
+- Fix: merging a target's options with the platform options (`mac`, `win`, `linux`) or with `nsis` leaves those options unchanged, so a target such as `pkg`, `squirrelWindows`, `nsisWeb` or a snap core (`snapcraft.core24`, ...) does not change the `publish` settings of the other targets of its platform _[`#10796`](https://github.com/electron-userland/electron-builder/pull/10796) [`2f864bf`](https://github.com/electron-userland/electron-builder/commit/2f864bf5f53447b5c8ca3f40368fb84e17f78ac2)_
+
+<details><summary>Updated 2 dependencies</summary>
+
+<small>
+
+
+
+</small>
+
+- `dmg-builder@27.0.0-alpha.19`
+- `electron-builder-squirrel-windows@27.0.0-alpha.19`
+
+</details>
+
 ## 27.0.0-alpha.18
 ### Major Changes
 

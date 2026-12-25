@@ -1,5 +1,21 @@
 # electron-forge-maker-snap
 
+## 27.0.0-alpha.19
+### Patch Changes
+
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`62ad12b`](https://github.com/electron-userland/electron-builder/commit/62ad12bd7ea6ffefae67bda7486098bb51cf1200) [`73cea80`](https://github.com/electron-userland/electron-builder/commit/73cea80c6b8863ab56263ec67cebf1fc4da8c297) [`4d08fd3`](https://github.com/electron-userland/electron-builder/commit/4d08fd395850a7667e60bf7704082c3548f5d750) [`4496944`](https://github.com/electron-userland/electron-builder/commit/4496944274cf2163e74df90927307f86aa860249) [`ffa3f15`](https://github.com/electron-userland/electron-builder/commit/ffa3f15b6e6e96c5ecc06d88025de158cffb008a) [`2f864bf`](https://github.com/electron-userland/electron-builder/commit/2f864bf5f53447b5c8ca3f40368fb84e17f78ac2)
+
+</small>
+
+- `app-builder-lib@27.0.0-alpha.19`
+
+</details>
+
 ## 27.0.0-alpha.18
 ### Patch Changes
 
