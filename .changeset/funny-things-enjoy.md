@@ -3,4 +3,4 @@
 "app-builder-lib": patch
 ---
 
-chore: harden Windows Azure signing PowerShell invocation and add Windows signing migration notes
+chore: pass the Azure Trusted Signing command to PowerShell with `-EncodedCommand`, and add Windows signing migration notes

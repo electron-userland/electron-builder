@@ -2,4 +2,4 @@
 "app-builder-lib": patch
 ---
 
-fix: Resolves open CodeQL code-scanning alerts (8 of 14) by fixing two real ReDoS vulnerabilities and clearing path-injection taint
+fix: parse NSIS flag names and license file language codes in linear time, keep the AppX vendor assets, the icons toolset script and the toolset cache paths inside their directories, and require an absolute path without control characters or `"*?<>|` for Parallels VM commands

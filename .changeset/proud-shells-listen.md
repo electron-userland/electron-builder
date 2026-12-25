@@ -2,4 +2,4 @@
 "app-builder-lib": patch
 ---
 
-Fix NSIS installer hang when the user's PowerShell profile contains interactive commands: run powershell.exe with -NoProfile -NonInteractive in allowOnlyOneInstallerInstance checks
+fix(nsis): the running-app check of the installer and uninstaller runs its PowerShell commands with `-NoProfile -NonInteractive`

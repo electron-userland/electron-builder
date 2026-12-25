@@ -2,4 +2,4 @@
 "electron-builder-squirrel-windows": patch
 ---
 
-fix(squirrel): pass the `remoteToken` to SyncReleases as `--token` so it is redacted from debug logs and failure messages
+fix(squirrel): SyncReleases gets `remoteToken` through its `--token` option, which debug logs and failure messages show as a fingerprint, like other secret arguments

@@ -3,4 +3,4 @@
 "electron-builder": major
 ---
 
-feat: allow including default-excluded files (e.g. Wavefront `.obj`) by adding an explicit `files` glob such as `**/*.obj` (fixes #6126). BREAKING: removed the `disableDefaultIgnoredFiles` option — `electron-builder migrate-schema` strips it automatically; re-include specific files via `files` globs instead.
+feat!: a `fileOptions.files` pattern that names a default-excluded file (e.g. Wavefront `.obj` with `**/*.obj`) includes the files it matches (fixes #6126). The `disableDefaultIgnoredFiles` option is removed: a configuration that sets it fails the build, and `electron-builder migrate-schema` removes it; include specific files with `fileOptions.files` patterns, e.g. `"fileOptions": { "files": ["**/*", "**/*.obj"] }`. See https://www.electron.build/docs/migration/v27-config-changes#disabledefaultignoredfiles
