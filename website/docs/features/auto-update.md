@@ -127,7 +127,7 @@ export default class AppUpdater {
 ```
 
 :::note[Credentials are only sent to the update feed's origin]
-The headers in `requestHeaders` / `addAuthHeader` other than the ones [`autoUpdater.crossOriginHeaders`](#crossoriginheaders) keeps for a request (the same rule as on a cross-origin redirect) and the query string of the feed `url` are only sent to the feed's origin (scheme, host and port; as on redirects, an `http` → `https` upgrade of the feed host on the default ports keeps the headers and the feed query). With the generic, s3, spaces, r2, keygen, bitbucket, github and gitlab providers, an update file whose URL in `latest*.yml` is on another origin, and the blockmaps and differential range requests derived from it, are downloaded without them; such a URL keeps its own query string. A channel file on another origin (a GitLab release link to another host, or a `channel` that is a URL) is requested without them too. A blockmap is downloaded from `${url}.blockmap` with the file URL's query string, so a pre-signed installer URL's signature does not fit it: set `files[].blockMapUrl` in `latest*.yml` to the blockmap's own (pre-signed) URL. A relative value resolves like `url` (against the feed URL); an absolute URL is used as-is, with its own host and query string. Either follows the same origin rule. With a `blockMapUrl`, the old version's blockmap comes from the local cache or from `previousBlockmapBaseUrlOverride`; when neither has it, that one update is downloaded in full, which fills the cache for the next one (the private GitHub and GitLab providers, which resolve files from the release assets, ignore `blockMapUrl`). An optional `files[].blockMapSha512` (the base64 SHA-512 of the published `.blockmap`; unlike `sha512`, a hex value is not accepted) makes electron-updater check the new blockmap against it, whether downloaded whole or assembled from range requests, before using or caching it; on a mismatch the update is downloaded in full. electron-builder does not write it. With every provider, including custom ones, a URL that electron-updater resolves against the feed URL (such as `files[].url` or a blockmap) gets the feed query only on the feed's origin. Serve the update files from the feed origin (relative `files[].url`, the default) or use pre-signed URLs. [Signed update manifests](./signed-update-manifests.md) cover `files[].url` and `packages.<arch>.path`, so a pre-signed URL has to be in `latest*.yml` before it is signed (see [Key storage](./key-rotation.md#key-storage)). A custom provider (one that does not extend a built-in provider such as `GenericProvider`) returns its feed URL from `Provider.feedBaseUrl`, which is required: that origin gets every header, and every other origin only the headers `crossOriginHeaders` keeps, with the feed URL as the hop's `from`. The same rule applies to the provider's own `httpRequest` calls (for example an API request in `getLatestVersion`), the headers passed in `httpRequest`'s `headers` argument included; their `Accept` is sent whatever `crossOriginHeaders` returns. A provider whose `feedBaseUrl` is not a URL (for example one written in plain JavaScript that leaves it out, or one that returns `null`) fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request:
+The headers in `requestHeaders` / `addAuthHeader` other than the ones [`autoUpdater.crossOriginHeaders`](#crossoriginheaders) keeps for a request (the same rule as on a cross-origin redirect) and the query string of the feed `url` are only sent to the feed's origin (scheme, host and port; as on redirects, an `http` → `https` upgrade of the feed host on the default ports keeps the headers and the feed query). With the generic, s3, spaces, r2, keygen, bitbucket, github and gitlab providers, an update file whose URL in `latest*.yml` is on another origin, and the blockmaps and differential range requests derived from it, are downloaded without them; such a URL keeps its own query string. A channel file on another origin (a GitLab release link to another host, or a `channel` that is a URL) is requested without them too. A blockmap is downloaded from `${url}.blockmap` with the file URL's query string, so a pre-signed installer URL's signature does not fit it: set `files[].blockMapUrl` in `latest*.yml` to the blockmap's own (pre-signed) URL. A relative value resolves like `url` (against the feed URL); an absolute URL is used as-is, with its own host and query string. Either follows the same origin rule. With a `blockMapUrl`, the old version's blockmap comes from the local cache or from `previousBlockmapBaseUrlOverride`; when neither has it, that one update is downloaded in full, which fills the cache for the next one (the private GitHub and GitLab providers, which resolve files from the release assets, ignore `blockMapUrl`). An optional `files[].blockMapSha512` (the base64 SHA-512 of the published `.blockmap`; unlike `sha512`, a hex value is not accepted) makes electron-updater check the new blockmap against it, whether downloaded whole or assembled from range requests, before using or caching it; on a mismatch the update is downloaded in full. electron-builder does not write it. With every provider, including custom ones, a URL that electron-updater resolves against the feed URL (such as `files[].url` or a blockmap) gets the feed query only on the feed's origin. Serve the update files from the feed origin (relative `files[].url`, the default) or use pre-signed URLs. [Signed update manifests](./signed-update-manifests.md) cover `files[].url` and `packages.<arch>.path`, so a pre-signed URL has to be in `latest*.yml` before it is signed (see [Key storage](./key-rotation.md#key-storage)). A custom provider (one that does not extend an exported built-in provider such as `GitHubProvider`) returns its feed URL from `Provider.feedBaseUrl`, which is required: that origin gets every header, and every other origin only the headers `crossOriginHeaders` keeps, with the feed URL as the hop's `from`. The same rule applies to the provider's own `httpRequest` calls (for example an API request in `getLatestVersion`), the headers passed in `httpRequest`'s `headers` argument included; their `Accept` is sent whatever `crossOriginHeaders` returns. A provider whose `feedBaseUrl` is not a URL (for example one written in plain JavaScript that leaves it out, or one that returns `null`) fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request:
 
 ```typescript
 class MyProvider extends Provider<UpdateInfo> {
@@ -348,6 +348,17 @@ Metadata format history:
 :::warning[sha2-only metadata is deprecated]
 Update metadata validated only by the legacy SHA-256 `sha2` checksum is deprecated: a build that writes it and an update validated with it log a warning, and **v28 is planned to reject it (fail-closed)**. Avoid pinning `electronUpdaterCompatibility` to a legacy range unless you actually ship 1.x–2.15 clients.
 :::
+
+### electron-updater 7 needs an app built with electron-builder 27 {#electron-updater-7-needs-electron-builder-27}
+
+Ship electron-updater 7 only in a release built with electron-builder 27. electron-builder 27 also builds apps that keep electron-updater 6 (`"electronUpdaterCompatibility": ">=6"`, see above), so upgrade electron-builder first, or both in the same release, never electron-updater alone.
+
+On Windows, an app built with electron-builder 26 that ships electron-updater 7 rejects every NSIS and `nsis-web` update (`ERR_UPDATER_INVALID_SIGNATURE`) in two cases:
+
+- A signed build without a `publisherName` setting: its `app-update.yml` holds the bare common name of the certificate. electron-updater 7 matches only a distinguished name, and takes the `publisherName` of `app-update.yml` over `autoUpdater.publisherName`.
+- An unsigned build: its `app-update.yml` has no `publisherName`, and electron-builder 26 never writes `verifyUpdateCodeSignature: false`.
+
+Installed copies of such a release cannot receive the release that would fix it: their users install it by hand. electron-builder 26.18.2 and later fail such a build when the app's package.json lists electron-updater in `dependencies`.
 
 ## Update security options
 
@@ -750,14 +761,14 @@ Emitted when checking if an update has started.
 
 #### Event: `update-available`
 
-* `info` [UpdateInfo](#updateinfo) (for generic and github providers)
+* `info` [UpdateInfo](#updateinfo)
 Emitted when there is an available update. The update is downloaded automatically if `autoDownload` is `true`.
 
 #### Event: `update-not-available`
 
 Emitted when there is no available update.
 
-* `info` [UpdateInfo](#updateinfo) (for generic and github providers)
+* `info` [UpdateInfo](#updateinfo)
 #### Event: `download-progress`
 * `progress` ProgressInfo
   * `bytesPerSecond`
@@ -769,7 +780,7 @@ Emitted on progress.
 
 #### Event: `update-downloaded`
 
-* `info` [UpdateInfo](#updateinfo) — for generic and github providers.
+* `event` UpdateDownloadedEvent — the [UpdateInfo](#updateinfo) of the update, plus `downloadedFile` (the path of the downloaded update file) and, for an NSIS web installer, `packageFile`.
 
 #### Event: `update-cancelled`
 
