@@ -6,17 +6,19 @@ import {
   FILE_OPTIONS_ANCHOR,
   getConfig,
   getFileMatchers,
+  getMainFileMatchers,
   getNodeModuleFileMatcher,
   validateConfiguration,
 } from "app-builder-lib/internal"
 import { MacPackager } from "app-builder-lib"
-import { DebugLogger, InvalidConfigurationError, log, serializeToYaml } from "builder-util"
+import { computeFileSets, getDestinationPath } from "app-builder-lib/src/util/appFileCopier"
+import { DebugLogger, InvalidConfigurationError, log, serializeToYaml, TmpDir } from "builder-util"
 import { deepAssign } from "builder-util-runtime"
 import { Configuration } from "electron-builder"
 import { readFileSync } from "fs"
 import { mkdir, writeFile } from "fs/promises"
 import * as path from "path"
-import { afterEach, beforeEach, describe, MockInstance, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, ExpectStatic, MockInstance, test, vi } from "vitest"
 
 const FILE_OPTIONS_URL = "https://www.electron.build/docs/migration/v27-config-changes#file-options-fileoptions"
 const noMacro = (s: string) => s
@@ -386,6 +388,129 @@ describe("packaging readers see the nested values", () => {
     const matcher = getNodeModuleFileMatcher(projectDir, outDir, noMacro, config.linux ?? {}, packager)
     expect(matcher.patterns).toContain("!root-secret/**")
     expect(matcher.patterns).toContain("!linux-secret/**")
+  })
+})
+
+describe("fileOptions.files of the root and the platform section", () => {
+  const DEFAULT_EXCLUDED = [
+    "dist/bundle.js",
+    "dist/linux-unpacked/app",
+    "build/icon.png",
+    "electron-builder.json",
+    "package-lock.json",
+    ".gitignore",
+    "models/a.obj",
+    "node_modules/dep/index.js",
+  ]
+  const APP_FILES = ["docs/a.md", "docs/b.md", "main.js", "models/a.gltf", "package.json"]
+
+  /** The files packed for Linux from the app directory with the merged `configs`, as paths in the app. */
+  async function packedFiles(tmpDir: TmpDir, configs: Array<Record<string, any>>, { twoPackage = false, extra = [] as Array<string> } = {}): Promise<Array<string>> {
+    const projectDir = await tmpDir.getTempDir({ prefix: "app-files" })
+    const appDir = twoPackage ? path.join(projectDir, "app") : projectDir
+    for (const file of [...DEFAULT_EXCLUDED, ...APP_FILES, ...extra]) {
+      await mkdir(path.dirname(path.join(appDir, file)), { recursive: true })
+      await writeFile(path.join(appDir, file), file)
+    }
+    const config = merge(...configs)
+    const packager = { projectDir, buildResourcesDir: twoPackage ? "app/build" : "build", isPrepackedAppAsar: false, config, debugLogger: { isEnabled: false } } as any
+    const destination = path.join(projectDir, "dist", "linux-unpacked", "resources", "app")
+    const matchers = getMainFileMatchers(appDir, destination, it => it.replace("${os}", "linux"), config.linux ?? {}, packager, path.join(projectDir, "dist"))
+    const fileSets = await computeFileSets(matchers, null, packager)
+    // a file that several file sets include is packed once
+    const files = new Set(fileSets.flatMap(fileSet => fileSet.files.map(it => path.relative(destination, getDestinationPath(it, fileSet)).split(path.sep).join("/"))))
+    return [...files].sort()
+  }
+
+  const files = (value: unknown) => ({ fileOptions: { files: value } })
+  const linux = (value: unknown) => ({ linux: files(value) })
+
+  async function expectPacked(expect: ExpectStatic, tmpDir: TmpDir, configs: Array<Record<string, any>>, expected: Array<string>) {
+    expect(await packedFiles(tmpDir, configs)).toEqual([...expected].sort())
+  }
+
+  const without = (...excluded: Array<string>) => APP_FILES.filter(it => !excluded.includes(it))
+
+  test.for<[string, Array<Record<string, any>>, Array<string>]>([
+    ["root only", [files(["**/*"])], APP_FILES],
+    ["platform only", [linux(["**/*"])], APP_FILES],
+    ["root and a platform negation", [{ ...files(["**/*"]), ...linux(["!nothing"]) }], APP_FILES],
+    ["negations only in both", [{ ...files(["!docs/a.md"]), ...linux(["!docs/b.md"]) }], without("docs/a.md", "docs/b.md")],
+    ["root and a platform inclusion", [{ ...files(["**/*"]), ...linux(["docs/**"]) }], APP_FILES],
+    ["negations at the root and a platform inclusion", [{ ...files(["!docs/**"]), ...linux(["docs/a.md"]) }], without("docs/b.md")],
+    ["a single string in both", [{ ...files("**/*"), ...linux("!docs/a.md") }], without("docs/a.md")],
+    ["an extended config and a platform section", [files(["**/*"]), linux(["!docs/a.md"])], without("docs/a.md")],
+    ["a platform section of an extended config", [linux(["!docs/a.md"]), files(["**/*"])], without("docs/a.md")],
+    ["a FileSet for the app directory in the platform section", [{ ...files(["**/*"]), ...linux([{ from: ".", filter: ["!docs/a.md"] }]) }], without("docs/a.md")],
+    ["a FileSet without a filter in the platform section", [{ ...files(["main.js"]), ...linux({ from: ".", to: "." }) }], APP_FILES],
+    ["an empty FileSet filter in the platform section", [{ ...files(["main.js"]), ...linux({ filter: [] }) }], ["main.js", "package.json"]],
+    ["only an empty FileSet filter in the platform section", [linux({ filter: [] })], ["package.json"]],
+  ])("default exclusions apply: %s", async ([, configs, expected], { expect, tmpDir }) => {
+    await expectPacked(expect, tmpDir, configs, expected)
+  })
+
+  test("a platform negation excludes from the root patterns, with macros, and a later platform pattern re-includes", async ({ expect, tmpDir }) => {
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*"]), ...linux(["!docs/**", "docs/b.md"]) }], without("docs/a.md"))
+    await expectPacked(expect, tmpDir, [{ ...files(["docs/**"]), ...linux(["!docs/a.md"]) }], ["docs/b.md", "package.json"])
+    expect(await packedFiles(tmpDir, [{ ...files(["**/*"]), ...linux(["!res/${os}/**"]) }], { extra: ["res/linux/x", "res/win/x"] })).toEqual([...APP_FILES, "res/win/x"].sort())
+  })
+
+  test("a default-excluded file named in either section is packed", async ({ expect, tmpDir }) => {
+    const names = ["package-lock.json", "**/*.obj"]
+    const expected = [...APP_FILES, "package-lock.json", "models/a.obj"]
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*", ...names]), ...linux(["!nothing"]) }], expected)
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*"]), ...linux(names) }], expected)
+    // the negation of the other section applies to a re-included extension too
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*", ...names]), ...linux(["!models/a.obj"]) }], [...APP_FILES, "package-lock.json"])
+  })
+
+  test("a file in the output directory named in either section is packed, also next to a `**/` pattern of the other one", async ({ expect, tmpDir }) => {
+    const expected = [...APP_FILES, "dist/bundle.js"]
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*", "dist/bundle.js"]), ...linux(["**/*.md"]) }], expected)
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*"]), ...linux(["dist/bundle.js"]) }], expected)
+    // `dist/**` in the platform section does not include the unpacked app
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*"]), ...linux(["dist/**"]) }], expected)
+    await expectPacked(expect, tmpDir, [linux(["**/*", "dist/**"])], expected)
+  })
+
+  test("excludedExts of the platform section applies to the root patterns", async ({ expect, tmpDir }) => {
+    const configs = [{ ...files(["**/*"]), linux: { fileOptions: { files: ["!docs/a.md"], excludedExts: ["gltf"] } } }]
+    await expectPacked(expect, tmpDir, configs, [...without("docs/a.md", "models/a.gltf"), "models/a.obj"])
+  })
+
+  test("a FileSet that copies the app directory elsewhere gets the default exclusions, wherever it stands", async ({ expect, tmpDir }) => {
+    const copy = { from: ".", to: "copy", filter: ["**/*"] }
+    const expected = [...APP_FILES, ...APP_FILES.map(it => `copy/${it}`)]
+    await expectPacked(expect, tmpDir, [files(["**/*", copy])], expected)
+    await expectPacked(expect, tmpDir, [{ ...files(["**/*"]), ...linux([copy]) }], expected)
+    // package.json is added at the root of the app only
+    await expectPacked(expect, tmpDir, [files(["main.js", { ...copy, filter: ["docs/**"] }])], ["main.js", "package.json", "copy/docs/a.md", "copy/docs/b.md"])
+  })
+
+  test("the app directory gets the default exclusions after a FileSet for another directory", async ({ expect, tmpDir }) => {
+    await expectPacked(expect, tmpDir, [files([{ from: "docs", to: "manual" }, "**/*"])], [...APP_FILES, "manual/a.md", "manual/b.md"])
+    // package.json is added although the root patterns do not include it
+    const configs = [{ ...files([{ from: "docs", to: "manual" }, "main.js"]), ...linux(["!nothing"]) }]
+    await expectPacked(expect, tmpDir, configs, ["main.js", "package.json", "manual/a.md", "manual/b.md"])
+  })
+
+  test("a FileSet from another directory is packed as it is, with patterns in both sections", async ({ expect, tmpDir }) => {
+    const root = files(["main.js", { from: "dist", to: "out" }, { from: "node_modules", to: "vendor" }])
+    const expected = ["main.js", "package.json", "out/bundle.js", "out/linux-unpacked/app", "vendor/dep/index.js"]
+    await expectPacked(expect, tmpDir, [{ ...root, ...linux(["!dist", "!node_modules"]) }], expected)
+    await expectPacked(expect, tmpDir, [{ ...files(["main.js"]), linux: root }], expected)
+  })
+
+  test("two-package structure: the app directory is not the project directory", async ({ expect, tmpDir }) => {
+    expect(await packedFiles(tmpDir, [{ ...files(["**/*"]), ...linux(["!docs/a.md"]) }], { twoPackage: true })).toEqual(without("docs/a.md").sort())
+  })
+
+  test("extraResources of the root and the platform section stay separate and get no default exclusions", ({ expect }) => {
+    const projectDir = path.resolve("/project")
+    const config = merge({ fileOptions: { extraResources: ["assets/**"] }, linux: { fileOptions: { extraResources: ["!assets/x"] } } })
+    const options = { macroExpander: noMacro, customBuildOptions: config.linux ?? {}, globalOutDir: path.join(projectDir, "dist"), defaultSrc: projectDir }
+    const matchers = getFileMatchers(config, "extraResources", path.join(projectDir, "dist", "linux-unpacked", "resources"), options)
+    expect(matchers?.map(it => it.patterns)).toEqual([["!assets/x", "!dist/*-unpacked{,/**/*}"], ["assets/**"]])
   })
 })
 

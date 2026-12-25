@@ -46,6 +46,7 @@ fileOptions:
 - If any pattern does NOT start with `!` (i.e., it's an include pattern), the default `**/*` pattern is NOT automatically prepended. You must include it explicitly if you want to start from all files.
 - `package.json` and `node_modules/**/*` (production only) are always included regardless of patterns.
 - All default ignores (listed above) are always applied.
+- Patterns in a platform section (e.g. `mac.fileOptions.files`) apply after the root ones: `!foo` excludes `foo` from what the root patterns include on that platform, and a pattern without `!` adds files. See [Platform `files` are merged with the root ones](./migration/v27-build-changes.md#platform-files-are-merged-with-the-root-ones).
 
 ### Simple Include Example
 
