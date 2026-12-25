@@ -59,6 +59,17 @@ export function isBinaryBlockMapSupported(range: string): boolean {
 }
 
 /**
+ * electron-updater versions before this one download a macOS update zip in full: `MacUpdater` got its differential download in
+ * 6.2.0, lost it again in 6.2.1 and has it since 6.3.0. For ranges (`electronUpdaterCompatibility`).
+ */
+export const MAC_ZIP_DIFFERENTIAL_MIN_UPDATER = "6.3.0"
+
+/** Whether the `electronUpdaterCompatibility` range includes only electron-updater versions that download a macOS zip differentially. */
+export function isMacZipDifferentialSupported(range: string): boolean {
+  return !semver.intersects(range, `<${MAC_ZIP_DIFFERENTIAL_MIN_UPDATER}`)
+}
+
+/**
  * Whether a build with the `blockmap` option `value` writes binary `.blockmap` files for `range`, without the validation and
  * warning of `resolveBlockMapFormat`.
  */

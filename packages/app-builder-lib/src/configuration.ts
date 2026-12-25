@@ -122,7 +122,7 @@ export interface CommonConfiguration {
    * Apps whose electron-updater cannot read a release's format download that update in full once; the next one is differential
    * again, or with an artifact name without `${version}` the one after it. Switching between `"v2"` and `"v3"` does not cost a
    * full download with electron-updater 7.0.0-alpha.14 and later: both formats cut the same blocks and hash them alike, so the
-   * cached map of one format is compared with the new map of the other. Only the bytes of a stored member (`nsis.differentialPackage: "store-asar"`),
+   * cached map of one format is compared with the new map of the other. Only the bytes of a stored member (`nsis.differentialPackage: "store-asar"`, `mac.differentialPackage: "store-asar"`),
    * which `"v3"` cuts into finer blocks, are downloaded whole by that first update.
    *
    * Compressed bytes (a compressed app package, a zip) are cut into the same 8/16/32 KiB blocks in both formats, so `"v3"`

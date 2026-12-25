@@ -1,6 +1,9 @@
 import { exec, TmpDir } from "builder-util"
 import { Arch } from "electron-builder"
 import { afterAll, ExpectStatic, TestContext } from "vitest"
+import { readdir } from "fs/promises"
+import * as path from "path"
+import { readZipEntries } from "../helpers/archiveHelper"
 import { NEW_VERSION_NUMBER, OLD_VERSION_NUMBER } from "../helpers/updaterTestUtil"
 import { macAppBundle } from "./blackboxInstallMac"
 import {
@@ -14,6 +17,7 @@ import {
   runKeyRotationTest,
   runSignedManifestTest,
   runUpdateScenario,
+  THIRD_VERSION_NUMBER,
   updateHop,
   VersionBuild,
   withEmptyUpdaterCaches,
@@ -116,6 +120,18 @@ async function runMacUpdateTest(context: TestContext, arch: Arch, builds: Array<
   })
 }
 
+/** The update zip in `dir` has the mac.differentialPackage "store-asar" layout: app.asar stored, and only the bundle directory dated. */
+async function expectStoredAsarZip(expect: ExpectStatic, dir: string): Promise<void> {
+  const zips = (await readdir(dir)).filter(it => it.endsWith(".zip"))
+  expect(zips).toHaveLength(1)
+  const entries = await readZipEntries(path.join(dir, zips[0]))
+  expect(entries.find(it => it.name === "TestApp.app/Contents/Resources/app.asar")?.method).toBe(0)
+  // deflated: the zip is not just stored as a whole
+  expect(entries.find(it => it.name === "TestApp.app/Contents/Info.plist")?.method).toBe(8)
+  // 7-Zip dates an entry without a time 1980-01-01 (DOS date 0x21)
+  expect(entries.filter(it => it.times[1] !== 0x21).map(it => it.name)).toEqual(["TestApp.app/"])
+}
+
 type MacBlackboxCase = {
   options: typeof optionsForFlakyE2E | typeof optionsForFlakyMultiHopE2E
   run: (context: TestContext, apps: PrebuiltApps) => Promise<void>
@@ -136,9 +152,17 @@ const macBlackboxFiles = {
     // Every arm64 case updates between the versions of the key rotation (1.0.0 signed by A, 1.0.1 by [A, B], 1.0.2 by B), with the served
     // manifests re-signed (or unsigned) where a case needs other signatures. The zip of the build is never downloaded (1.0.0 is installed
     // from its app folder), so it is stored; 1.0.1, the update most cases download and Squirrel.Mac installs, is a compressed ("normal")
-    // zip like the ones apps ship; 1.0.2 is stored.
+    // zip like the ones apps ship; 1.0.2, which Squirrel.Mac installs at the end of the key rotation, is one with
+    // mac.differentialPackage "store-asar": a stored app.asar among deflated files, and entries without a time. That option needs an
+    // electronUpdaterCompatibility of electron-updater 6.3.0 and later, which keeps the JSON block maps of the other versions.
     const keys = generateManifestSigningKeys()
-    const versions: Array<VersionBuild> = keyRotationBuilds(keys).map(build => ({ ...build, compression: build.version === NEW_VERSION_NUMBER ? "normal" : "store" }))
+    const versions: Array<VersionBuild> = keyRotationBuilds(keys).map(build => {
+      if (build.version === THIRD_VERSION_NUMBER) {
+        const mac = { differentialPackage: "store-asar" as const, electronUpdaterCompatibility: ">=6.3.0" }
+        return { ...build, compression: "normal", extraConfig: { ...build.extraConfig, mac } }
+      }
+      return { ...build, compression: build.version === NEW_VERSION_NUMBER ? "normal" : "store" }
+    })
     // the plain update and the request rules take the first two
     const pair = (apps: PrebuiltApps): PrebuiltApps => ({ ...apps, outDirs: apps.outDirs.slice(0, 2) })
     return {
@@ -152,7 +176,13 @@ const macBlackboxFiles = {
         // Ed25519-signed latest-mac.yml: the installed app verifies the manifest before updating.
         "arm64 - signed update manifest": { options: optionsForFlakyE2E, run: (context, apps) => runSignedManifestTest(context, "zip", "", Arch.arm64, {}, { keys, apps }) },
         // Key rotation A → [A, B] → B over the three versions, including manifests the installed app must refuse.
-        "arm64 - key rotation": { options: optionsForFlakyMultiHopE2E, run: (context, apps) => runKeyRotationTest(context, "zip", "", Arch.arm64, {}, { keys, apps }) },
+        "arm64 - key rotation": {
+          options: optionsForFlakyMultiHopE2E,
+          run: async (context, apps) => {
+            await expectStoredAsarZip(context.expect, apps.outDirs[2].dir)
+            await runKeyRotationTest(context, "zip", "", Arch.arm64, {}, { keys, apps })
+          },
+        },
       },
     }
   },
