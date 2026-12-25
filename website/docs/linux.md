@@ -211,7 +211,7 @@ electron-builder interpolates variables into maintainer scripts (`afterInstall` 
 The `pacman` target is in beta. Test thoroughly before distributing.
 :::
 
-Creates a `.pacman` package for Arch Linux and Arch-based distributions (Manjaro, EndeavourOS, etc.):
+Creates a `.pkg.tar.zst` package for Arch Linux and Arch-based distributions (Manjaro, EndeavourOS, etc.):
 
 ```yaml
 pacman:
