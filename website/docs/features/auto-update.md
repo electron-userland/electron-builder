@@ -582,7 +582,7 @@ The build writes a metadata file next to the artifacts, and the updater reads th
 
 Windows and macOS have one metadata file for all architectures, and electron-builder fills it only with the artifacts of the current run. If you build x64 and arm64 in separate runs or CI jobs, the second upload of `latest.yml` or `latest-mac.yml` replaces the first, and the other architecture gets the wrong file or no update. The same happens on Linux when you build two targets of one architecture, such as `AppImage` and `deb`, in separate runs.
 
-**Build all architectures of a platform in one run.** Their files are then listed together, and the updater picks the one for its architecture. On macOS, a `universal` build works too.
+**Build all architectures of a platform in one run.** Their files are then listed together, and the updater picks the one for its architecture. On Windows, NSIS makes one installer for all architectures by default. On macOS, a `universal` build works too.
 
 ```sh
 electron-builder --mac --x64 --arm64 --publish always
@@ -591,7 +591,7 @@ electron-builder --win --x64 --arm64 --publish always
 
 If they have to be built separately, use one of these:
 
-- **Merge the metadata.** Build each architecture with `--publish never` and collect the artifacts in one directory. Copy the `files` entries of one `latest-mac.yml` (or `latest.yml`) into the other, [sign it again](./signed-update-manifests.md#re-signing-a-published-manifest), and upload everything once with [`electron-builder publish`](../cli.md):
+- **Merge the metadata.** Build each architecture with `--publish never` and collect the artifacts in one directory. Copy the `files` entries of one `latest-mac.yml` (or `latest.yml`) into the other, and [sign it again](./signed-update-manifests.md#re-signing-a-published-manifest). Do this for every channel file the builds wrote, such as `beta-mac.yml`. The merged file looks like this:
 
   ```yaml
   version: 1.1.0
@@ -604,7 +604,13 @@ If they have to be built separately, use one of these:
       size: 94123456
   ```
 
-  The updater tells the files apart by the architecture in their name, so keep `arm64` in it.
+  The updater tells the files apart by the architecture in their name, so keep `arm64` in it. Then upload everything once, with the merged file of each channel (with a `generic` server, upload the files yourself):
+
+  ```sh
+  electron-builder publish -p always -f dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
+  ```
+
+  Without `-p always`, nothing is uploaded to GitHub if the release does not exist yet and the build is not on a tag.
 
 - **Use a channel per architecture**, with `"channel": "${channel}-${arch}"` in the `publish` configuration. The builds then write `latest-x64.yml` and `latest-arm64.yml` (macOS: `latest-x64-mac.yml` and `latest-arm64-mac.yml`), and each app reads its own. Installed apps built without it still read `latest.yml`. If the app sets `autoUpdater.channel`, the value needs the architecture too (`beta-arm64`). With GitHub this works for stable releases only.
 
