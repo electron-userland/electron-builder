@@ -6,6 +6,8 @@ The top-level [nsis](./configuration.md#nsis) key contains a set of options inst
 
 These options are also applicable for the [Web installer](#web-installer), use top-level `nsisWeb` key.
 
+The installer registers `fileAssociations`, but not `protocols`: see [Deep Links and File Associations](features/deep-links.md#windows-links).
+
 ---
 
 Unicode enabled by default. Large strings are supported (maximum string length of 8192 bytes instead of the default of 1024 bytes).

@@ -111,6 +111,8 @@ linux:
     - application/x-myapp-document
 ```
 
+For links and your own file types, see [Deep Links and File Associations](features/deep-links.md).
+
 ## Auto-Update Support
 
 AppImages support differential (delta) updates via the `electron-updater` package. electron-builder embeds a blockmap directly into the AppImage binary at build time — no separate file needs to be published alongside it. electron-updater reads the embedded blockmap to determine which blocks have changed and downloads only those blocks. Configure a publish provider and electron-updater will handle updates:
