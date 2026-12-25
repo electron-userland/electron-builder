@@ -1126,8 +1126,8 @@ export interface Hooks {
    * Called after the WiX MSI project XML has been written to a temporary directory but before
    * `candle.exe` / `light.exe` compile it into a `.msi` package.
    *
-   * The hook receives the path to the project directory as a string. Use it to patch the generated
-   * `.wxs` files for customizations not exposed through electron-builder's options.
+   * The hook receives the path to the generated `.wxs` project file as a string. Use it to patch
+   * the file for customizations not exposed through electron-builder's options.
    */
   readonly msiProjectCreated?: Hook<string, void> | string | null
 

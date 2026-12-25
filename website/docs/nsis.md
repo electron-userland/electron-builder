@@ -280,24 +280,30 @@ The installer writes two registry keys, in `HKLM` for a per-machine installation
 | `Software\<GUID>` | `InstallLocation`, `ShortcutName`, `KeepShortcuts`, `MenuDirectory` when `menuCategory` is set, and `UnelevatedUpdate` with `allowUnelevatedPerMachineUpdate` |
 
 - `<GUID>` is the [application GUID](#guid-vs-application-name): a UUID v5 of the `appId`, written in lowercase without braces, or the value of [nsis.guid](#guid) if set. It stays the same across versions as long as the `appId` (or `guid`) does not change. To find it, install the app once on a test machine and look for the Uninstall key whose `UninstallString` points at the app.
-- `DisplayVersion` is the app version. Use it to detect a specific version.
+- `DisplayVersion` is the app version, with its prerelease tag if it has one (`1.2.3-beta.1`). Use it to detect a minimum version.
 - `DisplayName` is `uninstallDisplayName`, by default `${productName} ${version}`. It changes with every version, so do not match it exactly.
 - `UninstallString` is `"<installation directory>\Uninstall <product file name>.exe" /allusers` (or `/currentuser`). `QuietUninstallString` is the same with ` /S` appended.
 - `InstallLocation` is **not** in the Uninstall key. Read it from `Software\<GUID>`.
 - An installer that contains a 64-bit app (x64 or arm64) uses the 64-bit registry view on 64-bit Windows. An ia32-only installer uses the 32-bit view, which is `HKLM\SOFTWARE\WOW6432Node\...` there.
 - A per-user installation is registered in the `HKCU` of one account. A rule evaluated under another account, such as SYSTEM, does not see it.
 
-Example rule for a per-machine installation of version 1.2.3: the value `DisplayVersion` of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>` equals `1.2.3`. As a script:
+Example rule for a per-machine installation of version 1.2.3: the value `DisplayVersion` of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>`, compared as a version, is greater than or equal to `1.2.3`. Do not test for equality: an app that updated itself to 1.3.0 would no longer be detected, and the deployment tool would install 1.2.3 over it.
+
+As a script, which also handles a version with a prerelease tag (`1.2.3-beta.1` counts as `1.2.3`) and does not detect the app when the value is missing:
 
 ```powershell
 $key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>"
 $version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).DisplayVersion
-if ($version -eq "1.2.3") {
+# drop a prerelease tag or build metadata, which [version] cannot parse; $null when there is no value
+$installed = ("$version" -split "[-+]")[0] -as [version]
+if ($installed -and $installed -ge [version]"1.2.3") {
   Write-Output "Detected $version"
   exit 0
 }
 exit 1
 ```
+
+Run the script in 64-bit PowerShell for a 64-bit app and in 32-bit PowerShell for an ia32-only one, so that it reads the registry view the installer wrote to. The registry rule and the detection script of an Intune [Win32 app](https://learn.microsoft.com/en-us/intune/app-management/deployment/add-win32#step-4-detection-rules) each have a setting for this, and use 64-bit by default.
 
 ### Silent uninstall {#silent-uninstall}
 
@@ -309,17 +315,34 @@ Run the registered `QuietUninstallString`:
 
 Run without administrator rights, the uninstaller of a per-machine installation restarts itself elevated, which shows a UAC prompt. A silent uninstall closes a running app in the same way as the installer does.
 
-As every NSIS uninstaller does, this process copies itself to the temporary directory, starts the copy and returns at once, so the command ends before the app is removed and its exit code says nothing about the result. To wait for the uninstall, do what the installer does when it replaces an installed version: copy the uninstaller out of the installation directory and run the copy with `_?=<installation directory>` as the last switch.
+As every NSIS uninstaller does, this process copies itself to the temporary directory, starts the copy and returns at once, so the command ends before the app is removed and its exit code says nothing about the result. To wait for the uninstall, do what the installer does when it replaces an installed version: copy the uninstaller out of the installation directory and run the copy with `_?=<installation directory>` as the last switch. Do not quote the directory, also when it has spaces.
+
+For a per-machine installation:
 
 ```powershell
+$ErrorActionPreference = "Stop"
 $guid = "<GUID>"
-$dir = (Get-ItemProperty -Path "HKLM:\SOFTWARE\$guid").InstallLocation
-$uninstaller = Join-Path $env:TEMP "uninstall-my-app.exe"
-Copy-Item -Path (Join-Path $dir "Uninstall My App.exe") -Destination $uninstaller
+
+# x64 and arm64 apps are registered in the 64-bit registry view, ia32 apps in the 32-bit one
+$dir = $null
+foreach ($view in "Registry64", "Registry32") {
+  $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey("LocalMachine", $view).OpenSubKey("SOFTWARE\$guid")
+  if ($key) { $dir = $key.GetValue("InstallLocation") }
+  if ($dir) { break }
+}
+if (-not $dir) {
+  Write-Output "My App is not installed for all users"
+  exit 1
+}
+
+$uninstaller = Join-Path $env:TEMP "uninstall-$([guid]::NewGuid()).exe"
+Copy-Item -LiteralPath (Join-Path $dir "Uninstall My App.exe") -Destination $uninstaller
 $p = Start-Process -FilePath $uninstaller -ArgumentList "/S /allusers _?=$dir" -Wait -PassThru
-Remove-Item -Path $uninstaller
+Remove-Item -LiteralPath $uninstaller -ErrorAction SilentlyContinue
 exit $p.ExitCode
 ```
+
+The script opens both registry views itself because 32-bit PowerShell does not see the 64-bit one under `HKLM:\SOFTWARE`, and Intune [starts 32-bit PowerShell](https://learn.microsoft.com/en-us/intune/app-management/deployment/add-win32#step-2-program) when an install or uninstall command calls `powershell.exe`.
 
 ### Logging
 
@@ -330,7 +353,7 @@ The installer has no switch that turns on a log. Logging is a build option: with
 - An update of a per-machine installation needs elevation every time. For a `perMachine: true` build, electron-updater starts the update installer through `elevate.exe`, which shows a UAC prompt, and does not install such an update automatically at launch. An assisted build installed with `/allusers` elevates in the installer itself. A standard user who cannot answer the UAC prompt cannot install the update. See [Install on Next Launch → Per-target behavior](./features/auto-update.md#per-target-behavior) and `autoUpdater.autoInstallEvent` in [Install on Next Launch](./features/auto-update.md#install-on-next-launch-windowslinux) for when a downloaded update is installed.
 - [nsis.allowUnelevatedPerMachineUpdate](#allowunelevatedpermachineupdate) lets an assisted build update a per-machine installation without a UAC prompt on machines where an administrator granted users the rights that the update uses. Read the option's description before using it.
 - To ship a build that does not update itself and is updated by the deployment tool only, do not call electron-updater in the app, or build without an update feed. electron-updater reads the feed from `resources/app-update.yml`, which electron-builder writes from the [publish](./publish.md) configuration. That configuration can also be detected from the `repository` field of `package.json`, CI environment variables or `.git/config`, so set `publish: null` to be sure that none is used. Deploy a new version by running its installer with `/S`, as described above.
-- If the deployment channel accepts only MSI packages, build the [msi](./msi.md) target, or [msi-wrapped](./msi-wrapped.md), which wraps the NSIS installer in an MSI. Build the `msi` in its own electron-builder run: an `msi` built in the same run as `nsis` is packaged from the same app directory and contains the NSIS target's `app-update.yml`. For `msi-wrapped`, pass the installer switches above in `msiWrapped.wrappedInstallerArgs` (at least `/S`; it has no default), and wrap a `perMachine: true` build, because the MSI runs the installer as SYSTEM unless `impersonate: true` is set.
+- If the deployment channel accepts only MSI packages, build the [msi](./msi.md) target, or [msiWrapped](./msi-wrapped.md), which wraps the NSIS installer in an MSI. Build the `msi` in its own electron-builder run: an `msi` built in the same run as `nsis` is packaged from the same app directory and contains the NSIS target's `app-update.yml`. For `msi-wrapped`, pass the installer switches above in `msiWrapped.wrappedInstallerArgs` (at least `/S`; it has no default), and wrap a `perMachine: true` build, because the MSI runs the installer as SYSTEM unless `impersonate: true` is set.
 
 ## Portable
 

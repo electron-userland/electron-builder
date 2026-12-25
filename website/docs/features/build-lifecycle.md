@@ -305,9 +305,8 @@ Some targets expose additional hooks that fire inside their own build sequence:
 
 ```js
 // Edit the WiX XML before MSI compilation
-msiProjectCreated: async (wixProjectPath) => {
+msiProjectCreated: async (wxsPath) => {
   const fs = require("fs")
-  const wxsPath = require("path").join(wixProjectPath, "installer.wxs")
   let xml = fs.readFileSync(wxsPath, "utf8")
   xml = xml.replace('Manufacturer="PLACEHOLDER"', 'Manufacturer="Acme Corp"')
   fs.writeFileSync(wxsPath, xml)

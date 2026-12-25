@@ -14,14 +14,24 @@ MSI-Wrapped is a hybrid approach that combines the customizability of NSIS with 
 
 This allows enterprise IT teams to deploy the package through MSI-compatible tools (Group Policy, SCCM, Intune) while you retain all of NSIS's powerful customization capabilities for the actual installation experience.
 
+:::warning[The wrapper is not registered as an installed MSI product]
+The MSI only runs the NSIS installer. It is built so that Windows Installer does not register it as an installed product; only the NSIS installation is registered. So:
+
+- **Detection by product code does not work.** Detect the NSIS installation by its uninstall key instead, see [NSIS detection](nsis.md#detection).
+- **`msiexec /x` does not uninstall the app**, and neither does a deployment tool that uninstalls through the MSI. Run the `QuietUninstallString` of the NSIS installation instead, see [NSIS silent uninstall](nsis.md#silent-uninstall).
+- **Pass `/S` in [`wrappedInstallerArgs`](#wrapped-installer-arguments).** It has no default, and the `/qn` of `msiexec` does not reach the NSIS installer: without `/S` it shows its own windows, and an assisted installer waits for input.
+
+If your deployment tool relies on the MSI product being registered, use the [native MSI](msi.md) target.
+:::
+
 ## MSI-Wrapped vs. Native MSI
 
 | Aspect | MSI-Wrapped | Native MSI |
 |---|---|---|
 | Underlying installer | NSIS | WiX-generated MSI |
 | NSIS customization | Full | None |
-| Enterprise MSI deployment | Yes | Yes |
-| Silent install | Via NSIS flags | Via MSI `/quiet` |
+| Enterprise MSI deployment | Install only; detect and uninstall the NSIS installation | Yes |
+| Silent install | Via NSIS flags (`/S` in `wrappedInstallerArgs`) | Via MSI `/quiet` |
 | Windows Store (MSIX) | Limited | Better |
 | Complexity | Lower | Higher |
 
@@ -74,7 +84,7 @@ See the [MSI upgrade code warning](msi.md#upgrade-code) — the same applies her
 win:
   target:
     - nsis
-    - msi-wrapped
+    - msiWrapped
 
 nsis:
   oneClick: false
