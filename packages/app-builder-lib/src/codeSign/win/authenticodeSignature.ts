@@ -83,15 +83,75 @@ export function authenticodeSignatureProblem(signer: AuthenticodeSignerInfo): st
 
 // ─── Windows: Get-AuthenticodeSignature ──────────────────────────────────────
 
+/** Reads the signer with `Get-AuthenticodeSignature` (see {@link runGetAuthenticodeSignature}). */
+export async function readAuthenticodeSignerWithPowerShell(file: string): Promise<AuthenticodeSignerInfo> {
+  const result = await runGetAuthenticodeSignature(file)
+  if ("reason" in result) {
+    return { type: "unreadable", reason: result.reason }
+  }
+  const { data } = result
+  const status = getProperty(data, "Status")
+  const numericStatus = typeof status === "number" ? status : null
+  const subject = getProperty(getProperty(data, "SignerCertificate"), "Subject")
+  if (typeof subject !== "string") {
+    return { type: "unsigned", reason: `Get-AuthenticodeSignature reports no signer certificate (status: ${authenticodeSignatureStatusName(numericStatus)})` }
+  }
+  return { type: "signed", subject, status: numericStatus }
+}
+
 /**
- * Reads the signer with `Get-AuthenticodeSignature`, with the helpers electron-updater verifies downloaded updates
- * with (builder-util-runtime: the same PowerShell invocation and JSON parsing), so the build sees exactly what the
- * updater will see. Windows PowerShell is started from `toolsets.executables.powershell` or its default location, with
- * the build's credential variables (signing passwords, tokens, keys) removed from its environment: reading a signature
- * needs none of them.
+ * Whether the Authenticode signature of a file carries a timestamp, as `Get-AuthenticodeSignature` reports it:
+ * - `timestamped` — signed, and countersigned by the timestamp authority `timestamper` (a certificate subject)
+ * - `not timestamped` — signed without a timestamp, so the signature stops being valid when the signing certificate expires
+ * - `invalid` — unsigned, or the signature does not match the file (`reason` says which)
+ * - `unreadable` — the signature could not be read (`reason` says why)
  */
-export function readAuthenticodeSignerWithPowerShell(file: string): Promise<AuthenticodeSignerInfo> {
-  return new Promise<AuthenticodeSignerInfo>(resolve => {
+export type AuthenticodeTimestampInfo =
+  | { readonly type: "timestamped"; readonly timestamper: string }
+  | { readonly type: "not timestamped" }
+  | { readonly type: "invalid"; readonly reason: string }
+  | { readonly type: "unreadable"; readonly reason: string }
+
+export type AuthenticodeTimestampReader = (file: string) => Promise<AuthenticodeTimestampInfo>
+
+/**
+ * Reads the timestamp of a file's Authenticode signature (an installer, an `.msi`) with `Get-AuthenticodeSignature`, which
+ * reads every file type Windows signs: Windows only. A timestamp counts only when Windows reports the signature `Valid`
+ * (a timestamped signature with any other status, e.g. `NotTrusted`, is invalid).
+ */
+export async function readAuthenticodeTimestampWithPowerShell(file: string): Promise<AuthenticodeTimestampInfo> {
+  const result = await runGetAuthenticodeSignature(file)
+  if ("reason" in result) {
+    return { type: "unreadable", reason: result.reason }
+  }
+  const { data } = result
+  const status = getProperty(data, "Status")
+  const numericStatus = typeof status === "number" ? status : null
+  if (typeof getProperty(getProperty(data, "SignerCertificate"), "Subject") !== "string") {
+    return { type: "invalid", reason: `carries no Authenticode signature (status: ${authenticodeSignatureStatusName(numericStatus)})` }
+  }
+  if (numericStatus === AuthenticodeSignatureStatus.HashMismatch) {
+    return { type: "invalid", reason: "the signature does not match the file (HashMismatch: it was modified after signing)" }
+  }
+  const timestamper = getProperty(getProperty(data, "TimeStamperCertificate"), "Subject")
+  if (typeof timestamper !== "string") {
+    return { type: "not timestamped" }
+  }
+  // Windows verifies the timestamp countersignature as part of the signature: only a Valid status means both are trusted
+  if (numericStatus !== AuthenticodeSignatureStatus.Valid) {
+    return { type: "invalid", reason: `timestamped by ${timestamper}, but Windows does not trust the signature (status: ${authenticodeSignatureStatusName(numericStatus)})` }
+  }
+  return { type: "timestamped", timestamper }
+}
+
+/**
+ * Runs `Get-AuthenticodeSignature` on a file with the helpers electron-updater verifies downloaded updates with (builder-util-runtime:
+ * the same PowerShell invocation and JSON parsing), so the build sees exactly what the updater will see. Windows PowerShell is
+ * started from `toolsets.executables.powershell` or its default location, with the build's credential variables (signing
+ * passwords, tokens, keys) removed from its environment: reading a signature needs none of them.
+ */
+function runGetAuthenticodeSignature(file: string): Promise<{ readonly data: unknown } | { readonly reason: string }> {
+  return new Promise(resolve => {
     try {
       // a busy build machine may still be preparing the PowerShell modules on first use, and a timeout here fails the build
       // like every PowerShell the build starts: from toolsets.executables, or its default location when that has none
@@ -101,29 +161,19 @@ export function readAuthenticodeSignerWithPowerShell(file: string): Promise<Auth
           const stderrText = String(stderr ?? "").trim()
           // the message of a non-zero exit is "Command failed: <the whole command line, the encoded script included>\n<stderr>"
           const failure = error.killed ? "did not finish within 60s" : typeof error.code === "number" ? `exited with code ${error.code}` : error.message
-          resolve({ type: "unreadable", reason: `Get-AuthenticodeSignature failed: ${failure}${stderrText.length > 0 ? `\n${stderrText}` : ""}` })
+          resolve({ reason: `Get-AuthenticodeSignature failed: ${failure}${stderrText.length > 0 ? `\n${stderrText}` : ""}` })
           return
         }
-        let data: unknown
         try {
-          data = parseAuthenticodeSignatureOutput(stdout)
+          resolve({ data: parseAuthenticodeSignatureOutput(stdout) })
         } catch (e: any) {
           const stderrText = String(stderr ?? "").trim()
-          resolve({ type: "unreadable", reason: `cannot parse Get-AuthenticodeSignature output (${e.message}): ${stdout}${stderrText.length > 0 ? `\n${stderrText}` : ""}` })
-          return
+          resolve({ reason: `cannot parse Get-AuthenticodeSignature output (${e.message}): ${stdout}${stderrText.length > 0 ? `\n${stderrText}` : ""}` })
         }
-        const status = getProperty(data, "Status")
-        const numericStatus = typeof status === "number" ? status : null
-        const subject = getProperty(getProperty(data, "SignerCertificate"), "Subject")
-        if (typeof subject !== "string") {
-          resolve({ type: "unsigned", reason: `Get-AuthenticodeSignature reports no signer certificate (status: ${authenticodeSignatureStatusName(numericStatus)})` })
-          return
-        }
-        resolve({ type: "signed", subject, status: numericStatus })
       })
     } catch (e: any) {
       // PowerShell cannot be located (no executable at its toolsets.executables locations, or no default location) or started at all
-      resolve({ type: "unreadable", reason: `Get-AuthenticodeSignature failed: ${e.message}` })
+      resolve({ reason: `Get-AuthenticodeSignature failed: ${e.message}` })
     }
   })
 }
@@ -132,7 +182,7 @@ export function readAuthenticodeSignerWithPowerShell(file: string): Promise<Auth
  * `env` without the credential variables it inherited from the build (see `stripSensitiveEnvVars`). The variables the command
  * sets itself, such as the file to read, are kept: they are the ones whose value is not the inherited one.
  */
-function withoutInheritedCredentials(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function withoutInheritedCredentials(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const result = stripSensitiveEnvVars(env)
   for (const [key, value] of Object.entries(env)) {
     if (process.env[key] !== value) {

@@ -8,6 +8,7 @@ import {
   AuthenticodeSignatureStatus,
   authenticodeSignatureStatusName,
   AuthenticodeSignerReader,
+  AuthenticodeTimestampReader,
   isAuthenticodeFileType,
   readAuthenticodeSigner,
 } from "../codeSign/win/authenticodeSignature.js"
@@ -21,6 +22,7 @@ import {
   updateManifestPlatform,
   verifyUpdateManifestContent,
 } from "../publish/updateManifestVerifier.js"
+import { MsiPropertyReader, verifyMdmReadiness } from "./mdmVerifier.js"
 
 /**
  * - `verified` — the check passed
@@ -46,6 +48,12 @@ export interface VerifyBuildOutputOptions {
   readonly config: Configuration
   /** Reads Windows Authenticode signatures; defaults to {@link readAuthenticodeSigner}. */
   readonly readSigner?: AuthenticodeSignerReader
+  /** Also runs the MDM readiness checks (`electron-builder verify --mdm`, see `verifyMdmReadiness`). */
+  readonly mdm?: boolean
+  /** For the MDM checks: reads the timestamp of a Windows signature; defaults to `Get-AuthenticodeSignature` on Windows. */
+  readonly readTimestamp?: AuthenticodeTimestampReader
+  /** For the MDM checks: reads the Property table of an `.msi`; defaults to Windows Installer on Windows. */
+  readonly readMsiProperties?: MsiPropertyReader
 }
 
 type PlatformKey = "mac" | "win" | "linux"
@@ -95,6 +103,8 @@ interface Manifest {
  *
  * Opt-outs in `config` (`updateManifest: false`, `mac.notarize: false`, `win.sign: false`, `signExts` exclusions, ...)
  * turn the affected checks into `skipped` results, whatever the host.
+ *
+ * With `mdm`, the MDM readiness checks of `verifyMdmReadiness` follow.
  */
 export async function verifyBuildOutput(options: VerifyBuildOutputOptions): Promise<Array<VerificationResult>> {
   // absolute, so that every path handed to codesign, stapler or pkgutil starts with "/": a file name of the output (which is not
@@ -146,6 +156,10 @@ export async function verifyBuildOutput(options: VerifyBuildOutputOptions): Prom
 
   results.push(...(await verifyMacArtifacts(apps, files, outDir, config)))
   results.push(...(await verifyWindowsArtifacts(apps, files, config, options.readSigner ?? readAuthenticodeSigner, windowsUpdateInstallers)))
+  if (options.mdm === true) {
+    const macApps = apps.filter(it => it.platform === "mac" && !it.isMas).map(it => it.path)
+    results.push(...(await verifyMdmReadiness({ outDir, macApps, files, config, readTimestamp: options.readTimestamp, readMsiProperties: options.readMsiProperties })))
+  }
   return results
 }
 
