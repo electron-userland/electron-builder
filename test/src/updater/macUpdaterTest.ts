@@ -371,6 +371,75 @@ test.ifMac("a second mac download closes the previous proxy server, so its crede
   }
 })
 
+test.ifMac.for([{ caller: "in the update-downloaded handler" }, { caller: "once downloaded" }])(
+  "quitAndInstall for a second download, called $caller, waits until Squirrel.Mac has staged it",
+  async ({ caller }, { expect, tmpDir }) => {
+    const mockNativeUpdater = new TestNativeUpdater()
+    mockForNodeRequire("electron", { autoUpdater: mockNativeUpdater })
+
+    const { port, close } = await serveMacUpdate(tmpDir, "mac-updater-restage-test")
+    const updater = new MacUpdater(undefined, await createTestAppAdapter())
+    try {
+      updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url: `http://127.0.0.1:${port}` })
+      tuneTestUpdater(updater)
+      updater._testOnlyOptions!.platform = process.platform as ProviderPlatform
+
+      const updateCheckResult = await updater.checkForUpdates()
+      await updateCheckResult?.downloadPromise
+      mockNativeUpdater.emit("update-downloaded")
+
+      if (caller === "in the update-downloaded handler") {
+        updater.once("update-downloaded", () => updater.quitAndInstall())
+        await updater.downloadUpdate()
+      } else {
+        await updater.downloadUpdate()
+        updater.quitAndInstall()
+      }
+      expect(mockNativeUpdater.quitAndInstallCalls).toBe(0)
+
+      mockNativeUpdater.emit("update-downloaded")
+      expect(mockNativeUpdater.quitAndInstallCalls).toBe(1)
+    } finally {
+      ;(updater as any).closeServerIfExists()
+      close()
+    }
+  }
+)
+
+test.ifMac('with autoInstallEvent "manual", quitAndInstall stages a second download instead of installing the first', async ({ expect, tmpDir }) => {
+  const stagedFeeds: string[] = []
+  const mockNativeUpdater = new TestNativeUpdater(async nativeUpdater => {
+    await squirrelDownload(nativeUpdater)
+    stagedFeeds.push(nativeUpdater.feedUrl)
+    nativeUpdater.emit("update-downloaded")
+  })
+  mockForNodeRequire("electron", { autoUpdater: mockNativeUpdater })
+
+  const { port, close } = await serveMacUpdate(tmpDir, "mac-updater-restage-manual-test")
+  const updater = new MacUpdater(undefined, await createTestAppAdapter())
+  try {
+    updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url: `http://127.0.0.1:${port}` })
+    tuneTestUpdater(updater)
+    updater._testOnlyOptions!.platform = process.platform as ProviderPlatform
+    updater.autoInstallEvent = "manual"
+
+    const updateCheckResult = await updater.checkForUpdates()
+    await updateCheckResult?.downloadPromise
+    updater.quitAndInstall()
+    await vi.waitFor(() => expect(mockNativeUpdater.quitAndInstallCalls).toBe(1))
+
+    // the app is still running, e.g. a window prevented the quit
+    await updater.downloadUpdate()
+    updater.quitAndInstall()
+    await vi.waitFor(() => expect(mockNativeUpdater.quitAndInstallCalls).toBe(2))
+    expect(stagedFeeds).toHaveLength(2)
+    expect(stagedFeeds[1]).toBe(mockNativeUpdater.feedUrl)
+  } finally {
+    ;(updater as any).closeServerIfExists()
+    close()
+  }
+})
+
 test.ifMac("a mac update without a zip names the files without their query", async ({ expect, tmpDir }) => {
   mockForNodeRequire("electron", { autoUpdater: new TestNativeUpdater() })
   const root = await tmpDir.getTempDir({ prefix: "mac-updater-no-zip-test" })
