@@ -184,6 +184,11 @@ export type VerifyUpdateFile = (params: {
    */
   originalUpdateFileName: string
   /**
+   * A copy of the update metadata used to select this file. `updateInfo.version` is the expected version.
+   * On next launch this comes from the latest manifest matched against the pending installer.
+   */
+  updateInfo: UpdateInfo
+  /**
    * Path to the downloaded NSIS web installer package (`package-<version>.7z`). Only set for web installers.
    */
   packageFilePath?: string
