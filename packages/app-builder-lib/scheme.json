@@ -1769,10 +1769,10 @@
     },
     "FileAssociation": {
       "additionalProperties": false,
-      "description": "File associations.\n\nmacOS (corresponds to [CFBundleDocumentTypes](https://developer.apple.com/library/content/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/20001431-101685)), NSIS, and MSI only.\n\nOn Windows (NSIS) works only if [nsis.perMachine](https://www.electron.build/nsis) is set to `true`.",
+      "description": "File associations: the files that open in the app.\n\nSupported by macOS (as [CFBundleDocumentTypes](https://developer.apple.com/library/content/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/20001431-101685)), NSIS, MSI, AppX, MSIX and, for entries with a `mimeType`, the Linux packages. An NSIS installer registers them for the current user, or for all users when it installs per machine. AppX and MSIX use only `ext`.\n\nSee [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links).",
       "properties": {
         "description": {
-          "description": "The description. On Windows, the file type description. On Linux, the `<comment>` of the MIME type declared for `mimeType`: deb, rpm and pacman write it only when set, while AppImage and Flatpak fall back to `<productName> document`.",
+          "description": "The description. With NSIS and MSI, the file type description. On Linux, the `<comment>` of the MIME type declared for `mimeType`: deb, rpm and pacman write it only when set, while AppImage and Flatpak fall back to `<productName> document`.",
           "type": [
             "null",
             "string"
@@ -1793,7 +1793,7 @@
           "description": "The extension (minus the leading period). e.g. `png`."
         },
         "icon": {
-          "description": "The path to icon (`.icns` for MacOS and `.ico` for Windows), relative to `build` (build resources directory). Defaults to `${firstExt}.icns`/`${firstExt}.ico` (if several extensions specified, first is used) or to application icon.\n\nNot supported on Linux, file issue if need (default icon will be `x-office-document`). Not supported on MSI.",
+          "description": "The path to icon (`.icns` for MacOS and `.ico` for Windows), relative to `build` (build resources directory). Defaults to `${firstExt}.icns`/`${firstExt}.ico` (if several extensions specified, first is used) or to application icon.\n\nNot supported on Linux, file issue if need (default icon will be `x-office-document`). Not supported on MSI, AppX and MSIX.",
           "type": [
             "null",
             "string"
@@ -1804,7 +1804,7 @@
           "type": "boolean"
         },
         "mimeType": {
-          "description": "*linux-only.* The mime-type.",
+          "description": "*linux-only.* The mime-type. Linux packages skip an entry without it.",
           "type": [
             "null",
             "string"
@@ -3008,7 +3008,7 @@
               "type": "array"
             }
           ],
-          "description": "The file associations."
+          "description": "The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "fileOptions": {
           "anyOf": [
@@ -3074,7 +3074,7 @@
               "type": "array"
             }
           ],
-          "description": "The URL protocol schemes."
+          "description": "The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "publish": {
           "anyOf": [
@@ -3608,7 +3608,7 @@
               "type": "array"
             }
           ],
-          "description": "The file associations."
+          "description": "The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "fileOptions": {
           "anyOf": [
@@ -3710,7 +3710,7 @@
               "type": "array"
             }
           ],
-          "description": "The URL protocol schemes."
+          "description": "The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "publish": {
           "anyOf": [
@@ -4039,7 +4039,7 @@
               "type": "array"
             }
           ],
-          "description": "The file associations."
+          "description": "The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "fileOptions": {
           "anyOf": [
@@ -4141,7 +4141,7 @@
               "type": "array"
             }
           ],
-          "description": "The URL protocol schemes."
+          "description": "The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "publish": {
           "anyOf": [
@@ -6686,7 +6686,7 @@
     },
     "Protocol": {
       "additionalProperties": false,
-      "description": "URL Protocol Schemes. Protocols to associate the app with. macOS only.\n\nPlease note — on macOS [you need to register an `open-url` event handler](http://electron.atom.io/docs/api/app/#event-open-url-macos).",
+      "description": "URL protocol schemes to associate the app with. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for the targets that register them and what the app has to do.",
       "properties": {
         "name": {
           "description": "The name. e.g. `IRC server URL`.",
@@ -9477,7 +9477,7 @@
               "type": "array"
             }
           ],
-          "description": "The file associations."
+          "description": "The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "fileOptions": {
           "anyOf": [
@@ -9527,7 +9527,7 @@
               "type": "array"
             }
           ],
-          "description": "The URL protocol schemes."
+          "description": "The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
         },
         "publish": {
           "anyOf": [
@@ -10467,7 +10467,7 @@
           "type": "array"
         }
       ],
-      "description": "The file associations."
+      "description": "The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
     },
     "fileOptions": {
       "anyOf": [
@@ -10768,7 +10768,7 @@
           "type": "array"
         }
       ],
-      "description": "The URL protocol schemes."
+      "description": "The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links)."
     },
     "publish": {
       "anyOf": [

@@ -78,6 +78,10 @@ msi:
   runAfterFinish: true                # Launch app after installation completes
 ```
 
+## File Associations and Deep Links
+
+The installer registers `fileAssociations`, but not `protocols`: see [Deep Links and File Associations](features/deep-links.md#windows-links).
+
 ## WiX Customization
 
 The MSI target uses [WiX Toolset](https://wixtoolset.org/) internally. You can pass additional arguments to the WiX compiler (`candle.exe`) and linker (`light.exe`):
