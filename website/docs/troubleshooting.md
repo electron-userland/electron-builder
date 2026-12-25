@@ -86,7 +86,7 @@ fileOptions:
 ```
 
 **"Cannot find module" at runtime after packaging**
-: A production dependency isn't being included. Check that it's in `dependencies` (not `devDependencies`) in `package.json`. electron-builder only includes production dependencies.
+: A production dependency isn't being included. Check that it's in `dependencies` (not `devDependencies`) in `package.json`. electron-builder only includes production dependencies. In a monorepo, it must be in the [`package.json` of the app](./package-managers.md#dependencies-of-the-app). For a package with per-platform binaries such as `sharp`, [install the one of the target](./package-managers.md#per-platform-binaries).
 
 **FileSet `from` path not found**
 : In `files`, the `from` path is relative to the **app directory**. In `extraResources` / `extraFiles`, `from` is relative to the **project root**. These are different when `directories.app` is set.

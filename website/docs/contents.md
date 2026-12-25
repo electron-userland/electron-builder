@@ -312,7 +312,7 @@ fileOptions:
       to: videos         # place outside ASAR, accessible via process.resourcesPath
 ```
 
-### Monorepo Setup (Two-Package Structure)
+### Two-Package Structure
 
 ```yaml
 directories:
@@ -324,7 +324,7 @@ fileOptions:
     - "!src/**"
 ```
 
-See [Two package.json Structure](tutorials/two-package-structure.md) for the full monorepo setup.
+See [Two package.json Structure](tutorials/two-package-structure.md) for the full setup. For workspaces of npm, pnpm, Yarn or bun, see [Package Managers and Monorepos](package-managers.md#monorepos).
 
 ## Including Default-Excluded Files
 

@@ -221,6 +221,8 @@ In practice, electron-builder handles this automatically during the build proces
 v27 filters `node_modules` by each package's `package.json` `cpu` / `os` fields against the **target** arch and platform on every build (previously this effectively only mattered for `universal` macOS builds). A dependency that declares an incompatible `cpu`/`os` for the target is excluded from the packaged app. This is usually what you want; if you *intentionally* bundle a cross-arch/cross-os optional binary, include it explicitly via `extraResources` / `files`.
 :::
 
+For packages that keep their binaries in one optional package per platform, such as `sharp`, see [Packages with Per-Platform Binaries](package-managers.md#per-platform-binaries).
+
 ### Universal Binary with Native Modules
 
 Building a universal macOS binary with native modules requires that each native module has both x64 and arm64 variants. If a module only has one architecture, you'll need to use `singleArchFiles` to keep it arch-specific:

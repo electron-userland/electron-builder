@@ -84,12 +84,36 @@ See [v27 Breaking Changes → `includePdb` → `fileOptions.excludedExts`](./mig
 
 You can use macros in the file patterns, artifact file name patterns and publish configuration url:
 
-* `${arch}` — expanded to `ia32`, `x64`. If no `arch`, macro will be removed from your pattern with leading space, `-` and `_` (so, you don't need to worry and can reuse pattern).
+* `${arch}` — expanded to `x64`, `arm64`, `armv7l`, `ia32` or `universal`. In artifact names, some Linux formats use [other names](#arch-in-artifact-names). If no `arch`, macro will be removed from your pattern with leading space, `-` and `_` (so, you don't need to worry and can reuse pattern).
 * `${os}` — expanded to `mac`, `linux` or `win` according to target platform.
-* `${platform}` — expanded to `darwin`, `linux` or `win32` according to Node.js `process.platform` property.
+* `${platform}` — expanded to `darwin`, `linux` or `win32`, the platform of the machine that **runs the build** (Node.js `process.platform`), not of the target.
 * `${name}` – `package.json` `name`.
 * `${productName}` — [Sanitized](https://www.npmjs.com/package/sanitize-filename) product name.
 * `${version}`
+* `${author}` — the author's name from `package.json`.
 * `${channel}` — detected prerelease component from version (e.g. `beta`).
 * `${env.ENV_NAME}` — any environment variable.
 * Any property of [AppInfo](./api/index.md) (e.g. `buildVersion`, `buildNumber`).
+
+To pack only the prebuilt binaries of the target, name the platform in its section instead of using `${platform}`:
+
+```yaml
+win:
+  fileOptions:
+    files:
+      - prebuilds/win32-${arch}/**
+```
+
+Exclude the other `prebuilds` in the root `fileOptions.files`, for example with `!prebuilds`.
+
+### `${arch}` in Artifact Names {#arch-in-artifact-names}
+
+| Format | `x64` | `arm64` | `armv7l` |
+|---|---|---|---|
+| AppImage | `x86_64` | `arm64` | `armv7l` |
+| deb | `amd64` | `arm64` | `armv7l` |
+| rpm | `x86_64` | `aarch64` | `armv7l` |
+| pacman | `x64` | `aarch64` | `armv7l` |
+| snap | `amd64` | `arm64` | `armhf` |
+| flatpak | `x86_64` | `aarch64` | `arm` |
+| All others | `x64` | `arm64` | `armv7l` |
