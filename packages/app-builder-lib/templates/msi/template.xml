@@ -23,12 +23,12 @@
 
     <!--
     The install directory on the command line: msiexec /i app.msi INSTALLDIR="an absolute path". APPLICATIONFOLDER, the id of the directory, works too; INSTALLDIR wins.
-    Both are secure properties, so they also reach the elevated part of an installation that a non-administrator starts.
+    APPLICATIONFOLDER is a Directory id and INSTALLDIR comes from the command line, so neither needs a Property element.
+    Neither is a secure property: Windows Installer applies them when an administrator or SYSTEM starts the installation, and drops them when it elevates an installation by policy for a user who is not an administrator (AlwaysInstallElevated, or a product assigned or published through Group Policy), which installs into the default directory, unless the EnableUserControl policy is set.
+    A directory chosen in InstallDirDlg is APPLICATIONFOLDER too, so the same applies to it.
     Sequence="first": with UI, the action runs in the UI sequence only, so it doesn't replace a directory chosen in InstallDirDlg.
     NOT Installed: a maintenance installation (repair, or the same .msi run again) must not change the directory of the installed product. An upgrade has a new product code, so it is not Installed.
     -->
-    <Property Id="INSTALLDIR" Secure="yes"/>
-    <Property Id="APPLICATIONFOLDER" Secure="yes"/>
     <SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR AND NOT Installed</SetProperty>
 
     <!--
@@ -37,15 +37,18 @@
     command line, or "everyone" on the scope page of the assisted installer, writes HKLM in a build that defaults to per-user), so both hives are
     searched, HKLM first. Only an upgrade reads them (WIX_UPGRADE_DETECTED: FindRelatedProducts, which runs before AppSearch, found an installed
     version in the scope of this installation): a fresh per-user installation must not go into the directory of a per-machine one.
+    Neither property is secure, and neither SetProperty runs under RestrictedUserControl, which Windows Installer sets when it elevates an
+    installation by policy for a user who is not an administrator: such an installation reads no remembered directory and installs into the
+    default directory, as it drops INSTALLDIR.
     -->
-    <Property Id="REMEMBEREDINSTALLDIRMACHINE" Secure="yes">
+    <Property Id="REMEMBEREDINSTALLDIRMACHINE">
       <RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
     </Property>
-    <Property Id="REMEMBEREDINSTALLDIRUSER" Secure="yes">
+    <Property Id="REMEMBEREDINSTALLDIRUSER">
       <RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${installLocationRegistryKey}" Name="InstallLocation" Type="raw"/>
     </Property>
-    <SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
-    <SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>
+    <SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT RestrictedUserControl</SetProperty>
+    <SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT RestrictedUserControl</SetProperty>
 
     {{ if (iconPath) { }}
     <Icon Id="${iconId}" SourceFile="${iconPath}"/>
