@@ -129,7 +129,7 @@ Recommended sizes: 16, 24, 32, 48, 64, 96, 128, 256, 512 pixels.
 
 ## What a Package Installs {#installed-files}
 
-`deb`, `rpm` and `pacman` packages install the same files, here for the product name `My App` and the executable name `my-app`:
+`deb`, `rpm` and `pacman` packages install these files, here for the product name `My App` and the executable name `my-app`:
 
 | Path | Content |
 |---|---|
@@ -151,7 +151,7 @@ Install and remove a package with the package manager, which also installs the d
 | Fedora, RHEL | `sudo dnf install ./my-app-1.0.0.x86_64.rpm` | `sudo dnf remove my-app` |
 | Arch Linux | `sudo pacman -U ./my-app-1.0.0.pacman` | `sudo pacman -R my-app` |
 
-The package name is `packageName`, by default the `name` in `package.json` (for a scoped name, the product name). Removing the package keeps the data the app wrote to each user's home directory, by default in `~/.config/<app name>` ([`userData`](https://www.electronjs.org/docs/latest/api/app#appgetpathname)).
+The package name is `packageName`, by default the `name` in `package.json` (for a scoped name, the product name; a deb writes it in lower case, with `-` for spaces). Removing the package keeps the data the app wrote to each user's home directory, by default in `~/.config/<app name>` ([`userData`](https://www.electronjs.org/docs/latest/api/app#appgetpathname)).
 
 ## Dependencies (`depends`) {#dependencies}
 
@@ -172,8 +172,8 @@ The `deb` target creates a `.deb` package installable via `apt` on Debian, Ubunt
 
 ```yaml
 deb:
-  recommends:                # replaces the default, libappindicator3-1
-    - libappindicator3-1     # system tray support
+  recommends:
+    - libappindicator3-1     # system tray support (the default)
   packageCategory: utils
   priority: optional
 ```
@@ -257,8 +257,6 @@ apk:
     - nss
 ```
 
-Install the package with `apk add --allow-untrusted ./my-app-1.0.0.apk`.
-
 ## FreeBSD Package (`freebsd`)
 
 Creates a `.freebsd` file in the FreeBSD `pkg` format. Electron has no official FreeBSD build, and electron-builder packages the Linux one: point [`electronDist`](features/hooks.md#electrondist) at a FreeBSD build for a native app. The package is marked for FreeBSD 13; set another version through `fpm`:
@@ -275,13 +273,7 @@ Packages the Linux app in the Solaris IPS format. The build needs the `pkgsend` 
 
 ## Self-Extracting Script (`sh`)
 
-Creates a shell script that contains the app. It has no uninstaller, dependencies or auto-update; prefer an AppImage or a `tar.gz` where no package fits. Run it as root with these options:
-
-```bash
-sudo ./my-app-1.0.0.sh -r -f -i /
-```
-
-Without them, it unpacks into a new `/<date and time>` directory, and the menu entry and the command point to files that do not exist. It also saves the environment variables of the shell that runs it in `/.install-metadata`, secrets included.
+Not recommended: use an AppImage or a `tar.gz` where no package fits. The script has no uninstaller, dependencies or auto-update, and by default unpacks into a new `/<date and time>` directory, where the menu entry and the command do not find the app. It also saves the environment variables it runs with, secrets included, in the world-readable `/.install-metadata`. The next install reads that file as shell code and can fail on its content.
 
 ## FPM Passthrough Options
 
@@ -299,7 +291,7 @@ deb:
 The default scripts, [`after-install.tpl`](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/templates/linux/after-install.tpl) and [`after-remove.tpl`](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/templates/linux/after-remove.tpl), run as root. After the install:
 
 - link the command in `/usr/bin`, through `update-alternatives` where it exists;
-- make `chrome-sandbox` setuid root where unprivileged user namespaces do not work, so that Chromium's sandbox starts;
+- make `chrome-sandbox` setuid root on systems without user namespaces, so that Chromium's sandbox starts;
 - update the MIME and desktop databases;
 - install and load the [AppArmor profile](#apparmor-profile-ubuntu-24).
 
@@ -315,7 +307,8 @@ deb:
 
 electron-builder replaces `${executable}`, `${sanitizedProductName}`, `${productFilename}` and the names of `linux` options in the script. Any other `${name}` made of letters fails the build (`Macro name is not defined`), so write shell variables as `$name`.
 
-- rpm runs the script with `/bin/sh`, whatever its first line says.
+- **deb and rpm also run the after-remove script on every upgrade**, so check its first argument before you delete user data: on a removal it is `remove` or `purge` for deb and `0` for rpm.
+- rpm runs the scripts with `/bin/sh`, whatever their first line says.
 - pacman runs the after-install script on the first install only, not on [upgrades](https://wiki.archlinux.org/title/PKGBUILD#install).
 
 For work that can run before the files are unpacked, keep the default scripts and add a before-install script through `fpm`. Its path is relative to the directory you run electron-builder in, and electron-builder replaces nothing in it:
@@ -330,23 +323,14 @@ deb:
 
 Ubuntu 23.10 and later [restrict unprivileged user namespaces](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces), which Chromium's sandbox uses, to apps whose AppArmor profile allows them. The fpm targets package such a [default profile](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/templates/linux/apparmor-profile.tpl), and the default after-install script installs it where AppArmor is enabled and supports it. It allows user namespaces and restricts nothing, so most apps need no profile of their own.
 
-`appArmorProfile` replaces it. Keep the `userns` rule, or the sandbox cannot start:
+`appArmorProfile` replaces it. Start from a copy of the default and keep the `userns` rule, or the sandbox cannot start:
 
 ```yaml
 deb:
   appArmorProfile: build/apparmor-profile
 ```
 
-```text title="build/apparmor-profile"
-abi <abi/4.0>,
-include <tunables/global>
-
-profile "${executable}" "/opt/${sanitizedProductName}/${executable}" flags=(unconfined) {
-  userns,
-}
-```
-
-An AppImage or an archive (`zip`, `tar.gz`) installs no profile. An AppImage then [starts without the sandbox](appimage.md#default--static-runtime); for an app run from an archive, the user has to [add a profile](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
+An AppImage or an archive (`zip`, `tar.gz`) installs no profile. An AppImage then [starts without the sandbox](appimage.md#default--static-runtime); for an app run from an archive, the user can [add a profile or set up the setuid sandbox](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
 
 ## Base Linux Configuration
 

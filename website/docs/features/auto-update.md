@@ -536,7 +536,7 @@ Or keep the install on quit and set `autoUpdater.cancelQuitOnInstallFailure = tr
 | rpm | the first found of `zypper`, `dnf`, `yum` and `rpm`; `rpm` ignores dependencies | the update fails |
 | pacman | `pacman -U` | `pacman -Sy`, then `pacman -U` again |
 
-To test another deb or rpm path, start the app with `ELECTRON_BUILDER_LINUX_PACKAGE_MANAGER` set to one of the names above. Do not use it in production.
+To test another deb or rpm path, start the app with `ELECTRON_BUILDER_LINUX_PACKAGE_MANAGER` set to `dpkg`, `apt`, `zypper`, `dnf`, `yum` or `rpm`.
 
 #### What to check on your users' machines {#linux-elevation-checklist}
 

@@ -1,6 +1,6 @@
 The top-level [`snapcraft`](#configuration) key is the recommended way to configure [Snap](https://snapcraft.io) builds. It requires an explicit `base` field and separates per-core options cleanly.
 
-**Without a `snapcraft` key, electron-builder builds a `core20` snap**, and nothing on this page about core24 applies to it. For a new app, set `base: core24` as shown below.
+**Without a `snapcraft` key, electron-builder builds a `core20` snap**, not a core24 one. For a new app, set `base: core24` as shown below.
 
 The flat `snap` config key was **removed in v27** — use `snapcraft` instead. `electron-builder migrate-schema` converts an old `snap` config to `snapcraft` automatically. See [Migrating from `snap` to `snapcraft`](#migrating-from-snap-to-snapcraft) if you are upgrading.
 
