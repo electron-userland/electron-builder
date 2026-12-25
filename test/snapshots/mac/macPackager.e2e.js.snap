@@ -7,6 +7,7 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "arch": "x64",
       "file": "TestApp-1.1.0-mac-x64.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -15,6 +16,7 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "arch": "arm64",
       "file": "TestApp-1.1.0-mac-arm64.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -23,6 +25,7 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "arch": "universal",
       "file": "TestApp-1.1.0-mac-universal.dmg",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -31,6 +34,7 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "arch": "x64",
       "file": "TestApp-1.1.0-mac-x64.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -39,6 +43,7 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "arch": "arm64",
       "file": "TestApp-1.1.0-mac-arm64.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -47,6 +52,7 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "arch": "universal",
       "file": "TestApp-1.1.0-mac-universal.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -107,31 +113,37 @@ exports[`macPackager > two-package (e2e) 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp-1.1.0-mac-arm64.dmg",
           },
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp-1.1.0-mac-arm64.zip",
           },
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp-1.1.0-mac-universal.dmg",
           },
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp-1.1.0-mac-universal.zip",
           },
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp-1.1.0-mac-x64.dmg",
           },
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp-1.1.0-mac-x64.zip",

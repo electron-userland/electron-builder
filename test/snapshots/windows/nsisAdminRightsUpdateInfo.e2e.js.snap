@@ -8,6 +8,7 @@ exports[`assisted per-machine: update info has isAdminRightsRequired 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -18,7 +19,6 @@ exports[`assisted per-machine: update info has isAdminRightsRequired 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe.blockmap",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -28,6 +28,7 @@ exports[`assisted per-machine: update info has isAdminRightsRequired 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "isAdminRightsRequired": true,
             "sha512": "@sha512",
             "size": "@size",
@@ -131,6 +132,7 @@ exports[`per-machine without elevate.exe: update info has no isAdminRightsRequir
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -149,6 +151,7 @@ exports[`per-machine without elevate.exe: update info has no isAdminRightsRequir
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "Test App ßW Setup 1.1.0.exe",
@@ -170,6 +173,7 @@ exports[`per-user without elevate.exe: update info has no isAdminRightsRequired 
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -188,6 +192,7 @@ exports[`per-user without elevate.exe: update info has no isAdminRightsRequired 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "Test App ßW Setup 1.1.0.exe",

@@ -8,6 +8,7 @@ exports[`blackboxWin > windows > nsis - downgrade and channel switch 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -26,6 +27,7 @@ exports[`blackboxWin > windows > nsis - downgrade and channel switch 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -47,6 +49,7 @@ exports[`blackboxWin > windows > nsis - downgrade and channel switch 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -65,6 +68,7 @@ exports[`blackboxWin > windows > nsis - downgrade and channel switch 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -86,6 +90,7 @@ exports[`blackboxWin > windows > nsis - downgrade and channel switch 3`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -104,6 +109,7 @@ exports[`blackboxWin > windows > nsis - downgrade and channel switch 3`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",

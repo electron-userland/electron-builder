@@ -8,6 +8,7 @@ exports[`blackboxWin > windows > nsis - corrupted pending update 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -26,6 +27,7 @@ exports[`blackboxWin > windows > nsis - corrupted pending update 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -47,6 +49,7 @@ exports[`blackboxWin > windows > nsis - corrupted pending update 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -65,6 +68,7 @@ exports[`blackboxWin > windows > nsis - corrupted pending update 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -86,6 +90,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -104,6 +109,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -125,6 +131,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -143,6 +150,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -164,6 +172,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -182,6 +191,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -203,6 +213,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -221,6 +232,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -242,6 +254,7 @@ exports[`blackboxWin > windows > nsis - key rotation 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -260,6 +273,7 @@ exports[`blackboxWin > windows > nsis - key rotation 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -288,6 +302,7 @@ exports[`blackboxWin > windows > nsis - key rotation 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -306,6 +321,7 @@ exports[`blackboxWin > windows > nsis - key rotation 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -338,6 +354,7 @@ exports[`blackboxWin > windows > nsis - key rotation 3`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -356,6 +373,7 @@ exports[`blackboxWin > windows > nsis - key rotation 3`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -384,6 +402,7 @@ exports[`blackboxWin > windows > nsis - signed update manifest 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -402,6 +421,7 @@ exports[`blackboxWin > windows > nsis - signed update manifest 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -430,6 +450,7 @@ exports[`blackboxWin > windows > nsis - signed update manifest 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -448,6 +469,7 @@ exports[`blackboxWin > windows > nsis - signed update manifest 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -476,6 +498,7 @@ exports[`blackboxWin > windows > nsis - uninstaller icon differs from installer 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -494,6 +517,7 @@ exports[`blackboxWin > windows > nsis - uninstaller icon differs from installer 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -515,6 +539,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -533,6 +558,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -554,6 +580,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -572,6 +599,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -593,6 +621,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 3`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -611,6 +640,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 3`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -632,6 +662,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 4`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -650,6 +681,7 @@ exports[`blackboxWin > windows > nsis - update from electron-updater 6 4`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -671,6 +703,7 @@ exports[`blackboxWin > windows > nsis 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -689,6 +722,7 @@ exports[`blackboxWin > windows > nsis 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -710,6 +744,7 @@ exports[`blackboxWin > windows > nsis 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -728,6 +763,7 @@ exports[`blackboxWin > windows > nsis 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",

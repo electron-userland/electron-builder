@@ -8,6 +8,7 @@ exports[`differential-win > nsis 1`] = `
       "file": "Test App ßW Setup 1.0.0.exe",
       "safeArtifactName": "TestApp-Setup-1.0.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -26,6 +27,7 @@ exports[`differential-win > nsis 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "Test App ßW Setup 1.0.0.exe",
@@ -47,6 +49,7 @@ exports[`differential-win > nsis 2`] = `
       "file": "Test App ßW Setup 1.0.1.exe",
       "safeArtifactName": "TestApp-Setup-1.0.1.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -65,6 +68,7 @@ exports[`differential-win > nsis 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "Test App ßW Setup 1.0.1.exe",
@@ -82,6 +86,7 @@ exports[`differential-win > nsis 3`] = `
 {
   "files": [
     {
+      "blockMapSha512": "@blockMapSha512",
       "sha512": "@sha512",
       "size": "@size",
     },

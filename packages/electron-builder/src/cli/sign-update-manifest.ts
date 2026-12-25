@@ -49,7 +49,7 @@ export function configureSignUpdateManifestCommand(yargs: Argv) {
     .option("rehash", {
       type: "boolean",
       description:
-        "Before signing, take the sha512 and size of every listed file from the local file (next to the manifest or in the build output folder, as electron-builder verify finds it), for files a release step changed after the build (for example signed them again)",
+        "Before signing, take the sha512 and size of every listed file from the local file (next to the manifest or in the build output folder, as electron-builder verify finds it), for files a release step changed after the build (for example signed them again); a blockMapSha512 follows the .blockmap next to the file",
     })
     .conflicts("rehash", "verify")
 }
@@ -397,7 +397,8 @@ async function regularFilesIn(dirs: ReadonlyArray<string>): Promise<Array<string
  * folder, its target folder and `outDir`, by name or by GitHub safe name. Rehashed files are only read. A listed file that is not found
  * is refused when those folders hold other files of the release, and is left unchecked (with a warning) only when they hold none, as for a
  * manifest edited away from the build output. With `rehash`, every `files` entry must be found and takes its sha512 and size from the file, as the build
- * computes them, along with the deprecated top-level `sha512` (and Windows `sha2`) when `path` names it; an nsis-web `packages` entry
+ * computes them, along with the deprecated top-level `sha512` (and Windows `sha2`) when `path` names it, and an entry's `blockMapSha512`
+ * follows the `.blockmap` next to its file; an nsis-web `packages` entry
  * declares the size of the block map embedded in its package, which cannot be recomputed here, so it must still match.
  */
 async function checkListedFiles(info: UpdateInfo, manifestFile: string, outDir: string, rehash: boolean): Promise<{ info: UpdateInfo; rehashed: Array<string> }> {
@@ -456,14 +457,24 @@ async function checkListedFiles(info: UpdateInfo, manifestFile: string, outDir: 
       }
       continue
     }
+    const file = comparison.file
+    const fileEntry = fileEntries[index] as Record<string, unknown>
+    // files[].blockMapSha512 names the block map as published and is not signed. It follows the .blockmap next to the file, also for a
+    // file that already matches (its map may have been generated again since the last --rehash); a changed file without one loses it,
+    // since the map it named was written for other bytes.
+    const hasBlockMap = localFiles.includes(`${file}.blockmap`)
+    const blockMapSha512 = fileEntry.blockMapSha512 == null || !hasBlockMap ? null : await hashFile(`${file}.blockmap`)
     if (comparison.status === "matches") {
+      if (blockMapSha512 != null) {
+        updated.files[index] = { ...fileEntry, blockMapSha512 }
+      }
       continue
     }
-    const file = comparison.file
     // memoized by compareListedFiles for an entry that declares a sha512
     const sha512 = (await hashes.get(file)) ?? (await hashFile(file))
     const { size } = await stat(file)
-    updated.files[index] = { ...(fileEntries[index] as Record<string, unknown>), sha512, size }
+    const { blockMapSha512: _replaced, ...rest } = fileEntry
+    updated.files[index] = { ...rest, sha512, size, ...(blockMapSha512 == null ? {} : { blockMapSha512 }) }
     if (updated.path === entry.location && typeof updated.sha512 === "string") {
       updated.sha512 = sha512
       if (typeof updated.sha2 === "string") {
@@ -471,11 +482,14 @@ async function checkListedFiles(info: UpdateInfo, manifestFile: string, outDir: 
       }
     }
     rehashed.push(name)
-    if (localFiles.includes(`${file}.blockmap`)) {
+    if (hasBlockMap) {
       log.warn(
         { file: log.filePath(file) },
-        "the file changed after its .blockmap was written: differential updates to this release fall back to a full download until the block map is generated from this file"
+        "the file changed after its .blockmap was written: differential updates to this release fall back to a full download until the block map is generated from this file. " +
+          "Then run --rehash again, so that a files[].blockMapSha512 of the manifest names the new block map"
       )
+    } else if (fileEntry.blockMapSha512 != null) {
+      log.warn({ file: log.filePath(file) }, "the file changed and has no .blockmap next to it: its files[].blockMapSha512 was removed from the manifest")
     }
   }
   if (unchecked.length > 0) {

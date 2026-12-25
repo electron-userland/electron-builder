@@ -1,5 +1,5 @@
 import { Arch, exists, InvalidConfigurationError, log } from "builder-util"
-import { BlockMapDataHolder, PackageFileInfo } from "builder-util-runtime"
+import { BlockMapDataHolder, hashFile, PackageFileInfo, UpdateFileInfo } from "builder-util-runtime"
 import { open, stat } from "fs/promises"
 import * as path from "path"
 import * as zlib from "zlib"
@@ -452,7 +452,7 @@ export async function createBlockmap(
   safeArtifactName: string | null,
   arch: Arch | null = null,
   options?: DifferentialBlockMapOptions
-): Promise<BlockMapDataHolder> {
+): Promise<BlockMapDataHolder & Pick<UpdateFileInfo, "blockMapSha512">> {
   const format = getBlockMapFormat(packager)
   const blockMapFile = `${file}${BLOCK_MAP_FILE_SUFFIX}`
   log.info({ blockMapFile: log.filePath(blockMapFile), format }, "building block map")
@@ -473,5 +473,8 @@ export async function createBlockmap(
     packager,
     updateInfo,
   })
-  return updateInfo
+  // files[].blockMapSha512 of the artifact: electron-updater checks the block map it downloads against it. Every released electron-updater
+  // either ignores the field or verifies it, and it is not part of the signed manifest, so it is written for every
+  // electronUpdaterCompatibility range
+  return { ...updateInfo, blockMapSha512: await hashFile(blockMapFile) }
 }

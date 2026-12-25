@@ -43,6 +43,7 @@ exports[`mac concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-x64.zip",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -52,6 +53,7 @@ exports[`mac concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-arm64.zip",
       "safeArtifactName": "Test-Concurrent-1.1.0-arm64.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -170,6 +172,7 @@ exports[`mac/win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-x64.zip",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -179,6 +182,7 @@ exports[`mac/win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-arm64.zip",
       "safeArtifactName": "Test-Concurrent-1.1.0-arm64.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -207,6 +211,7 @@ exports[`mac/win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -216,6 +221,7 @@ exports[`mac/win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-x64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -225,6 +231,7 @@ exports[`mac/win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-arm64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-arm64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -329,6 +336,7 @@ exports[`nsis + zip concurrent: elevate.exe reaches win-unpacked but never leaks
       "file": "Test Concurrent-1.1.0-x64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -344,7 +352,6 @@ exports[`nsis + zip concurrent: elevate.exe reaches win-unpacked but never leaks
       "file": "Test Concurrent-1.1.0-x64.exe.blockmap",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -451,6 +458,7 @@ exports[`win concurrent - all targets 1`] = `
       "file": "Test Concurrent-1.1.0.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -464,6 +472,7 @@ exports[`win concurrent - all targets 1`] = `
       "file": "Test Concurrent-1.1.0-x64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -483,6 +492,7 @@ exports[`win concurrent - all targets 1`] = `
       "file": "Test Concurrent-1.1.0-arm64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-arm64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -686,6 +696,7 @@ exports[`win concurrent 1`] = `
       "file": "Test Concurrent-1.1.0.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -695,6 +706,7 @@ exports[`win concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-x64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -704,6 +716,7 @@ exports[`win concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-arm64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-arm64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -767,6 +780,7 @@ exports[`win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -776,6 +790,7 @@ exports[`win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-x64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-x64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -785,6 +800,7 @@ exports[`win/linux concurrent 1`] = `
       "file": "Test Concurrent-1.1.0-arm64.exe",
       "safeArtifactName": "Test-Concurrent-1.1.0-arm64.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
