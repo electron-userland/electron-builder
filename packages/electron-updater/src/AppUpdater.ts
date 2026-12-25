@@ -387,7 +387,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * *NSIS only* Disable differential downloads and always perform full download of installer.
+   * Disable differential downloads (NSIS, macOS and AppImage) and always download the full update file.
    *
    * @default false
    */
@@ -403,12 +403,11 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   forceDevUpdateConfig = false
 
   /**
-   * The base URL of the old block map file.
+   * The origin (scheme, host and port) to download the block map file of the installed version from. The path of the URL is ignored.
    *
-   * When null, the updater will use the base URL of the update file to download the update.
-   * When set, the updater will use this string as the base URL of the old block map file.
-   * Some servers like github cannot download the old block map file from latest release,
-   * so you need to compute the old block map file base URL manually.
+   * The path is always the one of the new update file, with the new version replaced by the installed one: for the update
+   * `https://dl.example.com/app/2.0.0/App-2.0.0.exe` and the override `https://cdn.example.com`, version 1.0.0 downloads
+   * `https://cdn.example.com/app/1.0.0/App-1.0.0.exe.blockmap`. When null, the origin of the update file is used.
    *
    * @default null
    */
@@ -1345,8 +1344,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * Restarts the app and installs the update after it has been downloaded.
    * It should only be called after `update-downloaded` has been emitted.
    *
-   * **Note:** `autoUpdater.quitAndInstall()` will close all application windows first and only emit `before-quit` event on `app` after that.
-   * This is different from the normal quit event sequence.
+   * **Note:** on macOS, with `autoRunAppAfterInstall`, this closes all application windows first and only emits the `before-quit` event on `app`
+   * after that, unlike a normal quit. On Windows and Linux, the events have the order of a normal quit: `before-quit` comes first.
    *
    * @param options See {@link QuitAndInstallOptions}. When omitted, the installer runs non-silent and the deferred
    * install-on-next-launch flow is not used (same behavior as before the options object was introduced).

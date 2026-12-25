@@ -294,8 +294,9 @@ export interface DmgOptions extends TargetSpecificOptions {
   /**
    * The title of the produced DMG, which will be shown when mounted (volume name).
    *
-   * Macro `${productName}`, `${version}` and `${name}` are supported.
-   * @default ${productName} ${version}
+   * Macros `${productName}`, `${name}`, `${version}`, `${shortVersion}` (`mac.bundleShortVersion` or else the version) and
+   * `${arch}` (a suffix such as `-arm64`, empty for the default architecture) are supported.
+   * @default ${productName} ${shortVersion}${arch}
    */
   readonly title?: string | null
 
@@ -306,7 +307,8 @@ export interface DmgOptions extends TargetSpecificOptions {
 
   /**
    * The disk image format. `ULFO` (lzfse-compressed image (OS X 10.11+ only)). `ULMO` (lzma-compressed image (macOS 10.15+ only)).
-   * @default UDZO
+   *
+   * Defaults to `UDRO` if `compression` is `store`, `UDBZ` if it is `maximum`, and `UDZO` otherwise.
    */
   format?: "UDRW" | "UDRO" | "UDCO" | "UDZO" | "UDBZ" | "ULFO" | "ULMO"
 
@@ -341,6 +343,8 @@ export interface DmgOptions extends TargetSpecificOptions {
 
   /**
    * Whether to create internet-enabled disk image (when it is downloaded using a browser it will automatically decompress the image, put the application on the desktop, unmount and remove the disk image file).
+   *
+   * Has no effect: macOS 10.15 removed internet-enabled disk images, and building a DMG needs macOS 11 or later.
    * @default false
    */
   readonly internetEnabled?: boolean
