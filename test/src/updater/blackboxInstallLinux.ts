@@ -1,12 +1,20 @@
 import { execFileSync, execSync } from "child_process"
 import { DebUpdater, PacmanUpdater, RpmUpdater } from "electron-updater"
-import { writeFileSync } from "fs"
+import { mkdirSync, writeFileSync } from "fs"
 import path from "path"
 import * as which from "which"
 
 export function installLinux(target: string, dirPath: string): string {
   if (target === "AppImage") {
     return path.join(dirPath, `TestApp.AppImage`)
+  }
+
+  if (target === "tar.gz") {
+    // as a user installs it without root: extracted into a folder of their own (the archive holds a single TestApp/ directory)
+    const userApps = path.join(dirPath, "user-apps")
+    mkdirSync(userApps, { recursive: true })
+    execFileSync("tar", ["-xzf", path.join(dirPath, "TestApp.tar.gz"), "-C", userApps], { stdio: "inherit" })
+    return path.join(userApps, "TestApp", "TestApp")
   }
 
   if (target === "deb") {
@@ -64,7 +72,7 @@ export function cleanupLinux(target: string): void {
   } else if (target === "pacman") {
     execSync("pacman -R --noconfirm testapp", { stdio: "inherit" })
   }
-  // AppImage: standalone file, no system-wide install — nothing to uninstall
+  // AppImage: standalone file, no system-wide install — nothing to uninstall; tar.gz: extracted into the build's temp dir
 }
 
 /**

@@ -1,6 +1,6 @@
 import { assertNoSymlinkLeaves, debug7z, exec, Executables, exists, ExternalLinkPolicy, log, statOrNull, unlinkIfExists } from "builder-util"
 import * as path from "path"
-import { create } from "tar"
+import { create, list, replace } from "tar"
 import type { CreateOptions, FileOption } from "tar"
 import { TmpDir } from "temp-file"
 import { CompressionLevel, Platform } from "../core.js"
@@ -8,7 +8,7 @@ import { getArchiveToolsetBinDir } from "../toolsets/archive.js"
 import { ToolsetConfig } from "../configuration.js"
 import { getPath7za } from "../toolsets/7zip.js"
 import _fsExtra from "fs-extra"
-const { move } = _fsExtra
+const { move, outputFile } = _fsExtra
 
 // Values accepted by ELECTRON_BUILDER_7Z_FILTER (passed through as `-mf=<value>`). "OFF" disables the
 // branch/exec filter entirely (plain LZMA2); the rest are 7-Zip branch converters. 7za matches these
@@ -30,10 +30,31 @@ type TarConfig = {
   tempDirManager: TmpDir
   archiveToolset: ToolsetConfig["archive"]
   buildResourcesDir: string
+  /** Entries taken from another directory instead of `dirToArchive` (whose files of the same paths are left out), e.g. a target's own resources. */
+  replacedEntries?: ReplacedTarEntries | null
+}
+
+export interface ReplacedTarEntries {
+  /** the directory the entries are read from */
+  readonly cwd: string
+  /** paths relative to `cwd`, and to `dirToArchive`, with `/` separators */
+  readonly paths: ReadonlyArray<string>
+  /** where to put, as a JSON array, the paths of everything in the archive (this file included); same form as {@link paths} */
+  readonly fileListPath: string
+}
+
+/** Appends the list of what `tarFile` contains, read from the archive itself: the archived directory may have changed since. */
+async function appendFileList(tarFile: string, prefix: string, { cwd, fileListPath }: ReplacedTarEntries): Promise<void> {
+  const files = new Set([fileListPath])
+  await list({ file: tarFile, onReadEntry: entry => files.add(path.posix.relative(prefix, entry.path)) })
+  // the archived directory itself
+  files.delete("")
+  await outputFile(path.join(cwd, fileListPath), JSON.stringify([...files].sort()))
+  await replace({ file: tarFile, portable: true, cwd, prefix }, [fileListPath])
 }
 
 /** @internal */
-export async function tar({ compression, format, outFile, dirToArchive, isMacApp, tempDirManager, archiveToolset, buildResourcesDir }: TarConfig): Promise<void> {
+export async function tar({ compression, format, outFile, dirToArchive, isMacApp, tempDirManager, archiveToolset, buildResourcesDir, replacedEntries }: TarConfig): Promise<void> {
   const tarFile = await tempDirManager.getTempFile({ suffix: ".tar" })
   const tarArgs: CreateOptions & FileOption = {
     file: tarFile,
@@ -48,11 +69,22 @@ export async function tar({ compression, format, outFile, dirToArchive, isMacApp
     tarDirectory = path.basename(dirToArchive)
   }
 
+  if (replacedEntries != null) {
+    const replaced = new Set([...replacedEntries.paths, replacedEntries.fileListPath])
+    // node-tar names the entries of `cwd` "./<path>" here (before the prefix)
+    tarArgs.filter = entryPath => !replaced.has(entryPath.replace(/^\.\//, ""))
+  }
   await Promise.all([
     create(tarArgs, [tarDirectory]),
     // remove file before - 7z doesn't overwrite file, but update
     unlinkIfExists(outFile),
   ])
+  if (replacedEntries != null) {
+    // appended under the same prefix, so that the archive has one entry per path
+    const prefix = tarArgs.prefix ?? ""
+    await replace({ file: tarFile, portable: true, cwd: replacedEntries.cwd, prefix }, [...replacedEntries.paths])
+    await appendFileList(tarFile, prefix, replacedEntries)
+  }
 
   if (format === "tar.lz") {
     const archiveBinDir = await getArchiveToolsetBinDir(archiveToolset, buildResourcesDir)

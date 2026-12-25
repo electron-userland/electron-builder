@@ -102,6 +102,20 @@ test("universal installer is first when tasks arrive as [x64, universal, arm64]"
   })
 })
 
+test.for([
+  ["App-1.0.0.tar.gz", "App-1.0.0.AppImage"],
+  ["App-1.0.0.AppImage", "App-1.0.0.tar.gz"],
+])("tar.gz is last, whichever artifact is built first (%s, %s)", async (urls, { expect }) => {
+  await withTmpDir(async dir => {
+    // electron-updater 6.6.2 and older installs the first file that is not a deb, rpm or pacman package over the user's AppImage
+    await writeUpdateInfoFiles(
+      urls.map(url => makeTask(dir, url, "sha", url.endsWith(".tar.gz") ? null : Arch.x64)),
+      makePackager() as any
+    )
+    expect((await readYml(path.join(dir, "latest.yml"))).files.map((it: any) => it.url)).toEqual(["App-1.0.0.AppImage", "App-1.0.0.tar.gz"])
+  })
+})
+
 test("all three NSIS multi-arch installer urls are present in files array", async ({ expect }) => {
   await withTmpDir(async dir => {
     const tasks = [

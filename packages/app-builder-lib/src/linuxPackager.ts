@@ -2,6 +2,7 @@ import { Arch, log } from "builder-util"
 import { sanitizeFileName } from "builder-util/internal"
 import { Nullish } from "builder-util-runtime"
 import { DIR_TARGET, Platform, Target } from "./core.js"
+import { Configuration } from "./configuration.js"
 import { LinuxConfiguration } from "./options/linuxOptions.js"
 import { Packager } from "./packager.js"
 import { PlatformPackager } from "./platformPackager.js"
@@ -10,7 +11,9 @@ import FlatpakTarget from "./targets/linux/FlatpakTarget.js"
 import FpmTarget from "./targets/linux/FpmTarget.js"
 import { LinuxTargetHelper } from "./targets/linux/LinuxTargetHelper.js"
 import SnapTarget from "./targets/linux/snap/SnapTarget.js"
+import { ArchiveTarget } from "./targets/ArchiveTarget.js"
 import { createCommonTarget } from "./targets/targetFactory.js"
+import { isTarGzUpdaterSupported, resolveElectronUpdaterCompatibility, TAR_GZ_UPDATER_MIN_UPDATER_RELEASE } from "./util/electronUpdaterCompatibility.js"
 
 /** Desktop Entry field codes — the DE substitutes these in `Exec`, they are not literal arguments. */
 const DESKTOP_FIELD_CODE = /^%[a-zA-Z]$/
@@ -32,6 +35,29 @@ function warnAboutDesktopFieldCodes(executableArgs: Array<string> | Nullish): vo
       "In v27 executableArgs are injected into the generated *-launcher script and quoted, so these reach your app as literal arguments. " +
       "See https://www.electron.build/docs/migration/v27-runtime-changes#linux-launcher-entrypoint"
   )
+}
+
+/**
+ * Whether the `tar.gz` target writes update info and the files the `TarGzUpdater` reads (`linux.tarGzAutoUpdate`): only for an
+ * `electronUpdaterCompatibility` without the electron-updater versions that lack it, which would fail to update the install.
+ */
+function isTarGzUpdateTarget(platformOptions: LinuxConfiguration, config: Configuration): boolean {
+  if (platformOptions.tarGzAutoUpdate !== true) {
+    return false
+  }
+  const range = resolveElectronUpdaterCompatibility(platformOptions, config)
+  if (isTarGzUpdaterSupported(range)) {
+    return true
+  }
+  log.once("tar-gz-auto-update-compatibility").warn(
+    {
+      electronUpdaterCompatibility: range,
+      solution: `set electronUpdaterCompatibility to a range that starts at electron-updater ${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE} or later, e.g. ">=${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}" (">=7" includes the 7.0.0 prereleases before it)`,
+    },
+    `linux.tarGzAutoUpdate is ignored: electronUpdaterCompatibility includes electron-updater versions before ${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}, which cannot update a tar.gz install, ` +
+      "so the tar.gz archive is built without the auto-update files and is not added to latest-linux.yml. See https://www.electron.build/docs/features/auto-update#linux-targz"
+  )
+  return false
 }
 
 export class LinuxPackager extends PlatformPackager<LinuxConfiguration> {
@@ -86,6 +112,9 @@ export class LinuxPackager extends PlatformPackager<LinuxConfiguration> {
       })()
 
       mapper(name, outDir => {
+        if (name === "tar.gz" && isTarGzUpdateTarget(this.platformSpecificBuildOptions, this.config)) {
+          return new ArchiveTarget(name, outDir, this, true)
+        }
         if (targetClass === null) {
           return createCommonTarget(name, outDir, this)
         }

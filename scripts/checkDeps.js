@@ -59,6 +59,8 @@ async function check(projectDir, devPackageData) {
   }
 
   delete result.missing.electron
+  // Electron's built-in fs without asar support (electron-updater's tar.gz update), not a package
+  delete result.missing["original-fs"]
 const toml = result.missing.toml
   if (toml != null && toml.length === 1 && toml[0].endsWith("config.js")) {
     delete result.missing.toml
