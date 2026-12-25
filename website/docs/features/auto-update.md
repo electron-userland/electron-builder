@@ -7,7 +7,7 @@ Auto updates are enabled by the `electron-updater` package. Ideally, auto update
 Auto updates work as follows:
 
 - You configure the package to build release metadata (`latest.yml`)
-- Electron builder uploads the actual release targets and metadata files to the configured target (except for generic server, where you have to upload manually)
+- With a publish policy (`--publish`), electron-builder uploads the release targets and metadata files to the configured provider (except for a generic server, where you upload them yourself)
 - You configure the Electron application to use auto-updates, which queries the publish server for possible new releases
 
 Read the remainder of this guide to configure everything.
@@ -36,7 +36,7 @@ The `electron-updater` package offers a different functionality compared to Elec
 
 * Linux is supported (not only macOS and Windows).
 * Code signature validation not only on macOS, but also on Windows.
-* All required metadata files and artifacts are produced and published automatically.
+* All required metadata files are produced by the build and uploaded with the artifacts when it publishes.
 * Download progress and [staged rollouts](#staged-rollouts) supported on all platforms.
 * Different providers supported out of the box: ([GitHub Releases](https://help.github.com/articles/about-releases/), [Amazon S3](https://aws.amazon.com/s3/), [DigitalOcean Spaces](https://www.digitalocean.com/community/tutorials/an-introduction-to-digitalocean-spaces), [Cloudflare R2](https://developers.cloudflare.com/r2/), [Keygen](https://keygen.sh/docs/api/#auto-updates-electron) and generic HTTP(s) server).
 * You need only 2 lines of code to make it work.
@@ -47,7 +47,7 @@ The `electron-updater` package offers a different functionality compared to Elec
 
 2. Configure the [`publish`](../publish.md) options depending on where you want to host your release files.
 
-3. Build your application and check that the build directory contains the metadata `.yml` files next to the built application. For most publish targets, the building step will also upload the files, except for the generic server option, where you have to upload your built releases and metadata manually.
+3. Create the update signing key once with `npx electron-builder create-update-key --out "$HOME/my-app-update-key.pem"` (a path outside the project: with the default `files` patterns, a key file left in the app directory is packaged into the app) and keep the private key secret. Give it to every build that publishes: base64-encoded on one line in `ELECTRON_BUILDER_UPDATE_SIGN_KEY`, for example as a CI secret, or as the path of the PEM file in `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` (see [Signed Update Manifests](./signed-update-manifests.md#quick-setup)). Then build with a publish policy, e.g. `electron-builder --publish always`: the build writes the metadata `.yml` files next to the built application and uploads them with the artifacts. With the generic server option, upload the releases and metadata yourself.
 
 4. Use `autoUpdater` from `electron-updater` instead of `electron`:
 
@@ -61,13 +61,10 @@ The `electron-updater` package offers a different functionality compared to Elec
     ```
     TypeScript
     ```typescript
-    import electronUpdater, { type AppUpdater } from 'electron-updater';
+    import { autoUpdater, type AppUpdater } from "electron-updater"
 
     export function getAutoUpdater(): AppUpdater {
-       // Using destructuring to access autoUpdater due to the CommonJS module of 'electron-updater'.
-       // It is a workaround for ESM compatibility issues, see https://github.com/electron-userland/electron-builder/issues/7976.
-       const { autoUpdater } = electronUpdater;
-       return autoUpdater;
+      return autoUpdater
     }
     ```
 
@@ -337,7 +334,7 @@ The `electronUpdaterCompatibility` option sets the electron-updater compatibilit
 * the [`.blockmap` format](#differential-updates-blockmap): the binary map for a range that includes only electron-updater 7 and later, the JSON map (with a build warning) for a range that includes earlier versions;
 * the legacy fields emitted in addition to `files[]`: the top-level `path`/`sha512` and the Windows `sha2` checksum for ranges intersecting `<2.16.0`, and the old `latest-mac.json` for ranges intersecting `<2.0.0`.
 
-The build fails when the app's own electron-updater is outside the range of a platform it builds (for example electron-updater 6 with the default `>=7`): upgrade it, or declare a range that includes it. The app's electron-updater is the one in `dependencies`, else in `devDependencies` (bundled by webpack, vite and the like), else, with two package.json files, in the development package.json. Where the build writes binary `.blockmap` files (an NSIS installer, a macOS zip), electron-updater 7.0.0-alpha.0 to 7.0.0-alpha.12, which cannot read it, fail the build as well: upgrade to 7.0.0-alpha.13 or later, or set `blockmap` to `"v2"`.
+The build fails when the app's own electron-updater is outside the range of a platform it builds (for example electron-updater 6 with the default `>=7`): upgrade it, or declare a range that includes it. The app's electron-updater is the one in `dependencies`, else in `devDependencies` (bundled by webpack, vite and the like), else, with two package.json files, in the development package.json.
 
 Metadata format history:
 
@@ -580,7 +577,7 @@ The `blockmap` option overrides the choice: `"v2"` always writes the JSON map, `
 
 Compatibility: electron-updater tells the two formats apart by the file's first bytes, so `latest.yml` is the same for both. electron-updater before 7.0 cannot read `"v3"`: an app still on electron-updater 6 that receives a release with a binary map falls back to a full download once ("Cannot download differentially, fallback to full download"), and the update it installs brings an updater that can. From electron-updater 6.8.10 the next update is differential again when the artifact name includes `${version}`, as the default names do; 6.8.9 and earlier leave the old block map in their cache, which can make the next update a full download too. With an artifact name without the version (e.g. `"${productName} Setup.${ext}"`) the transition costs two full downloads: electron-updater 6 caches no map for the release it could not read, and the URL electron-updater 7 derives for the installed version's map (the new map's URL with the version replaced) is then the new map's own, so the next update is downloaded in full as well and caches its map ("…because the artifact name has no version: downloading the full update"); the update after it is differential. Block maps embedded in an artifact (AppImage, the NSIS web installer's app package) are always `"v2"`.
 
-Switching formats between two releases (for example raising `electronUpdaterCompatibility` to `>=7` in an app that wrote `"v2"` maps, or going back to `"blockmap": "v2"`) does not cost a full download with electron-updater 7.0.0-alpha.14 and later. Both formats come from the same content-defined chunker and the same blake2b block digest: a `"v2"` map stores the whole digest and a `"v3"` map its first 8 bytes, so electron-updater compares a cached map of one format with the new map of the other by those 8 bytes, without reading or re-hashing the installed file ("Block map format changed (old: v2, new: v3): comparing the blocks by the v3 block hashes both maps carry", at `info`). The new map is downloaded whole that once, and the next update fetches it in parts. Blocks are cut the same way in both formats except inside a stored member: with `nsis.differentialPackage: "store-asar"`, `"v3"` cuts the stored `app.asar` into 512 B to 2 KiB blocks where `"v2"` used 4 to 16 KiB ones, so that first update downloads the stored asar whole and copies everything else. A `"v2"` map whose checksums are not the digests electron-builder writes is not compared, and that update is downloaded in full ("…cannot be compared with a v3 map…: downloading this update in full"). Earlier electron-updater 7 prereleases download the first update after a format change in full. A future format under `"latest"` may cost one full download as well.
+Switching formats between two releases (for example raising `electronUpdaterCompatibility` to `>=7` in an app that wrote `"v2"` maps, or going back to `"blockmap": "v2"`) does not cost a full download with electron-updater 7. Both formats come from the same content-defined chunker and the same blake2b block digest: a `"v2"` map stores the whole digest and a `"v3"` map its first 8 bytes, so electron-updater compares a cached map of one format with the new map of the other by those 8 bytes, without reading or re-hashing the installed file ("Block map format changed (old: v2, new: v3): comparing the blocks by the v3 block hashes both maps carry", at `info`). The new map is downloaded whole that once, and the next update fetches it in parts. Blocks are cut the same way in both formats except inside a stored member: with `nsis.differentialPackage: "store-asar"`, `"v3"` cuts the stored `app.asar` into 512 B to 2 KiB blocks where `"v2"` used 4 to 16 KiB ones, so that first update downloads the stored asar whole and copies everything else. A `"v2"` map whose checksums are not the digests electron-builder writes is not compared, and that update is downloaded in full ("…cannot be compared with a v3 map…: downloading this update in full"). A future format under `"latest"` may cost one full download as well.
 
 Compressed artifacts: a differential NSIS package (7z, non-solid, 1 MB dictionary) and a macOS zip (each file deflated on its own) are cut into the same 8/16/32 KiB blocks in both formats; only stored bytes get finer `"v3"` blocks. Compressed bytes change from the edit to the end of the compressed stream they belong to (one file of a zip, one 4 MB LZMA2 block of the package, or the whole deflated `app.asar` of a macOS zip), whatever the block size, so `"v3"` downloads the same data for them as `"v2"`. What it changes is the map: about 10 bytes per block instead of about 22 for incompressible content, and only its changed parts are fetched. That is why `"latest"` and the default write `"v3"` for compressed artifacts too. To make app-code updates small, store the asar (below) rather than changing the block map format.
 

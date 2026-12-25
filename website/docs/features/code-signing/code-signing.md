@@ -62,8 +62,8 @@ electron-builder reads signing credentials from environment variables. **Never c
 | `CSC_LINK` | HTTPS URL, `file://` path, local path, or base64-encoded `.p12`/`.pfx` file. User info in an HTTPS URL (`https://user:password@…`) is sent as HTTP Basic authentication |
 | `CSC_KEY_PASSWORD` | Password to decrypt the certificate at `CSC_LINK` |
 | `CSC_NAME` | *macOS only.* Certificate identity name from keychain. Useful when multiple identities exist on a dev machine |
-| `CSC_IDENTITY_AUTO_DISCOVERY` | `true` (default) / `false`. On macOS, automatically selects a valid identity from the keychain |
-| `CSC_KEYCHAIN` | Keychain name. Used when `CSC_LINK` is not set. Defaults to the system default keychain |
+| `CSC_IDENTITY_AUTO_DISCOVERY` | `true` (default) / `false`. On macOS, when no identity is named (`mac.sign.identity`, `CSC_NAME`), `true` signs with the first valid identity of the required type: in the keychain of `CSC_LINK`, else in `CSC_KEYCHAIN`, else across your keychain search list. `false` turns the search off, so such a build is not signed |
+| `CSC_KEYCHAIN` | Keychain to search for the signing identity when `CSC_LINK` is not set. Unset, the search covers your keychain search list |
 
 ### macOS Installer (PKG) Variables
 

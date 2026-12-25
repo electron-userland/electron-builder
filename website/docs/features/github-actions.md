@@ -7,6 +7,7 @@ This guide shows how to build, sign, and publish Electron apps using GitHub Acti
 - **Secrets** — store certificates, passwords, and API tokens in [GitHub repository secrets](https://docs.github.com/en/actions/security-guides/encrypted-secrets) (Settings → Secrets and variables → Actions)
 - **Matrix builds** — build for multiple platforms in parallel using a matrix strategy
 - **`GH_TOKEN`** — the GitHub token electron-builder uses to upload release assets. Use `GITHUB_TOKEN` (provided automatically) or a PAT with `repo` scope
+- **`ELECTRON_BUILDER_UPDATE_SIGN_KEY`** — the update-manifest signing key, which a build that publishes `latest*.yml` needs; see [Update signing key](#update-signing-key)
 
 ## Minimal Multi-Platform Workflow
 
@@ -33,7 +34,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies
@@ -80,7 +81,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies
@@ -90,6 +91,7 @@ jobs:
         run: npx electron-builder --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
           # macOS signing + notarization
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
@@ -102,6 +104,10 @@ jobs:
 ```
 
 The `--publish always` flag uploads artifacts to the GitHub release for the pushed tag. If no release exists, electron-builder creates a draft release.
+
+### Update signing key
+
+A build that publishes auto-update metadata (`latest*.yml`, written for dmg/zip, NSIS, AppImage, deb, rpm and pacman) signs it and fails at build start without a key. Create the key once with `npx electron-builder create-update-key --out "$HOME/my-app-update-key.pem"`, outside the project (a key file in the app directory would be packaged into the app), store the output of `base64 < "$HOME/my-app-update-key.pem" | tr -d '\n'` as the repository secret `ELECTRON_BUILDER_UPDATE_SIGN_KEY`, and pass it to each publishing step, as the workflows on this page do. See [Providing the key in CI](./signed-update-manifests.md#ci-secrets).
 
 ## Draft Release Workflow
 
@@ -143,7 +149,7 @@ Pass `CSC_LINK` and `CSC_KEY_PASSWORD` directly — electron-builder creates and
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
 
       - name: Install dependencies
@@ -158,6 +164,7 @@ Pass `CSC_LINK` and `CSC_KEY_PASSWORD` directly — electron-builder creates and
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 ```
 
 ### macOS Secrets Reference
@@ -195,6 +202,7 @@ Add to GitHub Secrets:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 ```
 
 Configure `win.sign` with `type: "azure"` in your electron-builder config (this replaces the v26 `win.azureSignOptions` key). `endpoint`, `codeSigningAccountName`, `certificateProfileName`, and `publisherName` are required. See [Windows Code Signing](./code-signing/code-signing-win.md#azure-trusted-signing-type-azure-beta).
@@ -206,7 +214,7 @@ Cache npm packages and Electron binaries to avoid redundant downloads:
 ```yaml
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm    # caches ~/.npm
 
       - name: Cache Electron
@@ -253,7 +261,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
       - uses: actions/cache@v4
         with:
@@ -268,6 +276,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 
   build-windows:
     runs-on: windows-latest
@@ -275,7 +284,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
       - uses: actions/cache@v4
         with:
@@ -287,6 +296,7 @@ jobs:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 
   build-linux:
     runs-on: ubuntu-latest
@@ -294,7 +304,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
       - uses: actions/cache@v4
         with:
@@ -304,6 +314,7 @@ jobs:
       - run: npx electron-builder --linux --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 ```
 
 ## Troubleshooting
