@@ -35,7 +35,7 @@
     "@types/debug": "^4.1.6",
     "builder-util-runtime": "workspace:*",
     "chalk": "^4.1.2",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.0",
     "debug": "^4.3.4",
     "fs-extra": "^11.3.0",
     "http-proxy-agent": "^7.0.0",
