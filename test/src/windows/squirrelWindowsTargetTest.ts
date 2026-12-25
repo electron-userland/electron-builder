@@ -3,11 +3,18 @@ import { Platform } from "app-builder-lib"
 import { ArchiveTarget } from "app-builder-lib/src/targets/ArchiveTarget"
 import { Arch, InvalidConfigurationError, log } from "builder-util"
 import SquirrelWindowsTarget from "electron-builder-squirrel-windows/src/SquirrelWindowsTarget"
+import { convertVersion, createWindowsInstaller, InstallerOptions } from "electron-builder-squirrel-windows/src/windowsInstaller"
 import { existsSync } from "fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "fs/promises"
 import { arch as osArch } from "os"
 import * as path from "path"
 import { tmpdir } from "os"
+
+// runs the Squirrel.Windows tools (Mono on macOS and Linux)
+vi.mock("electron-builder-squirrel-windows/src/windowsInstaller", async importOriginal => ({
+  ...(await importOriginal<typeof import("electron-builder-squirrel-windows/src/windowsInstaller")>()),
+  createWindowsInstaller: vi.fn(),
+}))
 
 describe("SquirrelWindowsTarget.select7zipArch", () => {
   let tmpDir: string
@@ -188,6 +195,56 @@ describe("SquirrelWindowsTarget.build", () => {
     await squirrel.build(appOutDir, Arch.ia32)
     expect(events).toEqual(["stub written", "installer queued (Squirrel.exe in appOutDir)"])
   }, 5000)
+
+  // Squirrel.Windows names the packages after the NuGet package id, which is `name` of the options passed to createWindowsInstaller
+  test.for([
+    { title: "package name", options: {}, id: "app" },
+    { title: "squirrelWindows.name", options: { name: "CustomName" }, id: "CustomName" },
+    { title: "appId (useAppIdAsId)", options: { useAppIdAsId: true }, id: "org.example.app" },
+    { title: "appId (useAppIdAsId and squirrelWindows.name)", options: { name: "CustomName", useAppIdAsId: true }, id: "org.example.app" },
+  ])("the published nupkg files are the ones Squirrel.Windows wrote: $title", async ({ options, id }, { tmpDir }) => {
+    const root = await tmpDir.createTempDir()
+    const appOutDir = path.join(root, "win-unpacked")
+    const { squirrel } = await createBuild(root, appOutDir)
+    const artifacts: Array<string> = []
+    const onArtifact = async ({ file }: { file: string }) => {
+      artifacts.push(file)
+    }
+    Object.assign(squirrel.packager, {
+      appInfo: {
+        version: "1.0.0-beta.1",
+        name: "app",
+        id: "org.example.app",
+        productName: "App",
+        productFilename: "App",
+        companyName: "Example",
+        computePackageUrl: async () => null,
+      },
+      tempDirManager: tmpDir,
+      getResource: async () => null,
+      getExternalLinkPolicy: async () => null,
+      signAndEditResources: async () => {},
+      emitArtifactCreated: onArtifact,
+      emitArtifactBuildCompleted: onArtifact,
+    })
+    squirrel.options = { iconUrl: "https://example.com/icon.ico", remoteReleases: "https://example.com/releases", ...options }
+    delete squirrel.computeEffectiveDistOptions
+    squirrel.prepareSignedVendorDirectory = async () => path.join(root, "vendor")
+    let installerTask: () => Promise<void> = () => Promise.reject(new Error("not queued"))
+    squirrel.buildQueueManager = { add: (task: () => Promise<void>) => (installerTask = task) }
+    vi.mocked(createWindowsInstaller).mockImplementationOnce(async ({ name, version, outputDirectory, setupExe }: InstallerOptions) => {
+      await mkdir(outputDirectory, { recursive: true })
+      for (const file of [setupExe!, "RELEASES", ...["full", "delta"].map(it => `${name}-${convertVersion(version)}-${it}.nupkg`)]) {
+        await writeFile(path.join(outputDirectory, file), "")
+      }
+    })
+
+    await squirrel.build(appOutDir, Arch.x64)
+    await installerTask()
+
+    expect(artifacts.map(it => path.basename(it))).toEqual(["artifact", `${id}-1.0.0-beta1-full.nupkg`, `${id}-1.0.0-beta1-delta.nupkg`, "RELEASES"])
+    expect(artifacts.filter(it => !existsSync(it))).toEqual([])
+  })
 })
 
 // Squirrel.Windows builds the MSI around Setup.exe before electron-builder signs it

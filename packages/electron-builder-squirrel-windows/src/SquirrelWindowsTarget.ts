@@ -218,7 +218,8 @@ export default class SquirrelWindowsTarget extends Target {
         })
       }
 
-      const packagePrefix = `${this.appName}-${convertVersion(version)}-`
+      // Squirrel.Windows names the packages after the NuGet package id, which is the appId with useAppIdAsId
+      const packagePrefix = `${distOptions.name}-${convertVersion(version)}-`
       await packager.emitArtifactCreated({
         file: path.join(installerOutDir, `${packagePrefix}full.nupkg`),
         target: this,
