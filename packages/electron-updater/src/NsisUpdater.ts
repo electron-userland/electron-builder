@@ -27,6 +27,7 @@ import { readExecutableProductVersions } from "./windowsExecutableVersion.js"
 
 const INSTALLER_VERSION_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#nsis-update-installers-must-carry-the-updates-version"
 const INSTALLER_START_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#nsis-update-installer-start-and-elevate-exe"
+const INSTALL_ACCESS_DOCS = "https://www.electron.build/docs/features/auto-update#windows-install-access"
 
 function installerVersionMismatch(reason: string, expected: string): Error {
   return newError(
@@ -36,12 +37,40 @@ function installerVersionMismatch(reason: string, expected: string): Error {
   )
 }
 
+/** Whether the current user can write to the install folder of the app, see {@link NsisUpdater.installAccess}. */
+export interface NsisInstallAccess {
+  /** The install folder of the app: the folder of `process.execPath`. */
+  readonly installDirectory: string
+  /**
+   * - `writable`: the current user can create files in the install folder (an app installed per user, an app that runs with
+   *   administrator rights, or a per-machine folder that an administrator made writable), so an update installs with the user's own rights.
+   *   Also when it cannot be told whether the user can.
+   * - `administrator-required`: the current user cannot (an app installed per machine, run by a standard user or by an administrator
+   *   whose app does not run elevated). The update installer then needs elevation: Windows shows a User Account Control prompt, which
+   *   asks a standard user for an administrator's name and password; see {@link NsisUpdater.allowAdministratorPrompt}.
+   */
+  readonly status: "writable" | "administrator-required"
+  /** What the current user cannot write to; `null` when `status` is `writable`. */
+  readonly reason: string | null
+}
+
 export class NsisUpdater extends BaseUpdater {
   /**
    * Specify custom install directory path
    *
    */
   installDirectory?: string
+
+  /**
+   * Whether an update may be downloaded and installed when installing it needs an administrator ({@link installAccess} reports
+   * `administrator-required`): the update installer then shows a User Account Control prompt, which asks a standard user for an
+   * administrator's name and password. Set it to `false` in a build that an MDM tool or an administrator installs per machine and
+   * updates: `downloadUpdate` then rejects with `ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR` before it downloads anything, and an
+   * update that was downloaded before is not installed either: `quitAndInstall()`, the install on quit, the install at launch and
+   * `installPendingUpdateIfAvailable()` emit `error` with that code instead of starting the installer, as for any installer that fails to start.
+   * @default true
+   */
+  allowAdministratorPrompt = true
 
   /**
    * Whether the default verify function accepts an update whose signature Windows reports from a security catalog.
@@ -227,6 +256,11 @@ export class NsisUpdater extends BaseUpdater {
 
   /*** @private */
   protected doDownloadUpdate(downloadUpdateOptions: DownloadUpdateOptions): Promise<DownloadExecutorResult> {
+    // before anything is requested or reused from the cache
+    const administratorPromptRefusal = this.administratorPromptRefusal("The update is not downloaded")
+    if (administratorPromptRefusal != null) {
+      return Promise.reject(administratorPromptRefusal)
+    }
     const provider = downloadUpdateOptions.updateInfoAndProvider.provider
     const fileInfo = this.findUpdateFile(provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info))
     if (fileInfo == null) {
@@ -529,6 +563,13 @@ export class NsisUpdater extends BaseUpdater {
       return false
     }
 
+    // an update that was downloaded before allowAdministratorPrompt was turned off, or before the install folder stopped being writable
+    const administratorPromptRefusal = this.administratorPromptRefusal("The downloaded update is not installed")
+    if (administratorPromptRefusal != null) {
+      this.dispatchError(administratorPromptRefusal)
+      return false
+    }
+
     const args = ["--updated"]
     if (options.isSilent) {
       args.push("/S")
@@ -663,13 +704,7 @@ export class NsisUpdater extends BaseUpdater {
       } else {
         for (const dir of [path.dirname(elevatePath), path.dirname(process.execPath)]) {
           target = dir
-          const probeFile = path.join(dir, `.elevate-check-${randomBytes(8).toString("hex")}.tmp`)
-          if (canWrite(() => fs.closeSync(fs.openSync(probeFile, "wx")))) {
-            try {
-              fs.unlinkSync(probeFile)
-            } catch (e: unknown) {
-              this.log.warn(`Cannot remove ${probeFile}: ${e instanceof Error ? e.message : String(e)}`)
-            }
+          if (canWrite(() => this.createAndRemoveFile(dir))) {
             reason = `the current user can create files in ${dir}`
             break
           }
@@ -680,6 +715,64 @@ export class NsisUpdater extends BaseUpdater {
       reason = `cannot tell whether the current user can modify ${target} (${String(code)}: ${e instanceof Error ? e.message : String(e)})`
     }
     return reason
+  }
+
+  // Creates a file with a unique name in `dir` (wx) and removes it: Node's fs.access does not read Windows ACLs, so whether the current
+  // user can create files there is found out by doing it. Throws the error of the creation; a file that cannot be removed is only logged.
+  private createAndRemoveFile(dir: string): void {
+    const probeFile = path.join(dir, `.elevate-check-${randomBytes(8).toString("hex")}.tmp`)
+    fs.closeSync(fs.openSync(probeFile, "wx"))
+    try {
+      fs.unlinkSync(probeFile)
+    } catch (e: unknown) {
+      this.log.warn(`Cannot remove ${probeFile}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  /**
+   * Whether the current user can write to the install folder of the running app (the folder of `process.execPath`), and so whether the
+   * installer of an update needs elevation (see {@link NsisInstallAccess.status}). Call it before an update check to tell an install
+   * that an MDM tool or an administrator manages, for example to skip the check or to hide the app's update UI there.
+   *
+   * Node's `fs.access` does not read Windows ACLs, so it finds out by writing: it creates a file with a unique name in the install
+   * folder and removes it. Nothing is downloaded and nothing else is changed. `EACCES`, `EPERM` and `EROFS` mean the user cannot write
+   * there. Any other error (including `ENOENT`, an install folder that is missing) means it cannot be told: that counts as `writable`
+   * and is logged as a warning, so an error that says nothing about the user's rights (a full disk, a busy folder) does not
+   * stop updates. It never throws.
+   *
+   * It tells what the folder allows, not what the update installer asks for: see the documentation for the installs where the two differ.
+   */
+  installAccess(): NsisInstallAccess {
+    const installDirectory = path.dirname(process.execPath)
+    try {
+      this.createAndRemoveFile(installDirectory)
+      return { installDirectory, status: "writable", reason: null }
+    } catch (e: unknown) {
+      const code: unknown = e instanceof Error && "code" in e ? e.code : undefined
+      if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+        return { installDirectory, status: "administrator-required", reason: `the current user cannot create files in ${installDirectory} (${code})` }
+      }
+      this.log.warn(
+        `Cannot tell whether the current user can create files in ${installDirectory} (${String(code)}: ${e instanceof Error ? e.message : String(e)}): it is taken as writable`
+      )
+      return { installDirectory, status: "writable", reason: null }
+    }
+  }
+
+  // With allowAdministratorPrompt off, the error for an update whose installer would ask for an administrator: `notDone` says what is
+  // refused. Null when the update may go on. installAccess writes to the install folder, so it is asked only with the option off.
+  private administratorPromptRefusal(notDone: string): Error | null {
+    if (this.allowAdministratorPrompt !== false) {
+      return null
+    }
+    const installAccess = this.installAccess()
+    if (installAccess.status !== "administrator-required") {
+      return null
+    }
+    return newError(
+      `${notDone}: ${installAccess.reason}, so its installer would show a User Account Control prompt (which asks a standard user for an administrator's name and password), and allowAdministratorPrompt is false. Updates for this install in ${installAccess.installDirectory} come from whoever installed it (the MDM tool or the administrator); to let the app update itself, install it for the current user. ${INSTALL_ACCESS_DOCS}`,
+      "ERR_UPDATER_NSIS_INSTALL_NEEDS_ADMINISTRATOR"
+    )
   }
 
   private async differentialDownloadWebPackage(
