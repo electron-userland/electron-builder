@@ -548,7 +548,7 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "slug": {
           "description": "Repository slug/name",
@@ -556,7 +556,7 @@
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -669,11 +669,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -2362,11 +2362,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -2528,7 +2528,7 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "tagNamePrefix": {
           "default": "v",
@@ -2537,7 +2537,7 @@
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -2651,11 +2651,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -2805,11 +2805,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -6800,11 +6800,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -7413,7 +7413,7 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "storageClass": {
           "anyOf": [
@@ -7434,7 +7434,7 @@
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -8321,11 +8321,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -8834,11 +8834,11 @@
         },
         "requestHeaders": {
           "$ref": "#/definitions/OutgoingHttpHeaders",
-          "description": "Any custom request headers"
+          "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
           "default": 120000,
-          "description": "Request timeout in milliseconds. (Default is 2 minutes; O is ignored)",
+          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
           "type": [
             "null",
             "number"
@@ -10219,7 +10219,7 @@
           ]
         }
       ],
-      "description": "Called before dependencies are installed or native modules are rebuilt.\n\nReturn `false` (or a `Promise` that resolves to `false`) to skip the install/rebuild step\nentirely — useful when you manage `node_modules` externally (e.g. in a CI pipeline that\nrestores them from cache). When not set, electron-builder proceeds with the normal\ninstall/rebuild flow.\n\nIf this hook is provided and `node_modules` is missing, electron-builder will not perform\nthe production-dependencies check.\n\nReceives a {@link BeforeBuildContext}."
+      "description": "Called after `beforePack`, before dependencies are installed or native modules are rebuilt.\nNot called with `nativeModules.npmRebuild: false`.\n\nReturn `true` (or a `Promise` that resolves to `true`) to proceed with the normal install/rebuild flow.\nAny falsy result, also returning nothing, skips it and leaves `node_modules` out of the app: see\n[`beforeBuild`](https://www.electron.build/docs/features/hooks#beforebuild) for how to copy them yourself.\n\nReceives a {@link BeforeBuildContext}."
     },
     "beforePack": {
       "anyOf": [
@@ -10689,7 +10689,7 @@
           ]
         }
       ],
-      "description": "Called for every file inside each `node_modules` package directory as electron-builder\ndecides whether to include it in the packaged app.\n\nReturn `true` to force-include the file regardless of the default exclusion rules.\nReturn `false` or `undefined` to let electron-builder apply its normal filtering logic.\n\nReceives the absolute path of the file as a string."
+      "description": "Called for every file inside each `node_modules` package directory as electron-builder\ndecides whether to include it in the packaged app.\n\nReturn `true` to force-include the file regardless of the default exclusion rules. This works only if\n`fileOptions.files` is set, for example to `[\"**\\/*\"]`.\nReturn `false` or `undefined` to let electron-builder apply its normal filtering logic.\n\nReceives the absolute path of the file as a string."
     },
     "p5p": {
       "anyOf": [
