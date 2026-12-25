@@ -313,8 +313,11 @@ mac:
 exports.default = async function(configuration) {
   // configuration: SignOptions of @electron/osx-sign
   // { app, identity, platform, ... }
+  if (configuration.identity == null) {
+    throw new Error("No signing identity found")
+  }
   const { execSync } = require("child_process")
-  execSync(`codesign --deep --sign "${configuration.identity}" "${configuration.app}"`)
+  execSync(`codesign --force --deep --sign "${configuration.identity}" "${configuration.app}"`)
 }
 ```
 

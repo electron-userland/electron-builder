@@ -161,6 +161,7 @@ This is the main packaging phase. electron-builder:
 | **Any other result** | Use default inclusion logic |
 
 ```js
+fileOptions: { files: ["**/*"] },
 onNodeModuleFile: (filePath) => {
   // keep the type definitions
   return filePath.endsWith(".d.ts")
