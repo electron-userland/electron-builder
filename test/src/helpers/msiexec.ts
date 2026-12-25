@@ -62,6 +62,25 @@ export async function readMsiLogTail(logFile: string, lineCount = 60): Promise<s
   return failures.length === 0 ? tail : `${failures.join("\n")}\n[...]\n${tail}`
 }
 
+/** What Windows Installer logs when it decides not to install a file, or finds one in use by a running process. */
+const SKIPPED_OR_IN_USE_LINE = /Disallowing installation|Won't Overwrite|RESTART MANAGER|in use|requires? a (?:system )?(?:reboot|restart)|ReplacedInUseFiles|SystemReboot/i
+
+/**
+ * The lines of an msiexec log that tell why an installed file is not the expected one: a component or a file that was not
+ * installed, a file in use, and every line that names one of `fileNames`. At most `limit` lines, without the property dump. Never
+ * throws: a missing log is reported as text.
+ */
+export async function readMsiLogFileLines(logFile: string, fileNames: ReadonlyArray<string>, limit = 150): Promise<string> {
+  let log: string
+  try {
+    log = decodeMsiLog(await readFile(logFile))
+  } catch (error: any) {
+    return `(no msiexec log at ${logFile}: ${error.code ?? error.message})`
+  }
+  const lines = log.split(/\r?\n/).filter(line => !PROPERTY_DUMP_LINE.test(line) && (SKIPPED_OR_IN_USE_LINE.test(line) || fileNames.some(it => line.includes(it))))
+  return lines.length <= limit ? lines.join("\n") : `${lines.slice(0, limit).join("\n")}\n[... ${lines.length - limit} more lines]`
+}
+
 /**
  * The account msiexec runs as. "current": the account of the test process. "system": LocalSystem, as a device management tool or
  * a Group Policy startup script runs it, through a scheduled task (see {@link runAsSystem}).
@@ -239,10 +258,81 @@ export function queryMsiUninstallEntries(displayName: string, account: MsiexecAc
   )
 }
 
+/** What Windows does with a file at its next start: it renames `from` to `to`, or deletes it when `to` is null. */
+export interface PendingFileRename {
+  readonly from: string
+  readonly to: string | null
+}
+
+/**
+ * Parses what the script of {@link queryPendingFileRenames} prints: the strings of the PendingFileRenameOperations value, which
+ * alternate between a file and its new name, empty for a deletion. A name starts with `\??\`, after a `!` if it replaces a file, or
+ * after `*1` or the like, which newer Windows versions write.
+ */
+export function parsePendingFileRenames(json: string): Array<PendingFileRename> {
+  const names = JSON.parse(json.trim()) as Array<string>
+  const toPath = (name: string) => name.replace(/^(?:\*\d+|!)*\\\?\?\\/, "")
+  const result: Array<PendingFileRename> = []
+  for (let i = 0; i < names.length; i += 2) {
+    const to = names[i + 1] ?? ""
+    result.push({ from: toPath(names[i]), to: to.length === 0 ? null : toPath(to) })
+  }
+  return result
+}
+
+/**
+ * The entries of `after` that are not in `before`. Windows keeps an entry until it restarts, so an earlier installation, also one of
+ * a failed first attempt of the same test, can have left some that name the same files.
+ */
+export function addedFileRenames(before: ReadonlyArray<PendingFileRename>, after: ReadonlyArray<PendingFileRename>): Array<PendingFileRename> {
+  const known = [...before]
+  return after.filter(it => {
+    const index = known.findIndex(old => old.from === it.from && old.to === it.to)
+    if (index === -1) {
+      return true
+    }
+    // an entry of `before` accounts for one of `after`: a second one for the same file is new
+    known.splice(index, 1)
+    return false
+  })
+}
+
+/** The last operation of `renames` on `file`, which decides what is there after the next start of Windows. */
+function lastRename(file: string, renames: ReadonlyArray<PendingFileRename>): { readonly from: string; readonly replaces: boolean } | null {
+  const isFile = (name: string | null) => name?.toLowerCase() === file.toLowerCase()
+  const last = renames.findLast(it => isFile(it.from) || isFile(it.to))
+  return last == null ? null : { from: last.from, replaces: isFile(last.to) }
+}
+
+/** The files of `files` that are gone after the next start of Windows: the last operation of `renames` on them takes them away. */
+export function filesLostAtRestart(files: ReadonlyArray<string>, renames: ReadonlyArray<PendingFileRename>): Array<string> {
+  return files.filter(file => lastRename(file, renames)?.replaces === false)
+}
+
+/** The file that takes the place of `file` at the next start of Windows, null if none does. */
+export function replacementAtRestart(file: string, renames: ReadonlyArray<PendingFileRename>): string | null {
+  const last = lastRename(file, renames)
+  return last?.replaces === true ? last.from : null
+}
+
+const QUERY_PENDING_FILE_RENAMES_SCRIPT = [
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "$names = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager', 'PendingFileRenameOperations', $null)",
+  "if ($null -eq $names) { $names = @() }",
+  "ConvertTo-Json -InputObject ([string[]]$names) -Compress",
+].join("\n")
+
+/** What Windows does at its next start with the files that an installation found in use (MoveFileEx with MOVEFILE_DELAY_UNTIL_REBOOT). */
+export function queryPendingFileRenames(): Array<PendingFileRename> {
+  return parsePendingFileRenames(runPowerShell(QUERY_PENDING_FILE_RENAMES_SCRIPT))
+}
+
 /** What an install test needs to know about the Windows session it runs in, as {@link queryWindowsSession} finds it. */
 export interface WindowsSession {
   /** Whether the process has the Administrators group enabled: `msiexec /qn` cannot ask for elevation, so a per-machine install needs it. */
   readonly elevated: boolean
+  /** The Windows session of the process and of every program it starts. 0 is the session of services, where SYSTEM runs msiexec. */
+  readonly sessionId: number
   /** DesktopFolder of a per-user installation: the Desktop of the user, wherever it is redirected to. */
   readonly desktop: string
   /** DesktopFolder of a per-machine installation: the Desktop of all users. */
@@ -252,11 +342,18 @@ export interface WindowsSession {
 /** Parses what the script of {@link queryWindowsSession} prints. */
 export function parseWindowsSession(json: string): WindowsSession {
   // trim: also removes a byte order mark, which JSON.parse does not accept
-  const { elevated, desktop, commonDesktop } = JSON.parse(json.trim()) as Record<string, unknown>
-  if (typeof elevated !== "boolean" || typeof desktop !== "string" || desktop.length === 0 || typeof commonDesktop !== "string" || commonDesktop.length === 0) {
+  const { elevated, sessionId, desktop, commonDesktop } = JSON.parse(json.trim()) as Record<string, unknown>
+  if (
+    typeof elevated !== "boolean" ||
+    typeof sessionId !== "number" ||
+    typeof desktop !== "string" ||
+    desktop.length === 0 ||
+    typeof commonDesktop !== "string" ||
+    commonDesktop.length === 0
+  ) {
     throw new Error(`Unexpected Windows session: ${json.trim()}`)
   }
-  return { elevated, desktop, commonDesktop }
+  return { elevated, sessionId, desktop, commonDesktop }
 }
 
 const QUERY_WINDOWS_SESSION_SCRIPT = [
@@ -264,6 +361,7 @@ const QUERY_WINDOWS_SESSION_SCRIPT = [
   "$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()",
   "$session = [pscustomobject]@{",
   "  elevated = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)",
+  "  sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId",
   "  desktop = [Environment]::GetFolderPath('DesktopDirectory')",
   "  commonDesktop = [Environment]::GetFolderPath('CommonDesktopDirectory')",
   "}",

@@ -14,6 +14,13 @@
       So, AllowSameVersionUpgrades="yes" allows to build and test MSI with the same version, and previously installed app will be removed.
     -->
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage='A newer version of "[ProductName]" is already installed.'/>
+
+    <!--
+    Install every file, whatever version is there (a). By default (omus), an upgrade doesn't install a file whose installed version is higher, and then removes that file with the old product: it is missing although the upgrade succeeds, e.g. dxil.dll between Electron 41 and 42.
+    An action, not a Property element, which Windows Installer validation warns about (ICE40). REINSTALLMODE on the command line wins; a repair keeps its defaults (Installed).
+    -->
+    <SetProperty Action="SetInstallEveryFile" Id="REINSTALLMODE" Value="amus" Before="CostInitialize" Sequence="both">NOT Installed AND NOT REINSTALLMODE</SetProperty>
+
     <MediaTemplate CompressionLevel="${compressionLevel}" EmbedCab="yes"/>
 
     <Property Id="WIXUI_INSTALLDIR" Value="APPLICATIONFOLDER"/>

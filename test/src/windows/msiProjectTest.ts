@@ -305,6 +305,16 @@ describe("MSI project (.wxs)", () => {
     })
   })
 
+  // Without it an upgrade loses a file whose version goes down (msiInstall.e2e.ts installs such an upgrade). Before costing, which decides
+  // about the files; not in a repair, and not over a REINSTALLMODE on the command line.
+  test("an installation installs every file, whatever version is there", async ({ expect, tmpDir }) => {
+    for (const schema of ["v3", "v4-preview"] as const) {
+      expect(lines(await renderProject(tmpDir, { schema }))).toContain(
+        `<SetProperty Action="SetInstallEveryFile" Id="REINSTALLMODE" Value="amus" Before="CostInitialize" Sequence="both">NOT Installed AND NOT REINSTALLMODE</SetProperty>`
+      )
+    }
+  })
+
   describe("install directory on the command line", () => {
     for (const schema of ["v3", "v4-preview"] as const) {
       for (const msi of [{ oneClick: true }, { oneClick: false }, { oneClick: true, perMachine: true }, { oneClick: false, perMachine: true }]) {

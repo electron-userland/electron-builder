@@ -1,30 +1,40 @@
 // Installs the MSI the `msi` target builds, with msiexec on the Windows runner (an elevated session), and checks what Windows
-// Installer did with it: where the files went, how the product is registered, what an upgrade and a downgrade do, and that an
-// uninstall removes the install directory, both shortcuts and the registration. The msi suite (msiTestSuite.ts) compiles the same
-// project but never installs it.
+// Installer did with it: where the files went and that every file of the build is there, how the product is registered, what an
+// upgrade (also one over the running app) and a downgrade do, and that an uninstall removes the install directory, both shortcuts and
+// the registration. The msi suite (msiTestSuite.ts) compiles the same project but never installs it.
 //
-// Every test builds the MSI it installs (two for the upgrade): the tmpDir fixture, which holds them, ends with the test.
+// Every test builds the MSI it installs (two for an upgrade): the tmpDir fixture, which holds them, ends with the test.
 
-import { hashFile } from "builder-util-runtime"
+import { editWindowsResources } from "app-builder-lib/internal"
+import { retry } from "builder-util"
+import { ChildProcess, execFileSync, spawn } from "child_process"
 import { Arch, Platform } from "electron-builder"
 import { existsSync } from "fs"
 import { move } from "fs-extra"
-import { readdir, readFile, rm } from "fs/promises"
+import { copyFile, readdir, readFile, rm, writeFile } from "fs/promises"
 import { homedir } from "os"
 import * as path from "path"
 import { TmpDir } from "temp-file"
 import { beforeEach, ExpectStatic } from "vitest"
+import { diffFileLists, FileList, FileListDiff, listFiles } from "../helpers/installedFiles"
 import {
+  addedFileRenames,
   decodeMsiLog,
   describeMsiexecResult,
+  filesLostAtRestart,
   MsiexecAccount,
+  MsiexecResult,
   queryMsiUninstallEntries,
+  queryPendingFileRenames,
   queryWindowsSession,
+  readMsiLogFileLines,
+  replacementAtRestart,
   runMsiexec,
   uninstallMsiProducts,
   WindowsSession,
 } from "../helpers/msiexec"
 import { app, EXTENDED_TIMEOUT } from "../helpers/packTester"
+import { waitForWindowsProcessExit } from "../updater/blackboxInstallWindows"
 
 // one retry for a transient failure that outlasts the 1618 loop of runMsiexec. A retry runs the whole test again, builds included,
 // so a real failure takes twice as long.
@@ -48,9 +58,17 @@ const PER_USER: MsiProduct = { perMachine: false, productName: "EB MSI E2E User"
 
 interface BuiltMsi {
   readonly file: string
-  /** sha512 of the executable and of app.asar in the unpacked app the MSI was made from: both differ between versions */
-  readonly exeHash: string
-  readonly asarHash: string
+  /** every file of the unpacked app the MSI was made from */
+  readonly files: FileList
+}
+
+const ASAR = "resources/app.asar"
+
+interface BuildOptions {
+  /** DLLs added to the app directory, by name, with the file version of each */
+  readonly versionedDlls?: Readonly<Record<string, string>>
+  /** replaces the index.js of the fixture */
+  readonly mainScript?: string
 }
 
 interface InstallLayout {
@@ -112,8 +130,29 @@ function systemProfilePrograms(): string {
   return path.join(systemProfile(), "AppData", "Local", "Programs")
 }
 
-/** Builds the MSI of `product` at `version` and keeps it, with the hashes of the app it packages, in the temp dir of the test. */
-async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduct, version: string): Promise<BuiltMsi> {
+/**
+ * Adds a DLL with the version resource of `versionedDlls` for each of its names: a copy of a DLL of Electron that has no signature,
+ * which an edit would break. `appVersion` goes into its version strings, so that two builds never have the same content, also when the
+ * file version is the same.
+ */
+async function addVersionedDlls(appOutDir: string, versionedDlls: Readonly<Record<string, string>>, appVersion: string): Promise<void> {
+  for (const [name, fileVersion] of Object.entries(versionedDlls)) {
+    const file = path.join(appOutDir, name)
+    await copyFile(path.join(appOutDir, "libEGL.dll"), file)
+    await editWindowsResources({ file, versionStrings: { FileDescription: `${name} of ${appVersion}` }, fileVersion, productVersion: fileVersion })
+  }
+}
+
+/** The project can be made of hard links to the fixture (USE_HARD_LINKS): writing to the file without removing it changes the fixture. */
+async function replaceMainScript(projectDir: string, mainScript: string): Promise<void> {
+  const file = path.join(projectDir, "index.js")
+  await rm(file)
+  await writeFile(file, mainScript)
+}
+
+/** Builds the MSI of `product` at `version` and keeps it, with the list of the files it packages, in the temp dir of the test. */
+async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduct, version: string, options: BuildOptions = {}): Promise<BuiltMsi> {
+  const { versionedDlls, mainScript } = options
   let built: BuiltMsi | null = null
   await app(
     expect,
@@ -126,9 +165,11 @@ async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduc
         // the fourth field of the MSI ProductVersion: otherwise taken from the BUILD_NUMBER-like variables of a CI system
         buildNumber: "0",
         msi: { perMachine: product.perMachine },
+        ...(versionedDlls == null ? {} : { afterPack: context => addVersionedDlls(context.appOutDir, versionedDlls, version) }),
       },
     },
     {
+      ...(mainScript == null ? {} : { projectDirCreated: projectDir => replaceMainScript(projectDir, mainScript) }),
       packed: async context => {
         const msiName = (await readdir(context.outDir)).find(it => it.endsWith(".msi"))
         if (msiName == null) {
@@ -137,11 +178,7 @@ async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduc
         // the project dir is removed when the build is done
         const file = path.join(await tmpDir.getTempDir({ prefix: `msi-${version}` }), msiName)
         await move(path.join(context.outDir, msiName), file)
-        built = {
-          file,
-          exeHash: await hashFile(path.join(context.getContent(Platform.WINDOWS, Arch.x64), `${product.productName}.exe`)),
-          asarHash: await hashFile(path.join(context.getResources(Platform.WINDOWS, Arch.x64), "app.asar")),
-        }
+        built = { file, files: await listFiles(context.getContent(Platform.WINDOWS, Arch.x64)) }
       },
     }
   )
@@ -155,9 +192,10 @@ async function buildMsi(expect: ExpectStatic, tmpDir: TmpDir, product: MsiProduc
  * Runs msiexec as `account` with its verbose log in the temp dir of the test, and fails with the tail of that log unless it exits
  * with 0.
  */
-async function msiexec(expect: ExpectStatic, tmpDir: TmpDir, step: string, args: ReadonlyArray<string>, account: MsiexecAccount = "current"): Promise<void> {
+async function msiexec(expect: ExpectStatic, tmpDir: TmpDir, step: string, args: ReadonlyArray<string>, account: MsiexecAccount = "current"): Promise<MsiexecResult> {
   const result = await runMsiexec(args, await tmpDir.getTempFile({ prefix: step, suffix: ".log" }), undefined, account)
   expect(result.code, await describeMsiexecResult(result)).toBe(0)
+  return result
 }
 
 /**
@@ -171,10 +209,29 @@ function expectRegistered(expect: ExpectStatic, product: MsiProduct, hive: "HKLM
   return entries[0].productCode
 }
 
-async function expectInstalled(expect: ExpectStatic, layout: InstallLayout, built: BuiltMsi): Promise<void> {
-  expect(existsSync(layout.exe), `${layout.exe} is installed`).toBe(true)
-  expect(await hashFile(layout.exe)).toBe(built.exeHash)
-  expect(await hashFile(layout.asar)).toBe(built.asarHash)
+/** The files of `diff`, with what each is and should be, and what the log of `installation` says about them: an assertion message. */
+async function describeFileListDiff(diff: FileListDiff, expected: FileList, actual: FileList, installation: MsiexecResult | null): Promise<string> {
+  const lines = [
+    ...diff.missing.map(it => `missing: ${it} (${expected.get(it)})`),
+    ...diff.changed.map(it => `wrong content: ${it} (${actual.get(it)}; the build has ${expected.get(it)})`),
+    ...diff.unexpected.map(it => `not in the build: ${it} (${actual.get(it)})`),
+  ]
+  if (installation != null && lines.length > 0) {
+    const fileNames = [...diff.missing, ...diff.changed].map(it => path.posix.basename(it))
+    lines.push(`msiexec exited with ${installation.code}. Its log about files it did not install or found in use:`, await readMsiLogFileLines(installation.logFile, fileNames))
+  }
+  return lines.join("\n")
+}
+
+/** `installDir` has every file of the build with the content of the build, and no other. The log of `installation` explains a failure. */
+async function expectFilesInstalled(expect: ExpectStatic, installDir: string, built: BuiltMsi, installation: MsiexecResult | null = null): Promise<void> {
+  const installed = await listFiles(installDir)
+  const diff = diffFileLists(built.files, installed)
+  expect(diff, `files in ${installDir}\n${await describeFileListDiff(diff, built.files, installed, installation)}`).toEqual({ missing: [], changed: [], unexpected: [] })
+}
+
+async function expectInstalled(expect: ExpectStatic, layout: InstallLayout, built: BuiltMsi, installation: MsiexecResult | null = null): Promise<void> {
+  await expectFilesInstalled(expect, layout.installDir, built, installation)
   expect(existsSync(layout.startMenuShortcut), `${layout.startMenuShortcut} is created`).toBe(true)
   expect(existsSync(layout.desktopShortcut), `${layout.desktopShortcut} is created`).toBe(true)
 }
@@ -198,7 +255,73 @@ async function withCleanMachine(tmpDir: TmpDir, product: MsiProduct, run: () => 
     await run()
   } finally {
     await uninstallMsiProducts(product.productName, logDir, account)
+    // an uninstall leaves the files that wait for a restart of Windows, and the next test expects only its own
+    await rm((product.perMachine ? perMachineLayout(product) : perUserLayout(product)).installDir, { recursive: true, force: true })
   }
+}
+
+const READY_MARKER = "EB_MSI_E2E_READY:"
+
+/**
+ * An app that keeps running with a window, as an app that is in use does, and prints its version when the window has loaded: by then
+ * the main process, the GPU process and the renderer hold the files of the installation.
+ */
+const RUNNING_APP_SCRIPT = `
+const { app, BrowserWindow } = require("electron")
+app.setPath("userData", process.env.EB_MSI_E2E_USER_DATA)
+let window
+app.whenReady().then(async () => {
+  window = new BrowserWindow()
+  await window.loadURL("data:text/html,running")
+  process.stdout.write("${READY_MARKER}" + app.getVersion() + "\\n")
+})
+app.on("window-all-closed", () => app.quit())
+`
+
+/** Starts the installed app (built with RUNNING_APP_SCRIPT) in the session of the test and waits until it has printed its version. */
+async function startApp(tmpDir: TmpDir, exe: string): Promise<{ readonly child: ChildProcess; readonly version: string }> {
+  const userData = await tmpDir.createTempDir({ prefix: "msi-user-data" })
+  // EBUSY: something, e.g. a virus scanner, still has the executable that was just installed open (see launchAndWaitForQuit)
+  const child = await retry(async () => spawn(exe, [], { env: { ...process.env, EB_MSI_E2E_USER_DATA: userData }, stdio: ["ignore", "pipe", "pipe"] }), {
+    retries: 30,
+    interval: 1000,
+    shouldRetry: (error: any) => error?.code === "EBUSY",
+  })
+  let output = ""
+  const version = await new Promise<string>((resolve, reject) => {
+    const fail = (reason: string) => reject(new Error(`${exe} ${reason}. Its output:\n${output}`))
+    const timer = setTimeout(() => fail("did not load its window within 60 s"), 60 * 1000)
+    const onData = (data: Buffer) => {
+      output += data.toString()
+      const match = output.match(new RegExp(`${READY_MARKER}(\\S+)\\r?\\n`))
+      if (match != null) {
+        clearTimeout(timer)
+        resolve(match[1])
+      }
+    }
+    child.stdout.on("data", onData)
+    child.stderr.on("data", onData)
+    child.once("error", error => {
+      clearTimeout(timer)
+      fail(`did not start: ${error.message}`)
+    })
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer)
+      fail(`exited with ${code ?? signal}`)
+    })
+  })
+  return { child, version }
+}
+
+/** Ends every process of the installed app, so that no file of it is in use when the next step replaces or removes it. */
+async function killApp(product: MsiProduct): Promise<void> {
+  const imageName = `${product.productName}.exe`
+  try {
+    execFileSync("taskkill", ["/F", "/T", "/IM", imageName], { stdio: "ignore" })
+  } catch {
+    // no such process, or a child that ended with its parent: the wait below tells
+  }
+  await waitForWindowsProcessExit(imageName)
 }
 
 // heavy: Windows Installer runs one installation at a time on a machine, and the tests share the install locations of a product
@@ -232,15 +355,15 @@ describe.heavy.ifWindows("msi install", () => {
       const layout = perMachineLayout(PER_MACHINE)
       const oldMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0")
       const newMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1")
-      expect(newMsi.asarHash).not.toBe(oldMsi.asarHash)
+      expect(newMsi.files.get(ASAR)).not.toBe(oldMsi.files.get(ASAR))
 
       await msiexec(expect, tmpDir, "install-old", ["/i", oldMsi.file])
       await expectInstalled(expect, layout, oldMsi)
       const oldProductCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.0")
 
       // a major upgrade (same UpgradeCode, new ProductCode): the old product is removed, so one registration is left
-      await msiexec(expect, tmpDir, "upgrade", ["/i", newMsi.file])
-      await expectInstalled(expect, layout, newMsi)
+      const upgrade = await msiexec(expect, tmpDir, "upgrade", ["/i", newMsi.file])
+      await expectInstalled(expect, layout, newMsi, upgrade)
       const newProductCode = expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
       expect(newProductCode).not.toBe(oldProductCode)
 
@@ -255,6 +378,33 @@ describe.heavy.ifWindows("msi install", () => {
       )
       await expectInstalled(expect, layout, newMsi)
       expect(expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")).toBe(newProductCode)
+    })
+  )
+
+  // Windows Installer decides which files to install while the old version is still there, and only then removes it. By default it does
+  // not install a file that is there with a higher version, so such a file can go with the old product although msiexec succeeds. An
+  // update of Electron can lower the version of a file: dxil.dll went from 101.7.2308.24 (Electron 41) to 1.8.2502.11 (Electron 42).
+  // The other two DLLs are the common cases, which have to work in the same installation: a higher version, and a changed file that
+  // keeps its version.
+  test("per-machine: upgrade installs every file, also one whose file version goes down", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const layout = perMachineLayout(PER_MACHINE)
+      const oldMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0", {
+        versionedDlls: { "version-down.dll": "101.7.2308.24", "version-same.dll": "2.0.0.0", "version-up.dll": "1.8.2502.11" },
+      })
+      const newMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1", {
+        versionedDlls: { "version-down.dll": "1.8.2502.11", "version-same.dll": "2.0.0.0", "version-up.dll": "101.7.2308.24" },
+      })
+      for (const name of ["version-down.dll", "version-same.dll", "version-up.dll"]) {
+        expect(newMsi.files.get(name), `${name} differs between the builds`).not.toBe(oldMsi.files.get(name))
+      }
+
+      const install = await msiexec(expect, tmpDir, "install-old", ["/i", oldMsi.file])
+      await expectInstalled(expect, layout, oldMsi, install)
+
+      const upgrade = await msiexec(expect, tmpDir, "upgrade", ["/i", newMsi.file])
+      await expectInstalled(expect, layout, newMsi, upgrade)
+      expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
     })
   )
 
@@ -453,6 +603,69 @@ describe.heavy.ifWindows("msi install", () => {
     })
   )
 
+  // How a managed device gets an update: SYSTEM upgrades (session 0) while the app runs in the session of a user, whom nobody asks to
+  // close it. The app usually keeps running, because the Restart Manager of a SYSTEM installation does not reach the session of the user:
+  // msiexec exits with 3010 and a file in use (app.asar) is replaced at the next restart. Whether the app survives is not asserted, but
+  // reported: either way the app must start, and every file must be there, now or after the restart that 3010 asks for. /qn is /q.
+  // The app runs in the session of the test process. If that is session 0 too, the test still checks an upgrade over a running app, but
+  // not one across sessions; the report says which of the two it was.
+  test("SYSTEM: upgrade while the app is running in a user session installs every file", options, ({ expect, tmpDir }) =>
+    withCleanMachine(tmpDir, PER_MACHINE, async () => {
+      const layout = perMachineLayout(PER_MACHINE)
+      const oldMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.0", { mainScript: RUNNING_APP_SCRIPT })
+      const newMsi = await buildMsi(expect, tmpDir, PER_MACHINE, "1.0.1", { mainScript: RUNNING_APP_SCRIPT })
+
+      await msiexec(expect, tmpDir, "install-system", ["/i", oldMsi.file], "system")
+      await expectInstalled(expect, layout, oldMsi)
+      try {
+        const running = await startApp(tmpDir, layout.exe)
+        expect(running.version).toBe("1.0.0")
+
+        const { sessionId } = windowsSession()
+        const renamesBefore = queryPendingFileRenames()
+        const upgrade = await runMsiexec(["/i", newMsi.file], await tmpDir.getTempFile({ prefix: "upgrade-system", suffix: ".log" }), undefined, "system")
+        // runMsiexec blocks the event loop when it runs as SYSTEM: let the exit of the app arrive
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        const survived = running.child.exitCode == null && running.child.signalCode == null
+        const installed = await listFiles(layout.installDir)
+        const diff = diffFileLists(newMsi.files, installed)
+        const pendingRenames = addedFileRenames(renamesBefore, queryPendingFileRenames())
+        const report = [
+          `the app runs in session ${sessionId}, msiexec in session 0${sessionId === 0 ? ": THE SAME SESSION, SO AN UPGRADE ACROSS SESSIONS WAS NOT TESTED" : ""}`,
+          `msiexec exited with ${upgrade.code}; the running app ${survived ? "survived the upgrade" : `ended (${running.child.exitCode ?? running.child.signalCode})`}`,
+          `files in ${layout.installDir}: ${installed.size} installed, ${newMsi.files.size} in the build`,
+          await describeFileListDiff(diff, newMsi.files, installed, null),
+          "added by this upgrade to what Windows does at its next restart:",
+          ...pendingRenames.map(it => `  ${it.from} -> ${it.to ?? "(deleted)"}`),
+          "the log of msiexec about files it did not install or found in use:",
+          await readMsiLogFileLines(
+            upgrade.logFile,
+            [...diff.missing, ...diff.changed].map(it => path.posix.basename(it))
+          ),
+        ].join("\n")
+        console.log(report)
+
+        expect([0, 3010], `${report}\n${await describeMsiexecResult(upgrade)}`).toContain(upgrade.code)
+        // a file of the old version that is in use may stay until the restart, but only if the file of the build then takes its place
+        const outdated = diff.changed.filter(it => {
+          const replacement = upgrade.code === 3010 ? replacementAtRestart(path.join(layout.installDir, it), pendingRenames) : null
+          return replacement == null || installed.get(path.relative(layout.installDir, replacement).split(path.sep).join("/")) !== newMsi.files.get(it)
+        })
+        expect({ missing: diff.missing, outdated }, report).toEqual({ missing: [], outdated: [] })
+        const newFiles = [...newMsi.files.keys()].map(it => path.join(layout.installDir, it))
+        expect(filesLostAtRestart(newFiles, pendingRenames), report).toEqual([])
+        expectRegistered(expect, PER_MACHINE, "HKLM", "1.0.1")
+
+        await killApp(PER_MACHINE)
+        // the version comes from app.asar
+        expect((await startApp(tmpDir, layout.exe)).version).toBe(diff.changed.includes(ASAR) ? "1.0.0" : "1.0.1")
+      } finally {
+        // the uninstall that follows must not find the app running; a failure here must not replace the error of the test
+        await killApp(PER_MACHINE).catch((error: any) => console.warn(error.message))
+      }
+    })
+  )
+
   // The trap of the default scope that website/docs/msi.md warns about (perMachine section): ALLUSERS=2 with MSIINSTALLPERUSER=1
   // installs per-user for SYSTEM too, so the app lands in the profile of SYSTEM, where no signed-in user finds it.
   test("SYSTEM: per-user (the default) installs into the SYSTEM profile", options, ({ expect, tmpDir }) =>
@@ -464,10 +677,7 @@ describe.heavy.ifWindows("msi install", () => {
         const msi = await buildMsi(expect, tmpDir, PER_USER, "1.0.0")
 
         await msiexec(expect, tmpDir, "install-system", ["/i", msi.file], "system")
-        const exe = path.join(installDir, `${PER_USER.productName}.exe`)
-        expect(existsSync(exe), `${exe} is installed`).toBe(true)
-        expect(await hashFile(exe)).toBe(msi.exeHash)
-        expect(await hashFile(path.join(installDir, "resources", "app.asar"))).toBe(msi.asarHash)
+        await expectFilesInstalled(expect, installDir, msi)
         for (const dir of [path.join(programFiles(), PER_USER.name), path.join(programFiles(), PER_USER.productName), perUserLayout(PER_USER).installDir]) {
           expect(existsSync(dir), `nothing is installed in ${dir}`).toBe(false)
         }
