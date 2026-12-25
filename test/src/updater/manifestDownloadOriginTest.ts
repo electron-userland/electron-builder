@@ -401,6 +401,75 @@ describe("differential downloads use the per-download headers", () => {
     expect(rangeRequestHeaders[0]).toHaveProperty("accept", "*/*")
   })
 
+  test("a download snapshot omits every spelling of a removed header and copies the remaining values", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "generic", url: FEED_URL } as GenericServerOptions)
+    Object.defineProperty(provider, "fileExtraDownloadHeaders", { value: Object.freeze({ "x-tenant": undefined }) })
+    const values = ["a", "b"]
+    const headers = Object.freeze({ Foo: "v", foo: null, bar: null, Bar: "v", "X-Tenant": "acme", Empty: "", Zero: 0, List: values })
+    updater.requestHeaders = headers
+    const options = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe"))
+    values.push("c")
+
+    expect(updater.requestHeaders).toBe(headers)
+    expect(options.requestHeaders).toStrictEqual({ "X-Tenant": "acme", Empty: "", Zero: 0, List: ["a", "b"] })
+  })
+
+  test("filters reserved header names without changing the result prototype", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "generic", url: FEED_URL } as GenericServerOptions)
+    const reservedValues = [{ polluted: true }, ["proto"], null]
+
+    for (const reservedValue of reservedValues) {
+      updater.requestHeaders = Object.fromEntries([
+        ["__proto__", reservedValue],
+        ["constructor", ["c"]],
+        ["prototype", ["p"]],
+        ["toString", "string"],
+        ["hasOwnProperty", "method"],
+        ["X-Tenant", "acme"],
+      ]) as AppUpdater["requestHeaders"]
+      const headers = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe")).requestHeaders
+
+      expect(Object.hasOwn(headers, "__proto__")).toBe(false)
+      expect(Object.hasOwn(headers, "constructor")).toBe(false)
+      expect(Object.hasOwn(headers, "prototype")).toBe(false)
+      expect(Object.getPrototypeOf(headers)).toBe(Object.prototype)
+      expect("polluted" in {}).toBe(false)
+      expect(headers["X-Tenant"]).toBe("acme")
+      expect((headers as Record<string, unknown>).toString).toBe("string")
+      expect((headers as Record<string, unknown>).hasOwnProperty).toBe("method")
+    }
+  })
+
+  test("replaces same-name arrays and omits an undefined application override", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "generic", url: FEED_URL } as GenericServerOptions)
+    const providerValues = ["old"]
+    Object.defineProperty(provider, "fileExtraDownloadHeaders", { value: { "x-list": providerValues, "x-remove": "provider" } })
+    const applicationValues = ["a", "a"]
+    updater.requestHeaders = { "x-list": applicationValues, "x-remove": undefined }
+
+    const options = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe"))
+    applicationValues.push("later")
+    providerValues.push("provider-later")
+
+    expect(options.requestHeaders["x-list"]).toEqual(["a", "a"])
+    expect(options.requestHeaders["x-list"]).not.toBe(applicationValues)
+    expect(options.requestHeaders).not.toHaveProperty("x-remove")
+  })
+
+  test("private GitHub: omitted download headers stay omitted on another origin even after requestHeaders changes", async ({ expect }) => {
+    const updater = await createNsisUpdater("1.0.0")
+    const provider = createProvider(updater, { provider: "github", owner: "owner", repo: "repo", token: "t" } as GithubOptions)
+    updater.requestHeaders = { Accept: null, Authorization: undefined }
+    const options = downloadUpdateOptions(updater, provider, updateInfo("app-1.1.0.exe"))
+    updater.requestHeaders = null
+
+    expect(options.requestHeaders).toStrictEqual({})
+    expect((updater as any).downloadRequestHeaders(new URL("https://objects.example.net/app.exe"), options)).toStrictEqual({})
+  })
+
   // its feed is the GitHub API, whose asset URLs need the token
   test("private GitHub: the request headers go to the API's asset URLs, only the download's own Accept elsewhere", async ({ tmpDir, expect }) => {
     const updater = await setUpUpdater(await createNsisUpdater("1.0.0"), tmpDir)
