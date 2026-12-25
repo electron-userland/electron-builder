@@ -33,6 +33,8 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [Native binaries are verified against the target](#native-binaries-are-verified-against-the-target) | Fails build | A `.node` addon built for another platform/arch now fails the build; set `nativeModules.verifyNativeBinaries: "warn"` (or `false`) to package anyway |
 | [`extraFiles` / `extraResources` `to` is validated](#extrafiles--extraresources-destinations-are-validated) | Fails build | An absolute `to`, or one escaping the output dir, now throws |
 | [`files` destinations stay inside `app.asar`](#files-destinations-stay-inside-app-asar) | Fails build | Only with asar, for a `fileOptions.files` `to` that leads out of the app directory: keep it inside, or copy those files with `extraResources` |
+| [Platform `files` are merged with the root ones](#platform-files-are-merged-with-the-root-ones) | Warns | Only with app directory patterns in both `fileOptions.files` and a platform section (e.g. `mac.fileOptions.files`): the default exclusions and the platform's `!` patterns now apply to the root patterns too. Name a default-excluded file the app needs in `fileOptions.files` |
+| [Output directory in a two-package structure](#output-directory-in-a-two-package-structure) | Warns | Only when the app directory is not the project directory: the output directory is excluded where it is, and `app/dist` is no longer excluded because the output directory is `dist` |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
 | [MSI: `arm64` with the legacy WiX bundle fails](#msi-arm64-requires-wix-3) | Fails build | Only with `toolsets.wix: "0.0.0"` and an `arm64` `msi` or `msiWrapped` target: remove the pin (or set `"latest"`) to build a native arm64 MSI with WiX 3.14.1, or build that target for `x64` only |
@@ -343,6 +345,30 @@ A `to` path that is absolute (POSIX, drive-letter, or UNC) or that escapes the b
 Every file packed into `app.asar` has its path inside the archive. The `to` of a `fileOptions.files` entry is relative to the root of the archive, the app directory, so with asar enabled a `to` that leads out of it (`to: ../extra`) fails the build with `InvalidConfigurationError`.
 
 **Action is required only if** a build fails here: keep the `to` inside the app directory, or copy those files with `extraResources`.
+
+### Platform `files` are merged with the root ones {#platform-files-are-merged-with-the-root-ones}
+
+**How you'll find out:** **Warns during the build** once when both the root `fileOptions.files` and the platform section (e.g. `mac.fileOptions.files`) have patterns for the app directory, or when a FileSet in `fileOptions.files` copies the app directory to another folder or stands before the other patterns, or when a root pattern such as `dist/**` includes the unpacked app of the output directory.
+
+In v26, such a build applied the [default exclusions](../contents.md#default-file-inclusion) to the platform patterns only and packed whatever the root patterns matched, without an error. With `"**/*"` at the root and any pattern in the platform section, `app.asar` could hold the output directory (with the unpacked Electron app in it), the build resources, `package-lock.json`, `.git` and the electron-builder configuration file, and a platform `!` pattern had no effect on what the root patterns included. In v27:
+
+- The default exclusions apply to every pattern for the app directory, whether it comes from the root, a platform section, an extended configuration or the command line, to a FileSet that copies the app directory to another folder, and to patterns that follow a FileSet for another directory.
+- A platform `!` pattern excludes from the files the root patterns include, and a platform pattern without `!` adds files to them.
+- A platform section with only `!` patterns no longer brings in `**/*` when the root patterns include files: root `src/**` with the platform `!src/x` packs `src` without `src/x`, not the whole app directory.
+- A pattern that names the output directory (`dist/**`) packs what your bundler writes there, but not the unpacked app (`dist/*-unpacked`), also at the root. v26 left it out only when the pattern stood in a platform section.
+- When a FileSet copies another directory over the app directory (`{from: "override", to: "."}`) and both have the same file, `app.asar` holds the file of the FileSet, as with root patterns only. In v26 the app directory's own file won when a platform section had patterns too.
+
+Which files a FileSet with another `from` directory includes, `extraResources` and `extraFiles` are unchanged.
+
+**Action is required only if** the app needs a file that is no longer packed. Name it in `fileOptions.files`, at the root or in the platform section, e.g. `package-lock.json`, or `dist/**` for a bundle in the output directory. These files cannot be named this way, copy them with `extraResources`: the electron-builder configuration file, `._*` files, and `.editorconfig`, `.yarnrc.yml` and `.yarn` in the root of the app directory.
+
+### Output directory in a two-package structure {#output-directory-in-a-two-package-structure}
+
+**How you'll find out:** **Warns during the build** once when the output directory is inside the app directory, or when the app directory has a folder with the output directory's relative path, unless a `fileOptions.files` pattern names that folder.
+
+With a [two-package structure](../tutorials/two-package-structure.md), v26 took the path of the output directory relative to the project directory and excluded it from the app directory. With the output directory `dist` and the app directory `app`, it left out `app/dist`, which is not the output directory, and with the output directory `app/dist` it packed the unpacked Electron app. In v27 the output directory is excluded where it is: `app/dist` is packed in the first case and left out in the second.
+
+**Action is required only if** `app/dist` must stay out of the app (add `"!dist"` to `fileOptions.files`), or if the output directory is inside the app directory and holds files the app needs (name them, e.g. `dist/**`, or move the output directory).
 
 ### `asar.ordering` is now applied {#asar-ordering-is-now-applied}
 
