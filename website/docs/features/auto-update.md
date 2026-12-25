@@ -18,16 +18,16 @@ macOS application must be [signed](./code-signing/code-signing.md) in order for 
 
 ## Auto-updatable Targets
 
-* macOS: DMG.
-* Linux: AppImage, DEB, Pacman and RPM.
-* Windows: NSIS.
+* macOS: `zip`. The updater never downloads the `dmg`.
+* Linux: `AppImage`, `deb`, `rpm` and `pacman`.
+* Windows: `nsis` and `nsis-web`.
 
-All these targets are default, custom configuration is not required. (Though it is possible to [pass in additional configuration, e.g. request headers](#custom-options-instantiating-updater-directly).)
+`zip`, `AppImage` and `nsis` are built by default, the others have to be [added as a target](../targets.md). No other configuration is required. (Though it is possible to [pass in additional configuration, e.g. request headers](#custom-options-instantiating-updater-directly).)
 
 :::info
 1. **Squirrel.Windows is not supported.** Simplified auto-update is supported on Windows if you use the default NSIS target, but is not supported for Squirrel.Windows.
 You can [easily migrate to NSIS](https://github.com/electron-userland/electron-builder/issues/837#issuecomment-355698368).
-2. `zip` target for macOS is **required** for Squirrel.Mac, otherwise `latest-mac.yml` cannot be created, which causes `autoUpdater` error. Default [target](../mac.md#macos-target-overview) for macOS is `dmg`+`zip`, so there is no need to explicitly specify target.
+2. `zip` target for macOS is **required** for Squirrel.Mac, otherwise the update fails with `ERR_UPDATER_ZIP_FILE_NOT_FOUND`. Default [target](../mac.md#macos-target-overview) for macOS is `dmg`+`zip`, so there is no need to explicitly specify target.
 :::
 
 ## Differences between electron-updater and built-in autoUpdater
@@ -563,7 +563,58 @@ Because some of your users will be on the broken 1.0.1, releasing a new 1.0.1 wo
 
 ## File Generated and Uploaded in Addition
 
-`latest.yml` (or `latest-mac.yml` for macOS, or `latest-linux.yml` for Linux) will be generated and uploaded for all providers except `bintray` (because not required, `bintray` doesn't use `latest.yml`).
+### Update metadata files {#update-metadata-files}
+
+The build writes a metadata file next to the artifacts, and the updater reads the one of its platform (on Linux, also of its architecture):
+
+| Platform | Architecture | File |
+|---|---|---|
+| Windows | all | `latest.yml` |
+| macOS | all | `latest-mac.yml` |
+| Linux | `x64` | `latest-linux.yml` |
+| Linux | `arm64` | `latest-linux-arm64.yml` |
+| Linux | `armv7l` | `latest-linux-arm.yml` |
+| Linux | `ia32` | `latest-linux-ia32.yml` |
+
+`latest` is the channel: a beta can have a `beta.yml` or `beta-mac.yml` instead (see [Release Using Channels](../tutorials/release-using-channels.md)). With `publishAutoUpdate: false` in the `publish` configuration, no metadata file is written.
+
+### Several architectures {#several-architectures}
+
+Windows and macOS have one metadata file for all architectures, and electron-builder fills it only with the artifacts of the current run. If you build x64 and arm64 in separate runs or CI jobs, the second upload of `latest.yml` or `latest-mac.yml` replaces the first, and the other architecture gets the wrong file or no update. The same happens on Linux when you build two targets of one architecture, such as `AppImage` and `deb`, in separate runs.
+
+**Build all architectures of a platform in one run.** Their files are then listed together, and the updater picks the one for its architecture. On Windows, NSIS makes one installer for all architectures by default. On macOS, a `universal` build works too.
+
+```sh
+electron-builder --mac --x64 --arm64 --publish always
+electron-builder --win --x64 --arm64 --publish always
+```
+
+If they have to be built separately, use one of these:
+
+- **Merge the metadata.** Build each architecture with `--publish never` and collect the artifacts in one directory. Copy the `files` entries of one `latest-mac.yml` (or `latest.yml`) into the other, and [sign it again](./signed-update-manifests.md#re-signing-a-published-manifest). Do this for every channel file the builds wrote, such as `beta-mac.yml`. The merged file looks like this:
+
+  ```yaml
+  version: 1.1.0
+  files:
+    - url: MyApp-1.1.0-mac.zip
+      sha512: ...
+      size: 98123456
+    - url: MyApp-1.1.0-arm64-mac.zip
+      sha512: ...
+      size: 94123456
+  ```
+
+  The updater tells the files apart by the architecture in their name, so keep `arm64` in it. Then upload everything once, with the merged file of each channel (with a `generic` server, upload the files yourself):
+
+  ```sh
+  electron-builder publish -p always -f dist/*.dmg dist/*.zip dist/*.blockmap dist/latest-mac.yml
+  ```
+
+  Without `-p always`, nothing is uploaded to GitHub if the release does not exist yet and the build is not on a tag.
+
+- **Use a channel per architecture**, with `"channel": "${channel}-${arch}"` in the `publish` configuration. The builds then write `latest-x64.yml` and `latest-arm64.yml` (macOS: `latest-x64-mac.yml` and `latest-arm64-mac.yml`), and each app reads its own. Installed apps built without it still read `latest.yml`. If the app sets `autoUpdater.channel`, the value needs the architecture too (`beta-arm64`). With GitHub this works for stable releases only.
+
+On Windows, set `nsis.buildUniversalInstaller: false` for both: otherwise the installers of separate runs have the same file name.
 
 ### Differential updates: `.blockmap`
 

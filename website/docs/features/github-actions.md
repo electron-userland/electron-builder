@@ -5,7 +5,7 @@ This guide shows how to build, sign, and publish Electron apps using GitHub Acti
 ## Basic Concepts
 
 - **Secrets** — store certificates, passwords, and API tokens in [GitHub repository secrets](https://docs.github.com/en/actions/security-guides/encrypted-secrets) (Settings → Secrets and variables → Actions)
-- **Matrix builds** — build for multiple platforms in parallel using a matrix strategy
+- **Matrix builds** — build for multiple platforms in parallel using a matrix strategy. Do not split the architectures of one platform over jobs that publish: they overwrite each other's [update metadata](./auto-update.md#several-architectures)
 - **`GH_TOKEN`** — the GitHub token electron-builder uses to upload release assets. Use `GITHUB_TOKEN` (provided automatically) or a PAT with `repo` scope
 
 ## Minimal Multi-Platform Workflow
