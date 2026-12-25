@@ -20,7 +20,7 @@ File names below are those of Windows; macOS and Linux add a suffix, such as `be
 
 ## GitHub Releases {#github}
 
-Publish a beta as a GitHub **pre-release**: build it with the environment variable `EP_PRE_RELEASE=true` (or `releaseType: "prerelease"` in the `publish` configuration), or tick "Set as a pre-release" when you publish the draft. A beta published as a normal release can become GitHub's latest release, which all users get.
+Publish a beta as a GitHub **pre-release**: build it with the environment variable `EP_PRE_RELEASE=true` (or `releaseType: "prerelease"` in the `publish` configuration), or tick "Set as a pre-release" when you publish the draft. The variable and the option do not change a draft that already exists, so tick the box there. A beta published as a normal release can become GitHub's latest release, which all users get.
 
 In the app, set this on every start for users who want betas, before checking for updates:
 
@@ -97,9 +97,9 @@ These providers do not take the channel from the version: without `channel` in t
 
 ## Moving a User Between Channels
 
-To move a user to beta, set the options above and check for updates. Keep `allowDowngrade` off: otherwise a user on `1.1.0` is moved back to `1.1.0-beta.1` when that is the newest release of the beta channel.
+To move a user to beta, set the options above and check for updates. Keep `allowDowngrade` off: otherwise a user on `1.1.0` is moved back to `1.1.0-beta.1` if `beta.yml` on your file server still describes that beta.
 
-To move a user back to stable, either wait until a stable version higher than the installed beta is released, or go back to the current stable version with a downgrade:
+To move a user back to stable, either wait until a stable version higher than the installed beta is released, or go back to the current stable version with a downgrade. Set this on every start until the stable version is installed, because an installed beta follows its own channel by default:
 
 ```js
 autoUpdater.allowPrerelease = false // GitHub only
