@@ -102,6 +102,7 @@ const sidebars: SidebarsConfig = {
       items: [
         { type: "doc", id: "features/signed-update-manifests", label: "Signed Update Manifests" },
         { type: "doc", id: "features/key-rotation", label: "Key Rotation" },
+        { type: "doc", id: "features/auto-update-errors", label: "Error Codes" },
       ],
     },
 

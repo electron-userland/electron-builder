@@ -39,8 +39,8 @@ DEBUG=electron-builder electron-builder build
 **"Notarization failed: invalid credentials"**
 : The `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` combination is wrong, or the app-specific password was revoked. Regenerate it at [appleid.apple.com](https://appleid.apple.com).
 
-**"Notarization timed out"**
-: Apple's notarization service may be slow. Run again later. Check [Apple System Status](https://developer.apple.com/system-status/).
+**Notarization takes very long, or the CI job times out**
+: Don't restart the build at once: it uploads the app again. See [Notarization hangs indefinitely](./features/code-signing/notarization.md#troubleshooting) for how to check the submission.
 
 ### Windows
 
@@ -101,6 +101,8 @@ fileOptions:
 
 ## Auto-Update
 
+For an error with a code, such as `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`, see [Auto-Update Error Codes](./features/auto-update-errors.md).
+
 **Updates not detected: app reports "up to date" when a new version exists**
 : Check that the `publish` configuration matches your distribution channel. For GitHub, ensure the release isn't a draft (draft releases are invisible to electron-updater). Verify `app.getVersion()` matches the version in `package.json` at build time.
 
@@ -115,6 +117,19 @@ fileOptions:
 
 **`ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED`: "The download is larger than the … bytes declared for it"**
 : The server sent more bytes than the `size` that `latest*.yml` declares for the file, so electron-updater stopped the download. As with a checksum mismatch, the artifact and the `.yml` were not generated together, or the file was changed after the `.yml` was written. Publish the `.yml` generated with the file. See [Full downloads stop at the declared size](./migration/v27-runtime-changes.md#full-downloads-stop-at-the-declared-size).
+
+**macOS: "Could not get code signature for running application"**
+: The installed app is not signed, or its signature is broken. Sign the version you install for the test as well, and check it with `codesign --verify --deep --strict --verbose=2 /Applications/MyApp.app`. An update installs only into a [signed](./features/code-signing/code-signing-mac.md) app.
+
+**macOS: "Code signature at URL … did not pass validation"**
+: Squirrel.Mac, which installs the update, rejected the app in the update `zip`:
+
+- **"code object is not signed at all":** the new version was built without a certificate.
+- **"code failed to satisfy specified code requirement(s)":** the new version is not signed as the same app. Compare `codesign -d -r- <path to the app>` of the installed and the new version: the bundle identifier (`appId`) and the [Team ID](./features/key-rotation.md#macos-certificate-and-team-id) must be the same.
+- **"a sealed resource is missing or invalid":** the app was changed after it was signed.
+
+**macOS: the app relaunches with the old version, or an `error` follows `update-downloaded`**
+: `update-downloaded` means that electron-updater has the file. Squirrel.Mac validates and installs it afterwards, and reports a failure with the `error` event, so keep listening to it. The log of the install itself is `~/Library/Caches/<appId>.ShipIt/ShipIt_stderr.log`. Also check that the user [can replace the app](./features/auto-update.md#macos-install-access).
 
 **Delta updates (AppImage / NSIS-Web) fail**
 : For AppImage delta updates, electron-builder embeds a blockmap directly in the AppImage binary — no separate file needs to be published. If delta updates aren't working, verify the AppImage was built with electron-builder and that a publish provider is configured. For NSIS differential packages, `nsis.differentialPackage` must not be `false` (any other value — `true`, `"compressed"`, `"store-asar"`, or unset — builds a differential-aware package; `"store-asar"` additionally stores `resources/app.asar` uncompressed so app-code deltas stay proportional to what changed).
@@ -217,6 +232,19 @@ See [Building in unprivileged containers](flatpak.md#building-in-unprivileged-co
 
 **NSIS installer: "The installer you are trying to use is corrupt or incomplete"**
 : The file was damaged or cut off after the build. Compare its SHA-512 with the one of the file you built, then upload or download it again.
+
+**NSIS installer: "MyApp cannot be closed. Please close it manually and click Retry to continue."**
+: A process still runs from the installation directory after the installer tried to end it, or a file there is locked. The process can have another name than the app, such as a helper program or a service, or run elevated. To list such processes in PowerShell, with your installation directory:
+```powershell
+Get-CimInstance Win32_Process | Where-Object { $_.Path -like "$env:LOCALAPPDATA\Programs\MyApp\*" } | Select-Object ProcessId, Name, Path
+```
+Make the app end its helper processes before it quits for the update. See [Application-running checks](nsis.md#application-running-checks).
+
+**NSIS installer: "Failed to uninstall old application files. Please try running the installer again.: 2"**
+: The number is the exit code of the uninstaller of the **installed** version, which the installer runs first. Most often a file in the installation directory is in use, as in the entry above. A fix in the uninstaller, from you or from a newer electron-builder, therefore helps only from the update after the next one. An affected user can restart Windows, so that nothing holds the files, and run the installer of the new version again.
+
+**Antivirus reports the installer as malware (false positive)**
+: First make sure that the reported file is the one you built: compare its SHA-512. Then [submit it to Microsoft](https://learn.microsoft.com/en-us/defender-xdr/submission-guide#how-do-i-dispute-the-detection-of-my-program) as a software developer, or to the vendor that reports it, and [sign](features/code-signing/code-signing-win.md) every release. Don't ask users to turn off their antivirus.
 
 **"The publisher could not be verified" (Windows SmartScreen)**
 : The app isn't code-signed, or signed with an untrusted certificate. See [Windows Code Signing](features/code-signing/code-signing-win.md).
