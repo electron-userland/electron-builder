@@ -180,7 +180,8 @@ describe("differential download on hosts with limited range support", { concurre
     test(`a host that answers multi-range requests with ${label} is retried with one range per request`, async ({ tmpDir }) => {
       const { newFile, warnings } = await download(await tmpDir.createTempDir({ prefix: "single-range" }), await startHost(behaviour), true)
       expect(readFileSync(newFile).equals(newContent)).toBe(true)
-      expect(requests).toEqual([`bytes=${BLOCK}-${2 * BLOCK - 1}, ${3 * BLOCK}-${4 * BLOCK - 1}`, `bytes=${BLOCK}-${2 * BLOCK - 1}`, `bytes=${3 * BLOCK}-${4 * BLOCK - 1}`])
+      // the retry is planned for a single-range host, which downloads through the 4 KiB block between the changes
+      expect(requests).toEqual([`bytes=${BLOCK}-${2 * BLOCK - 1}, ${3 * BLOCK}-${4 * BLOCK - 1}`, `bytes=${BLOCK}-${4 * BLOCK - 1}`])
       expect(warnings.some(it => it.includes("retrying with one range per request"))).toBe(true)
     })
   }
@@ -244,8 +245,11 @@ describe("differential download on hosts with limited range support", { concurre
     // the host answers the multi-range request with 400, then each single range with ten times its bytes
     const promise = download(dir, await startHost("long-body", streamedFiles), true, new LocalHttpExecutor(), streamedFiles)
     await expect(promise).rejects.toMatchObject({ code: "ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED" })
-    const rangeOfB = `${BLOCK}-${BLOCK + streamedSize - 1}`
-    expect(requests.slice(0, 2)).toEqual([`bytes=${rangeOfB}, ${2 * BLOCK + streamedSize}-${2 * BLOCK + 2 * streamedSize - 1}`, `bytes=${rangeOfB}`])
+    // the retry downloads B, the 4 KiB block C and D as one range, streamed since it is longer than READ_AHEAD_MAX_RANGE_BYTES
+    expect(requests.slice(0, 2)).toEqual([
+      `bytes=${BLOCK}-${BLOCK + streamedSize - 1}, ${2 * BLOCK + streamedSize}-${2 * BLOCK + 2 * streamedSize - 1}`,
+      `bytes=${BLOCK}-${2 * BLOCK + 2 * streamedSize - 1}`,
+    ])
     expect(statSync(path.join(dir, "new.bin")).size).toBeLessThanOrEqual(streamedFiles.newContent.length)
   })
 

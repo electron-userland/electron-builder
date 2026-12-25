@@ -1,6 +1,8 @@
 import {
+  BUDGETED_DOWNLOAD_GAP_MAX,
   coalesceDownloadGaps,
   computeOperations,
+  DOWNLOAD_GAP_BUDGET_DIVISOR,
   DOWNLOAD_GAP_COALESCE_THRESHOLD,
   downloadGapCoalesceThreshold,
   MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD,
@@ -154,9 +156,9 @@ describe("buildChecksumMap (via computeOperations duplicate-checksum behavior)",
 })
 
 describe("downloadGapCoalesceThreshold", () => {
-  test("single-range hosts download through gaps up to 8 KiB, multipart hosts only through a few hundred bytes", () => {
-    expect(downloadGapCoalesceThreshold(false)).toBe(DOWNLOAD_GAP_COALESCE_THRESHOLD)
-    expect(downloadGapCoalesceThreshold(undefined)).toBe(DOWNLOAD_GAP_COALESCE_THRESHOLD)
+  test("single-range hosts use the budgeted policy, multipart hosts only download through a few hundred bytes", () => {
+    expect(downloadGapCoalesceThreshold(false)).toBe("budgeted")
+    expect(downloadGapCoalesceThreshold(undefined)).toBe("budgeted")
     expect(downloadGapCoalesceThreshold(true)).toBe(MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD)
     // a multipart range costs ~120 B of part framing: never worth more than a few hundred bytes of re-download
     expect(MULTIPART_DOWNLOAD_GAP_COALESCE_THRESHOLD).toBeLessThan(1024)
@@ -247,6 +249,53 @@ describe("coalesceDownloadGaps", () => {
   test("a non-positive threshold disables coalescing", () => {
     const ops = [D(0, 100), C(0, 10), D(110, 200)]
     expect(coalesceDownloadGaps(ops, 0)).toBe(ops)
+  })
+
+  // consecutive operations of the given lengths, contiguous in the new file (COPY offsets in the old file do not matter)
+  const plan = (...lengths: Array<["D" | "C", number]>): Array<Operation> => {
+    let offset = 0
+    return lengths.map(([kind, length]) => {
+      const op = kind === "D" ? D(offset, offset + length) : C(0, length)
+      offset += length
+      return op
+    })
+  }
+
+  test("the budgeted policy merges gaps under 8 KiB for free, then buys the smallest larger gaps first, ties in file order", () => {
+    // 1,024,000 downloaded bytes buy 20,480 bytes (2 %): two of the three 10 KiB gaps. The 4 KiB gap costs no budget; the
+    // 12 KiB gap and the last 10 KiB gap stay COPY operations.
+    const K = 1024
+    const ops = plan(
+      ["D", 200_000],
+      ["C", 12 * K],
+      ["D", 200_000],
+      ["C", 10 * K],
+      ["D", 200_000],
+      ["C", 4 * K],
+      ["D", 200_000],
+      ["C", 10 * K],
+      ["D", 200_000],
+      ["C", 10 * K],
+      ["D", 24_000],
+      ["C", 6]
+    )
+    expect(downloadLength(ops)).toBe(50 * 20 * K)
+    const merged = coalesceDownloadGaps(ops, "budgeted")
+    expect(merged).toEqual([ops[0], ops[1], D(ops[2].start, ops[8].end), ops[9], ops[10], ops[11]])
+    expect(downloadLength(merged)).toBe(downloadLength(ops) + 24 * K)
+    expect(totalLength(merged)).toBe(totalLength(ops))
+  })
+
+  test("the budgeted policy enforces both the 128 KiB per-gap limit and the byte budget", () => {
+    const limit = BUDGETED_DOWNLOAD_GAP_MAX
+    expect(limit).toBe(128 * 1024)
+    // ample budget for both gaps, but only the first fits the per-gap cap
+    const ops = plan(["D", 100 * limit], ["C", limit], ["D", limit], ["C", limit + 1], ["D", limit])
+    expect(coalesceDownloadGaps(ops, "budgeted")).toEqual([D(0, ops[2].end), ...ops.slice(3)])
+    // a small download has no budget for an 8 KiB gap, but still merges the gaps under 8 KiB
+    const small = plan(["D", 24], ["C", 8 * 1024], ["D", 24], ["C", 8 * 1024 - 1], ["D", 24])
+    expect(coalesceDownloadGaps(small, "budgeted")).toEqual([...small.slice(0, 2), D(small[2].start, small[4].end)])
+    expect(DOWNLOAD_GAP_BUDGET_DIVISOR).toBe(50)
   })
 
   test("works on the output of computeOperations and keeps the size invariant", () => {
