@@ -20,7 +20,7 @@ DEBUG=electron-builder electron-builder build
 : Renew the certificate in Apple Developer portal, re-export it, and update your CI secrets.
 
 **Build produces unsigned output without an error**
-: `CSC_LINK` isn't set, so electron-builder silently skips signing. Set `forceCodeSigning: true` to turn this — and skipped notarization or update-manifest signing — into a build failure so you catch it early, and run [`electron-builder verify`](./cli.md#verify) to check a build's output.
+: No signing certificate was found: electron-builder logs a warning, such as `skipped macOS application code signing`, and goes on. Set `forceCodeSigning: true` to turn this — and skipped notarization or update-manifest signing — into a build failure so you catch it early, and run [`electron-builder verify`](./cli.md#verify) to check a build's output.
 
 **"Keychain not unlocked" / codesign hangs**
 : Verify `CSC_LINK` and `CSC_KEY_PASSWORD` are set correctly — electron-builder creates a temporary keychain and runs all required setup commands, including `set-key-partition-list`, automatically. If using a manually managed keychain (via `CSC_KEYCHAIN`), ensure you run `security set-key-partition-list -S apple-tool:,apple: -s -k <password> <keychain>` after importing.
@@ -34,7 +34,7 @@ DEBUG=electron-builder electron-builder build
 : You used an Apple Distribution / Mac App Store certificate. Notarization for direct distribution requires a Developer ID Application certificate.
 
 **"The executable does not have the Hardened Runtime enabled"**
-: Add `hardenedRuntime: true` to your `mac.sign` config. Also ensure entitlements include `com.apple.security.cs.allow-jit`.
+: Hardened Runtime is on by default for direct distribution: remove `hardenedRuntime: false` from your `mac.sign` config. If you sign in a hook of your own, sign with the Hardened Runtime there. See [Hardened Runtime Requirements](./features/code-signing/notarization.md#hardened-runtime-requirements).
 
 **"Notarization failed: invalid credentials"**
 : The `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` combination is wrong, or the app-specific password was revoked. Regenerate it at [appleid.apple.com](https://appleid.apple.com).
@@ -45,7 +45,7 @@ DEBUG=electron-builder electron-builder build
 ### Windows
 
 **SmartScreen warning at install time**
-: Normal for standard OV certificates — trust builds over time based on download count. EV certificates bypass this. No fix needed; warn users in your release notes that the warning is expected.
+: Normal for a new release, with an OV or an EV certificate: trust builds over time from downloads. See [SmartScreen warning appears even after signing](./features/code-signing/code-signing.md#troubleshooting).
 
 **"Publisher does not match" (AppX)**
 : The `appx.publisher` value in your config must exactly match the Subject field in your certificate. Copy it from the certificate's Properties → Details → Subject.
@@ -57,22 +57,28 @@ DEBUG=electron-builder electron-builder build
 
 ## ASAR and File Packaging
 
-**Native module crashes at runtime: "Error: Module did not self-register"**
-: The native module (`.node` file) is inside the ASAR archive, but native modules can't load from inside ASAR. Add to `asar.unpack`:
+**Native module fails to load: "Module did not self-register", "was compiled against a different Node.js version" or "invalid ELF header"**
+: The `.node` file was built for another Electron version, platform or architecture. A build rebuilds native modules for its Electron version unless `nativeModules.npmRebuild` is `false`; for development, run `npx electron-builder install-app-deps` after each install. A module without prebuilt binaries can only be compiled on the target platform, see [Multi Platform Build](./features/multi-platform-build.md).
+
+**Native module or bundled program works in development but fails after packaging**
+: Something outside Electron's `fs` needs the file on disk, such as a program started with `spawn` or a library that a native module opens. [Smart unpack](./contents.md#smart-unpack) already unpacks each package in `node_modules` that contains a `.node`, `.dll`, `.so`, `.dylib` or `.exe` file. Unpack what it does not detect, such as files outside `node_modules`:
 ```yaml
 asar:
   unpack:
-    - "node_modules/your-module/**"
-    - "**/*.node"
+    - "native/**"
 ```
+The files are then in `app.asar.unpacked`, next to `app.asar`.
 
 **"ENOENT: no such file or directory" at runtime**
-: A file that exists in development is missing from the packaged app. Check if it's being excluded by a `fileOptions.files` pattern or by the default exclusions. Build with `DEBUG=electron-builder` and look for "excluding" log lines. Also check `asar.unpack` — files inside ASAR must be accessed via `app.getAppPath()`, not via `__dirname` relative paths.
+: List the packaged files with `npx @electron/asar list <resources directory>/app.asar`.
+
+- **The file is not listed:** a `fileOptions.files` pattern or a [default exclusion](./contents.md#default-file-inclusion) leaves it out. Build with `DEBUG=electron-builder` and read the resolved patterns in `builder-debug.yml` in the output directory.
+- **The file is listed:** the app looks in the wrong place. A relative path resolves against the working directory; use `path.join(__dirname, "…")`, which also works inside `app.asar`. Files from `extraResources` are in `process.resourcesPath`.
 
 **App directory is too large**
 : Profile the ASAR after building:
 ```bash
-npx asar list dist/mac/MyApp.app/Contents/Resources/app.asar | sort
+npx @electron/asar list dist/mac/MyApp.app/Contents/Resources/app.asar | sort
 ```
 Common culprits: TypeScript source files (`.ts`), source maps (`.map`), test fixtures, large binary assets. Add exclusion patterns to `fileOptions.files`:
 ```yaml
@@ -93,29 +99,13 @@ fileOptions:
 
 ---
 
-## Native Modules
-
-**"Error: The module was compiled against a different Node.js version"**
-: electron-builder automatically rebuilds native modules for the target Electron version during the build. If you see this error at runtime during development (not during a build), ensure you are running your app via `electron .` from the project root, not from a globally installed Electron binary compiled against a different version.
-
-**Native module works in development but crashes after packaging**
-: The module likely needs to be in `asar.unpack`. Some modules also need their full directory tree unpacked:
-```yaml
-asar:
-  unpack:
-    - "node_modules/better-sqlite3/**"
-    - "node_modules/sharp/**"
-```
-
----
-
 ## Auto-Update
 
 **Updates not detected: app reports "up to date" when a new version exists**
 : Check that the `publish` configuration matches your distribution channel. For GitHub, ensure the release isn't a draft (draft releases are invisible to electron-updater). Verify `app.getVersion()` matches the version in `package.json` at build time.
 
 **"Cannot find latest.yml" / update server 404**
-: electron-builder generates `latest.yml` (Windows), `latest-mac.yml` (macOS), or `latest-linux.yml` only when publishing. Ensure you ran `--publish always` (or `--publish onTagOrDraft`) when building the release.
+: Each build that has a [`publish`](./publish.md) configuration and an [auto-updatable target](./features/auto-update.md#auto-updatable-targets) writes `latest.yml` (Windows), `latest-mac.yml` (macOS) or `latest-linux.yml` to the output directory, with or without `--publish`. If the file is missing there, check that configuration, that `publishAutoUpdate` is not `false`, and on macOS that the `zip` target is built. If it is there, upload it with the release: pass `--publish always`, or copy it yourself for the `generic` provider.
 
 **"sha512 checksum mismatch"**
 : The downloaded update file is corrupt or the wrong file is being served. Verify that the artifact and the `.yml` metadata file were generated together in the same build and not mixed from different builds. The manifest `sha512` should be base64-encoded — a 128-hex-character "expected" value in the error message is the tell that a hand-rolled manifest uses hex, which is accepted but deprecated, and is planned to be removed in v28; convert it with `sha512sum file.ext | cut -d' ' -f1 | xxd -r -p | base64 -w0`.
@@ -133,8 +123,8 @@ asar:
 
 ## Build Environment
 
-**"Cannot find module 'electron'"**
-: `electron` must be in `devDependencies`, not `dependencies`. electron-builder expects to find it in the project's devDependencies to determine the Electron version to bundle.
+**"Cannot compute electron version from installed node modules"**
+: electron-builder reads the Electron version from the installed `electron` package. Add `electron` to `devDependencies` and install, or set `electronVersion` in the configuration.
 
 **"Resource does not exist" when downloading Electron**
 : The Electron version specified in your devDependencies doesn't exist for the target architecture. Check [Electron releases](https://github.com/electron/electron/releases) to confirm the version and architecture combination exists.
@@ -226,7 +216,7 @@ See [Building in unprivileged containers](flatpak.md#building-in-unprivileged-co
 ## Windows-Specific
 
 **NSIS installer: "The installer you are trying to use is corrupt or incomplete"**
-: The installer binary is corrupted. This can happen when the file is scanned/modified by antivirus during download or build. Check your AV exclusions during builds.
+: The file was damaged or cut off after the build. Compare its SHA-512 with the one of the file you built, then upload or download it again.
 
 **"The publisher could not be verified" (Windows SmartScreen)**
 : The app isn't code-signed, or signed with an untrusted certificate. See [Windows Code Signing](features/code-signing/code-signing-win.md).
