@@ -370,11 +370,11 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
   readonly icon?: string | null
 
   /**
-   * The file associations.
+   * The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links).
    */
   readonly fileAssociations?: Array<FileAssociation> | FileAssociation
   /**
-   * The URL protocol schemes.
+   * The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links).
    */
   readonly protocols?: Array<Protocol> | Protocol
 
@@ -544,9 +544,9 @@ export interface ReleaseInfo {
 }
 
 /**
- * URL Protocol Schemes. Protocols to associate the app with. macOS only.
+ * URL protocol schemes to associate the app with. macOS, AppX, MSIX and the Linux packages register them; NSIS, MSI and Squirrel.Windows do not.
  *
- * Please note — on macOS [you need to register an `open-url` event handler](http://electron.atom.io/docs/api/app/#event-open-url-macos).
+ * See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for what the app has to do on each platform.
  */
 export interface Protocol {
   /**
