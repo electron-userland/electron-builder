@@ -126,7 +126,7 @@ lipo -info "dist/mac-universal/MyApp.app/Contents/Frameworks/Electron Framework.
 | Universal (`universal`) | Single download for all users | ~2x file size |
 | Separate (`x64` + `arm64`) | Smaller download per user | Two separate release artifacts |
 
-Most consumer apps ship universal binaries for the best user experience. If binary size is critical, ship separate architectures.
+Most consumer apps ship universal binaries for the best user experience. If binary size is critical, ship separate architectures. For auto-update, build them in one run (see [Several architectures](./features/auto-update.md#several-architectures)).
 
 ## Windows ARM64
 
@@ -236,7 +236,7 @@ Or if you can compile the module for both architectures, the universal build wil
 
 ## Architecture in GitHub Actions
 
-Build multiple architectures in parallel using a matrix:
+Build multiple platforms in parallel using a matrix. Keep the architectures of one platform in one job: separate jobs overwrite each other's [update metadata](./features/auto-update.md#several-architectures).
 
 ```yaml
 jobs:
