@@ -30,6 +30,7 @@ function mergePublish(config: Configuration, configFromOptions: Configuration) {
   const fileConfig = normalizeFileOptions(config)
   deepAssign(config, configFromOptions)
   replaceMergedConfigExcludedExts(config, [fileConfig, configFromOptions])
+  replaceMergedAllowedCredentials(config, [fileConfig, configFromOptions])
 
   if (publish == null) {
     return
@@ -230,8 +231,30 @@ export function doMergeConfigs(inputConfigs: Configuration[]): Configuration {
     result.fileOptions = { ...result.fileOptions, files: mergeFileSets(fileLists) }
   }
   replaceMergedConfigExcludedExts(result, layers)
+  replaceMergedAllowedCredentials(result, layers)
   forwardFlatFileOptionReads(result)
   return result
+}
+
+/**
+ * Sets `win.sign.allowedCredentials` of `merged` (the `deepAssign` of `layers`) to the value of the last layer that sets it. `deepAssign`
+ * merges two arrays, but a later configuration (`extends` child, or the configuration passed to `build()` / `-c`) must be able to narrow
+ * the credential types a parent allows. `win.sign` is replaced by a copy, since `deepAssign` may have left it shared with one of `layers`.
+ */
+function replaceMergedAllowedCredentials(merged: Configuration, layers: ReadonlyArray<Configuration | Nullish>): void {
+  const win: Record<string, any> | Nullish = merged.win
+  if (win == null || !isPlainObject(win.sign)) {
+    return
+  }
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const sign: unknown = layers[i]?.win?.sign
+    if (isPlainObject(sign) && sign.allowedCredentials !== undefined) {
+      if (win.sign.allowedCredentials !== sign.allowedCredentials) {
+        win.sign = { ...win.sign, allowedCredentials: sign.allowedCredentials }
+      }
+      return
+    }
+  }
 }
 
 function getDefaultConfig(): Configuration {

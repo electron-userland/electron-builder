@@ -286,16 +286,45 @@ Then configure `win.sign`. The default toolset already ships the `/dlib` integra
       "publisherName": "CN=My Company, O=My Company, C=US",
       "endpoint": "https://weu.codesigning.azure.net/",
       "codeSigningAccountName": "my-trusted-signing-account",
-      "certificateProfileName": "my-cert-profile"
+      "certificateProfileName": "my-cert-profile",
+      "allowedCredentials": ["EnvironmentCredential"]
     }
   }
 }
 ```
 
+### Azure credentials {#azure-credentials}
+
+The DLib authenticates with Azure.Identity's `DefaultAzureCredential` chain, limited to the credential types listed in `win.sign.allowedCredentials`. Azure Trusted Signing requires that list: a configuration that sets neither `allowedCredentials` nor an `ExcludeCredentials` entry in `additionalMetadata` fails the build with an `InvalidConfigurationError` that links to the [migration notes](../../migration/v27-build-changes.md#azure-trusted-signing-allowed-credentials). electron-builder writes every type that is not listed into the DLib's `ExcludeCredentials` (or passes the matching `-Exclude<Type>` switches on the [legacy PowerShell path](#legacy-powershell-fallback)), so a managed identity of the build machine or an Azure CLI login on it is used only when you list it. List `EnvironmentCredential` to sign with the `AZURE_*` variables above, and `WorkloadIdentityCredential` for workload identity federation through `AZURE_FEDERATED_TOKEN_FILE`.
+
+To sign with other credential types, list every type you want to allow:
+
+```jsonc
+{
+  "win": {
+    "sign": {
+      "type": "azure",
+      "publisherName": "CN=My Company, O=My Company, C=US",
+      "endpoint": "https://weu.codesigning.azure.net/",
+      "codeSigningAccountName": "my-trusted-signing-account",
+      "certificateProfileName": "my-cert-profile",
+      // a self-hosted runner with a managed identity, plus `az login` on a developer machine
+      "allowedCredentials": ["ManagedIdentityCredential", "AzureCliCredential"]
+    }
+  }
+}
+```
+
+A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one instead of adding to it.
+
+The types are `EnvironmentCredential`, `WorkloadIdentityCredential`, `ManagedIdentityCredential`, `SharedTokenCacheCredential`, `VisualStudioCredential`, `VisualStudioCodeCredential`, `AzureCliCredential`, `AzurePowerShellCredential`, `AzureDeveloperCliCredential` and `InteractiveBrowserCredential`. An empty list or an unknown name fails the build with an `InvalidConfigurationError`.
+
+An `ExcludeCredentials` entry in `additionalMetadata` is passed to the DLib unchanged and replaces this selection, so every type it does not exclude stays enabled; the build warns once about it. It cannot be combined with `allowedCredentials`, and that combination fails the build. Use `allowedCredentials` instead.
+
 ### Execution flow
 
-1. electron-builder writes a `metadata.json` file containing `Endpoint`, `CodeSigningAccountName`, `CertificateProfileName`, and any `additionalMetadata` fields.
-2. `signtool.exe sign /dlib Azure.CodeSigning.Dlib.dll /dmdf metadata.json` is invoked. The DLib authenticates to Azure using `DefaultAzureCredential` (reads the env vars above automatically).
+1. electron-builder writes a `metadata.json` file containing `Endpoint`, `CodeSigningAccountName`, `CertificateProfileName`, the `ExcludeCredentials` list from [`allowedCredentials`](#azure-credentials), and any `additionalMetadata` fields.
+2. `signtool.exe sign /dlib Azure.CodeSigning.Dlib.dll /dmdf metadata.json` is invoked. The DLib authenticates to Azure using `DefaultAzureCredential`, limited to the [allowed credential types](#azure-credentials).
 3. On macOS/Linux, `signtool.exe` runs inside Wine using the `winCodeSign` toolset bundle — no separate Windows VM required.
 
 ### Extra metadata fields
@@ -311,8 +340,8 @@ Use `additionalMetadata` to pass extra fields verbatim into `metadata.json`. Thi
       "codeSigningAccountName": "my-account",
       "certificateProfileName": "my-profile",
       "publisherName": "CN=My Company",
+      "allowedCredentials": ["EnvironmentCredential"],
       "additionalMetadata": {
-        "ExcludeCredentials": "ManagedIdentityCredential",
         "CorrelationId": "my-build-run-id"
       }
     }
@@ -328,7 +357,7 @@ The default toolset (`winCodeSign` unset, `null`, or `"latest"`) resolves to the
 
 - The `ats-bundle` (containing `Azure.CodeSigning.Dlib.dll` and its native dependency closure) and the `dotnet-runtime` bundle ship with `winCodeSign "1.3.0"` and later — which is the default. They are downloaded automatically on first use; no manual setup or toolset pin is required.
 - The DLib is a mixed-mode .NET 8 assembly: electron-builder automatically downloads and provides the **.NET 8 runtime** via the separate `dotnet-runtime` bundle — no manual runtime installation is required.
-- The DLib authenticates using the Azure environment variables at signing time — credentials are not embedded in config.
+- The DLib authenticates at signing time with the [allowed credential types](#azure-credentials) — credentials are not embedded in config.
 - Network connectivity to the Azure endpoint is required during the build. Rate limits or outages will fail the build.
 
 ### Configuration reference

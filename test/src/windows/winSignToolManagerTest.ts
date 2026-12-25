@@ -813,6 +813,7 @@ describe("WindowsSignAzureManager signFileWithDlib arch selection", { concurrent
       endpoint: "https://weu.codesigning.azure.net/",
       certificateProfileName: "profile",
       codeSigningAccountName: "account",
+      allowedCredentials: ["EnvironmentCredential"],
     }
     ;(manager as any).vm = { toVmFile, exec: execSpy }
     return manager
