@@ -34,7 +34,7 @@ Both can also be set under `mac`, `win` or `linux`; those entries are added to t
 
 An NSIS installer registers file associations for the current user, or for all users when it installs per machine.
 
-Being registered does not make your app the default: if the user picked another app for the type or the link, that choice stays.
+If the user picked another app for the type or the link, that choice stays.
 
 ## Links on Windows {#windows-links}
 
@@ -43,7 +43,7 @@ The NSIS, MSI and Squirrel.Windows installers do not register URL schemes, so th
 - Links work only after the app has started once, and only for the user who started it: the entry is written to `HKEY_CURRENT_USER\Software\Classes`.
 - Call it at every start, so that the entry follows the app when its path changes.
 - Uninstalling the app leaves the entry behind.
-- Do not call it in a `portable` build: the running executable is in a temporary directory that is deleted when the app quits.
+- Do not call it in a `portable` build, as the example checks with [`PORTABLE_EXECUTABLE_FILE`](../nsis.md#portable): the running executable is in a temporary directory that is deleted when the app quits.
 - In an AppX or MSIX package the call has no effect outside the app. `protocols` does the work there.
 
 With NSIS, the installer can write the entry instead. Links then work before the first start, for all users after a per-machine installation, and the uninstaller removes the entry. Add this to [`build/installer.nsh`](../nsis.md#custom-nsis-script) and leave out the call in the app:
@@ -76,7 +76,7 @@ const SCHEME = "myapp"
 const EXTENSION = ".myext"
 
 let window = null
-let pending = null // opened before the window exists
+let pending = null // opened before the window is ready
 
 // The URL or the file among the command line arguments, which also hold switches and, in development, the app path.
 function openFromArgv(argv, cwd) {
@@ -117,7 +117,7 @@ app.on("open-file", (event, file) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit() // the running instance gets "second-instance"
 } else {
-  if (process.platform === "win32" && app.isPackaged) {
+  if (process.platform === "win32" && app.isPackaged && process.env.PORTABLE_EXECUTABLE_FILE == null) {
     app.setAsDefaultProtocolClient(SCHEME)
   }
   // Windows and Linux: the app is already running
@@ -126,8 +126,9 @@ if (!app.requestSingleInstanceLock()) {
   openFromArgv(process.argv, process.cwd())
 
   app.whenReady().then(async () => {
-    window = new BrowserWindow()
-    await window.loadFile("index.html")
+    const mainWindow = new BrowserWindow()
+    await mainWindow.loadFile("index.html")
+    window = mainWindow
     if (pending != null) {
       open(pending)
     }
@@ -145,4 +146,4 @@ start "" "myapp://open/42"    # Windows (cmd)
 xdg-open "myapp://open/42"    # Linux
 ```
 
-On macOS links reach only a packaged app, because the scheme comes from its `Info.plist`.
+In development links do not reach the app. macOS and Linux need the packaged app; for Windows, see Electron's [deep link tutorial](https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app).
