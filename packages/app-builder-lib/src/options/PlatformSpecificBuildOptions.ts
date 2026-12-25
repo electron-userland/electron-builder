@@ -406,13 +406,14 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
 
   /**
    * Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.
-   * This does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).
+   * Applies to the `generic`, `s3`, `spaces` and `r2` providers. For other providers set `channel` in the `publish` configuration (not needed for `github`, see [Release Using Channels](https://www.electron.build/docs/tutorials/release-using-channels)).
    * @default true
    */
   readonly detectUpdateChannel?: boolean
 
   /**
-   * Please see [Building and Releasing using Channels](https://github.com/electron-userland/electron-builder/issues/1182#issuecomment-324947139).
+   * Whether to also write the update metadata files of the less stable channels, so that their users get this release: a `latest` release then writes `latest.yml`, `beta.yml` and `alpha.yml`, a `beta` release `beta.yml` and `alpha.yml`.
+   * Other channel names write only their own file. Has no effect with the `github` provider. See [Release Using Channels](https://www.electron.build/docs/tutorials/release-using-channels).
    * @default false
    */
   readonly generateUpdatesFilesForAllChannels?: boolean
