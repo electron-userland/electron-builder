@@ -194,7 +194,13 @@ appImage:
   license: build/EULA.txt
 ```
 
-The license dialog is shown on first launch using `zenity`, `kdialog`, or `Xdialog` (whichever is available). Acceptance is recorded in `$XDG_CONFIG_HOME/<ProductFilename>/eulaAccepted`.
+Without the option, a `license` or `eula` file (`.txt` or `.html`) in the build resources directory is used.
+
+On first launch, the first of `zenity`, `Xdialog` and `kdialog` found in `/usr/bin` shows the license, and the app does not start if the user declines. Acceptance is recorded in `$XDG_CONFIG_HOME/<ProductFilename>/eulaAccepted` (`~/.config` by default).
+
+:::warning[The license is not always shown]
+Without any of these tools, the app starts and records the license as accepted, without showing it. With the `APPIMAGE_SILENT_INSTALL` environment variable set, the check is skipped and nothing is recorded. If you need proof of acceptance, show the license in the app.
+:::
 
 ## Build Requirements
 

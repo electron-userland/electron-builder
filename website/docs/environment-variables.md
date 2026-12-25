@@ -202,6 +202,14 @@ The flatpak target no longer has a namespace of its own: `DEBUG=@malept/flatpak-
 
 ---
 
+## Installed app
+
+| Variable | Description |
+|---|---|
+| `ELECTRON_BUILDER_LINUX_PACKAGE_MANAGER` | Read by electron-updater in the running app, for testing only: the [package manager that installs a deb or rpm update](./features/auto-update.md#linux-package-manager). |
+
+---
+
 ## Removed in v27
 
 These variables were removed in v27. `electron-builder migrate-schema` does **not** rewrite them — update your scripts and config manually.

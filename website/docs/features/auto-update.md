@@ -515,6 +515,29 @@ Where sudo cannot ask for the password, the password is wrong, or sudoers does n
 
 Where neither `pkexec` nor `sudo` is installed in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, the update is not installed: it fails with `ERR_UPDATER_ELEVATION_COMMAND_NOT_FOUND` (`sudo not found in /usr/sbin:/usr/bin:/sbin:/bin`). Install the distribution's `pkexec`, with a polkit authentication agent, for a graphical prompt, or its `sudo`. A `pkexec` or `sudo` in another directory, such as `/usr/local/bin`, is not used (electron-updater logs a warning for such a `pkexec`). A package manager that is in none of these directories fails the update with the same error; install it from the distribution's packages.
 
+#### When the prompt appears {#linux-elevation-on-quit}
+
+By default (`autoInstallEvent = "onQuit"`), a downloaded deb, rpm or pacman update is installed when the user quits, so the prompt appears after the windows have closed. If the user dismisses it, the app exits without the update. To ask at a better moment, install only when the user chooses to:
+
+```js
+autoUpdater.autoInstallEvent = "manual"
+
+// from a "Restart to update" button: the prompt appears while the app runs, and the app quits only if the install succeeds
+autoUpdater.quitAndInstall()
+```
+
+Or keep the install on quit and set `autoUpdater.cancelQuitOnInstallFailure = true`: a failed install then emits `error` and cancels the quit. The windows are already closed, so open one again in the `error` handler, or quit from there with `setImmediate(() => app.quit())`.
+
+#### Which package manager installs the update {#linux-package-manager}
+
+| Package | Installed with | If that fails |
+| --- | --- | --- |
+| deb | `dpkg -i`, or `apt install` where there is no `dpkg` | `dpkg`: `apt-get install -f -y` adds missing dependencies |
+| rpm | the first found of `zypper`, `dnf`, `yum` and `rpm`; `rpm` ignores dependencies | the update fails |
+| pacman | `pacman -U` | `pacman -Sy`, then `pacman -U` again |
+
+To test another deb or rpm path, start the app with `ELECTRON_BUILDER_LINUX_PACKAGE_MANAGER` set to one of the names above. Do not use it in production.
+
 #### What to check on your users' machines {#linux-elevation-checklist}
 
 Updates of deb, rpm and pacman packages are elevated as described above. Machines with `pkexec`, `sha512sum` and the package manager in the system directories, room for one copy of the package in `/var/tmp`, and a polkit authentication agent in the session need nothing more. Before you ship an update, check your users' machines for the following:
