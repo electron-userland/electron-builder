@@ -64,7 +64,7 @@ The auto-update feed an installed app polls is the **first** provider written to
 
 1. The targets of that app that write update info — NSIS/NSIS web installer, AppX with `electronUpdaterAware`, macOS dmg/zip, AppImage, deb/rpm/pacman — each resolve their own `publish`: the target-level value (e.g. `nsis.publish`) first, then the platform level (`win.publish`), then the top level.
 2. If one or more of them emit a manifest under those settings, their first provider that receives the manifest becomes the feed — a provider with `publishAutoUpdate: false` gets no `latest*.yml`, so it is skipped (with `publish: [{ provider: "s3", …, publishAutoUpdate: false }, "github"]` the feed is GitHub). They must agree: two such targets whose first providers differ (for example `nsis.publish` pointing at S3 while an AppX inherits `win.publish: github`, or `dmg.publish` differing from `zip.publish`) would leave some installs polling a feed that never receives their manifest. A publishing build then fails at build start with an `InvalidConfigurationError`; a build without a publish policy logs a warning that publishing will fail, and writes no `app-update.yml` for that app. Configure `publish` once at the platform level, or give the targets the same first provider (later providers may differ). Only what decides the feed is compared — the provider and options such as `url`, `bucket`, `region`, `path`, `owner`, `repo` or `channel`; options that only affect the upload (`publishAutoUpdate`, `timeout`, and for S3-compatible providers `acl`, `storageClass`, `encryption`) may differ.
-3. If none of them emits a manifest — only non-updating targets such as snap or portable, or a target with `publish: null` or `publishAutoUpdate: false` on every provider — the platform/top-level `publish` is used, as before.
+3. If none of them emits a manifest — only non-updating targets such as snap or portable, or a target with `publish: null` or `publishAutoUpdate: false` on every provider — the platform/top-level `publish` is used.
 4. If no level configures `publish` at all, the feed falls back to GitHub when the `repository` field points there (see [GitHub Repository](#github-repository-and-bintray-package)).
 
 For example, with only a target-level setting
@@ -76,7 +76,7 @@ nsis:
     bucket: my-updates
 ```
 
-installed NSIS apps poll the S3 bucket and embed the update-manifest trust key. Before this rule, the target-level setting was not read for `app-update.yml`: such a build shipped no `app-update.yml` at all (no feed and no trusted key), or — with a GitHub `repository` — a GitHub feed while the manifests went to S3.
+installed NSIS apps poll the S3 bucket and embed the update-manifest trust key. An install that does not call `autoUpdater.setFeedURL()` polls the feed in the `app-update.yml` of the release it runs (in the app's `resources` folder, `Contents/Resources` on macOS): check that file in a release you shipped to see which feed its installs poll.
 
 You can also configure publishing using CLI arguments, for example, to force publishing snap not to Snap Store, but to GitHub: `-c.snap.publish=github`
 
@@ -163,7 +163,7 @@ Whatever is detected here becomes the publish/update destination and, for auto-u
   source=.git/config provider=github owner=my-org repo=my-app
 ```
 
-Check that it is the repository you expect, and keep control of it. GitHub releases an owner or repository name for re-registration once it is renamed, transferred or deleted, so anyone who then claims that name can publish releases that already-installed copies of your app will download. Set `owner` and `repo` explicitly to avoid depending on detection at all:
+Check that it is the repository you expect, and keep control of it: already-installed copies of your app download the releases of that owner and repository for as long as they run, also after it is renamed, transferred or deleted and GitHub frees the name for re-registration. Set `owner` and `repo` explicitly to avoid depending on detection at all:
 
 ```json5
 {
@@ -186,7 +186,7 @@ Check that it is the repository you expect, and keep control of it. GitHub relea
 The Bitbucket publisher selects its auth scheme by whether a username is present:
 
 - **With a username** (`bitbucket.username`, or the `BITBUCKET_USERNAME` env var) → HTTP **Basic** auth. Use this for a Bitbucket **app password** or an Atlassian **API token** (the username is your Bitbucket username or Atlassian account email).
-- **Without a username** → the token is sent as `Authorization: Bearer <token>` (a repository / project / workspace **access token**). This is new in v27; previously a token was always sent as Basic auth with the repo owner as the username.
+- **Without a username** → the token is sent as `Authorization: Bearer <token>` (a repository / project / workspace **access token**). See [v27 Breaking Changes → Bitbucket Bearer auth](./migration/v27-build-changes.md#bitbucket-cloud-publishing-token-without-username-uses-bearer-auth).
 
 If your CI sets `BITBUCKET_TOKEN` to an app password / API token **without** a username, set `BITBUCKET_USERNAME` too, or the request goes out as Bearer and fails authentication.
 :::

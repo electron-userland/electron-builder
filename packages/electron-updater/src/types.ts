@@ -202,7 +202,7 @@ export type VerifyUpdateFileAuthenticodeSignature = (publisherName: string[], pa
 /**
  * @deprecated Use VerifyUpdateFileAuthenticodeSignature instead, which differs in return type.
  * This is a compatibility shim that keeps the old return type: returns null if verify signature succeeds or returns error message if it failed.
- * Shall be deleted in electron-builder v28.
+ * Shall be deleted in electron-updater 8.
  */
 export type VerifyUpdateCodeSignature = (publisherName: string[], path: string) => Promise<string | null>
 

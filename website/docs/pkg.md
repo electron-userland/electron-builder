@@ -15,6 +15,8 @@ For standard consumer app distribution, [DMG](dmg.md) is the conventional choice
 
 Signing a PKG file requires a **Developer ID Installer** certificate — this is a different certificate from the **Developer ID Application** certificate used to sign the app bundle inside the PKG.
 
+Name it in `pkg.identity` without the `Developer ID Installer:` prefix: electron-builder picks the installer certificate of that name, and a name with the prefix fails the build.
+
 ```yaml
 pkg:
   identity: "My Company (TEAM1234AB)"
@@ -27,7 +29,7 @@ You can have both `Developer ID Application` and `Developer ID Installer` certif
 :::
 
 :::note[v27: pkg.identity is not inherited]
-As of v27 the `.pkg` installer identity resolves from `pkg.identity` (or `CSC_INSTALLER_LINK`) **only** — it no longer falls back to the app/mac-level signing identity (the old `mac.identity` fallback is gone, since that field moved to `mac.sign.identity`). If your `.pkg` relied on inheriting the mac-level identity, set `pkg.identity` explicitly.
+The `pkg` target signs the installer with `pkg.identity`, else with the identity `CSC_NAME` names, else with the first installer identity electron-builder finds, by the search that [Code Signing for macOS](./features/code-signing/code-signing-mac.md) describes (with `CSC_LINK` set, in the keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`). It does not use the mac-level signing identity (`mac.sign.identity`, see [v27 Build Changes → `.pkg` installer identity](./migration/v27-build-changes.md#pkg-installer-identity)). To sign the `.pkg` with an identity that the configuration names only at the mac level, set it in `pkg.identity` too.
 :::
 
 ## Installation Location
