@@ -11,8 +11,10 @@ import {
   validateConfiguration,
 } from "app-builder-lib/internal"
 import { MacPackager } from "app-builder-lib"
+import { AsarPackager } from "app-builder-lib/src/asar/asarUtil"
 import { computeFileSets, getDestinationPath } from "app-builder-lib/src/util/appFileCopier"
-import { DebugLogger, InvalidConfigurationError, log, serializeToYaml, TmpDir } from "builder-util"
+import { dynamicImport } from "app-builder-lib/src/util/dynamicImport"
+import { DebugLogger, ExternalLinkPolicy, InvalidConfigurationError, log, serializeToYaml, TmpDir } from "builder-util"
 import { deepAssign } from "builder-util-runtime"
 import { Configuration } from "electron-builder"
 import { readFileSync } from "fs"
@@ -405,7 +407,14 @@ describe("fileOptions.files of the root and the platform section", () => {
   const APP_FILES = ["docs/a.md", "docs/b.md", "main.js", "models/a.gltf", "package.json"]
 
   /** The files packed for Linux from the app directory with the merged `configs`, as paths in the app. */
-  async function packedFiles(tmpDir: TmpDir, configs: Array<Record<string, any>>, { twoPackage = false, extra = [] as Array<string> } = {}): Promise<Array<string>> {
+  async function packedFiles(...args: Parameters<typeof appFileSets>): Promise<Array<string>> {
+    const { destination, fileSets } = await appFileSets(...args)
+    // a file that several file sets include is packed once
+    const files = new Set(fileSets.flatMap(fileSet => fileSet.files.map(it => path.relative(destination, getDestinationPath(it, fileSet)).split(path.sep).join("/"))))
+    return [...files].sort()
+  }
+
+  async function appFileSets(tmpDir: TmpDir, configs: Array<Record<string, any>>, { twoPackage = false, output = "dist", extra = [] as Array<string> } = {}) {
     const projectDir = await tmpDir.getTempDir({ prefix: "app-files" })
     const appDir = twoPackage ? path.join(projectDir, "app") : projectDir
     for (const file of [...DEFAULT_EXCLUDED, ...APP_FILES, ...extra]) {
@@ -414,12 +423,9 @@ describe("fileOptions.files of the root and the platform section", () => {
     }
     const config = merge(...configs)
     const packager = { projectDir, buildResourcesDir: twoPackage ? "app/build" : "build", isPrepackedAppAsar: false, config, debugLogger: { isEnabled: false } } as any
-    const destination = path.join(projectDir, "dist", "linux-unpacked", "resources", "app")
-    const matchers = getMainFileMatchers(appDir, destination, it => it.replace("${os}", "linux"), config.linux ?? {}, packager, path.join(projectDir, "dist"))
-    const fileSets = await computeFileSets(matchers, null, packager)
-    // a file that several file sets include is packed once
-    const files = new Set(fileSets.flatMap(fileSet => fileSet.files.map(it => path.relative(destination, getDestinationPath(it, fileSet)).split(path.sep).join("/"))))
-    return [...files].sort()
+    const destination = path.join(projectDir, "packed", "resources", "app")
+    const matchers = getMainFileMatchers(appDir, destination, it => it.replace("${os}", "linux"), config.linux ?? {}, packager, path.join(projectDir, output))
+    return { projectDir, appDir, destination, fileSets: await computeFileSets(matchers, null, packager) }
   }
 
   const files = (value: unknown) => ({ fileOptions: { files: value } })
@@ -473,6 +479,24 @@ describe("fileOptions.files of the root and the platform section", () => {
     await expectPacked(expect, tmpDir, [linux(["**/*", "dist/**"])], expected)
   })
 
+  test("`dist/**` at the root packs the bundle without the unpacked app", async ({ expect, tmpDir }) => {
+    const root = files(["main.js", "dist/**"])
+    const expected = ["main.js", "package.json", "dist/bundle.js"]
+    await expectPacked(expect, tmpDir, [root], expected)
+    await expectPacked(expect, tmpDir, [{ ...root, ...linux(["!nothing"]) }], expected)
+    await expectPacked(expect, tmpDir, [{ ...root, ...linux(["docs/a.md"]) }], [...expected, "docs/a.md"])
+  })
+
+  test("package.json is packed although a platform negation covers it", async ({ expect, tmpDir }) => {
+    await expectPacked(expect, tmpDir, [{ ...files(["main.js", "package.json"]), ...linux(["!*.json"]) }], ["main.js", "package.json"])
+    await expectPacked(expect, tmpDir, [{ ...files(["main.js"]), ...linux(["!*.json"]) }], ["main.js", "package.json"])
+    await expectPacked(expect, tmpDir, [{ ...files(["main.js", "package.json"]), ...linux(["!**/*", "docs/a.md"]) }], ["docs/a.md", "package.json"])
+    // the root patterns start from all files
+    await expectPacked(expect, tmpDir, [{ ...files(["!docs"]), ...linux(["!*.json"]) }], without("docs/a.md", "docs/b.md"))
+    await expectPacked(expect, tmpDir, [{ ...files([{ from: "." }]), ...linux(["!*.json"]) }], APP_FILES)
+    await expectPacked(expect, tmpDir, [{ ...files([{ from: ".", filter: [] }]), ...linux(["!*.json"]) }], ["package.json"])
+  })
+
   test("excludedExts of the platform section applies to the root patterns", async ({ expect, tmpDir }) => {
     const configs = [{ ...files(["**/*"]), linux: { fileOptions: { files: ["!docs/a.md"], excludedExts: ["gltf"] } } }]
     await expectPacked(expect, tmpDir, configs, [...without("docs/a.md", "models/a.gltf"), "models/a.obj"])
@@ -501,8 +525,44 @@ describe("fileOptions.files of the root and the platform section", () => {
     await expectPacked(expect, tmpDir, [{ ...files(["main.js"]), linux: root }], expected)
   })
 
+  test("a FileSet that copies another directory over the app directory is not taken for app directory patterns", async ({ expect, tmpDir }) => {
+    const docs = { from: "docs", to: "." }
+    const expected = ["a.md", "b.md", "main.js", "package.json"]
+    await expectPacked(expect, tmpDir, [{ ...files(["main.js"]), ...linux([docs]) }], expected)
+    await expectPacked(expect, tmpDir, [{ ...files(["main.js", docs]), ...linux(["!*.md"]) }], expected)
+  })
+
+  test("app.asar has the file of a FileSet copied over the app directory, with platform patterns too", async ({ expect, tmpDir }) => {
+    const asar = await dynamicImport<{ extractFile(archive: string, file: string): Buffer }>("@electron/asar")
+    const override = { from: "override", to: "." }
+    const overridden = ["override/main.js", "override/package.json"]
+    for (const [config, file] of [
+      [files(["**/*", override]), "main.js"],
+      [{ ...files(["**/*", override]), ...linux(["!docs"]) }, "main.js"],
+      [{ ...files(["**/*"]), ...linux([override, "docs/**"]) }, "main.js"],
+      // the package.json of the app is not added when a FileSet that can hold one comes first
+      [files([override, "docs/**"]), "package.json"],
+    ] as const) {
+      const { projectDir, appDir, destination, fileSets } = await appFileSets(tmpDir, [config], { extra: overridden })
+      const packager = { projectDir, appDir, getWorkspaceRoot: () => Promise.resolve(projectDir), getExternalLinkPolicy: () => Promise.resolve(ExternalLinkPolicy.NONE) }
+      const resourcePath = path.dirname(destination)
+      await mkdir(resourcePath, { recursive: true })
+      await new AsarPackager(packager as any, { defaultDestination: destination, resourcePath, options: { smartUnpack: false }, unpackPattern: undefined }).pack(fileSets)
+      expect(asar.extractFile(path.join(resourcePath, "app.asar"), file).toString()).toBe(`override/${file}`)
+    }
+  })
+
   test("two-package structure: the app directory is not the project directory", async ({ expect, tmpDir }) => {
-    expect(await packedFiles(tmpDir, [{ ...files(["**/*"]), ...linux(["!docs/a.md"]) }], { twoPackage: true })).toEqual(without("docs/a.md").sort())
+    const outputInApp = { twoPackage: true, output: "app/dist" }
+    for (const [config, expected] of [
+      [files(["**/*"]), APP_FILES],
+      [{ ...files(["**/*"]), ...linux(["!docs/a.md"]) }, without("docs/a.md")],
+    ] as const) {
+      // `app/dist` is not the output directory
+      expect(await packedFiles(tmpDir, [config], { twoPackage: true })).toEqual([...expected, "dist/bundle.js", "dist/linux-unpacked/app"].sort())
+      expect(await packedFiles(tmpDir, [config], outputInApp)).toEqual([...expected].sort())
+    }
+    expect(await packedFiles(tmpDir, [files(["main.js", "dist/**"])], outputInApp)).toEqual(["dist/bundle.js", "main.js", "package.json"])
   })
 
   test("extraResources of the root and the platform section stay separate and get no default exclusions", ({ expect }) => {

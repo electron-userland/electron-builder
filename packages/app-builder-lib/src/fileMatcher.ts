@@ -5,6 +5,7 @@ import {
   ExternalLinkPolicy,
   FileTransformer,
   Filter,
+  FilterStats,
   InvalidConfigurationError,
   isPathWithin,
   log,
@@ -14,6 +15,7 @@ import {
 } from "builder-util"
 import { DEFAULT_KEYWORD, resolveDefaultKeywordList } from "builder-util/internal"
 import { Nullish } from "builder-util-runtime"
+import { existsSync } from "fs"
 import { Minimatch } from "minimatch"
 import * as path from "path"
 import type { Configuration } from "./configuration.js"
@@ -467,7 +469,7 @@ export function getMainFileMatchers(
     warnDefaultExclusionsExtended()
   }
   for (const matcher of appDirMatchers) {
-    // `package.json` is needed once, at the root of the app: the first matcher adds it
+    // `package.json` is needed once: only the first matcher adds it. A FileSet for another directory that comes first can hold the `package.json` of the app.
     addDefaultAppPatterns(matcher, { isAddPackageJson: matcher === matchers[0], excludedExtensions, buildResourceDir, projectDir: platformPackager.projectDir, outDir })
   }
 
@@ -496,7 +498,8 @@ function addDefaultAppPatterns(
   // electron-webpack - we need to copy only package.json and node_modules from root dir (and these files are added by default), so, explicit empty array is specified
   if (!matcher.isSpecifiedAsEmptyArray && (matcher.isEmpty() || matcher.containsOnlyIgnore())) {
     customFirstPatterns.push("**/*")
-  } else if (options.isAddPackageJson && !patterns.includes("package.json")) {
+  } else if (options.isAddPackageJson) {
+    // last, also when a pattern names it already: a later negation such as `!*.json` does not exclude it
     patterns.push("package.json")
   }
 
@@ -520,10 +523,12 @@ function addDefaultAppPatterns(
     customFirstPatterns.push(`!${relativeBuildResourceDir}{,/**/*}`)
   }
 
-  const relativeOutDir = matcher.normalizePattern(path.relative(options.projectDir, options.outDir))
-  if (!relativeOutDir.startsWith(".")) {
+  const relativeOutDir = matcher.normalizePattern(path.relative(matcher.from, options.outDir))
+  const isOutDirInside = !relativeOutDir.startsWith(".")
+  if (isOutDirInside) {
     customFirstPatterns.push(`!${relativeOutDir}{,/**/*}`)
   }
+  warnTwoPackageOutputDir(matcher, userSpecifiedPatterns, options)
 
   // add our default exclusions after last user possibly defined "all"/permissive pattern
   let insertIndex = 0
@@ -534,6 +539,14 @@ function addDefaultAppPatterns(
     }
   }
   patterns.splice(insertIndex, 0, ...customFirstPatterns)
+
+  if (isOutDirInside) {
+    // `dist/**` packs a bundle in the output directory, but not the unpacked app. The platform patterns have this exclusion since before v27.
+    if (matcher.createFilter()(path.join(options.outDir, "app-unpacked", "app"), { isDirectory: () => false } as FilterStats)) {
+      warnDefaultExclusionsExtended()
+    }
+    excludeUnpackedOutput(matcher, options.outDir)
+  }
 
   patterns.push(...getDefaultIgnoredPatterns(userSpecifiedPatterns, excludedExtensions))
   const extensionGlob = excludedExtensionsGlob(excludedExtensions)
@@ -704,13 +717,13 @@ export function getFileMatchers(
     fileMatchers.unshift(defaultMatcher)
   }
 
-  excludeUnpackedOutput(defaultMatcher, options)
+  excludeUnpackedOutput(defaultMatcher, options.globalOutDir)
   return fileMatchers.length === 0 ? null : fileMatchers
 }
 
-function excludeUnpackedOutput(matcher: FileMatcher, options: GetFileMatchersOptions): void {
+function excludeUnpackedOutput(matcher: FileMatcher, outDir: string): void {
   // we cannot exclude the whole out dir, because sometimes users want to use some file in the out dir in the patterns
-  const relativeOutDir = matcher.normalizePattern(path.relative(options.defaultSrc, options.globalOutDir))
+  const relativeOutDir = matcher.normalizePattern(path.relative(matcher.from, outDir))
   if (!relativeOutDir.startsWith(".")) {
     matcher.addPattern(`!${relativeOutDir}/*-unpacked{,/**/*}`)
   }
@@ -720,10 +733,30 @@ function warnDefaultExclusionsExtended(): void {
   log
     .once("files-default-exclusions")
     .warn(
-      "Since v27, the default exclusions (the output and build resources directories, lockfiles, ...) apply to every `fileOptions.files` pattern for the app directory, " +
+      "Since v27, the default exclusions (the output and build resources directories, the unpacked app, lockfiles, ...) apply to every `fileOptions.files` pattern for the app directory, " +
         "and a `!` pattern of a platform section excludes from the root patterns too; v26 applied both to the first set of patterns only and packed the files the others matched. " +
-        `To keep a default-excluded file, name it in \`fileOptions.files\`. ${BUILD_CHANGES_URL}#platform-files-are-merged-with-the-root-ones`
+        `To keep a default-excluded file, name it in \`fileOptions.files\`, or copy it with \`extraResources\` if it cannot be named there. ${BUILD_CHANGES_URL}#platform-files-are-merged-with-the-root-ones`
     )
+}
+
+/** v26 excluded the output directory by its path relative to the project directory, although the patterns are relative to the app directory. */
+function warnTwoPackageOutputDir(matcher: FileMatcher, userPatterns: ReadonlyArray<string>, options: { projectDir: string; outDir: string }): void {
+  const relativeOutDir = matcher.normalizePattern(path.relative(matcher.from, options.outDir))
+  const v26OutDir = matcher.normalizePattern(path.relative(options.projectDir, options.outDir))
+  const isNamed = userPatterns.map(it => (it.startsWith("!") ? it.substring(1) : it)).some(it => [relativeOutDir, v26OutDir].some(dir => it === dir || it.startsWith(`${dir}/`)))
+  if (relativeOutDir === v26OutDir || isNamed) {
+    return
+  }
+  if (!relativeOutDir.startsWith(".") || (!v26OutDir.startsWith(".") && existsSync(path.join(matcher.from, v26OutDir)))) {
+    log
+      .once("files-two-package-output")
+      .warn(
+        { output: options.outDir, app: matcher.from },
+        "Since v27, the output directory is excluded from the app files only where it is; v26 excluded " +
+          `"${v26OutDir}" in the app directory instead, which is packed now if it exists. Add a \`!\` pattern to \`fileOptions.files\` to keep it out, and name the files the app needs from the output directory. ` +
+          `${BUILD_CHANGES_URL}#output-directory-in-a-two-package-structure`
+      )
+  }
 }
 
 /**
@@ -758,7 +791,7 @@ function getAppFileMatchers(config: Configuration, destination: string, options:
   const platformMatcher = new FileMatcher(defaultSrc, destination, macroExpander, platformPatterns)
   const rootMatchers = matchers.filter(isAppFileSet)
   if (rootMatchers.length === 0) {
-    excludeUnpackedOutput(platformMatcher, options)
+    excludeUnpackedOutput(platformMatcher, options.globalOutDir)
     return [platformMatcher, ...matchers]
   }
 
@@ -766,12 +799,16 @@ function getAppFileMatchers(config: Configuration, destination: string, options:
   // already normalized and macro-expanded
   const negations = platformMatcher.patterns.filter(it => it.startsWith("!"))
   for (const matcher of rootMatchers) {
+    // these root patterns start from all files, and `package.json` is added after the negations, see addDefaultAppPatterns
+    if (!matcher.isSpecifiedAsEmptyArray && (matcher.isEmpty() || matcher.containsOnlyIgnore())) {
+      matcher.prependPattern("**/*")
+    }
     matcher.patterns.push(...negations)
   }
-  // the app files first: a FileSet that copies another directory over them wins
+  // the app files first, as with root patterns only: the asar packer takes the files of the first matcher last, so a FileSet that copies another directory over them wins
   const result = [...rootMatchers, ...matchers.filter(it => !rootMatchers.includes(it))]
   if (negations.length < platformMatcher.patterns.length) {
-    excludeUnpackedOutput(platformMatcher, options)
+    excludeUnpackedOutput(platformMatcher, options.globalOutDir)
     result.push(platformMatcher)
   }
   return result
