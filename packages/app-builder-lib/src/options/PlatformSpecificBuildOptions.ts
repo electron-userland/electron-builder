@@ -413,7 +413,7 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
 
   /**
    * Whether to also write the update metadata files of the less stable channels, so that their users get this release: a `latest` release then writes `latest.yml`, `beta.yml` and `alpha.yml`, a `beta` release `beta.yml` and `alpha.yml`.
-   * Other channel names write only their own file. Has no effect with the `github` provider. See [Release Using Channels](https://www.electron.build/docs/tutorials/release-using-channels).
+   * A suffix is kept: `latest-arm64` also writes `beta-arm64.yml` and `alpha-arm64.yml`. Other channel names, such as `nightly`, write only their own file. Has no effect with the `github` provider. See [Release Using Channels](https://www.electron.build/docs/tutorials/release-using-channels).
    * @default false
    */
   readonly generateUpdatesFilesForAllChannels?: boolean
