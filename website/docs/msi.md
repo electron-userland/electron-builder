@@ -149,7 +149,7 @@ Keep `/norestart` in unattended commands: without a restart option, Windows Inst
 - `1641`: success, and Windows Installer has started a restart.
 - `1618`: another installation is running and nothing was installed. Try again later.
 
-A silent installation or uninstallation [may close the running app](https://learn.microsoft.com/en-us/windows/win32/msi/using-windows-installer-with-restart-manager) without asking when it uses files that have to be replaced or removed, and unsaved work can be lost. In Configuration Manager, [Check for running executable files](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/check-for-running-executable-files) controls what happens when the app is running.
+A silent installation or uninstallation [may close the running app](https://learn.microsoft.com/en-us/windows/win32/msi/using-windows-installer-with-restart-manager) without asking when it uses files that have to be replaced or removed, and unsaved work can be lost. An installation that runs as SYSTEM does not reach an app in the session of a user: the app keeps running, `msiexec` exits with `3010`, and files in use, such as `app.asar`, are replaced at the next restart, so the app runs its old code until then. In Configuration Manager, [Check for running executable files](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/check-for-running-executable-files) controls what happens when the app is running.
 
 ### Install directory
 
