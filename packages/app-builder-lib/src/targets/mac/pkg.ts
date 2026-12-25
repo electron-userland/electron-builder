@@ -1,4 +1,4 @@
-import { Arch, debug, escapeForXml, exec, Executables, statOrNull, use } from "builder-util"
+import { Arch, debug, escapeForXml, exec, Executables, log, statOrNull, use } from "builder-util"
 import { deepAssign, Nullish } from "builder-util-runtime"
 import { readdirSync } from "fs"
 import { readFile, unlink, writeFile } from "fs/promises"
@@ -9,6 +9,7 @@ import type { Identity } from "../../codeSign/mac/macCodeSign.js"
 import { Target } from "../../core.js"
 import { MacPackager } from "../../macPackager.js"
 import { PkgOptions } from "../../options/pkgOptions.js"
+import { MacTargetHelper } from "./MacTargetHelper.js"
 import { savePlistFile, parsePlistFile, PlistObject } from "../../util/mac/plist.js"
 import { getNotLocalizedLicenseFile } from "../../util/license.js"
 
@@ -105,6 +106,20 @@ export class PkgTarget extends Target {
       cwd: appOutDir,
     })
     await Promise.all([unlink(innerPackageFile), unlink(distInfoFile)])
+
+    // notarytool rejects an unsigned package, and its error does not point back at the missing identity.
+    // Checked after the intermediate files are removed: getNotarizeOptions throws on partially set credentials.
+    if (identity == null && packager.platformOptions.notarize !== false && MacTargetHelper.getNotarizeOptions(artifactPath) != null) {
+      log
+        .once("pkg-unsigned-notarize", packager)
+        .warn(
+          { certificateType: certType, artifact: log.filePath(artifactPath) },
+          `no "${certType}" identity was found, so the pkg is built unsigned and notarization, which is configured, will be rejected. ` +
+            "Set pkg.identity or CSC_NAME, or import the certificate with mac.cscInstallerLink / CSC_INSTALLER_LINK (and CSC_INSTALLER_KEY_PASSWORD), " +
+            "or set mac.notarize: false to skip notarization. See https://www.electron.build/docs/features/code-signing"
+        )
+    }
+
     // under forceCodeSigning, identity is never null here (see above)
     await packager.helper.verifyInstallerPackage(artifactPath)
     await packager.helper.notarizeIfProvided(artifactPath)
