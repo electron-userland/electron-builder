@@ -555,8 +555,8 @@
           "type": "string"
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -672,8 +672,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -2364,8 +2364,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -2535,8 +2535,8 @@
           "type": "string"
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -2653,8 +2653,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -2807,8 +2807,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -6802,8 +6802,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -7432,8 +7432,8 @@
           "description": "The type of storage to use for the object."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -8323,8 +8323,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"
@@ -8836,8 +8836,8 @@
           "description": "Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an\nupdater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.\nSet `autoUpdater.requestHeaders` instead."
         },
         "timeout": {
-          "default": 120000,
-          "description": "Timeout of the upload requests in milliseconds. (Default is 2 minutes; 0 is ignored) Not used by electron-updater.",
+          "default": 60000,
+          "description": "Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.",
           "type": [
             "null",
             "number"

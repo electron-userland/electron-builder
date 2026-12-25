@@ -162,15 +162,6 @@ dmg:
 The app bundle inside the DMG is always signed (when signing is configured). The `sign` option here refers to signing the DMG container file itself. Signing the DMG is not required for Gatekeeper but may be requested in some enterprise environments.
 :::
 
-## Internet-Enabled DMGs
-
-```yaml
-dmg:
-  internetEnabled: true   # Default: false
-```
-
-This option has no effect: macOS 10.15 removed internet-enabled disk images, and building a DMG needs macOS 11 or later.
-
 ## DMG License
 
 To display a license agreement when users open the DMG, set the `license` option in your DMG configuration or use the file-naming convention.

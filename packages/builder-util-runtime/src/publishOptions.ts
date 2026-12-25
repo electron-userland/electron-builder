@@ -84,7 +84,7 @@ export interface PublishConfiguration {
   readonly requestHeaders?: OutgoingHttpHeaders
 
   /**
-   * Timeout of the upload requests in milliseconds; 0 is ignored. Not used by electron-updater.
+   * Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.
    *
    * @default 60000
    */
