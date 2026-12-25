@@ -20,7 +20,7 @@ DEBUG=electron-builder electron-builder build
 : Renew the certificate in Apple Developer portal, re-export it, and update your CI secrets.
 
 **Build produces unsigned output without an error**
-: No signing certificate was found: electron-builder logs a warning, such as `skipped macOS application code signing`, and goes on. Set `forceCodeSigning: true` to turn this — and skipped notarization or update-manifest signing — into a build failure so you catch it early, and run [`electron-builder verify`](./cli.md#verify) to check a build's output.
+: No signing certificate was found: electron-builder only logs it (`skipped macOS application code signing`, or `signing skipped` on Windows) and goes on. Set `forceCodeSigning: true` to turn this — and skipped notarization or update-manifest signing — into a build failure so you catch it early, and run [`electron-builder verify`](./cli.md#verify) to check a build's output.
 
 **"Keychain not unlocked" / codesign hangs**
 : Verify `CSC_LINK` and `CSC_KEY_PASSWORD` are set correctly — electron-builder creates a temporary keychain and runs all required setup commands, including `set-key-partition-list`, automatically. If using a manually managed keychain (via `CSC_KEYCHAIN`), ensure you run `security set-key-partition-list -S apple-tool:,apple: -s -k <password> <keychain>` after importing.
@@ -58,10 +58,10 @@ DEBUG=electron-builder electron-builder build
 ## ASAR and File Packaging
 
 **Native module fails to load: "Module did not self-register", "was compiled against a different Node.js version" or "invalid ELF header"**
-: The `.node` file was built for another Electron version, platform or architecture. A build rebuilds native modules for its Electron version unless `nativeModules.npmRebuild` is `false`; for development, run `npx electron-builder install-app-deps` after each install. A module without prebuilt binaries can only be compiled on the target platform, see [Multi Platform Build](./features/multi-platform-build.md).
+: Usually the `.node` file was built for another Electron version, platform or architecture. A build rebuilds native modules for its Electron version unless `nativeModules.npmRebuild` is `false`; for development, run `npx electron-builder install-app-deps` after each install. A module without prebuilt binaries can only be compiled on the target platform, see [Multi Platform Build](./features/multi-platform-build.md).
 
 **Native module or bundled program works in development but fails after packaging**
-: Something outside Electron's `fs` needs the file on disk, such as a program started with `spawn` or a library that a native module opens. [Smart unpack](./contents.md#smart-unpack) already unpacks each package in `node_modules` that contains a `.node`, `.dll`, `.so`, `.dylib` or `.exe` file. Unpack what it does not detect, such as files outside `node_modules`:
+: Something outside Electron's `fs` needs the file on disk, such as a program started with `spawn` or a library that a native module opens. [Smart unpack](./contents.md#smart-unpack) already unpacks each package in `node_modules` that contains a native module, library or executable. Unpack what it does not detect, such as files outside `node_modules`:
 ```yaml
 asar:
   unpack:
