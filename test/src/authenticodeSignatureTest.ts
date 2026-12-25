@@ -6,7 +6,13 @@ vi.mock("child_process", async importOriginal => {
   return { ...mod, execFile: vi.fn() }
 })
 
-import { AuthenticodeSignatureStatus, authenticodeSignatureStatusName, readAuthenticodeSignerWithPowerShell } from "app-builder-lib/src/codeSign/win/authenticodeSignature"
+import {
+  AuthenticodeSignatureStatus,
+  authenticodeSignatureStatusName,
+  readAuthenticodeSignerWithPowerShell,
+  readAuthenticodeTimestampWithPowerShell,
+} from "app-builder-lib/src/codeSign/win/authenticodeSignature"
+import { readMsiPropertiesWithWindowsInstaller } from "app-builder-lib/src/util/mdmVerifier"
 import { Executables, InvalidConfigurationError } from "builder-util"
 import { findExecutable } from "builder-util/src/executables"
 import {
@@ -367,6 +373,134 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
   test("stderr next to a parsed signature does not make it unreadable (as before, the build only fails on an exit error)", async ({ expect }) => {
     mockExecFile(null, signatureJson(), "WARNING: something")
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toMatchObject({ type: "signed", subject: SUBJECT })
+  })
+})
+
+// `electron-builder verify --mdm`: the timestamp of a signature, and the Property table of an MSI
+describe("readAuthenticodeTimestampWithPowerShell", () => {
+  beforeEach(() => {
+    vi.spyOn(Executables, "resolve").mockReturnValue(POWERSHELL)
+  })
+
+  afterEach(() => {
+    vi.mocked(Executables.resolve).mockRestore()
+  })
+
+  test("reads the timestamp authority of a valid signature, or its absence", async ({ expect }) => {
+    mockExecFile(null, signatureJson({ TimeStamperCertificate: { Subject: "CN=Example Timestamp Responder" } }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({ type: "timestamped", timestamper: "CN=Example Timestamp Responder" })
+    expect(decodeScript(lastExecFileCall().args)).toContain(`Get-AuthenticodeSignature -LiteralPath $env:${FILE_ENV}`)
+    mockExecFile(null, signatureJson())
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({ type: "not timestamped" })
+  })
+
+  test("an unsigned file and a signature that does not match the file are invalid, whatever their timestamp", async ({ expect }) => {
+    mockExecFile(null, signatureJson({ SignerCertificate: null, Status: AuthenticodeSignatureStatus.NotSigned }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({ type: "invalid", reason: "carries no Authenticode signature (status: NotSigned)" })
+    const hashMismatch = { type: "invalid", reason: "the signature does not match the file (HashMismatch: it was modified after signing)" }
+    mockExecFile(null, signatureJson({ Status: AuthenticodeSignatureStatus.HashMismatch, TimeStamperCertificate: { Subject: "CN=Example Timestamp Responder" } }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual(hashMismatch)
+    // without a timestamp too: a modified file is invalid, not merely "not timestamped"
+    mockExecFile(null, signatureJson({ Status: AuthenticodeSignatureStatus.HashMismatch }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual(hashMismatch)
+  })
+
+  test("a timestamp on a signature Windows does not report Valid is not a trusted timestamp", async ({ expect }) => {
+    const timestamped = { TimeStamperCertificate: { Subject: "CN=Example Timestamp Responder" } }
+    mockExecFile(null, signatureJson({ ...timestamped, Status: AuthenticodeSignatureStatus.NotTrusted }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({
+      type: "invalid",
+      reason: "timestamped by CN=Example Timestamp Responder, but Windows does not trust the signature (status: NotTrusted)",
+    })
+    mockExecFile(null, signatureJson({ ...timestamped, Status: AuthenticodeSignatureStatus.UnknownError }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toMatchObject({ type: "invalid", reason: expect.stringContaining("(status: UnknownError)") })
+    mockExecFile(null, signatureJson({ ...timestamped, Status: "Valid" }))
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toMatchObject({ type: "invalid", reason: expect.stringContaining("(status: unknown)") })
+  })
+
+  test("a PowerShell failure is unreadable", async ({ expect }) => {
+    mockExecFile(Object.assign(new Error("Command failed"), { code: 1 }), "", "boom")
+    await expect(readAuthenticodeTimestampWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: exited with code 1\nboom" })
+  })
+})
+
+describe("readMsiPropertiesWithWindowsInstaller", () => {
+  const MSI = "C:\\Users\\builder\\Downloads\\My App $(whoami) 1.0.0.msi"
+  const MSI_ENV = "ELECTRON_BUILDER_MSI_FILE"
+
+  beforeEach(() => {
+    vi.spyOn(Executables, "resolve").mockReturnValue(POWERSHELL)
+  })
+
+  afterEach(() => {
+    vi.mocked(Executables.resolve).mockRestore()
+  })
+
+  test("reads the install scope and upgrade properties, read-only, with the file passed in the environment and no credentials", async ({ expect }) => {
+    vi.stubEnv("CSC_KEY_PASSWORD", "s3cr3t")
+    mockExecFile(
+      null,
+      '{"properties":{"ALLUSERS":"2","MSIINSTALLPERUSER":"1","UpgradeCode":"{5D3B3E4A-9F61-4C3B-8C1E-2B9A7E0D6F11}","Other":"x","ProductCode":7},"wrapsInstaller":false}'
+    )
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({
+      type: "read",
+      properties: { ALLUSERS: "2", MSIINSTALLPERUSER: "1", UpgradeCode: "{5D3B3E4A-9F61-4C3B-8C1E-2B9A7E0D6F11}" },
+      wrapsInstaller: false,
+    })
+    const { file, args, options } = lastExecFileCall()
+    expect(file).toBe(POWERSHELL)
+    const script = decodeScript(args)
+    // msiOpenDatabaseModeReadOnly, and the path only in the environment
+    expect(script).toContain(`@($env:${MSI_ENV}, 0)`)
+    expect(script).not.toContain("whoami")
+    expect(options.env?.[MSI_ENV]).toBe(MSI)
+    expect(Object.values(options.env ?? {})).not.toContain("s3cr3t")
+    expect(options).toMatchObject({ shell: false, timeout: 60_000, windowsHide: true })
+  })
+
+  test("an MSI without those properties reads as empty", async ({ expect }) => {
+    mockExecFile(null, '{"properties":{},"wrapsInstaller":false}')
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: {}, wrapsInstaller: false })
+  })
+
+  test("an msiWrapped installer is recognized by the RunInstaller custom action of its template, looked up only when it has a CustomAction table", async ({ expect }) => {
+    mockExecFile(null, '{"properties":{"MSIINSTALLPERUSER":"1"},"wrapsInstaller":true}')
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: { MSIINSTALLPERUSER: "1" }, wrapsInstaller: true })
+    const script = decodeScript(lastExecFileCall().args)
+    expect(script).toContain("SELECT `Name` FROM `_Tables` WHERE `Name` = ''CustomAction''")
+    expect(script).toContain("SELECT `Action` FROM `CustomAction` WHERE `Action` = ''RunInstaller'' AND `Source` = ''WrappedExe''")
+    // only true is true
+    mockExecFile(null, '{"properties":{},"wrapsInstaller":"true"}')
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "read", properties: {}, wrapsInstaller: false })
+  })
+
+  test("output without a properties object is unreadable, not an MSI without properties", async ({ expect }) => {
+    for (const output of ["null", "{}", '{"ALLUSERS":"1"}', '{"properties":"ALLUSERS=1","wrapsInstaller":false}', '{"properties":null}']) {
+      mockExecFile(null, output)
+      await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "unreadable", reason: "the Property table output has no properties object" })
+    }
+  })
+
+  test("a failure, unparsable output and PowerShell that cannot be located are unreadable", async ({ expect }) => {
+    mockExecFile(Object.assign(new Error("Command failed: powershell.exe -EncodedCommand JABQAHIA"), { code: 1 }), "", "OpenDatabase failed\r\n")
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({
+      type: "unreadable",
+      reason: "reading the Property table failed: exited with code 1\nOpenDatabase failed",
+    })
+    mockExecFile(Object.assign(new Error("Command failed"), { killed: true }), "")
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({ type: "unreadable", reason: "reading the Property table failed: did not finish within 60s" })
+    mockExecFile(null, "garbage")
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toMatchObject({
+      type: "unreadable",
+      reason: expect.stringMatching(/^cannot parse the Property table output \(.+\)$/),
+    })
+    vi.mocked(Executables.resolve).mockImplementation(() => {
+      throw new Error("powershell has no default install location")
+    })
+    await expect(readMsiPropertiesWithWindowsInstaller(MSI)).resolves.toEqual({
+      type: "unreadable",
+      reason: "reading the Property table failed: powershell has no default install location",
+    })
   })
 })
 
