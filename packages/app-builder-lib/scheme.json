@@ -3547,6 +3547,11 @@
           "description": "Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.\nThis does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).",
           "type": "boolean"
         },
+        "differentialAsarCompression": {
+          "default": false,
+          "description": "Compress the signed app.asar in Mac update ZIPs with independent DEFLATE regions around packed files of at least 1 MiB.\nThis can reduce recurring update downloads at the cost of a larger full ZIP and more HTTP ranges.\nUses zlib level 6 for this member only. Stored ZIPs and apps without a qualifying ASAR keep their ordinary encoding.",
+          "type": "boolean"
+        },
         "electronLanguages": {
           "anyOf": [
             {
@@ -3976,6 +3981,11 @@
         "detectUpdateChannel": {
           "default": true,
           "description": "Whether to infer update channel from application version pre-release components. e.g. if version `0.12.1-alpha.1`, channel will be set to `alpha`. Otherwise to `latest`.\nThis does *not* apply to github publishing, which will [never auto-detect the update channel](https://github.com/electron-userland/electron-builder/issues/8589).",
+          "type": "boolean"
+        },
+        "differentialAsarCompression": {
+          "default": false,
+          "description": "Compress the signed app.asar in Mac update ZIPs with independent DEFLATE regions around packed files of at least 1 MiB.\nThis can reduce recurring update downloads at the cost of a larger full ZIP and more HTTP ranges.\nUses zlib level 6 for this member only. Stored ZIPs and apps without a qualifying ASAR keep their ordinary encoding.",
           "type": "boolean"
         },
         "electronLanguages": {

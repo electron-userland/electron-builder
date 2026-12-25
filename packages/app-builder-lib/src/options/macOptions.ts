@@ -252,6 +252,14 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
    * @default true
    */
   readonly asarIntegrityDigest?: boolean
+
+  /**
+   * Compress the signed app.asar in Mac update ZIPs with independent DEFLATE regions around packed files of at least 1 MiB.
+   * This can reduce recurring update downloads at the cost of a larger full ZIP and more HTTP ranges.
+   * Uses zlib level 6 for this member only. Stored ZIPs and apps without a qualifying ASAR keep their ordinary encoding.
+   * @default false
+   */
+  readonly differentialAsarCompression?: boolean
 }
 
 export interface DmgOptions extends TargetSpecificOptions {
