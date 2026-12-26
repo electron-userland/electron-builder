@@ -116,6 +116,38 @@ export function runWindowsInstaller(file: string, args: ReadonlyArray<string>, t
   })
 }
 
+/** Where a per-machine NSIS installer puts the x64 test app: `%ProgramFiles%\TestApp` (the 64-bit Program Files, also for a 32-bit process). */
+export function windowsPerMachineInstallDir(): string {
+  return path.join(process.env["ProgramW6432"] ?? process.env["ProgramFiles"] ?? "C:\\Program Files", "TestApp")
+}
+
+/** Where a per-user NSIS installer puts the test app: `%LOCALAPPDATA%\Programs\TestApp`. */
+export function windowsPerUserInstallDir(): string {
+  return path.join(windowsLocalAppData(), "Programs", "TestApp")
+}
+
+/**
+ * The string value `name` of the registry key `key` (`HKLM\Software\…`) in the 64-bit view, which the NSIS installer of an x64 app
+ * writes; null without the key or the value.
+ */
+export function readWindowsRegistryValue(key: string, name: string): string | null {
+  let output: string
+  try {
+    output = execFileSync("reg", ["query", key, "/v", name, "/reg:64"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+  } catch {
+    // reg exits with 1 when the key or the value does not exist
+    return null
+  }
+  // `    DisplayVersion    REG_SZ    1.0.1`
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^\s+(\S+)\s+REG_(?:EXPAND_)?SZ(?:\s{4}(.*))?$/.exec(line)
+    if (match != null && match[1].toLowerCase() === name.toLowerCase()) {
+      return match[2] ?? ""
+    }
+  }
+  return null
+}
+
 /** The `resources/package-type` marker the NSIS installer writes next to the installed app: "nsis" or "nsis-web" (no newline). */
 export function readInstalledPackageType(appPath: string): Promise<string> {
   return readFile(path.join(path.dirname(appPath), "resources", "package-type"), "utf8")
@@ -170,7 +202,7 @@ export async function resetWindowsNativeInstall(installerImageName: string, path
     // no matching process
   }
 
-  const installDir = path.join(windowsLocalAppData(), "Programs", "TestApp")
+  const installDir = windowsPerUserInstallDir()
   const appExe = path.join(installDir, "TestApp.exe")
   const uninstaller = path.join(installDir, "Uninstall TestApp.exe")
   if (existsSync(uninstaller)) {
@@ -201,10 +233,7 @@ export async function installWindowsNative(dirPath: string, perMachine: boolean)
     // no matching process — expected on the first run
   }
 
-  const installBase = perMachine
-    ? (process.env["ProgramW6432"] ?? process.env["ProgramFiles"] ?? "C:\\Program Files")
-    : path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "Programs")
-  const localProgramsPath = path.join(installBase, "TestApp")
+  const localProgramsPath = perMachine ? windowsPerMachineInstallDir() : windowsPerUserInstallDir()
 
   // Clear any previous installation so reinstall doesn't hit the "uninstall first" prompt.
   const uninstaller = path.join(localProgramsPath, "Uninstall TestApp.exe")
@@ -234,10 +263,7 @@ export async function cleanupWindowsNative(perMachine?: boolean): Promise<void> 
     // no matching process — ignore
   }
 
-  const installBase = perMachine
-    ? (process.env["ProgramW6432"] ?? process.env["ProgramFiles"] ?? "C:\\Program Files")
-    : path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "Programs")
-  const localProgramsPath = path.join(installBase, "TestApp")
+  const localProgramsPath = perMachine ? windowsPerMachineInstallDir() : windowsPerUserInstallDir()
   const uninstaller = path.join(localProgramsPath, "Uninstall TestApp.exe")
   console.log("Uninstalling", uninstaller)
   if (perMachine) {

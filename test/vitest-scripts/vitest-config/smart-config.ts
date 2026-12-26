@@ -168,6 +168,7 @@ export const skipPerOSTests: Record<SupportedPlatforms, string[]> = {
     "blackboxUpdateLinuxKeyRotation",
     "blackboxLinux__appimage",
     "blackboxUpdateAppImageRules",
+    "blackboxUpdateAppImageDowngrade",
   ],
   win32: [],
 }

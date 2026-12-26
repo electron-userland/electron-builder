@@ -5,7 +5,7 @@ import { urlWithoutQuery } from "builder-util-runtime/internal"
 // import.meta is empty when a bundler inlines this module into a CommonJS bundle; Electron resolves "electron" from any base path
 const require = createRequire(import.meta.url ?? process.execPath)
 import fsExtra from "fs-extra"
-import { createReadStream } from "fs"
+import { accessSync, constants, createReadStream, realpathSync } from "fs"
 import * as path from "path"
 import { createServer, IncomingMessage, Server, ServerResponse } from "http"
 import { AppAdapter } from "./AppAdapter.js"
@@ -17,10 +17,39 @@ type AutoUpdater = Electron.AutoUpdater
 import { execFileSync } from "child_process"
 import { randomBytes, timingSafeEqual } from "crypto"
 
+const INSTALL_ACCESS_DOCS = "https://www.electron.build/docs/features/auto-update#macos-install-access"
+const READ_ONLY_VOLUME_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#macos-read-only-volume"
+
+/** Whether the current user can replace the app bundle with an update, see {@link MacUpdater.installAccess}. */
+export interface MacInstallAccess {
+  /** The app bundle that an update replaces. {@link MacUpdater.installAccess} resolves symlinks; {@link MacUpdater.installAccessOf} returns the path it was given. */
+  readonly bundlePath: string
+  /**
+   * - `writable`: nothing was found that keeps the current user from replacing the bundle; the update installs without a prompt.
+   * - `administrator-required`: the current user cannot write to the bundle or to its folder (an app installed by an MDM tool, from a
+   *   pkg or by another user, or a standard user's app in `/Applications`). Squirrel.Mac then asks for an administrator's name and
+   *   password once the update is downloaded, and installs nothing without them; see {@link MacUpdater.allowAdministratorPrompt}.
+   * - `read-only-volume`: the bundle is on a read-only volume (a mounted disk image, an app that macOS runs translocated). It cannot
+   *   be updated there; `downloadUpdate` rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` before it downloads anything.
+   */
+  readonly status: "writable" | "administrator-required" | "read-only-volume"
+  /** What the current user cannot write to; `null` when `status` is `writable`. */
+  readonly reason: string | null
+}
+
 export class MacUpdater extends AppUpdater {
   private readonly nativeUpdater: AutoUpdater = require("electron").autoUpdater
 
   private squirrelDownloadedUpdate = false
+
+  /**
+   * Whether an update may be downloaded when installing it needs an administrator ({@link installAccess} reports
+   * `administrator-required`): Squirrel.Mac then asks for an administrator's name and password as soon as it has the update.
+   * Set it to `false` in a build that an MDM tool or an administrator installs and updates: `downloadUpdate` then rejects with
+   * `ERR_UPDATER_MAC_INSTALL_NEEDS_ADMINISTRATOR` before it downloads anything, and no prompt is shown.
+   * @default true
+   */
+  allowAdministratorPrompt = true
 
   private server?: Server
 
@@ -50,6 +79,71 @@ export class MacUpdater extends AppUpdater {
     return files.filter(file => !isArm64File(file))
   }
 
+  /**
+   * Whether the current user can replace the app bundle at `bundlePath`, after the rule Squirrel.Mac installs with: it needs write access
+   * to the bundle and, unless `ignoreParent` (the `SquirrelMacEnableDirectContentsWrite` user default, which Squirrel.Mac honours for
+   * this from Electron 44 on), to the folder that holds it; otherwise it asks for an administrator. Only reads access rights
+   * (`access(2)` with `W_OK`), writes nothing and runs no program.
+   * Like Squirrel.Mac, an answer that cannot be had (a missing path, any error other than `EACCES`, `EPERM` and `EROFS`) counts as writable.
+   *
+   * Two differences from Squirrel.Mac: `bundlePath` is taken as given, symlinks in it are not resolved; and an access control list
+   * that denies `delete_child` on the bundle or its folder is not detected (`access(2)` does not ask for that right), so such an
+   * install is reported as `writable` and Squirrel.Mac can still ask for an administrator.
+   */
+  static installAccessOf(bundlePath: string, options: { readonly ignoreParent?: boolean } = {}): MacInstallAccess {
+    const refusal = (target: string): string | null => {
+      try {
+        accessSync(target, constants.W_OK)
+      } catch (e: unknown) {
+        const code: unknown = e instanceof Error && "code" in e ? e.code : null
+        if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
+          return code
+        }
+      }
+      return null
+    }
+
+    const bundleRefusal = refusal(bundlePath)
+    if (bundleRefusal === "EROFS") {
+      return { bundlePath, status: "read-only-volume", reason: `${bundlePath} is on a read-only volume` }
+    }
+    if (bundleRefusal != null) {
+      return { bundlePath, status: "administrator-required", reason: `the current user cannot write to ${bundlePath}` }
+    }
+    const parent = path.dirname(bundlePath)
+    if (options.ignoreParent !== true && refusal(parent) != null) {
+      return { bundlePath, status: "administrator-required", reason: `the current user cannot write to ${parent}, the folder of the app` }
+    }
+    return { bundlePath, status: "writable", reason: null }
+  }
+
+  /**
+   * Whether the current user can replace the running app bundle with an update, without downloading or changing anything. Call it
+   * before an update check to tell an install that an MDM tool or an administrator manages (see {@link MacInstallAccess.status}), for
+   * example to hide the app's update UI there. An access control list that denies `delete_child` is not detected, see
+   * {@link installAccessOf}.
+   */
+  installAccess(): MacInstallAccess {
+    // <bundle>.app/Contents/MacOS/<executable>; Squirrel.Mac replaces the bundle that the path leads to through symlinks
+    let executable = process.execPath
+    try {
+      executable = realpathSync(executable)
+    } catch (e: unknown) {
+      this.log.debug(`Cannot resolve ${executable}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    // with this user default Squirrel.Mac writes into the bundle and leaves its folder alone. Only from Electron 44 on: the Squirrel.Mac
+    // of Electron 43 and earlier reads the default but still asks for an administrator when the folder is not writable
+    let ignoreParent = false
+    if (Number.parseInt(process.versions.electron ?? "", 10) >= 44) {
+      try {
+        ignoreParent = require("electron").systemPreferences?.getUserDefault("SquirrelMacEnableDirectContentsWrite", "boolean") === true
+      } catch (e: unknown) {
+        this.log.debug(`Cannot read the SquirrelMacEnableDirectContentsWrite user default: ${e instanceof Error ? e.message : String(e)}`)
+      }
+    }
+    return MacUpdater.installAccessOf(path.resolve(executable, "..", "..", ".."), { ignoreParent })
+  }
+
   private closeServerIfExists() {
     if (this.server) {
       this.log.debug("Closing proxy server")
@@ -62,6 +156,27 @@ export class MacUpdater extends AppUpdater {
   }
 
   protected async doDownloadUpdate(downloadUpdateOptions: DownloadUpdateOptions): Promise<DownloadExecutorResult> {
+    const installAccess = this.installAccess()
+    if (installAccess.status === "read-only-volume") {
+      // Squirrel.Mac refuses it as well, but only once it is handed the downloaded update
+      throw newError(
+        `The update is not downloaded: ${installAccess.reason} (a mounted disk image, or the read-only copy that macOS runs an app from when it is started from the Downloads folder or a disk image), and Squirrel.Mac installs no update there. electron-updater 7 (electron-builder v27) reports this before the download instead of after it. Move the app out of the disk image or the Downloads folder (to /Applications, or to ~/Applications for a user who is not an administrator) and start it from there. ${READ_ONLY_VOLUME_DOCS}`,
+        "ERR_UPDATER_MAC_READ_ONLY_VOLUME"
+      )
+    }
+    if (installAccess.status === "administrator-required") {
+      if (this.allowAdministratorPrompt === false) {
+        // before the download and before Squirrel.Mac gets anything: it shows the prompt as soon as it has the update
+        throw newError(
+          `The update is not downloaded: ${installAccess.reason}, so installing it would ask for an administrator's name and password, and allowAdministratorPrompt is false. Updates for this install of ${installAccess.bundlePath} come from whoever installed it (the MDM tool or the administrator); to let the app update itself, reinstall it for the current user. ${INSTALL_ACCESS_DOCS}`,
+          "ERR_UPDATER_MAC_INSTALL_NEEDS_ADMINISTRATOR"
+        )
+      }
+      this.limitedLogger("mac-install-administrator-required").warn(
+        `The update of ${installAccess.bundlePath} needs an administrator: ${installAccess.reason}, so Squirrel.Mac asks for an administrator's name and password ("An update is ready to install.") once the update is downloaded, and installs nothing without them. Where an MDM tool or an administrator installs the app, set allowAdministratorPrompt = false so that the update fails before the download instead, or check installAccess() before an update check. ${INSTALL_ACCESS_DOCS}`
+      )
+    }
+
     let files = downloadUpdateOptions.updateInfoAndProvider.provider.resolveFiles(downloadUpdateOptions.updateInfoAndProvider.info)
 
     // detect if we are running inside Rosetta emulation

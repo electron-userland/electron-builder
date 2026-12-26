@@ -126,6 +126,7 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "tutorials/flatpak-in-ci-and-containers", label: "Flatpak in CI and Containers" },
         { type: "doc", id: "tutorials/loading-app-dependencies-manually", label: "Loading App Dependencies Manually" },
         { type: "doc", id: "tutorials/macos-kernel-extensions", label: "macOS Kernel Extensions" },
+        { type: "doc", id: "tutorials/managed-environments", label: "Managed Environments" },
         { type: "doc", id: "tutorials/offline-air-gapped-builds", label: "Offline / Air-Gapped Builds" },
         { type: "doc", id: "tutorials/release-using-channels", label: "Release Using Channels" },
         { type: "doc", id: "tutorials/test-update-on-s3-locally", label: "Test Update on S3 Locally" },

@@ -15,16 +15,16 @@ exports[`asarUnpack and files ignore 2`] = `
     },
     "index.js": {
       "offset": 490,
-      "size": 12000,
+      "size": 12530,
     },
     "package.json": {
-      "offset": 12480,
+      "offset": 13020,
       "size": 230,
     },
     "path": {
       "files": {
         "app.asar": {
-          "offset": 12710,
+          "offset": 13240,
           "size": 720,
         },
       },
@@ -10160,16 +10160,16 @@ exports[`unpackDir 2`] = `
     },
     "index.js": {
       "offset": 490,
-      "size": 12000,
+      "size": 12530,
     },
     "package.json": {
-      "offset": 12480,
+      "offset": 13020,
       "size": 230,
     },
     "path": {
       "files": {
         "app.asar": {
-          "offset": 12710,
+          "offset": 13250,
           "size": 720,
         },
       },
