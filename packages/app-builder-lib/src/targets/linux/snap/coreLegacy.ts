@@ -48,6 +48,8 @@ const SNAP_TEMPLATES = {
   },
 } as const
 
+const DESKTOP_SCRIPTS = ["desktop-init.sh", "desktop-common.sh", "desktop-gnome-specific.sh"]
+
 // Handles core18/core20/core22 snaps via mksquashfs (template) or snapcraft CLI (no-template).
 // See: https://github.com/develar/app-builder/blob/master/pkg/package-format/snap
 export class SnapCoreLegacy extends SnapCore<SnapOptionsLegacy & { base: "core18" | "core20" | "core22" }> {
@@ -325,7 +327,8 @@ export class SnapCoreLegacy extends SnapCore<SnapOptionsLegacy & { base: "core18
     // Collect top-level entries from each dir as individual path args (mirrors Go ReadDirContentTo)
     // chrome-sandbox is filtered out here, not deleted: appOutDir is shared with the other Linux targets (deb, rpm, AppImage), which pack from it concurrently.
     const mksquashfsArgs: string[] = [
-      ...(await readDirPaths(templateDir)),
+      // the template archive has its own, older copies of the desktop scripts; the staged ones replace them
+      ...(await readDirPaths(templateDir, name => !DESKTOP_SCRIPTS.includes(name))),
       ...(await readDirPaths(stageDir)),
       ...(await readDirPaths(appOutDir, name => name !== "LICENSES.chromium.html" && name !== "LICENSE.electron.txt" && name !== "chrome-sandbox")),
       artifactPath,
@@ -346,16 +349,6 @@ export class SnapCoreLegacy extends SnapCore<SnapOptionsLegacy & { base: "core18
     const { appOutDir, stageDir, artifactPath, hooksDir, extraAppArgs } = opts
 
     await this.stageSnapFiles({ stageDir, appOutDir, hooksDir, extraAppArgs, isTemplate: false })
-
-    // Write desktop integration scripts (embedded in the Go binary, now in our templates)
-    const snapTemplateDir = getTemplatePath("snap")
-    for (const script of ["desktop-init.sh", "desktop-common.sh", "desktop-gnome-specific.sh"]) {
-      const src = path.join(snapTemplateDir, script)
-      const dest = path.join(stageDir, "scripts", script)
-      await copyFile(src, dest)
-      // copyFile doesn't preserve mode; chmod 755 explicitly
-      await chmod(dest, 0o755)
-    }
 
     // Copy app dir into stage/app/ so snapcraft can pick it up
     await copyDir(appOutDir, path.join(stageDir, "app"), await getStagingCopyLinkOptions(this.packager))
@@ -410,6 +403,15 @@ export class SnapCoreLegacy extends SnapCore<SnapOptionsLegacy & { base: "core18
     })
     await writeFile(commandWrapperPath, commandContent, { mode: 0o755 })
     await chmod(commandWrapperPath, 0o755)
+
+    // Write desktop integration scripts (embedded in the Go binary, now in our templates) next to command.sh
+    const snapTemplateDir = getTemplatePath("snap")
+    for (const script of DESKTOP_SCRIPTS) {
+      const dest = path.join(path.dirname(commandWrapperPath), script)
+      await copyFile(path.join(snapTemplateDir, script), dest)
+      // copyFile doesn't preserve mode; chmod 755 explicitly
+      await chmod(dest, 0o755)
+    }
   }
 
   private normalizePlugConfiguration(raw: Array<string | PlugDescriptor> | PlugDescriptor | Nullish): Record<string, Record<string, any> | null> | null {
@@ -492,7 +494,7 @@ async function readDirPaths(dir: string, filter?: (name: string) => boolean): Pr
  *
  * For both template and no-template builds, the desktop-integration scripts are
  * sourced from the snap root ($SNAP):
- *   - Template: scripts are embedded in the template tarball at the snap root.
+ *   - Template: stageDir contents, scripts included, are packed at the snap root.
  *   - No-template: the snapcraft.yaml `launch-scripts` part uses `plugin: dump,
  *     source: scripts`, which stages stageDir/scripts/ contents directly into the
  *     snap root — so $SNAP/desktop-init.sh is correct in both cases.
