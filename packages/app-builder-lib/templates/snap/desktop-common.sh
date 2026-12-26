@@ -201,6 +201,11 @@ if [ $needs_xdg_update = true ] && command -v xdg-user-dirs-update >/dev/null; t
   update_xdg_dirs_values
 fi
 
+# With classic confinement $HOME is the real home: linking would replace the user's own directories
+if [ "$HOME" -ef "$REALHOME" ]; then
+  needs_xdg_links=false
+fi
+
 # Create links for user-dirs.dirs
 if [ $needs_xdg_links = true ]; then
   for ((i = 0; i < ${#XDG_SPECIAL_DIRS_PATHS[@]}; i++)); do
