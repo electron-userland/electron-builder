@@ -43,6 +43,7 @@ import { load } from "js-yaml"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { eq as isVersionsEqual, gt as isVersionGreaterThan, lt as isVersionLessThan, parse as parseVersion, prerelease as getVersionPreleaseComponents, SemVer } from "semver"
+import { inspect } from "util"
 import { AppAdapter } from "./AppAdapter.js"
 import { createTempUpdateFile, DownloadedUpdateHelper } from "./DownloadedUpdateHelper.js"
 import { ElectronAppAdapter } from "./ElectronAppAdapter.js"
@@ -90,6 +91,8 @@ const CROSS_ORIGIN_HEADERS_DOCS = "https://www.electron.build/docs/migration/v27
 const SIGNED_MANIFESTS_DOCS = "https://www.electron.build/docs/migration/v27-build-changes#signed-update-manifests-are-required"
 
 const UNREADABLE_MANIFEST_KEY_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key"
+
+const STAGING_PERCENTAGE_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#staging-percentage-strings"
 
 /** Whether an `updateManifestPublicKey` value has a type that can hold a key: a string or a list of strings. */
 function isPublicKeyText(value: unknown): value is string | Array<string> {
@@ -861,15 +864,28 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   private async isStagingMatch(updateInfo: UpdateInfo): Promise<boolean> {
-    const rawStagingPercentage = updateInfo.stagingPercentage
-    let stagingPercentage = rawStagingPercentage
-    if (stagingPercentage == null) {
+    // latest*.yml is parsed without a schema, so the value can be of any type. A primitive goes through Number(); a string
+    // it cannot read ("10%") is read with parseFloat; a mapping or a list, whose conversion can throw, is NaN
+    const rawStagingPercentage: unknown = updateInfo.stagingPercentage
+    if (rawStagingPercentage == null) {
       return true
     }
 
-    stagingPercentage = Number(stagingPercentage)
+    let stagingPercentage = Number.NaN
+    if (typeof rawStagingPercentage === "number" || typeof rawStagingPercentage === "boolean" || typeof rawStagingPercentage === "string") {
+      stagingPercentage = Number(rawStagingPercentage)
+    }
+    if (typeof rawStagingPercentage === "string" && Number.isNaN(stagingPercentage)) {
+      stagingPercentage = Number.parseFloat(rawStagingPercentage)
+      if (Number.isFinite(stagingPercentage)) {
+        this.limitedLogger("staging-percentage-string").warn(
+          `stagingPercentage ${inspect(rawStagingPercentage)} of the update info is not a number: it is read as ${stagingPercentage}%. ` +
+            `Write it as a plain number, such as stagingPercentage: ${stagingPercentage}. ${STAGING_PERCENTAGE_DOCS}`
+        )
+      }
+    }
     if (!Number.isFinite(stagingPercentage)) {
-      this.log.warn(`Staging percentage is NaN: ${rawStagingPercentage}`)
+      this.log.warn(`Staging percentage is NaN: ${inspect(rawStagingPercentage)}`)
       return true
     }
 
