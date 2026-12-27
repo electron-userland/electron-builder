@@ -71,9 +71,8 @@ function ignoreErrors(log: () => void): void {
 const wrappedLoggers = new WeakMap<Logger, Logger>()
 
 /**
- * `logger` with every call made safe: a call that throws is ignored, so logging can never change how a download ends (a throw
- * would otherwise escape from a stream callback, or stop the fallback to a full download). `debug` is always present, and does
- * nothing when `logger` has none.
+ * `logger` with every call made safe: a call that throws is ignored, so logging (also in stream callbacks and in the fallback to a full
+ * download) never changes how a download ends. `debug` is always present, and does nothing when `logger` has none.
  * @internal
  */
 export function nonThrowingLogger(logger: Logger): NonThrowableLogger {

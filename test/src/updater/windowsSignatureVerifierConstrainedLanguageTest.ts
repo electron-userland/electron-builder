@@ -22,7 +22,7 @@ import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFi
 // machine-wide __PSLockdownPolicy (the only other way without a real policy) would affect every PowerShell on the runner.
 // Not reproduced: file trust (the in-box modules imported by the script are trusted under a real policy anyway).
 const CLM = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
-// 😀 is a surrogate pair, ’ is a PowerShell quote character
+// 😀 is a surrogate pair, ’ is U+2019
 const NON_ASCII = "İlker Pálfi 你好 😀 D’Andre"
 // non-ASCII only by a character that case-folds to ASCII ("İ" to "i"): a case-insensitive -match would print it unescaped
 const FOLDABLE_ONLY = "İlker"

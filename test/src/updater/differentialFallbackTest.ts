@@ -13,9 +13,9 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import { gzipSync } from "zlib"
 import { TestAppAdapter } from "../helpers/TestAppAdapter.js"
 
-// Every way the differential download can fail must end in a full download whose sha512 is verified — never in a failed
-// update, a hang, or an unverified file. Two things are not failures and must not fall back: a cancel ends the download
-// with update-cancelled, and a download-progress listener that throws is only logged. These tests drive a real NsisUpdater
+// Every way the differential download can fail ends in a full download whose sha512 is verified. Two things are not failures
+// and do not fall back: a cancel ends the download with update-cancelled, and a download-progress listener that throws is only
+// logged. These tests drive a real NsisUpdater
 // (production fallback path, i.e. without `_testOnlyOptions`, which turns the fallback into a rethrow) against a local
 // server that injects one failure at a time.
 
@@ -352,8 +352,8 @@ describe("differential download failures fall back to a verified full download, 
     })
 
     // Both maps come from the host (no cached one) and their sizes add up, but a zero-size or fractional block, or a negative offset,
-    // makes a range that cannot be copied or requested. The plan is rejected before any range request, so no copy throws inside a
-    // stream callback (an uncaught exception that would leave the download pending) and the update is downloaded in full.
+    // makes a range that cannot be copied or requested. The plan is rejected before any range request, and the update is downloaded
+    // in full.
     const blockMap = (checksums: Array<string>, sizes: Array<number>, offset = 0) => gzipSync(JSON.stringify({ version: "2", files: [{ name: "file", offset, checksums, sizes }] }))
     const serveBlockMaps =
       (oldBlockMap: Buffer, newBlockMap: Buffer): Override =>
@@ -614,7 +614,7 @@ describe("differential download failures fall back to a verified full download, 
   })
 
   // f. synchronous throws in callbacks: an app's download-progress listener that throws runs inside a stream callback or a
-  // response handler; it must neither escape as an uncaught exception nor break the download
+  // response handler; the throw is logged and the download goes on
   describe("f. synchronous throws", () => {
     // the multi-range splitter only reports progress once time has passed since the response started, so send the
     // multipart body in two halves
@@ -680,7 +680,7 @@ describe("differential download failures fall back to a verified full download, 
     })
   })
 
-  // g. cancellation: must NOT fall back to a full download, and must not hang
+  // g. cancellation: a cancel settles the download and starts no full download
   describe("g. cancellation", () => {
     for (const multiRange of [true, false]) {
       test(`cancel while a range request is stalled does not start a full download and settles (${multiRange ? "multi" : "single"}-range)`, async ({ tmpDir }) => {
