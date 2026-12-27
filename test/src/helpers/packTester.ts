@@ -282,6 +282,11 @@ export interface PackedContext {
   readonly tmpDir: TmpDir
 }
 
+/** The yarn 1 cache of this vitest worker, which `assertPack` installs yarn 1 fixtures from. */
+export function getWorkerYarnCacheDir(): string {
+  return path.join(inject("packageManagerCacheDir"), `worker-${process.env.VITEST_POOL_ID}`, "yarn")
+}
+
 export function appThrows(expect: ExpectStatic, packagerOptions: PackagerOptions, checkOptions: AssertPackOptions = {}, customErrorAssert?: (error: Error) => void) {
   return assertThat(expect, assertPack(expect, "test-app-one", packagerOptions, checkOptions)).throws(customErrorAssert)
 }
@@ -415,7 +420,7 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
         // yarn
         HOME: tmpHome,
         USERPROFILE: tmpHome, // for Windows compatibility
-        YARN_CACHE_FOLDER: path.join(workerCacheDir, "yarn"), // yarn 1 (yarn berry uses its global folder's cache instead)
+        YARN_CACHE_FOLDER: getWorkerYarnCacheDir(), // yarn 1 (yarn berry uses its global folder's cache instead)
         YARN_GLOBAL_FOLDER: path.join(workerCacheDir, "yarn-berry"),
         // YARN_DISABLE_TELEMETRY: "1",
         // YARN_ENABLE_TELEMETRY: "false",

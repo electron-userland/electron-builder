@@ -2,7 +2,8 @@ import { AsarFilesystem, PM, PnpmNodeModulesCollector, readAsar } from "app-buil
 import { spawn } from "builder-util"
 import { Arch, DIR_TARGET, Platform } from "electron-builder"
 import * as path from "path"
-import { appTwoThrows, assertPack, linuxDirTarget, modifyPackageJson, verifyAsarFileTree } from "./helpers/packTester"
+import { compareAsarWithInstalledNodeModules } from "./helpers/asarVerifier"
+import { appTwoThrows, assertPack, getWorkerYarnCacheDir, linuxDirTarget, modifyPackageJson, verifyAsarFileTree } from "./helpers/packTester"
 import { ELECTRON_VERSION } from "./helpers/testConfig"
 import { copy, lstat, mkdir, outputFile, outputJson, pathExists, readJson, realpath, rm, symlink, writeJson } from "fs-extra"
 import { assertThat } from "./helpers/fileAssert"
@@ -623,7 +624,16 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: async context => {
+          const resourceDir = context.getResources(Platform.LINUX)
+          // On Windows this snapshot flakes with one es-abstract file short in the asar: tell whether the install wrote it short or packing read it short
+          const check = await compareAsarWithInstalledNodeModules(resourceDir, context.projectDir, getWorkerYarnCacheDir())
+          expect(check.compared).toBeGreaterThan(0)
+          expect(check.missingOnDisk).toEqual([])
+          expect(check.uncheckedCacheEntries).toEqual([])
+          expect(check.mismatches.slice(0, 10), `${check.mismatches.length} of ${check.compared} packed node_modules files differ from the install (first 10 shown)`).toEqual([])
+          await verifyAsarFileTree(expect, resourceDir)
+        },
       }
     ))
 
