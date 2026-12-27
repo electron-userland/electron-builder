@@ -80,12 +80,17 @@ describe("CrossProcessFileLock (heavy-test mutex)", () => {
 
   test("a holder whose thread is blocked in a long synchronous step keeps its lock", async ({ tmpDir }) => {
     const file = path.join(await tmpDir.createTempDir({ prefix: "heavy-lock" }), "heavy.lock")
-    const holder = new CrossProcessFileLock(file, 1000, 100)
+    const holder = new CrossProcessFileLock(file, 3000, 100)
     expect(holder.tryAcquire()).toBe(true)
+    // The heartbeat thread is a new isolate, which a loaded runner can be slow to start and to schedule: the block starts once it has
+    // touched the lock, and the stale window leaves it 3 s between two touches (the heavy-test mutex's own leaves minutes). Without the
+    // heartbeat the lock is older than that when the block ends.
+    const acquiredAt = (await fs.stat(file)).mtimeMs
+    await vi.waitFor(async () => expect((await fs.stat(file)).mtimeMs).toBeGreaterThan(acquiredAt), { timeout: 60_000, interval: 20 })
     // like execFileSync of an installer: this thread runs nothing for longer than the stale window
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2500)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4000)
 
-    const other = new CrossProcessFileLock(file, 1000, 100)
+    const other = new CrossProcessFileLock(file, 3000, 100)
     expect(other.tryAcquire()).toBe(false)
     expect(holder.isHeld()).toBe(true)
     holder.release()
