@@ -12,7 +12,7 @@ import path from "path"
 export const UPDATE_MANIFEST_FILE_PATTERN = /^latest.*\.yml$/
 
 /** `app-update.yml` as written into the packaged app's resources by PublishManager. */
-export type EmbeddedUpdateConfig = PublishConfiguration & { updateManifestPublicKey?: string | Array<string> | null }
+export type EmbeddedUpdateConfig = PublishConfiguration & { updateManifestPublicKey?: string | Array<string> | null; channel?: string | null }
 
 /**
  * Returns a copy of `info` with every existing signature removed and, when `privateKeyPems` is non-empty,

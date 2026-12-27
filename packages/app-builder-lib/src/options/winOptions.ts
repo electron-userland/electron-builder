@@ -319,6 +319,9 @@ export interface WindowsHsmSigningConfig extends WindowsSigningSharedOptions {
    *
    * Example for Google Cloud KMS:
    * `"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1"`
+   *
+   * Set it from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file.
+   * electron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.
    */
   readonly keyContainer: string
 
