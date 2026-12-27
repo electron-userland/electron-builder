@@ -16,4 +16,4 @@ Code that reads `files`, `extraResources` or `extraFiles` from the loaded config
 
 `electron-builder migrate-schema` (static and JS/TS configs) moves flat keys under `fileOptions` at the root and per platform. A flat key also set under `fileOptions` is removed with a warning, since the build ignores it.
 
-See https://www.electron.build/docs/migration/v27-breaking-changes#file-options-fileoptions
+See https://www.electron.build/docs/migration/v27-config-changes#file-options-fileoptions
