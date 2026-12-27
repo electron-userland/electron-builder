@@ -10,7 +10,7 @@ import type { PlatformPackager } from "../../platformPackager.js"
  *
  * The file is staged by the deb/rpm/pacman/apk (fpm), AppImage and flatpak targets into the
  * target-specific `metainfo` directory. Before staging it is validated (unless `validate: false`)
- * — hard errors abort the build, softer issues are logged as warnings, and, when `appstreamcli`
+ * — hard errors abort the build, softer issues are returned and logged as warnings, and, when `appstreamcli`
  * happens to be installed, its `validate --no-net` result is reported as a non-fatal warning.
  *
  * @see https://www.freedesktop.org/software/appstream/docs/chap-Quickstart.html
@@ -29,6 +29,12 @@ export interface MetainfoOptions {
   expectedDesktopId: string
 }
 
+/** A non-fatal finding about the metainfo file, logged as a warning. */
+export interface MetainfoWarning {
+  readonly fields: Record<string, string>
+  readonly message: string
+}
+
 export interface StagedMetainfo {
   /** Absolute path to the source metainfo file. */
   file: string
@@ -37,12 +43,19 @@ export interface StagedMetainfo {
    * and always installs the file as `<flatpak id>.metainfo.xml`, the only name flatpak-builder composes AppStream data from.
    */
   installBasename: string
+  /**
+   * The warnings this call logged. Each distinct warning is logged once per packager: every arch of a target, and the targets
+   * sharing an app id and `.desktop` name, would otherwise repeat it, so a later call for the same file returns only the new ones.
+   */
+  warnings: Array<MetainfoWarning>
 }
 
 interface ParsedMetainfo {
   componentId: string
   /** the values of the `<launchable type="desktop-id">` elements */
   desktopIds: Array<string>
+  /** the warnings that do not depend on the target: the reverse-DNS check and the `appstreamcli validate` findings */
+  warnings: Array<MetainfoWarning>
 }
 
 // the fpm formats installed where AppStream consumers look (/usr/share/metainfo). freebsd installs under /usr/local, and p5p (Solaris)
@@ -74,6 +87,8 @@ export function normalizeMetainfoOption(value: string | LinuxMetainfoConfigurati
 
 // one parse (and appstreamcli run) per packager and file, shared by all its targets and archs
 const parsedCache = new WeakMap<MetainfoPackager, Map<string, Promise<ParsedMetainfo>>>()
+// the warnings already logged, per packager
+const loggedWarnings = new WeakMap<MetainfoPackager, Set<string>>()
 
 /**
  * Resolves and validates the metainfo file (unless disabled) and computes where it should be installed.
@@ -88,6 +103,7 @@ export async function prepareMetainfoFile(options: MetainfoOptions): Promise<Sta
   const file = (await options.packager.getResource(configured))!
 
   let componentId: string | null = null
+  const warnings: Array<MetainfoWarning> = []
   if (validate) {
     let perFile = parsedCache.get(options.packager)
     if (perFile == null) {
@@ -97,13 +113,31 @@ export async function prepareMetainfoFile(options: MetainfoOptions): Promise<Sta
     let parsed = perFile.get(file)
     if (parsed == null) {
       parsed = parseAndValidate(file).then(async it => {
-        await validateWithAppstreamCli(file)
+        const appstreamCliIssues = await validateWithAppstreamCli(file)
+        if (appstreamCliIssues != null) {
+          it.warnings.push({
+            fields: { file: log.filePath(file), output: appstreamCliIssues },
+            message: "appstreamcli validate reported issues (non-fatal)",
+          })
+        }
         return it
       })
       perFile.set(file, parsed)
     }
     const result = await parsed
-    warnForTarget(result, file, options.appId, options.expectedDesktopId, options.packager)
+    let logged = loggedWarnings.get(options.packager)
+    if (logged == null) {
+      logged = new Set()
+      loggedWarnings.set(options.packager, logged)
+    }
+    for (const warning of [...result.warnings, ...targetWarnings(result, file, options.appId, options.expectedDesktopId)]) {
+      const key = `${file}\0${warning.message}\0${JSON.stringify(warning.fields)}`
+      if (!logged.has(key)) {
+        logged.add(key)
+        warnings.push(warning)
+        log.warn(warning.fields, warning.message)
+      }
+    }
     componentId = result.componentId
   } else {
     log.debug({ file: log.filePath(file) }, "metainfo validation is disabled (validate: false), staging file as-is")
@@ -132,30 +166,19 @@ export async function prepareMetainfoFile(options: MetainfoOptions): Promise<Sta
     .once(`metainfo-staged:${file}`, options.packager)
     .info({ file: path.basename(file), validated: validate ? "yes" : "no", ...(appstreamcli == null ? {} : { appstreamcli }) }, "metainfo staged")
 
-  return { file, installBasename }
+  return { file, installBasename, warnings }
 }
 
 /**
- * Two-tier validation of an AppStream metainfo file, without caching or deduplication of the warnings.
+ * Two-tier validation of an AppStream metainfo file, the checks that do not depend on the target.
  *
  * Hard failures (accumulated, then thrown as a single {@link InvalidConfigurationError}):
  * missing/unreadable file, malformed XML, root element not `<component>`, `type` attribute not
  * `desktop-application` (the legacy alias `desktop` is accepted), or a missing/empty required
  * child (`id`, `name`, `summary`, `description`, `metadata_license`).
  *
- * Warnings (logged, never fatal): component id not reverse-DNS-shaped, component id differing
- * from `appId`, and a missing or mismatching `<launchable type="desktop-id">` for the `.desktop`
- * file the current target installs.
- *
- * @returns the component id from the file
+ * Warning: component id not reverse-DNS-shaped.
  */
-export async function validateMetainfoFile(file: string, appId: string, expectedDesktopId: string): Promise<string> {
-  const parsed = await parseAndValidate(file)
-  warnForTarget(parsed, file, appId, expectedDesktopId, null)
-  return parsed.componentId
-}
-
-/** The checks that do not depend on the target: hard failures and the reverse-DNS warning. */
 async function parseAndValidate(file: string): Promise<ParsedMetainfo> {
   const errors: Array<string> = []
 
@@ -203,48 +226,47 @@ async function parseAndValidate(file: string): Promise<ParsedMetainfo> {
   }
 
   const componentId = root!.elementValueOrEmpty("id").trim()
+  const warnings: Array<MetainfoWarning> = []
   // simple reverse-DNS heuristic: at least one dot, no whitespace
   if (!/^\S+\.\S+$/.test(componentId)) {
-    log.warn({ id: componentId, file: log.filePath(file) }, 'metainfo component <id> should be a reverse-DNS identifier (e.g. "com.example.MyApp")')
+    warnings.push({
+      fields: { id: componentId, file: log.filePath(file) },
+      message: 'metainfo component <id> should be a reverse-DNS identifier (e.g. "com.example.MyApp")',
+    })
   }
 
   const desktopIds = root!
     .getElements("launchable")
     .filter(it => it.attributes?.type === "desktop-id")
     .map(it => it.value.trim())
-  return { componentId, desktopIds }
+  return { componentId, desktopIds, warnings }
 }
 
 /**
- * The checks that depend on the target (its app id and `.desktop` name). With a `scope`, each distinct warning is logged once per
- * packager: every arch of a target, and the targets sharing an app id and `.desktop` name, would otherwise repeat it.
+ * Warnings: component id differing from `appId`, and a missing or mismatching `<launchable type="desktop-id">` for the
+ * `.desktop` file the current target installs.
  */
-function warnForTarget(parsed: ParsedMetainfo, file: string, appId: string, expectedDesktopId: string, scope: object | null) {
-  const warn = (key: string, fields: Record<string, string>, message: string) => {
-    if (scope == null) {
-      log.warn(fields, message)
-    } else {
-      log.once(`metainfo:${key}:${file}:${JSON.stringify(fields)}`, scope).warn(fields, message)
-    }
-  }
-
+function targetWarnings(parsed: ParsedMetainfo, file: string, appId: string, expectedDesktopId: string): Array<MetainfoWarning> {
+  const warnings: Array<MetainfoWarning> = []
   const { componentId, desktopIds } = parsed
   if (componentId !== appId) {
-    warn("id", { id: componentId, appId, file: log.filePath(file) }, "metainfo component <id> differs from the configured appId")
+    warnings.push({
+      fields: { id: componentId, appId, file: log.filePath(file) },
+      message: "metainfo component <id> differs from the configured appId",
+    })
   }
   if (desktopIds.length === 0) {
-    warn(
-      "launchable",
-      { expected: expectedDesktopId, file: log.filePath(file) },
-      `metainfo file has no <launchable type="desktop-id"> element — software centers may not be able to associate the entry with the installed .desktop file`
-    )
+    warnings.push({
+      fields: { expected: expectedDesktopId, file: log.filePath(file) },
+      message: `metainfo file has no <launchable type="desktop-id"> element — software centers may not be able to associate the entry with the installed .desktop file`,
+    })
   } else if (!desktopIds.includes(expectedDesktopId)) {
-    warn(
-      "launchable",
-      { launchable: desktopIds.join(", "), expected: expectedDesktopId, file: log.filePath(file) },
-      `metainfo <launchable type="desktop-id"> does not match the .desktop file installed by this target`
-    )
+    warnings.push({
+      fields: { launchable: desktopIds.join(", "), expected: expectedDesktopId, file: log.filePath(file) },
+      message: `metainfo <launchable type="desktop-id"> does not match the .desktop file installed by this target`,
+    })
   }
+  return warnings
 }
 
 function isElementValueEmpty(element: XElement | null): boolean {
@@ -293,18 +315,20 @@ function findAppstreamCli(): Promise<{ path: string; version: string } | null> {
 
 /**
  * Runs `appstreamcli validate --no-net` when the tool is installed (see {@link findAppstreamCli}).
- * Failures are reported as warnings and never fail the build; an absent tool is only debug-logged.
+ * Returns what it reported when the file does not pass, which is a warning and never fails the build, and null otherwise;
+ * an absent tool is only debug-logged.
  */
-async function validateWithAppstreamCli(file: string): Promise<void> {
+async function validateWithAppstreamCli(file: string): Promise<string | null> {
   const appstreamCli = await findAppstreamCli()
   if (appstreamCli == null) {
-    return
+    return null
   }
   try {
     const stdout = await exec(appstreamCli.path, ["validate", "--no-net", file])
     log.debug({ file: log.filePath(file), output: stdout.trim() }, "appstreamcli validation passed")
+    return null
   } catch (e: any) {
     // builder-util's exec folds stdout/stderr into the ExecError message
-    log.warn({ file: log.filePath(file), output: e.message }, "appstreamcli validate reported issues (non-fatal)")
+    return e.message
   }
 }
