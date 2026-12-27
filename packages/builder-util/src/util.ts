@@ -376,7 +376,17 @@ export function spawnAndWrite(command: string, args: Array<string>, data: string
   })
 }
 
-export function spawnAndWriteWithOutput(command: string, args: Array<string>, data: string, options?: SpawnOptions): Promise<{ stdout: string; stderr: string }> {
+/**
+ * Spawns `command`, writes `data` to its stdin and collects its output. The process is killed, and the promise rejected, when it runs
+ * longer than `timeoutMs` (default 4 minutes).
+ */
+export function spawnAndWriteWithOutput(
+  command: string,
+  args: Array<string>,
+  data: string,
+  options?: SpawnOptions,
+  timeoutMs = 4 * 60 * 1000
+): Promise<{ stdout: string; stderr: string }> {
   const childProcess = doSpawn(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] as any })
   const isDebugEnabled = debug.enabled
 
@@ -385,13 +395,10 @@ export function spawnAndWriteWithOutput(command: string, args: Array<string>, da
     let stderr = ""
     let timedOut = false
 
-    const timeout = setTimeout(
-      () => {
-        timedOut = true
-        childProcess.kill()
-      },
-      4 * 60 * 1000
-    )
+    const timeout = setTimeout(() => {
+      timedOut = true
+      childProcess.kill()
+    }, timeoutMs)
 
     childProcess.on("error", (err: Error) => {
       clearTimeout(timeout)
@@ -422,7 +429,7 @@ export function spawnAndWriteWithOutput(command: string, args: Array<string>, da
     childProcess.once("close", (code: number) => {
       clearTimeout(timeout)
       if (timedOut) {
-        reject(new Error(`${command} timed out after 4 minutes`))
+        reject(new Error(`${command} timed out after ${timeoutMs / (60 * 1000)} minutes`))
       } else if (code === 0) {
         resolve({ stdout, stderr })
       } else {

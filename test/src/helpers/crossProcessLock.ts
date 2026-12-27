@@ -58,3 +58,13 @@ export async function withCrossProcessLock<T>(name: string, task: () => Promise<
 export function withMacKeychainLock<T>(task: () => Promise<T>): Promise<T> {
   return withCrossProcessLock("mac-keychain", task)
 }
+
+/**
+ * Runs `task` while no other worker adds a certificate to or removes one from `Cert:\LocalMachine\Root`, or signs with a certificate it
+ * trusts there (windowsSignedFixture.ts). Several test files install a self-signed certificate with the same subject into that machine-wide
+ * store and remove it again in afterAll; a file that signs or reads back a signature while another changes the store intermittently fails
+ * with "UnknownError Cannot find the requested object" (CRYPT_E_NOT_FOUND).
+ */
+export function withWindowsMachineRootLock<T>(task: () => Promise<T>): Promise<T> {
+  return withCrossProcessLock("windows-machine-root", task)
+}

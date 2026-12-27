@@ -2,6 +2,7 @@ import { appendFile, copyFile, writeFile } from "fs/promises"
 import * as path from "path"
 import { TmpDir } from "temp-file"
 import { vi } from "vitest"
+import { withWindowsMachineRootLock } from "./crossProcessLock"
 import { createSelfSignedCodeSigningIdentity, SelfSignedIdentity } from "./selfSignedIdentity"
 
 // Real-certificate Windows signing fixture for e2e tests of the executable signature verifier.
@@ -18,6 +19,10 @@ import { createSelfSignedCodeSigningIdentity, SelfSignedIdentity } from "./selfS
 // single lazily-initialized module-level idempotent promise (vitest runs a test file in one worker, so this
 // is initialized at most once per file, whatever order tests run in). No test-visible mutable state is fed
 // by hooks — each test signs its own executable copy inside its own per-test tmpDir.
+// Several test files run at once on a CI shard, and each installs a certificate with the same subject into the
+// one machine-wide LocalMachine\Root and removes it in afterAll: every change to that store, and every signing
+// and read-back with a fixture certificate, holds withWindowsMachineRootLock, so one file never signs while
+// another changes the store (that failed intermittently with "UnknownError Cannot find the requested object").
 
 export interface WindowsSignedFixture {
   /** Certificate Subject exactly as PowerShell/.NET reports it (RDN order may differ from the OpenSSL request order). */
@@ -61,6 +66,11 @@ async function runPowerShell(script: string, timeout: number): Promise<string> {
   }).toString("utf8")
 }
 
+/** {@link runPowerShell} for a script that changes LocalMachine\Root, or signs or verifies with a certificate trusted there. */
+function runPowerShellHoldingMachineRootLock(script: string, timeout: number): Promise<string> {
+  return withWindowsMachineRootLock(() => runPowerShell(script, timeout))
+}
+
 async function createFixture(): Promise<WindowsSignedFixture> {
   fixtureTmpDir = new TmpDir("windows-signed-fixture")
   // Empty p12 password: matches the existing Windows signing identity convention (see SelfSignedIdentityOptions)
@@ -81,7 +91,7 @@ async function createFixture(): Promise<WindowsSignedFixture> {
 // X509Certificate2::new never prompts (unlike Get-PfxCertificate).
 async function installRootCertificate(pfxPath: string, password: string): Promise<{ thumbprint: string; subject: string }> {
   // echoes "<thumbprint>|<subject>"
-  const out = await runPowerShell(
+  const out = await runPowerShellHoldingMachineRootLock(
     `$pfx = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(${psQuote(pfxPath)}, ${psQuote(password)}, 'Exportable'); ` +
       `$publicCert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($pfx.Export([System.Security.Cryptography.X509Certificates.X509ContentType]::Cert)); ` +
       `$store = [System.Security.Cryptography.X509Certificates.X509Store]::new([System.Security.Cryptography.X509Certificates.StoreName]::Root, [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine); ` +
@@ -100,7 +110,7 @@ async function installRootCertificate(pfxPath: string, password: string): Promis
 
 // Removes the certificate with `thumbprint` from LocalMachine\Root, and fails when it is still there afterwards.
 async function removeRootCertificate(thumbprint: string): Promise<void> {
-  await runPowerShell(
+  await runPowerShellHoldingMachineRootLock(
     `$store = [System.Security.Cryptography.X509Certificates.X509Store]::new([System.Security.Cryptography.X509Certificates.StoreName]::Root, [System.Security.Cryptography.X509Certificates.StoreLocation]::LocalMachine); ` +
       `$store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite); ` +
       `foreach ($cert in $store.Certificates.Find([System.Security.Cryptography.X509Certificates.X509FindType]::FindByThumbprint, ${psQuote(thumbprint)}, $false)) { $store.Remove($cert) }; ` +
@@ -187,9 +197,11 @@ export async function createSignedExecutable(fixture: WindowsSignedFixture, dire
   // Authenticode hash so no catalog can match; the marker is then covered by the embedded signature's own
   // hash — the same layout as signed NSIS installers, which carry appended archive data.
   await appendFile(targetPath, "electron-builder windowsSignedFixture de-catalog marker\n")
-  await runPowerShell(
+  // -IncludeChain Signer: the certificate is self-signed, so the default (NotRoot) embeds the same single certificate, but only after
+  // building its chain against the machine stores at signing time.
+  await runPowerShellHoldingMachineRootLock(
     `$pfx = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(${psQuote(fixture.pfxPath)}, '', 'Exportable'); ` +
-      `$result = Set-AuthenticodeSignature -LiteralPath ${psQuote(targetPath)} -Certificate $pfx -HashAlgorithm SHA256; ` +
+      `$result = Set-AuthenticodeSignature -LiteralPath ${psQuote(targetPath)} -Certificate $pfx -HashAlgorithm SHA256 -IncludeChain Signer; ` +
       `if ($result.Status -ne 'Valid') { throw ('signing failed: ' + $result.Status + ' ' + $result.StatusMessage) }; ` +
       // Loud round-trip check: what verification will actually see must be OUR certificate — this throws
       // (instead of letting tests fail on confusing publisher mismatches) if a catalog signature ever

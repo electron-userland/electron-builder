@@ -678,6 +678,14 @@ describe("spawnAndWriteWithOutput", () => {
     vi.advanceTimersByTime(4 * 60 * 1000 + 100)
     await expect(promise).rejects.toThrow(/timed out/i)
   })
+
+  test("a timeout passed by the caller replaces the 4 minutes", async ({ expect }) => {
+    vi.useFakeTimers()
+    const script = `setInterval(() => {}, 999999)`
+    const promise = spawnAndWriteWithOutput(process.execPath, ["-e", script], "", undefined, 15 * 60 * 1000)
+    vi.advanceTimersByTime(15 * 60 * 1000 + 100)
+    await expect(promise).rejects.toThrow("timed out after 15 minutes")
+  })
 })
 
 describe("spawnAndWrite", () => {
