@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "async_hooks"
 import { createHash } from "crypto"
 import { mkdir, rm, stat } from "fs/promises"
 import { tmpdir } from "os"
@@ -12,6 +13,9 @@ const MAX_EPERM_POLLS = 20
 // Scoped to this checkout, like the heavy-test lock in vitest-heavy-mutex.ts, so runs from different checkouts don't wait on each other.
 const projectHash = createHash("md5").update(process.cwd()).digest("hex").slice(0, 8)
 
+// The names of the locks the current async call chain holds: a nested take of one of them would wait for itself until it goes stale.
+const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>()
+
 export function crossProcessLockPath(name: string): string {
   return path.join(tmpdir(), `vitest-lock-${projectHash}-${name}`)
 }
@@ -19,9 +23,13 @@ export function crossProcessLockPath(name: string): string {
 /**
  * Runs `task` while holding the named lock, which every vitest worker process of this checkout shares: for a machine-wide resource that
  * only some steps of a test touch, where marking the whole test heavy would serialize far more than needed. The lock is a directory,
- * because creating one is atomic on every platform.
+ * because creating one is atomic on every platform. The lock is not re-entrant: taking it again inside `task` throws instead of deadlocking.
  */
 export async function withCrossProcessLock<T>(name: string, task: () => Promise<T>): Promise<T> {
+  const held = heldLocks.getStore() ?? new Set<string>()
+  if (held.has(name)) {
+    throw new Error(`the cross-process lock "${name}" is already held by this call chain and is not re-entrant`)
+  }
   const lockPath = crossProcessLockPath(name)
   let epermPolls = 0
   for (;;) {
@@ -44,7 +52,7 @@ export async function withCrossProcessLock<T>(name: string, task: () => Promise<
     await new Promise(resolve => setTimeout(resolve, POLL_MS))
   }
   try {
-    return await task()
+    return await heldLocks.run(new Set([...held, name]), task)
   } finally {
     await rm(lockPath, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
@@ -60,10 +68,11 @@ export function withMacKeychainLock<T>(task: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Runs `task` while no other worker adds a certificate to or removes one from `Cert:\LocalMachine\Root`, or signs with a certificate it
- * trusts there (windowsSignedFixture.ts). Several test files install a self-signed certificate with the same subject into that machine-wide
- * store and remove it again in afterAll; a file that signs or reads back a signature while another changes the store intermittently fails
- * with "UnknownError Cannot find the requested object" (CRYPT_E_NOT_FOUND).
+ * Runs `task` while no other worker adds a certificate to or removes one from `Cert:\LocalMachine\Root`, or signs with the certificate
+ * of windowsSignedFixture.ts or reads such a signature back in an assertion. Several test files install a self-signed certificate with the
+ * same subject into that machine-wide store and remove it again in afterAll; a file that signs or reads back a signature while another
+ * changes the store intermittently fails with "UnknownError Cannot find the requested object" (CRYPT_E_NOT_FOUND). Not covered: the
+ * verification inside the blackbox NSIS Authenticode update (runNsisAuthenticodeTest), which runs in the updated app.
  */
 export function withWindowsMachineRootLock<T>(task: () => Promise<T>): Promise<T> {
   return withCrossProcessLock("windows-machine-root", task)

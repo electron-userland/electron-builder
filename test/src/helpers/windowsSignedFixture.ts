@@ -20,9 +20,11 @@ import { createSelfSignedCodeSigningIdentity, SelfSignedIdentity } from "./selfS
 // is initialized at most once per file, whatever order tests run in). No test-visible mutable state is fed
 // by hooks — each test signs its own executable copy inside its own per-test tmpDir.
 // Several test files run at once on a CI shard, and each installs a certificate with the same subject into the
-// one machine-wide LocalMachine\Root and removes it in afterAll: every change to that store, and every signing
-// and read-back with a fixture certificate, holds withWindowsMachineRootLock, so one file never signs while
-// another changes the store (that failed intermittently with "UnknownError Cannot find the requested object").
+// one machine-wide LocalMachine\Root and removes it in afterAll: every change to that store, every signing with
+// a fixture certificate, and the tests' asserted read-backs of such a signature (which wrap their verifySignature /
+// readAuthenticodeSignerWithPowerShell calls themselves) hold withWindowsMachineRootLock, so one file never signs or
+// reads while another changes the store (that failed intermittently with "UnknownError Cannot find the requested
+// object"). The lock is not re-entrant: never call createSignedExecutable inside a read the test wraps.
 
 export interface WindowsSignedFixture {
   /** Certificate Subject exactly as PowerShell/.NET reports it (RDN order may differ from the OpenSSL request order). */

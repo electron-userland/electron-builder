@@ -36,6 +36,17 @@ describe("withCrossProcessLock", () => {
     await expect(withCrossProcessLock(name, () => Promise.resolve("again"))).resolves.toBe("again")
   })
 
+  test("taking a held lock again in the same call chain throws instead of waiting for itself", async () => {
+    const name = lockName()
+    const other = lockName()
+    await expect(withCrossProcessLock(name, () => withCrossProcessLock(other, () => withCrossProcessLock(name, () => Promise.resolve("nested"))))).rejects.toThrow(
+      /already held by this call chain/
+    )
+    // a different lock may nest, and the lock is free again afterwards
+    await expect(withCrossProcessLock(name, () => withCrossProcessLock(other, () => Promise.resolve("nested")))).resolves.toBe("nested")
+    await expect(fs.access(crossProcessLockPath(name))).rejects.toThrow()
+  })
+
   test("a lock left over by a crashed worker is taken over", async () => {
     const name = lockName()
     const lockPath = crossProcessLockPath(name)
