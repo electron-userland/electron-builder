@@ -157,6 +157,8 @@ The default `winCodeSign` toolset already supports HSM signing, so no `toolsets`
 3. The HSM performs the private-key operation; the resulting signature is embedded by signtool.
 4. By default the file is dual-signed (SHA-1, then SHA-256), the same as the `signtool` mode — the HSM performs a key operation for each pass. Set `signingHashAlgorithms: ["sha256"]` to produce a single SHA-256 signature instead.
 
+Set `keyContainer` from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file. electron-builder masks `keyContainer` in its log output, error messages and `builder-effective-config.yaml`.
+
 ### Caveats
 
 - **Windows only.** The `/csp` and `/kc` flags are signtool-specific. On macOS/Linux, use `type: "pkcs11"`.
@@ -259,14 +261,14 @@ If you do not already have an Azure setup and only want to use their code signin
 
 ### Authentication {#azure-authentication}
 
-The signer — the DLib, or `Invoke-TrustedSigning` on the [legacy path](#legacy-powershell-fallback) — authenticates through Azure.Identity's [`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential?view=azure-dotnet). It tries a series of credential sources in order and uses the first one that authenticates: the `AZURE_*` environment variables below (`EnvironmentCredential`, then `WorkloadIdentityCredential` with `AZURE_FEDERATED_TOKEN_FILE`), a managed identity of the build machine, and sign-ins on the build machine, such as Visual Studio, the Azure CLI (`az login`, including the session of the `azure/login` GitHub Action), Azure PowerShell and the Azure Developer CLI.
+The signer — the DLib, or `Invoke-TrustedSigning` on the [legacy path](#legacy-powershell-fallback) — authenticates through Azure.Identity's [`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential?view=azure-dotnet), limited to the credential types listed in [`allowedCredentials`](#azure-credentials). It tries the allowed types in the chain's order and uses the first one that authenticates. The chain holds the `AZURE_*` environment variables below (`EnvironmentCredential`, then `WorkloadIdentityCredential` with `AZURE_FEDERATED_TOKEN_FILE`), a managed identity of the build machine (`ManagedIdentityCredential`), and sign-ins on the build machine, such as Visual Studio, the Azure CLI (`az login`, including the session of the `azure/login` GitHub Action), Azure PowerShell and the Azure Developer CLI.
 
-electron-builder passes the `AZURE_*` variables to the signer and does not check them, so a build without them signs with the first other source that authenticates on the build machine. To sign as a particular identity, such as the App registration above, set its variables for the signing step: they come first in the chain.
+electron-builder passes the `AZURE_*` variables to the signer and does not check them, so a build without them signs with the first other allowed type that authenticates on the build machine. To sign as a particular identity, such as the App registration above, list `EnvironmentCredential` and set its variables for the signing step: they come first in the chain.
 
 Where the signer runs decides which sign-ins it can reach:
 
-- **macOS and Linux**: the DLib runs as a Windows program under Wine, which does not see the sign-ins of the host (an `az login` or `azure/login` session, Azure PowerShell, Visual Studio). Set the `AZURE_*` variables of the App registration (a client secret or certificate), or use a managed identity of the build machine.
-- **Legacy path in a Parallels Windows VM**: `Invoke-TrustedSigning` runs in the VM, and the `AZURE_*` variables of the build are not passed into it. It authenticates with the credential sources of the VM's Windows user, so set the variables (or sign in) there.
+- **macOS and Linux**: the DLib runs as a Windows program under Wine, which does not see the sign-ins of the host (an `az login` or `azure/login` session, Azure PowerShell, Visual Studio). Set the `AZURE_*` variables of the App registration (a client secret or certificate) and list `EnvironmentCredential`, or use a managed identity of the build machine and list `ManagedIdentityCredential`.
+- **Legacy path in a Parallels Windows VM**: `Invoke-TrustedSigning` runs in the VM, and the `AZURE_*` variables of the build are not passed into it. It authenticates with the allowed credential sources of the VM's Windows user, so set the variables (or sign in) there.
 
 ### Setup
 
@@ -297,16 +299,45 @@ Then configure `win.sign`. The default toolset already ships the `/dlib` integra
       "publisherName": "CN=My Company, O=My Company, C=US",
       "endpoint": "https://weu.codesigning.azure.net/",
       "codeSigningAccountName": "my-trusted-signing-account",
-      "certificateProfileName": "my-cert-profile"
+      "certificateProfileName": "my-cert-profile",
+      "allowedCredentials": ["EnvironmentCredential"]
     }
   }
 }
 ```
 
+### Azure credentials {#azure-credentials}
+
+The DLib authenticates with Azure.Identity's `DefaultAzureCredential` chain, limited to the credential types listed in `win.sign.allowedCredentials`. Azure Trusted Signing requires that list: a configuration that sets neither `allowedCredentials` nor an `ExcludeCredentials` entry in `additionalMetadata` fails the build with an `InvalidConfigurationError` that links to the [migration notes](../../migration/v27-build-changes.md#azure-trusted-signing-allowed-credentials). electron-builder writes every type that is not listed into the DLib's `ExcludeCredentials` (or passes the matching `-Exclude<Type>` switches on the [legacy PowerShell path](#legacy-powershell-fallback)), so a managed identity of the build machine or an Azure CLI login on it is used only when you list it. List `EnvironmentCredential` to sign with the `AZURE_*` variables above, and `WorkloadIdentityCredential` for workload identity federation through `AZURE_FEDERATED_TOKEN_FILE`.
+
+To sign with other credential types, list every type you want to allow:
+
+```jsonc
+{
+  "win": {
+    "sign": {
+      "type": "azure",
+      "publisherName": "CN=My Company, O=My Company, C=US",
+      "endpoint": "https://weu.codesigning.azure.net/",
+      "codeSigningAccountName": "my-trusted-signing-account",
+      "certificateProfileName": "my-cert-profile",
+      // a self-hosted runner with a managed identity, plus `az login` on a developer machine
+      "allowedCredentials": ["ManagedIdentityCredential", "AzureCliCredential"]
+    }
+  }
+}
+```
+
+A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one instead of adding to it.
+
+The types are `EnvironmentCredential`, `WorkloadIdentityCredential`, `ManagedIdentityCredential`, `SharedTokenCacheCredential`, `VisualStudioCredential`, `VisualStudioCodeCredential`, `AzureCliCredential`, `AzurePowerShellCredential`, `AzureDeveloperCliCredential` and `InteractiveBrowserCredential`. An empty list or an unknown name fails the build with an `InvalidConfigurationError`.
+
+An `ExcludeCredentials` entry in `additionalMetadata` is passed to the DLib unchanged and replaces this selection, so every type it does not exclude stays enabled; the build warns once about it. It cannot be combined with `allowedCredentials`, and that combination fails the build. Use `allowedCredentials` instead.
+
 ### Execution flow
 
-1. electron-builder writes a `metadata.json` file containing `Endpoint`, `CodeSigningAccountName`, `CertificateProfileName`, and any `additionalMetadata` fields.
-2. `signtool.exe sign /dlib Azure.CodeSigning.Dlib.dll /dmdf metadata.json` is invoked. The DLib authenticates to Azure through `DefaultAzureCredential`: with the `AZURE_*` variables above, or with another credential source of the build machine (see [Authentication](#azure-authentication)).
+1. electron-builder writes a `metadata.json` file containing `Endpoint`, `CodeSigningAccountName`, `CertificateProfileName`, the `ExcludeCredentials` list from [`allowedCredentials`](#azure-credentials), and any `additionalMetadata` fields.
+2. `signtool.exe sign /dlib Azure.CodeSigning.Dlib.dll /dmdf metadata.json` is invoked. The DLib authenticates to Azure through `DefaultAzureCredential`, limited to the [allowed credential types](#azure-credentials): with the `AZURE_*` variables above, or with another allowed credential source of the build machine (see [Authentication](#azure-authentication)).
 3. On macOS/Linux, `signtool.exe` runs inside Wine using the `winCodeSign` toolset bundle — no separate Windows VM required.
 
 ### Extra metadata fields
@@ -322,6 +353,7 @@ Use `additionalMetadata` to pass extra fields verbatim into `metadata.json`. Thi
       "codeSigningAccountName": "my-account",
       "certificateProfileName": "my-profile",
       "publisherName": "CN=My Company",
+      "allowedCredentials": ["EnvironmentCredential"],
       "additionalMetadata": {
         "CorrelationId": "my-build-run-id"
       }
@@ -338,7 +370,7 @@ The default toolset (`winCodeSign` unset, `null`, or `"latest"`) resolves to the
 
 - The `ats-bundle` (containing `Azure.CodeSigning.Dlib.dll` and its native dependency closure) and the `dotnet-runtime` bundle ship with `winCodeSign "1.3.0"` and later — which is the default. They are downloaded automatically on first use; no manual setup or toolset pin is required.
 - The DLib is a mixed-mode .NET 8 assembly: electron-builder automatically downloads and provides the **.NET 8 runtime** via the separate `dotnet-runtime` bundle — no manual runtime installation is required.
-- The DLib authenticates at signing time through `DefaultAzureCredential` (see [Authentication](#azure-authentication)) — credentials are not embedded in config.
+- The DLib authenticates at signing time through `DefaultAzureCredential`, limited to the [allowed credential types](#azure-credentials) (see [Authentication](#azure-authentication)) — credentials are not embedded in config.
 - Network connectivity to the Azure endpoint is required during the build. Rate limits or outages will fail the build.
 
 ### Configuration reference
