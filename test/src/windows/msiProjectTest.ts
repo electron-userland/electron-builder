@@ -308,11 +308,14 @@ describe("MSI project (.wxs)", () => {
   describe("install directory on the command line", () => {
     for (const schema of ["v3", "v4-preview"] as const) {
       for (const msi of [{ oneClick: true }, { oneClick: false }, { oneClick: true, perMachine: true }, { oneClick: false, perMachine: true }]) {
-        test(`INSTALLDIR sets APPLICATIONFOLDER, and both are secure (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
+        test(`INSTALLDIR sets APPLICATIONFOLDER, and neither is a secure property (${schema}, ${JSON.stringify(msi)})`, async ({ expect, tmpDir }) => {
           const all = lines(await renderProject(tmpDir, { schema, msi }))
-          expect(all).toContain(`<Property Id="INSTALLDIR" Secure="yes"/>`)
-          // without Secure, Windows Installer drops the property in the elevated part of an installation started by a non-administrator
-          expect(all).toContain(`<Property Id="APPLICATIONFOLDER" Secure="yes"/>`)
+          // Windows Installer applies them when an administrator or SYSTEM starts the installation, and drops them when it elevates an
+          // installation by policy for a user who is not an administrator, which installs into the default directory
+          for (const id of ["INSTALLDIR", "APPLICATIONFOLDER"]) {
+            expect(all.filter(it => it.startsWith("<Property ") && it.includes(`Id="${id}"`))).toEqual([])
+            expect(all.filter(it => it.includes(`Id="${id}"`) && it.includes(`Secure="yes"`))).toEqual([])
+          }
           // before costing, which resolves the directory; once, so that the UI's directory dialog has the last word; not in a maintenance
           // installation, which must not move the installed product
           expect(all).toContain(`<SetProperty Id="APPLICATIONFOLDER" Value="[INSTALLDIR]" Before="CostFinalize" Sequence="first">INSTALLDIR AND NOT Installed</SetProperty>`)
@@ -339,17 +342,23 @@ describe("MSI project (.wxs)", () => {
           // read from both hives, whatever the configured scope: ALLUSERS at install time decides which one HKMU wrote to
           expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirMachine" Root="HKLM" Key="${key}" Name="InstallLocation" Type="raw"/>`)
           expect(all).toContain(`<RegistrySearch Id="RememberedInstallDirUser" Root="HKCU" Key="${key}" Name="InstallLocation" Type="raw"/>`)
+          // AppSearch fills them where the SetProperty actions run: like INSTALLDIR, neither is passed from the command line into an installation
+          // that Windows Installer elevates by policy for a user who is not an administrator
+          expect(all.filter(it => it.includes(`Id="REMEMBEREDINSTALLDIR`) && it.includes(`Secure="yes"`))).toEqual([])
+          expect(all).toContain(`<Property Id="REMEMBEREDINSTALLDIRMACHINE">`)
+          expect(all).toContain(`<Property Id="REMEMBEREDINSTALLDIRUSER">`)
           // a directory on the command line wins over the remembered one, and HKLM over HKCU (the user one only applies while APPLICATIONFOLDER is unset);
-          // only an upgrade reads it, so a fresh per-user installation does not go into the directory of a per-machine one
+          // only an upgrade reads it, so a fresh per-user installation does not go into the directory of a per-machine one; not in an installation that
+          // Windows Installer elevates by policy for a user who is not an administrator (RestrictedUserControl), which installs into the default directory
           const machine = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderMachine"`))
           const user = lines(project).findIndex(it => it.startsWith(`<SetProperty Action="SetRememberedApplicationFolderUser"`))
           expect(machine).toBeGreaterThan(-1)
           expect(user).toBeGreaterThan(machine)
           expect(all).toContain(
-            `<SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+            `<SetProperty Action="SetRememberedApplicationFolderMachine" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRMACHINE]" After="AppSearch" Sequence="first">REMEMBEREDINSTALLDIRMACHINE AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT RestrictedUserControl</SetProperty>`
           )
           expect(all).toContain(
-            `<SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR</SetProperty>`
+            `<SetProperty Action="SetRememberedApplicationFolderUser" Id="APPLICATIONFOLDER" Value="[REMEMBEREDINSTALLDIRUSER]" After="SetRememberedApplicationFolderMachine" Sequence="first">REMEMBEREDINSTALLDIRUSER AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER AND NOT INSTALLDIR AND NOT RestrictedUserControl</SetProperty>`
           )
           // MajorUpgrade sets WIX_UPGRADE_DETECTED
           expect(all.some(it => it.startsWith("<MajorUpgrade "))).toBe(true)

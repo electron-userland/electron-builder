@@ -97,6 +97,8 @@ Use `msiProjectCreated` hook to modify the generated WiX project files before th
 msiProjectCreated: ./msi-hook.js
 ```
 
+The generated project sets `APPLICATIONFOLDER` from `INSTALLDIR` with a `SetProperty` (see [Install directory](#install-directory)), so a hook that adds a `SetProperty` or `SetDirectory` for `APPLICATIONFOLDER` fails the build with a duplicate `SetAPPLICATIONFOLDER` action.
+
 ### WiX version and arm64
 
 The MSI target builds with WiX 3.14.1 ([`toolsets.wix`](./toolsets.md) `"latest"`), which produces a native `arm64` MSI for an `arm64` build. The legacy WiX bundle used before v27 (a WiX 4.0.0.5512 preview) has no `arm64`: with it, an `arm64` MSI build fails (before v27 it was packaged in an **x64** MSI that installed the arm64 app; see [the migration note](./migration/v27-build-changes.md#msi-arm64-requires-wix-3)). To keep the legacy bundle for x64 and ia32 builds:
@@ -136,8 +138,8 @@ msiexec /i "MyApp 1.0.0.msi" /qn /l*v "%TEMP%\MyApp-install.log"
 rem Install per-machine
 msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1
 
-rem Install to a custom directory
-msiexec /i "MyApp 1.0.0.msi" /qn INSTALLDIR="C:\MyCustomPath\MyApp"
+rem Install per-machine to a custom directory
+msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1 INSTALLDIR="C:\Program Files\MyCompany\MyApp"
 
 rem Silent uninstall, with the .msi that was installed
 msiexec /x "MyApp 1.0.0.msi" /qn
@@ -145,13 +147,13 @@ msiexec /x "MyApp 1.0.0.msi" /qn
 
 ### Install directory
 
-`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins. Both are [secure properties](https://learn.microsoft.com/en-us/windows/win32/msi/securecustomproperties), so they also apply when a standard user starts an installation that Windows Installer elevates.
+`INSTALLDIR` sets the directory the app is installed into. `APPLICATIONFOLDER`, the id of that directory in the generated WiX project, does the same; if both are given, `INSTALLDIR` wins.
 
 Write the path without a trailing backslash. Callers that quote arguments by the C runtime rules, such as PowerShell, .NET, Node.js `child_process` and bootstrappers that pass properties on to `msiexec`, read `\"` as an escaped quote, so in `INSTALLDIR="C:\Apps\My App\"` the closing quote can be lost and the rest of the command line becomes part of the path.
 
-`INSTALLDIR` is read since electron-builder 27; an MSI built with an older version only reads `APPLICATIONFOLDER`, and there it is not a secure property, so it is dropped when a standard user starts an installation that Windows Installer elevates.
+Windows Installer applies these properties when an administrator, or a deployment that runs as SYSTEM (Intune, Configuration Manager), starts the installation, and in an installation that it doesn't elevate, such as a per-user one. When it elevates an installation by policy for a user who is not an administrator, under the AlwaysInstallElevated policy or for a product assigned or published through Group Policy, it drops them, and the app installs into the default directory, unless the EnableUserControl policy is set.
 
-The directory is remembered: the installer writes it to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` for a per-machine installation, `HKCU` for a per-user one; the scope at install time can differ from the built one, through `ALLUSERS=1` on the command line or the scope page of the assisted installer, so the upgrade looks in both, `HKLM` first), and an upgrade that passes neither property installs into the same directory again. Only an upgrade reads the value: a first installation, for example a per-user one next to a per-machine installation of the same app, goes to the default directory. On a machine with both a per-user and a per-machine installation of the app, an upgrade of the per-user one finds the `HKLM` value first and installs into the directory of the per-machine installation; pass `INSTALLDIR` to upgrade it in place. A property on the command line wins over the remembered directory. An MSI built with an electron-builder version before 27 does not write the value, so the first upgrade from one still needs the property. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property. The assisted installer reads the remembered directory before its scope page, in the scope the build defaults to, so it is only right when the scope picked on the page is the scope of the installed version: if the installed version is per-machine and the default scope is per-user, the directory page starts with the default directory, and if the installed version is per-user and the user picks "everyone", it starts with the directory of the per-user installation. Change the directory on that page, or upgrade silently with the same `ALLUSERS` as the installed version.
+The directory is remembered: the installer writes it to the registry value `InstallLocation` under `Software\<upgrade code>` (`HKLM` for a per-machine installation, `HKCU` for a per-user one; the scope at install time can differ from the built one, through `ALLUSERS=1` on the command line or the scope page of the assisted installer, so the upgrade looks in both, `HKLM` first), and an upgrade that passes neither property installs into the same directory again. Only an upgrade reads the value: a first installation, for example a per-user one next to a per-machine installation of the same app, goes to the default directory. On a machine with both a per-user and a per-machine installation of the app, an upgrade of the per-user one finds the `HKLM` value first and installs into the directory of the per-machine installation; pass `INSTALLDIR` to upgrade it in place. A property on the command line wins over the remembered directory. An installation that Windows Installer elevates by policy for a user who is not an administrator reads no remembered directory and installs into the default directory, unless the EnableUserControl policy is set. An MSI built with an electron-builder version before 27 does not write the value, so the first upgrade from one needs the property. In the assisted installer (`oneClick: false`), the directory page, which a per-machine installation shows, starts with the directory from the property, and a directory chosen there is applied or dropped like the property. The assisted installer reads the remembered directory before its scope page, in the scope the build defaults to, so it is only right when the scope picked on the page is the scope of the installed version: if the installed version is per-machine and the default scope is per-user, the directory page starts with the default directory, and if the installed version is per-user and the user picks "everyone", it starts with the directory of the per-user installation. Change the directory on that page, or upgrade silently with the same `ALLUSERS` as the installed version.
 
 ### Upgrades, downgrades and detection
 
