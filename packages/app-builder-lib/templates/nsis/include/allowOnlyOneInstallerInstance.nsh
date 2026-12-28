@@ -336,7 +336,7 @@
     # Never widen a path-filtered operation to a name-based kill after a failure: taskkill, which ends processes by image name, runs only
     # when IS_POWERSHELL_AVAILABLE found no PowerShell (1) or has not run in this process, never after a probe that timed out (2) and never
     # after a PowerShell command that timed out or failed.
-    # taskkill by absolute path: a bare name is looked up in the installer's directory and the current directory first
+    # taskkill by absolute path, from $SYSDIR
     !ifdef INSTALL_MODE_PER_ALL_USERS
       nsExec::Exec `"$SYSDIR\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`
     !else

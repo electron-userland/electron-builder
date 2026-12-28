@@ -43,8 +43,8 @@ export const REGION_SIZE = 28
 export const HEADER_FIXED_SIZE = 46
 
 /**
- * Largest block map accepted (whole downloads, and the size a header declares): a 2 GB installer at 1 KiB blocks needs ~22 MB,
- * so this leaves ample room while keeping a corrupt or hostile header from allocating, requesting or decoding gigabytes.
+ * Largest block map accepted (whole downloads, and the size a header declares): a 2 GB installer at 1 KiB blocks needs ~22 MB, so the
+ * limit leaves ample room.
  */
 export const MAX_BLOCK_MAP_V3_SIZE = 128 * 1024 * 1024
 
@@ -484,7 +484,7 @@ export function recordRangeOfGroup(header: BlockMapV3Header, groups: Array<Block
 
 /**
  * Parses a complete v3 buffer, rejecting a map for a file other than `expectedFileSize` bytes, or larger than `maxSize` bytes (when
- * given). The header and the tables are checked before any record is decoded: a downloaded map can declare millions of them.
+ * given). The header and the tables are checked before any record is decoded.
  */
 export function decodeBlockMapV3(buf: Buffer, expectedFileSize?: number | null, maxSize?: number | null): BlockMapV3 {
   const header = parseBlockMapV3Header(buf)

@@ -246,7 +246,7 @@ describe("differentialDownloadInstaller cached blockmap / installer pairing", { 
   })
 
   test("a malformed cached blockmap is ignored and the installed release's blockmap is fetched from the server", async () => {
-    // well-formed JSON, wrong shape: reading `files` used to throw a TypeError, which ended in a full download
+    // well-formed JSON, wrong shape: no `files`
     await outputFile(path.join(cacheDir, "current.blockmap"), gzipSync(JSON.stringify({ version: "2" })))
 
     expect(await differentialDownloadInstaller()).toBe(false)

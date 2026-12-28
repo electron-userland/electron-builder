@@ -113,30 +113,38 @@ describe("DMG signing (dmg.sign: true) under forceCodeSigning", () => {
   })
 })
 
-describe("the pkg installer under forceCodeSigning", () => {
-  function makePkgTarget(outDir: string, forceCodeSigning: boolean): any {
-    const packager: any = {
-      forceCodeSigning,
-      // the pkg installer is the macOS app's
-      forceCodeSigningFor: (platformType: string) => platformType === "mac" && forceCodeSigning,
-      appInfo: { id: "com.example.my" },
-      // notarization has its own tests
-      platformOptions: { notarize: false },
-      getOptionsForTarget: () => ({}),
-      expandArtifactNamePattern: () => "My-1.0.0.pkg",
-      emitArtifactBuildStarted: vi.fn(() => Promise.resolve()),
-      emitArtifactBuildCompleted: vi.fn(() => Promise.resolve()),
-      computeSafeArtifactName: () => null,
-      codeSigningInfo: { value: Promise.resolve({ keychainFile: null }) },
-    }
-    packager.helper = new MacTargetHelper(packager)
-    const target: any = new PkgTarget(packager, outDir)
-    // the distribution and the component package are built with Apple's tools; they only have to exist here
-    target.customizeDistributionConfiguration = vi.fn((distInfoFile: string) => writeFile(distInfoFile, "<installer-gui-script/>"))
-    target.buildComponentPackage = vi.fn((_appPath: string, _plist: string, packageFile: string) => writeFile(packageFile, "component"))
-    return target
-  }
+interface PkgTargetOptions {
+  /** `mac.sign` */
+  sign?: unknown
+  /** the `pkg` options */
+  pkg?: object
+  keychainFile?: string | null
+}
 
+function makePkgTarget(outDir: string, forceCodeSigning: boolean, { sign, pkg = {}, keychainFile = null }: PkgTargetOptions = {}): any {
+  const packager: any = {
+    forceCodeSigning,
+    // the pkg installer is the macOS app's
+    forceCodeSigningFor: (platformType: string) => platformType === "mac" && forceCodeSigning,
+    appInfo: { id: "com.example.my" },
+    // notarization has its own tests
+    platformOptions: { notarize: false, sign },
+    getOptionsForTarget: () => pkg,
+    expandArtifactNamePattern: () => "My-1.0.0.pkg",
+    emitArtifactBuildStarted: vi.fn(() => Promise.resolve()),
+    emitArtifactBuildCompleted: vi.fn(() => Promise.resolve()),
+    computeSafeArtifactName: () => null,
+    codeSigningInfo: { value: Promise.resolve({ keychainFile }) },
+  }
+  packager.helper = new MacTargetHelper(packager)
+  const target: any = new PkgTarget(packager, outDir)
+  // the distribution and the component package are built with Apple's tools; they only have to exist here
+  target.customizeDistributionConfiguration = vi.fn((distInfoFile: string) => writeFile(distInfoFile, "<installer-gui-script/>"))
+  target.buildComponentPackage = vi.fn((_appPath: string, _plist: string, packageFile: string) => writeFile(packageFile, "component"))
+  return target
+}
+
+describe("the pkg installer under forceCodeSigning", () => {
   test("is checked with pkgutil after productbuild signed it, before it is notarized", async ({ expect, tmpDir }) => {
     vi.spyOn(log, "warn").mockImplementation(() => undefined)
     const outDir = await tmpDir.createTempDir()
@@ -152,5 +160,61 @@ describe("the pkg installer under forceCodeSigning", () => {
     await target.build("/out/mac/My.app", Arch.x64)
     expect(checkInstallerPackageSignature).not.toHaveBeenCalled()
     expect(target.packager.emitArtifactBuildCompleted).toHaveBeenCalledTimes(1)
+  })
+})
+
+// the warning is the feature here: whether it was logged is read from its once-per-process limit, not from a spy on log
+describe("the warning that the .pkg is not signed with the identity of mac.sign", () => {
+  const PKG_IDENTITY_WARNING = "pkg-installer-identity"
+  const macIdentity = "Acme Corp (TEAM123456)"
+
+  async function warns(outDir: string, options: PkgTargetOptions): Promise<boolean> {
+    log.resetLimits(PKG_IDENTITY_WARNING)
+    await makePkgTarget(outDir, false, options).build("/out/mac/My.app", Arch.x64)
+    return log.once(PKG_IDENTITY_WARNING).isExhausted
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("CSC_NAME", undefined)
+    vi.stubEnv("CSC_KEYCHAIN", undefined)
+  })
+
+  afterEach(() => {
+    log.resetLimits(PKG_IDENTITY_WARNING)
+  })
+
+  test("is logged when mac.sign names an identity and pkg.identity is not set", async ({ expect, tmpDir }) => {
+    expect(await warns(await tmpDir.createTempDir(), { sign: { identity: macIdentity } })).toBe(true)
+  })
+
+  test("is not logged when pkg.identity is set", async ({ expect, tmpDir }) => {
+    expect(await warns(await tmpDir.createTempDir(), { sign: { identity: macIdentity }, pkg: { identity: macIdentity } })).toBe(false)
+  })
+
+  test("is not logged without an identity in mac.sign, or with a custom signer", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.createTempDir()
+    for (const sign of [undefined, null, {}, { identity: null }, { identity: " " }, () => Promise.resolve(), "./sign.js"]) {
+      expect(await warns(outDir, { sign }), typeof sign === "function" ? "a signing function" : JSON.stringify(sign)).toBe(false)
+    }
+  })
+
+  test("is not logged for the ad hoc identity", async ({ expect, tmpDir }) => {
+    expect(await warns(await tmpDir.createTempDir(), { sign: { identity: " - " } })).toBe(false)
+  })
+
+  test("is not logged when CSC_NAME names the identity of mac.sign, which the installer lookup then uses", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.createTempDir()
+    vi.stubEnv("CSC_NAME", ` ${macIdentity} `)
+    expect(await warns(outDir, { sign: { identity: macIdentity } })).toBe(false)
+    vi.stubEnv("CSC_NAME", "Other Corp (TEAM654321)")
+    expect(await warns(outDir, { sign: { identity: macIdentity } })).toBe(true)
+  })
+
+  test("is not logged with the temporary keychain of CSC_LINK, and is with the keychain of CSC_KEYCHAIN", async ({ expect, tmpDir }) => {
+    const outDir = await tmpDir.createTempDir()
+    expect(await warns(outDir, { sign: { identity: macIdentity }, keychainFile: "/tmp/csc-link.keychain" })).toBe(false)
+    const keychain = "/Users/me/Library/Keychains/build.keychain-db"
+    vi.stubEnv("CSC_KEYCHAIN", keychain)
+    expect(await warns(outDir, { sign: { identity: macIdentity }, keychainFile: keychain })).toBe(true)
   })
 })
