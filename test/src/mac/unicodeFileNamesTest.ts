@@ -1,6 +1,6 @@
 import { MacPackager, Platform } from "app-builder-lib"
 import { MacTargetHelper, normalizeFileNamesToNfd } from "app-builder-lib/internal"
-import { Arch } from "builder-util"
+import { Arch, log } from "builder-util"
 import { mkdir, readdir, readFile, rename, symlink, writeFile } from "fs/promises"
 import * as path from "path"
 import { afterEach, beforeEach, vi } from "vitest"
@@ -195,5 +195,36 @@ describe("MacPackager.sign", () => {
 
     expect(packager.doSign).toHaveBeenCalledTimes(1)
     expect(namesWhenSigned).toEqual([NFD_KOREAN])
+  })
+})
+
+// the warning is the feature here: whether it was logged is read from its once-per-process limit, not from a spy on log
+describe("the warning for a .app bundle name that is not in NFD form", () => {
+  const NOT_NFD_WARNING = "mac-bundle-name-not-nfd"
+
+  function warns(config: { productName?: string; executableName?: string }, mac: { executableName?: string } = {}): boolean {
+    log.resetLimits(NOT_NFD_WARNING)
+    // just enough of a MacPackager for prepareAppInfo
+    const packager = Object.create(MacPackager.prototype)
+    packager.platform = Platform.MAC
+    packager.platformSpecificBuildOptions = mac
+    packager.info = { metadata: { name: "my-app", version: "1.0.0" }, config }
+    packager.prepareAppInfo(null)
+    return log.once(NOT_NFD_WARNING).isExhausted
+  }
+
+  afterEach(() => {
+    log.resetLimits(NOT_NFD_WARNING)
+  })
+
+  test("is logged for a productName or an executableName in composed (NFC) form", ({ expect }) => {
+    expect(warns({ productName: "Café" })).toBe(true)
+    expect(warns({ productName: "Cafe", executableName: "Café" })).toBe(true)
+    expect(warns({ productName: "Cafe" }, { executableName: "Café" })).toBe(true)
+  })
+
+  test("is not logged for an ASCII or a decomposed (NFD) name", ({ expect }) => {
+    expect(warns({ productName: "Cafe" })).toBe(false)
+    expect(warns({ productName: "Café".normalize("NFD") })).toBe(false)
   })
 })
