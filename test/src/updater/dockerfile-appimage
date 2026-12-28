@@ -2,14 +2,18 @@ FROM buildpack-deps:jammy-curl
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# Ubuntu mirrors are sometimes mid-sync ("File has unexpected size"); retry downloads, and retry each apt-get update below
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+
 # Enable universe repo to get legacy libraries
-RUN apt-get update && \
+RUN for i in 1 2 3; do apt-get update && break; [ "$i" = 3 ] && exit 1; sleep 15; done && \
     apt-get install -y software-properties-common && \
     add-apt-repository universe && \
     rm -rf /var/lib/apt/lists/*
 
 # Install required libraries for AppImages and legacy binaries
-RUN apt-get update && apt-get install -y \
+RUN for i in 1 2 3; do apt-get update && break; [ "$i" = 3 ] && exit 1; sleep 15; done && \
+    apt-get install -y \
     fuse3 \
     libfuse2 \
     libasound2-dev \
@@ -38,10 +42,12 @@ RUN apt-get update && apt-get install -y \
     xvfb \
     && rm -rf /var/lib/apt/lists/*
 
-RUN apt-get update && apt-get install -y python3.11 python3-setuptools make gcc g++ \
+RUN for i in 1 2 3; do apt-get update && break; [ "$i" = 3 ] && exit 1; sleep 15; done && \
+    apt-get install -y python3.11 python3-setuptools make gcc g++ \
     && rm -rf /var/lib/apt/lists/*
 
-RUN apt-get update && apt-get install -y libvips-dev libglib2.0-dev pkg-config  \
+RUN for i in 1 2 3; do apt-get update && break; [ "$i" = 3 ] && exit 1; sleep 15; done && \
+    apt-get install -y libvips-dev libglib2.0-dev pkg-config  \
     && rm -rf /var/lib/apt/lists/*
 
 ENV PYTHON=/usr/bin/python3.11
@@ -52,8 +58,20 @@ RUN echo "user_allow_other" >> /etc/fuse.conf
 # Allow AppImages to run without sudo (needed for fuse)
 RUN ln -s /usr/bin/fuse3 /usr/bin/fuse || true
 
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-RUN apt-get install -y nodejs
+# Run the NodeSource setup from a file and retry it like the apt-get updates above (it is safe to re-run).
+# The script can exit 0 even when its own apt update fails, so only stop retrying once its keyring and sources file exist.
+# The node --version check below makes sure nodejs came from NodeSource (22), not the distro.
+RUN for i in 1 2 3; do \
+      rm -f /usr/share/keyrings/nodesource.gpg /etc/apt/sources.list.d/nodesource.sources; \
+      curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_22.x && bash /tmp/nodesource_setup.sh && \
+        test -s /usr/share/keyrings/nodesource.gpg && test -f /etc/apt/sources.list.d/nodesource.sources && break; \
+      [ "$i" = 3 ] && exit 1; sleep 15; \
+    done && \
+    rm /tmp/nodesource_setup.sh
+RUN for i in 1 2 3; do apt-get update && break; [ "$i" = 3 ] && exit 1; sleep 15; done && \
+    apt-get install -y nodejs && \
+    node --version | grep '^v22\.' && \
+    rm -rf /var/lib/apt/lists/*
 RUN npm --silent install --global --depth 0 pnpm corepack \
   && corepack enable
 

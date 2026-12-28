@@ -1,8 +1,9 @@
 import { Arch, Platform } from "electron-builder"
+import { InvalidConfigurationError } from "builder-util"
 import { execFileSync } from "child_process"
 import * as fs from "fs"
 import * as path from "path"
-import { app } from "../helpers/packTester"
+import { app, appThrows } from "../helpers/packTester"
 import { ToolsetConfig } from "app-builder-lib"
 import { resolveWixVersion } from "app-builder-lib/src/toolsets/wix"
 
@@ -144,24 +145,30 @@ export function registerMsiTests(toolsets: ToolsetConfig): void {
       }
     ))
 
-  // WiX 3 builds a native arm64 MSI; the legacy bundle has no arm64 and packages the arm64 app in an x64 MSI
-  test("arm64", ({ expect }) =>
-    app(
-      expect,
-      {
-        targets: Platform.WINDOWS.createTarget("msi", Arch.arm64),
-        config: {
-          toolsets,
-          appId: "build.electron.test.msi.arm64",
-          productName: "Test MSI arm64",
-        },
+  // WiX 3 builds a native arm64 MSI; the legacy bundle has no arm64, so the build fails instead of packaging the arm64 app in an x64 MSI
+  test("arm64", ({ expect }) => {
+    const packagerOptions = {
+      targets: Platform.WINDOWS.createTarget("msi", Arch.arm64),
+      config: {
+        toolsets,
+        appId: "build.electron.test.msi.arm64",
+        productName: "Test MSI arm64",
       },
-      {
-        packed: async context => {
-          expect(readMsiTemplate(findMsi(context.outDir))).toBe(isWix3 ? "Arm64;1033" : "x64;1033")
-        },
-      }
-    ))
+    }
+    if (!isWix3) {
+      return appThrows(expect, packagerOptions, {}, error => {
+        expect(error).toBeInstanceOf(InvalidConfigurationError)
+        expect(error.message).toContain('toolsets.wix "0.0.0"')
+        // every msi suite keeps a snapshot entry per test (generateToolsetFilenamesTest); here it records the refusal
+        expect({ arch: "arm64", error: error.constructor.name }).toMatchSnapshot()
+      })
+    }
+    return app(expect, packagerOptions, {
+      packed: async context => {
+        expect(readMsiTemplate(findMsi(context.outDir))).toBe("Arm64;1033")
+      },
+    })
+  })
 
   // two files of the same name in different directories: WiX 3 derives an omitted File/@Id from the file name alone (LGHT0091)
   test("same file name in two directories", ({ expect }) =>

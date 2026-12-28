@@ -69,18 +69,18 @@ pnpm test:linux
 TEST_FILES=snapTest pnpm test:linux
 ```
 
-[run-tests.sh](run-tests.sh) runs the tests in Docker Hub's `electronuserland/builder:22-wine-mono`, the image of CI's Linux test shards. The tests stay on the Docker Hub images until the first deploy to `ghcr.io/electron-userland/builder` is public; a follow-up switches run-tests.sh, test/src/linux/flatpak-docker.sh and test.yaml to it.
+[run-tests.sh](run-tests.sh) runs the tests in `ghcr.io/electron-userland/builder:22-wine-mono`, the image of CI's Linux test shards.
 
 * Without `TEST_FILES`, and with `CI` not set, the whole suite runs, which is slow. Set `VITEST_SHARD_COUNT` and `VITEST_SHARD_INDEX` (from 0) to run one shard of it.
 * `CI` is passed as it is set on the host, so a local run is not a CI run, as on the host: vitest writes a missing snapshot instead of failing (a changed one still fails), and the smart reporter prints a line per test (`-e SMART_REPORTER_VERBOSE=false` in `ADDITIONAL_DOCKER_ARGS` turns that off).
 * run-tests.sh mounts the current directory at `/project`, so run it from the repository root. `pnpm test:linux` does that. In the container, [test-in-docker.sh](test-in-docker.sh) installs corepack and bun, then runs `pnpm install --force`, `pnpm compile` and `pnpm ci:test`. pnpm is the version of `packageManager` in the root `package.json`, via corepack, not the pnpm 10.18.0 of the image. run-tests.sh also mounts the corepack home of the host (`$COREPACK_HOME`, else `~/.cache/node/corepack`, which `.github/actions/pnpm` caches on the runner) at `/root/.cache/node/corepack`, so corepack in the container finds that pnpm without a download. When it has to download it, test-in-docker.sh tries `corepack install` up to 3 times, and gives the corepack home back to the owner of `.git` when it ends.
-* The image is pulled, with 3 attempts, only if it is not present locally. So a locally built image of that tag is used as is, and an outdated one is not updated: run `docker pull electronuserland/builder:22-wine-mono` to update it.
-* To test a change of an image, build the images with `pnpm docker-images 22.23.3`, then run the tests with `TEST_RUNNER_IMAGE_TAG=ghcr.io/electron-userland/builder:22-wine-mono`: build.sh tags the local images `ghcr.io/electron-userland/builder`, and run-tests.sh defaults to the Docker Hub image.
+* The image is pulled, with 3 attempts, only if it is not present locally. So a locally built image of that tag is used as is, and an outdated one is not updated: run `docker pull ghcr.io/electron-userland/builder:22-wine-mono` to update it.
+* To test a change of an image, build the images with `pnpm docker-images 22.23.3`, then run the tests: build.sh tags the local images `ghcr.io/electron-userland/builder`, so run-tests.sh uses the local `22-wine-mono` instead of pulling it.
 * To work in an image, start a shell in it with `docker run --rm -it ghcr.io/electron-userland/builder:22-wine-mono`. It starts `bash` in `/project`. To mount the repository as the tests do, add `-v "$PWD:/project" -v "$PWD/node-modules-docker:/project/node_modules"`.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `TEST_RUNNER_IMAGE_TAG` | `electronuserland/builder:22-wine-mono` | The image to run the tests in |
+| `TEST_RUNNER_IMAGE_TAG` | `ghcr.io/electron-userland/builder:22-wine-mono` | The image to run the tests in |
 | `ELECTRON_CACHE_PATH` | `~/Library/Caches/electron` on macOS, `~/.cache/electron` otherwise | Mounted at `/root/.cache/electron` |
 | `ELECTRON_BUILDER_CACHE_PATH` | `~/Library/Caches/electron-builder` on macOS, `~/.cache/electron-builder` otherwise | Mounted at `/root/.cache/electron-builder` |
 | `ADDITIONAL_DOCKER_ARGS` | | More `docker run` options, split on whitespace, e.g. `-v /tmp/test-app:/tmp/test-app -e TEST_APP_TMP_DIR=/tmp/test-app` to keep the build output of a test on the host. Quotes in it are kept as is, so no value can contain a space. |
@@ -90,7 +90,7 @@ TEST_FILES=snapTest pnpm test:linux
 # CI
 
 * [test.yaml](../.github/workflows/test.yaml) rebuilds all images with docker-build.yml when a PR, or a push to `master` or `release/v*`, changes `docker/*/Dockerfile`, `docker/build.sh` or docker-build.yml. It also rebuilds them when it is run manually with `rebuild-docker-images`.
-* docker-build.yml saves the images of each Node.js version as an artifact (`electron-builder-all-<node>`, the output of `docker save`, kept for a day). Test Linux and Test Updater load `electron-builder-all-22` and tag its `ghcr.io/electron-userland/builder:22-wine-mono` as `electronuserland/builder:22-wine-mono` (Test Flatpak the same for `22-wine-chrome`), and the deploy loads all of them. Without a rebuild, these jobs pull Docker Hub's `electronuserland/builder:22-wine-mono` (`22-wine-chrome`), until the follow-up that moves the tests to ghcr.io.
+* docker-build.yml saves the images of each Node.js version as an artifact (`electron-builder-all-<node>`, the output of `docker save`, kept for a day). Test Linux, Test Updater and Test Flatpak load `electron-builder-all-22`, whose `ghcr.io/electron-userland/builder:22-wine-mono` (Test Flatpak: `22-wine-chrome`) they then use without a pull, and the deploy loads all of them. Without a rebuild, these jobs pull the published `ghcr.io/electron-userland/builder:22-wine-mono` (`22-wine-chrome`).
 * So a PR that changes an image runs the tests in the rebuilt `22-wine-mono`, and with it in its `base`, `22` and `22-wine`. `wine-chrome` and the images of the other Node.js versions are only built. Until the change is deployed, other PRs run the tests in the published image, which does not have it.
 * With a rebuild, Test Linux and Test Updater wait for the builds of all Node.js versions. If one of them fails, both jobs are skipped.
 * Test Linux (all shards) and Test Updater run in `<node>-wine-mono`, where `<node>` is `TEST_IMAGE_NODE_MAJOR_VERSION` of test.yaml (22). The other Linux jobs (Test Snap, Test e2e Auto Updater Linux, Test Flatpak) do not use these images.

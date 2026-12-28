@@ -1,5 +1,23 @@
 # builder-util
 
+## 27.0.0-alpha.18
+### Patch Changes
+
+- Fix(deps): update semver to ~7.8.6 (GHSA-rfgr-cjwv-66j6) and tiny-async-pool to 2.1.0, which drops its semver 5 dependency. Bounded-concurrency work now goes through `mapConcurrently` in builder-util, which keeps the input order of results and the first-rejection behavior of tiny-async-pool 1.x. _[`#10768`](https://github.com/electron-userland/electron-builder/pull/10768) [`cee96e5`](https://github.com/electron-userland/electron-builder/commit/cee96e5ebf3a17a3ff78be74e24ca1179f5cef6b)_
+- Fix(updater)!: an `updateManifestPublicKey` in `app-update.yml` that is empty or not a string or list of strings, and an `autoUpdater.updateManifestPublicKey` that is not a string or list of strings, fail the update check with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`, and an `app-update.yml` that cannot be read for a reason other than `ENOENT`, or that does not parse to a mapping, fails it with `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE` (an empty `autoUpdater.updateManifestPublicKey` counts as not set); every entry of the trust list must be an Ed25519 public key, so one that is not fails the update check even next to one that verifies the manifest; a private key is refused wherever a public key is expected, `updateManifest.publicKey` included; a manifest carries at most 16 distinct signatures (`MAX_MANIFEST_SIGNATURES`) and a build with more signing keys fails; every distinct signature is tried whatever its `keyId`, and the numbers of a signed manifest must be finite. See https://www.electron.build/docs/migration/v27-runtime-changes#unreadable-update-manifest-key _[`#10729`](https://github.com/electron-userland/electron-builder/pull/10729) [`28421d3`](https://github.com/electron-userland/electron-builder/commit/28421d358eb68f89e5c32140a13a9dab42bda31c)_
+
+<details><summary>Updated 1 dependency</summary>
+
+<small>
+
+[`5e5ac47`](https://github.com/electron-userland/electron-builder/commit/5e5ac47c7e4a44cec79a1c60e6b0e2fc03dc7791) [`28421d3`](https://github.com/electron-userland/electron-builder/commit/28421d358eb68f89e5c32140a13a9dab42bda31c) [`0a27562`](https://github.com/electron-userland/electron-builder/commit/0a27562a4b711a6348d36fd020dfa116a69898ec)
+
+</small>
+
+- `builder-util-runtime@10.0.0-alpha.17`
+
+</details>
+
 ## 27.0.0-alpha.17
 ### Patch Changes
 

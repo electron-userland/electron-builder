@@ -21,7 +21,7 @@ import * as path from "path"
 import { Target } from "../../../core.js"
 import { DesktopShortcutCreationPolicy, getEffectiveOptions } from "../../../options/CommonWindowsInstallerConfiguration.js"
 import { FileAssociation } from "../../../options/FileAssociation.js"
-import { chooseNotNull, computeSafeArtifactNameIfNeeded, normalizeExt } from "../../../platformPackager.js"
+import { chooseNotNull, clonePlainObjects, computeSafeArtifactNameIfNeeded, normalizeExt } from "../../../platformPackager.js"
 import { envWithoutPublishCredentials } from "../../../util/bundledTool.js"
 import { hashFile } from "../../../util/hash.js"
 import { time } from "../../../util/timer.js"
@@ -56,6 +56,11 @@ import _fsExtra from "fs-extra"
 const { readFile, stat, unlink } = _fsExtra
 
 const debug = _debug("electron-builder:nsis")
+
+// How long makensis may run before the build fails. It compresses the app archive again for a portable executable, which is CPU-bound:
+// on a build machine busy with other builds (CI runners building several installers at once) that took over the 4 minutes other piped
+// commands get.
+const MAKENSIS_TIMEOUT_MS = 15 * 60 * 1000
 
 /** The member `differentialPackage: "store-asar"` keeps uncompressed in the app package, relative to the unpacked app dir. */
 export const STORED_ASAR_PATH = "resources/app.asar"
@@ -110,12 +115,13 @@ export class NsisTarget extends Target {
 
     this.packageHelper.refCount++
 
+    // nsisWeb is merged into a copy of the nsis options, so it does not change `nsis.publish` for the nsis target
     this.options =
       targetName === "portable"
         ? Object.create(null)
         : {
             preCompressedFileExtensions: [".avi", ".mov", ".m4v", ".mp4", ".m4p", ".qt", ".mkv", ".webm", ".vmdk"],
-            ...this.packager.config.nsis,
+            ...clonePlainObjects(this.packager.config.nsis),
           }
 
     if (targetName !== "nsis") {
@@ -896,10 +902,16 @@ export class NsisTarget extends Target {
     }
 
     const makensis = await getMakeNsisPath(this.packager.config.toolsets?.nsis, this.packager.buildResourcesDir, this.nsisToolsetOptions)
-    const { stdout, stderr } = await spawnAndWriteWithOutput(makensis.path, args, script, {
-      env: envWithoutPublishCredentials(makensis.env),
-      cwd: nsisTemplatesDir,
-    })
+    const { stdout, stderr } = await spawnAndWriteWithOutput(
+      makensis.path,
+      args,
+      script,
+      {
+        env: envWithoutPublishCredentials(makensis.env),
+        cwd: nsisTemplatesDir,
+      },
+      MAKENSIS_TIMEOUT_MS
+    )
 
     checkMakensisOutput(stdout, stderr)
 

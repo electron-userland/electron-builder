@@ -85,4 +85,4 @@ overrides:
   body-parser: '>=1.20.6 <2' # GHSA-v422-hmwv-36x6 (low)
   qs: '>=6.16.0 <7' # GHSA-q8mj-m7cp-5q26, GHSA-x5fp-wj9c-mxmx, GHSA-4mjr-xmp4-gh2g (med); the locked express 4.22.1 (~6.14.0) and body-parser 1.20.5 (~6.15.1) would otherwise keep the vulnerable copies
   'uuid@<9': '>=11.1.1 <12' # GHSA-w5hq-g745-h8pq (med); no 8.x fix, sockjs (webpack-dev-server) only calls require('uuid').v4()
-packageImportMethod: copy
+packageImportMethod: clone-or-copy # copy-on-write clone where the filesystem supports it (APFS, btrfs), plain copy elsewhere; never hardlink, so writes into node_modules can't reach the shared store

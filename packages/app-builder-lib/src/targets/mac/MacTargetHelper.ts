@@ -1,6 +1,6 @@
 import { notarize, type NotarizeOptions, type NotaryToolKeychainCredentials } from "@electron/notarize"
 import type { PerFileSignOptions, SigningDistributionType, SignOptions } from "@electron/osx-sign"
-import { Arch, decodeStrictBase64, Executables, InvalidConfigurationError, log, MAX_FILE_REQUESTS, spawnAndWriteWithOutput, statOrNull, walk } from "builder-util"
+import { Arch, decodeStrictBase64, Executables, InvalidConfigurationError, log, mapConcurrently, MAX_FILE_REQUESTS, spawnAndWriteWithOutput, statOrNull, walk } from "builder-util"
 import { Nullish } from "builder-util-runtime"
 import { createPrivateKey } from "crypto"
 import { open, rm, writeFile, type FileHandle } from "fs/promises"
@@ -14,7 +14,6 @@ import { ElectronSignOptions, MasConfiguration } from "../../options/macOptions.
 import { parsePlistFile, savePlistFile, PlistObject, PlistValue } from "../../util/mac/plist.js"
 import { BUILD_CHANGES_URL } from "../../util/config/legacyOptions.js"
 import { getTemplatePath } from "../../util/pathManager.js"
-import asyncPool from "tiny-async-pool"
 
 export type MasPlatformType = "mas" | "mas-dev"
 export type PlatformType = MasPlatformType | "mac"
@@ -445,7 +444,7 @@ export class MacTargetHelper {
         files = files.concat(await walk(dir))
       }
       // bounded concurrency: each check spawns `codesign -d`; results are sorted afterwards so the warning is deterministic
-      const checked = await asyncPool<string, string | null>(MAX_FILE_REQUESTS, files, async file => {
+      const checked = await mapConcurrently<string, string | null>(MAX_FILE_REQUESTS, files, async file => {
         // only dylibs and bundles get loaded into a process; executables are spawned and never face library validation
         if (!isLoadableMachOFileType(await readMachOFileType(file))) {
           return null

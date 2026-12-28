@@ -9,23 +9,25 @@ electron-builder
 Build
 
 Commands:
-  electron-builder build                    Build                                [default]
-  electron-builder install-app-deps         Install app deps
-  electron-builder node-gyp-rebuild         Rebuild own native code
-  electron-builder publish                  Publish a list of artifacts
-  electron-builder create-self-signed-cert  Create self-signed code signing cert for Windo
-                                  ws apps
-  electron-builder start                    Run application in a development mode using el
-                                  ectron-webpack
-  electron-builder clear-cache              Clear the electron-builder default cache direc
-                                  tory
-  electron-builder create-update-key        Generate an Ed25519 keypair for signing auto-u
-                                  pdate manifests
+  electron-builder build                           Build                         [default]
+  electron-builder install-app-deps                Install app deps
+  electron-builder node-gyp-rebuild                Rebuild own native code
+  electron-builder publish                         Publish a list of artifacts
+  electron-builder create-self-signed-cert         Create self-signed code signing cert fo
+                                         r Windows apps
+  electron-builder start                           Run application in a development mode u
+                                         sing electron-webpack
+  electron-builder clear-cache                     Clear the electron-builder default cach
+                                         e directory
+  electron-builder create-update-key               Generate an Ed25519 keypair for signing
+                                          auto-update manifests
   electron-builder sign-update-manifest <files..>  Re-sign edited auto-update manifests (l
-                                  atest*.yml) in place, or verify them
-  electron-builder migrate-schema           Migrate build config from v26 to v27 format
-  electron-builder verify [dir]             Verify code signatures, notarization and updat
-                                  e-manifest signatures of built artifacts
+                                         atest*.yml) in place, or verify them
+  electron-builder migrate-schema                  Migrate build config from v26 to v27 fo
+                                         rmat
+  electron-builder verify [dir]                    Verify code signatures, notarization an
+                                         d update-manifest signatures of built a
+                                         rtifacts
 
 Building:
   -m, -o, --mac, --macos       Build for macOS, accepts target list (see https:/

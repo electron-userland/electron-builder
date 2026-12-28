@@ -1,7 +1,7 @@
 {
   "name": "app-builder-lib",
   "description": "electron-builder lib",
-  "version": "27.0.0-alpha.17",
+  "version": "27.0.0-alpha.18",
   "type": "module",
   "main": "./dist/index.js",
   "exports": {
@@ -93,10 +93,9 @@
     "plist": "3.1.0",
     "proper-lockfile": "^4.1.2",
     "resedit": "^3.1.0",
-    "semver": "~7.7.3",
+    "semver": "~7.8.6",
     "tar": "^8.0.2",
     "temp-file": "^3.4.0",
-    "tiny-async-pool": "1.3.0",
     "undici": "^7.30.1",
     "unzipper": "^0.12.3",
     "which": "^5.0.0"
@@ -112,7 +111,6 @@
     "@types/plist": "3.0.5",
     "@types/proper-lockfile": "^4.1.4",
     "@types/semver": "7.7.1",
-    "@types/tiny-async-pool": "^1",
     "@types/unzipper": "^0.10.11",
     "@types/which": "^3.0.4",
     "dmg-builder": "workspace:*",

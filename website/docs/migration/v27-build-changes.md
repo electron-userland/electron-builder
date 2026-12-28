@@ -35,6 +35,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`files` destinations stay inside `app.asar`](#files-destinations-stay-inside-app-asar) | Fails build | Only with asar, for a `fileOptions.files` `to` that leads out of the app directory: keep it inside, or copy those files with `extraResources` |
 | [`asar.ordering` is now applied](#asar-ordering-is-now-applied) | Warns; missing file fails | v26 ignored the option; v27 packs the listed files first and fails when the file is missing. Remove the option to keep the dependencies-first layout |
 | [`arch: "all"` now expands to x64 + arm64; 32-bit fails fast on Electron 44+](#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44) | Warns / fails | `arch: "all"` drops `ia32` — request `ia32` explicitly; ia32/armv7l require `electronVersion` <= 43.x |
+| [MSI: `arm64` with the legacy WiX bundle fails](#msi-arm64-requires-wix-3) | Fails build | Only with `toolsets.wix: "0.0.0"` and an `arm64` `msi` or `msiWrapped` target: remove the pin (or set `"latest"`) to build a native arm64 MSI with WiX 3.14.1, or build that target for `x64` only |
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
 | [macOS names are no longer NFD-normalized](#macos-productname-and-executablename-are-validated-not-sanitized) | Silent | Update tooling that matches the normalized on-disk bundle filename |
 | [NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM](#nsis-arm64-per-machine-program-files) | Warns | Only for an `arm64` installer without `x64` that can install per machine: a new per-machine installation on Windows on ARM goes to `Program Files` instead of `Program Files (x86)`, existing ones keep their folder. Update anything that expects the old folder, or pass `/D=<folder>` to the installer |
@@ -45,6 +46,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
+| [Azure Trusted Signing requires `allowedCredentials`](#azure-trusted-signing-allowed-credentials) | Fails build (with `type: "azure"`) | List the credential types to sign with in `win.sign.allowedCredentials`, e.g. `["EnvironmentCredential"]` for the `AZURE_*` variables |
 | [Signed update manifests are required](#signed-update-manifests-are-required) | Fails when publishing (or with `forceCodeSigning`) | Generate a key with `electron-builder create-update-key` and set `ELECTRON_BUILDER_UPDATE_SIGN_KEY` to the base64-encoded PEM file, or set `updateManifest: false` to keep publishing unsigned manifests |
 | [Signing key must be in `updateManifest.publicKey`](#signing-key-must-be-in-updatemanifestpublickey) | Fails when publishing | Only if you set `updateManifest.publicKey`: list a key the build signs with, or set `updateManifest.allowSigningKeyOutsideTrustList: true` for a deliberate cutover release |
 | [`app-update.yml` feed follows the update-writing targets](#app-updateyml-feed-follows-the-update-writing-targets) | Silent (conflicts fail) | Only with target-level `publish` (e.g. `nsis.publish`), targets of one app with different feeds, or a first provider with `publishAutoUpdate: false`: check which feed installs will poll |
@@ -141,7 +143,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`** — an unset prope
 | `archive` | *(host tools; `linuxToolsMac` on macOS)* | `1.0.0` | New toolset replacing `linuxToolsMac` — `xz`, `lzip`, GNU `tar`/`ar`, `bsdtar` and `rpmbuild` (rpm 6.1.0). See [RPM builds use a bundled `rpmbuild`](#rpm-builds-use-a-bundled-rpmbuild) |
 | `sevenZip` | `1.0.0` | `1.1.0` | 7-Zip 26.05 |
 | `squirrel` | *(electron-winstaller npm package)* | `1.2.1` | New toolset — Squirrel.Windows vendor bundle, replaces the `electron-winstaller` dependency; pinned, checksum-verified 7-Zip 26.05 (native arm64 on arm64 Windows hosts) and `nuget.exe` 7.9.0 |
-| `wix` | *(fixed, WiX 4.0.0.5512 preview)* — now `0.0.0` | `2.0.0` | WiX 3.14.1: an `arm64` build gets a native `Arm64` MSI (the preview packaged the arm64 app in an x64 MSI). The generated `.wxs` uses the WiX 3 schema, so an `msiProjectCreated` hook that inserts WiX 4-namespace elements needs the WiX 3 namespace (e.g. `http://schemas.microsoft.com/wix/UtilExtension`) or `wix: "0.0.0"`; the build fails with an error naming the namespace otherwise |
+| `wix` | *(fixed, WiX 4.0.0.5512 preview)* — now `0.0.0` | `2.0.0` | WiX 3.14.1: an `arm64` build gets a native `Arm64` MSI (the preview packaged the arm64 app in an x64 MSI; with `"0.0.0"` an `arm64` MSI build [now fails](#msi-arm64-requires-wix-3)). The generated `.wxs` uses the WiX 3 schema, so an `msiProjectCreated` hook that inserts WiX 4-namespace elements needs the WiX 3 namespace (e.g. `http://schemas.microsoft.com/wix/UtilExtension`) or `wix: "0.0.0"`; the build fails with an error naming the namespace otherwise |
 
 **No action required** for most projects — the new bundles are drop-in replacements and produce identical output. For `wix`, the x64 and ia32 MSIs keep the upgrade code, install paths and file layout, but are built from a WiX 3 project; an `arm64` MSI is now an `Arm64` package, and `msiProjectCreated` hooks that edit the project can notice the schema. **`wine` is the exception:** its default is no longer a bundle at all, so a macOS host that builds Windows targets now needs Wine installed (`brew install --cask wine-stable`). If you hit a regression introduced by a newer bundle, pin back by setting the toolset version to `"0.0.0"`:
 
@@ -388,6 +390,14 @@ electron-builder now **rejects** a macOS `productName` or `executableName` that 
 
 **Names are also no longer NFD-normalized.** The `.app` bundle, the helper bundles, and `CFBundleName` now use the product name exactly as configured. For any name containing accented characters this changes the **bytes** of the on-disk filename, which is what external notarization and upload tooling matches on — update anything that hard-codes the normalized form. Relatedly, archive creation falls back from 7z to zip for NFD-normalized filenames.
 
+### MSI: `arm64` with the legacy WiX bundle fails {#msi-arm64-requires-wix-3}
+
+**How you'll find out:** **Fails the build** of an `msi` or `msiWrapped` target for `arm64` when `toolsets.wix` is `"0.0.0"`, with an error that names the toolset and links here.
+
+The legacy WiX bundle (`toolsets.wix: "0.0.0"`, a WiX 4.0.0.5512 preview) has no `arm64`. In v26 an `arm64` MSI build with it silently produced an **x64** MSI that installed the arm64 app, without saying so. v27 fails that build instead. The default WiX 3.14.1 bundle (`toolsets.wix` unset or `"latest"`) builds a native `Arm64` MSI, and x64 and ia32 builds with the legacy bundle are unchanged.
+
+**Action is required only if** you pin `toolsets.wix: "0.0.0"` and build an MSI for `arm64`: remove the pin, or set it to `"latest"`, to build a native arm64 MSI; or build the `msi` target for `x64` only. See [WiX version and arm64](../msi.md#wix-version-and-arm64).
+
 ### NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM {#nsis-arm64-per-machine-program-files}
 
 **How you'll find out:** **Warns during the build** of an `nsis` or `nsis-web` installer for `arm64` without `x64` that can install per machine (`perMachine: true` or `oneClick: false`).
@@ -523,6 +533,28 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 `mac.notarize: true` now means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity or custom signer); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. Previously `true` behaved like leaving `notarize` unset, which notarizes when the credentials are set and skips notarization with a warning otherwise; that is still the default.
 
 **Action:** if you set `mac.notarize: true` only because the docs showed it, remove it: notarization still runs whenever the credentials are set. Keep it where a build without notarization must fail, and make sure the credentials are in the environment when the build starts.
+
+### Azure Trusted Signing requires `allowedCredentials` {#azure-trusted-signing-allowed-credentials}
+
+**How you'll find out:** **Fails the build** when `win.sign.allowedCredentials` is not set and `win.sign.additionalMetadata.ExcludeCredentials` is not set either. An empty or unknown `allowedCredentials` list, or `allowedCredentials` combined with `ExcludeCredentials`, also fails the build. `ExcludeCredentials` set without `allowedCredentials` **warns** once per build. The errors and the warning link here.
+
+Azure Trusted Signing (`win.sign: { type: "azure" }`) authenticates only with the `DefaultAzureCredential` types listed in `win.sign.allowedCredentials`. Every other type, such as a managed identity of the build machine or an Azure CLI, Azure PowerShell or developer tool login on it, is excluded.
+
+**Action:** list every credential type to sign with, for example `EnvironmentCredential` for the `AZURE_*` variables:
+
+```jsonc
+"win": {
+  "sign": {
+    "type": "azure",
+    // ...
+    "allowedCredentials": ["EnvironmentCredential"]
+  }
+}
+```
+
+Add `WorkloadIdentityCredential` for workload identity federation, or `ManagedIdentityCredential`, `AzureCliCredential` and the other types for a managed identity or a login on the build machine.
+
+An `ExcludeCredentials` entry in `win.sign.additionalMetadata` is passed to the DLib unchanged and leaves every type it does not exclude enabled; replace it with `allowedCredentials`. A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the `allowedCredentials` list of an earlier one. See [Azure credentials](../features/code-signing/code-signing-win.md#azure-credentials) for the credential types.
 
 ---
 
