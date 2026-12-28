@@ -476,7 +476,7 @@ class ConfigCodemod {
       this.run(objLit)
       if (roots.length > 1) {
         for (let i = firstChange; i < this.changes.length; i++) {
-          this.changes[i] = { key: this.changes[i].key, description: `${label}: ${this.changes[i].description}` }
+          this.changes[i] = { ...this.changes[i], description: `${label}: ${this.changes[i].description}` }
         }
         for (let i = firstWarning; i < this.warnings.length; i++) {
           this.warnings[i] = `${label}: ${this.warnings[i]}`
@@ -486,18 +486,20 @@ class ConfigCodemod {
     for (const it of unread) {
       this.warnings.push(`${it.label} was not migrated: ${it.reason}. See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator`)
     }
-    this.warnAboutLaterAssignments(new Set(roots.flatMap(it => it.names)))
+    this.warnAboutLaterUses(new Set(roots.flatMap(it => it.names)))
     const advisories = [...new Set(this.advisories)]
     this.advisories.splice(0, this.advisories.length, ...advisories)
   }
 
   /**
    * Warns about the properties of a config variable, or of the module.exports / exports.default a config is exported through, that are
-   * assigned after its declaration (`config.mac = …`, `module.exports.mac = …`, `Object.assign(config, …)`).
+   * assigned after its declaration (`config.mac = …`, `module.exports.mac = …`, `Object.assign(config, …)`), and about a later use of an
+   * option the codemod moved or removed (`config.files.push(…)`, `delete config.npmRebuild`), which no longer finds it there.
    */
-  private warnAboutLaterAssignments(names: Set<string>): void {
+  private warnAboutLaterUses(names: Set<string>): void {
     const ts = this.ts
     const warned = new Set<string>()
+    const changedKeys = [...new Set(this.changes.map(it => it.key))]
     // the variable, or module.exports / exports.default, whose properties `expr` reads
     const variableOf = (expr: any): string | null => {
       let target = expr
@@ -506,12 +508,12 @@ class ConfigCodemod {
       }
       return this.isModuleExportsTarget(target) ? this.moduleExportsTargetName(target) : ts.isIdentifier(target) ? target.text : null
     }
+    const isAssignment = (n: any): boolean =>
+      ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment
     this.forEachDescendant(this.sf, node => {
       let warning: string | null = null
       if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
-        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+        isAssignment(node) &&
         (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left)) &&
         // `module.exports = …` exports the config
         !this.isModuleExportsTarget(node.left) &&
@@ -529,6 +531,32 @@ class ConfigCodemod {
       ) {
         const target = this.text.slice(this.start(node.arguments[0]), node.arguments[0].end)
         warning = `Object.assign(${target}, …) adds options to ${target} after the declaration, which migrate-schema does not read; check them for v26 options by hand.`
+      } else if (
+        (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+        // the outermost access of a chain (`config.files.push`, not `config.files`) that is not assigned to, which the branch above reports
+        !((ts.isPropertyAccessExpression(node.parent) || ts.isElementAccessExpression(node.parent)) && node.parent.expression === node) &&
+        !(isAssignment(node.parent) && node.parent.left === node) &&
+        names.has(variableOf(node) ?? "")
+      ) {
+        // the option path the chain reads, up to its first computed segment
+        const segments: string[] = []
+        for (
+          let target = node;
+          !this.isModuleExportsTarget(target) && (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target));
+          target = target.expression
+        ) {
+          const segment = ts.isPropertyAccessExpression(target) ? target.name.text : ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression.text : null
+          if (segment == null) {
+            segments.length = 0
+          } else {
+            segments.unshift(segment)
+          }
+        }
+        const optionPath = segments.join(".")
+        const key = changedKeys.find(it => optionPath === it || optionPath.startsWith(`${it}.`))
+        if (key != null) {
+          warning = `${this.text.slice(this.start(node), node.end)} uses ${key}, which migrate-schema moved or removed; update it by hand.`
+        }
       }
       if (warning != null && !warned.has(warning)) {
         warned.add(warning)
@@ -1960,7 +1988,8 @@ class ConfigCodemod {
       if (key === "signAndEditExecutable") {
         if (isFalseProp(prop)) {
           this.warnings.push(
-            "win.signAndEditExecutable: false skipped both resource editing and signing. Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed."
+            "win.signAndEditExecutable: false skipped both resource editing and signing. Resource editing always runs and win.sign: false skips signing; no option skips resource editing — apply resources manually if needed. " +
+              "See https://www.electron.build/docs/migration/v27-config-changes#winsignexecutable-winsignandeditexecutable-removed"
           )
         }
         this.changes.push({ key: "win.signAndEditExecutable", description: "removed win.signAndEditExecutable (resource editing always runs in v27)" })

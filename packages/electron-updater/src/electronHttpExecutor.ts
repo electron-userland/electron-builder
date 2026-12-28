@@ -102,7 +102,7 @@ export class ElectronHttpExecutor extends HttpExecutor<Electron.ClientRequest> {
     } catch {
       // neither loopback nor this machine
     }
-    // a host that is not loopback must not reach the user's machine through a redirect, whatever the scheme and allowInsecureFeed
+    // a redirect to this machine is followed only when every URL before it is on a loopback host, whatever the scheme and allowInsecureFeed
     if (options.redirectedFromNonLoopback === true && hostname != null && reachesThisMachine(hostname)) {
       throw newError(
         `electron-updater rejects the redirect to ${options.protocol ?? "http:"}//${host}, a loopback host, from a host that is not loopback: ` +
@@ -154,10 +154,9 @@ export class ElectronHttpExecutor extends HttpExecutor<Electron.ClientRequest> {
   }
 
   /**
-   * Electron's `net` requests never emit `socket`, so the timeout armed by the base class (a socket timeout) never starts and a
-   * stalled request would wait forever. An idle timer replaces it: restarted by every sign of progress (the response, a redirect,
-   * a body chunk), it aborts the request with "Request timed out" after `timeout` ms without any, until the response ends or
-   * the request fails or is aborted.
+   * Electron's `net` requests emit no `socket`, so the socket timeout of the base class does not apply to them. An idle timer does:
+   * restarted by every sign of progress (the response, a redirect, a body chunk), it aborts the request with "Request timed out" after
+   * `timeout` ms without any, until the response ends or the request fails or is aborted.
    */
   addErrorAndTimeoutHandlers(request: any, reject: (error: Error) => void, timeout = 60 * 1000): void {
     super.addErrorAndTimeoutHandlers(request, reject, timeout)
@@ -190,8 +189,7 @@ export class ElectronHttpExecutor extends HttpExecutor<Electron.ClientRequest> {
         reject(this.createMaxRedirectError())
         return
       }
-      // an event listener: a throw (from preparing the options, or from the handler, which sends the new request) would escape as an
-      // uncaught exception and the request would never settle
+      // an event listener: a throw (from preparing the options, or from the handler, which sends the new request) rejects the request
       try {
         const redirectOptions = HttpExecutor.prepareRedirectUrlOptions(redirectUrl, options, this.crossOriginHeaderPolicy)
         // net.request throws for another protocol, where Electron following the redirect itself fails the request

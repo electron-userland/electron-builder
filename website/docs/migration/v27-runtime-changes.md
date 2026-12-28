@@ -33,6 +33,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [Update manifests whose YAML aliases expand too far are rejected (electron-updater)](#update-manifest-yaml-aliases-are-limited) | Runtime error | None for the `latest*.yml` electron-builder writes. If a tool other than electron-builder writes or rewrites it with YAML aliases (`&name` / `*name`), e.g. a CI script that merges manifests with js-yaml `dump` without `noRefs`: write it without aliases (`noRefs: true`) or repeat the shared values inline. Bitbucket and Keygen report a manifest they cannot parse with `ERR_UPDATER_INVALID_UPDATE_INFO` (was `ERR_UPDATER_LATEST_VERSION_NOT_FOUND`) |
 | [An update manifest key that cannot be read fails the update check (electron-updater)](#unreadable-update-manifest-key) | Runtime error | None for the `app-update.yml` electron-builder writes. An `updateManifestPublicKey` in `app-update.yml` that is empty or not a string or list of strings, an `autoUpdater.updateManifestPublicKey` that is not a string or list of strings (a `Buffer`, a `KeyObject`), or an entry in either that is not an Ed25519 public key (a private key, a malformed key), even next to one that verifies the manifest, fails the update check with `ERR_UPDATER_INVALID_UPDATE_MANIFEST_PUBLIC_KEY`; an `app-update.yml` that cannot be read for a reason other than `ENOENT`, or that does not parse to a mapping, fails the check of an app whose feed comes from `setFeedURL` with `ERR_UPDATER_UPDATE_CONFIG_UNREADABLE`, which is also what a test suite that runs the updater outside Electron gets. An empty `autoUpdater.updateManifestPublicKey` counts as not set |
 | [macOS: no update is downloaded for an app on a read-only volume (electron-updater)](#macos-read-only-volume) | Runtime error | None. An app started from its disk image or from the Downloads folder never could install an update; `downloadUpdate` now rejects with `ERR_UPDATER_MAC_READ_ONLY_VOLUME` before the download instead of failing in Squirrel.Mac after it |
+| [`stagingPercentage` keeps fractions and is read with `Number()` (electron-updater)](#staging-percentage-strings) | Runtime warning (strings only) | Only for a `stagingPercentage` that is not a whole number: `12.5` is 12.5% (electron-updater 6: 12%), `""` and `false` reach no user and `true` 1% (electron-updater 6: every user), `"10%"` is 10% with a warning, and a list or a mapping offers the update to every user with a warning. Write it as a plain number |
 | [electron-updater 7 is an ES module](#electron-updater-esm) | Startup error, TS error | Only for an unbundled CommonJS main process on Electron 34.4 or earlier (`ERR_REQUIRE_ESM`): load it with `await import("electron-updater")`, bundle the main process, upgrade Electron to 34.5 or later, or keep electron-updater 6 with `"electronUpdaterCompatibility": ">=6"`. A CommonJS TypeScript main process compiles with `"module": "nodenext"` (TypeScript 5.8 or later) or `"commonjs"`, not `"node16"` |
 | [electron-updater has named exports only](#electron-updater-named-exports-only) | Fails at import, TS error | Replace `import electronUpdater from "electron-updater"` and `electronUpdater.autoUpdater` with `import { autoUpdater } from "electron-updater"` |
 | [`quitAndInstall` takes an options object (electron-updater)](#quitandinstall-takes-an-options-object) | TS error, runtime log | Replace positional args: `quitAndInstall(true, false)` → `quitAndInstall({ isSilent: true, isForceRunAfter: false })` |
@@ -42,7 +43,7 @@ What the installed app, its installer or its auto-updater does differently on yo
 | [`autoUpdater.channel` takes a channel name or `null` (electron-updater)](#autoupdater-channel-validated) | Runtime error | Assign a non-empty channel name, or `null` for the channel of the update configuration; `""` and `false` throw `ERR_UPDATER_INVALID_CHANNEL` |
 | [`BaseUpdater.quitAndInstallCalled` removed (electron-updater)](#baseupdaterquitandinstallcalled-is-removed) | TS error, runtime log | Custom updater subclasses only: remove the code that reads or sets it; a failed install can be retried as is |
 | [Custom updater subclasses: changed protected members (electron-updater)](#updater-subclass-protected-members) | TS error; silent for a `doInstall` or `runCommandWithSudoIfNeeded` override | Subclasses only: log with `this.log`; pass `this.resolveElevation()` to `runCommandWithSudoIfNeeded`; an NSIS, deb, rpm or pacman subclass that overrides `doInstall` overrides `doInstallAsync` too (deb, rpm, pacman: or `resolveInstallPlan`), and a deb, rpm or pacman subclass that overrides `runCommandWithSudoIfNeeded` overrides `runCommandWithSudoIfNeededAsync` too |
-| [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim) | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` instead of `null` / `string` |
+| [`verifyUpdateCodeSignature` renamed and returns a result object (electron-updater)](#verifyupdatecodesignature-renamed-to-verifyupdatefileauthenticodesignature) | Silent (shim); runtime log when `_verifyUpdateCodeSignature` is read; TS error or runtime log for a `_verifyUpdateCodeSignature` class field | `NsisUpdater.verifyUpdateCodeSignature` → `verifyUpdateFileAuthenticodeSignature`; return `{ response: "success" }` / `{ response: "failure", message }` (electron-updater 6: `null` / `string`) |
 | [macOS default entitlements tightened](#macos-default-entitlements-tightened) | Advisory, build log (info), partial warning | The bundled default grants only `allow-jit`; add `allow-unsigned-executable-memory` / `disable-library-validation` back in `build/entitlements.mac.plist` (and `.inherit.plist`) only if your app needs them |
 | [macOS: the ASAR integrity digest is embedded](#macos-asar-integrity-digest) | Warns (with `afterPack`) | With Electron 41+, the Electron Framework is patched and signed again ad hoc after `afterPack`; set `mac.asarIntegrityDigest: false` if you sign the app yourself in `afterPack`, change `app.asar` / `Info.plist` after it, or merge separately built x64 and arm64 apps with `@electron/universal` yourself |
 | [Mac App Store apps take `extendInfo`, `minimumSystemVersion`, `category` and `darkModeSupport` from `mas`](#mas-info-plist-options) | Warns | Only if you set these options in `mas` or `masDev`: the `mas` and `mas-dev` apps use them over the `mac` values (electron-builder 26 took the `mac` values, and `mas.extendInfo` only next to a `mac.extendInfo`). Remove them from `mas` / `masDev` to keep the `mac` values |
@@ -367,6 +368,14 @@ With `autoInstallEvent: "manual"`, `downloadUpdate()` and the `downloadPromise` 
 
 **Action:** none; such an install could not update before either. If your app shows update errors to the user, tell them to move the app out of the disk image or the Downloads folder (to `/Applications`, or to `~/Applications` for a user who is not an administrator) and start it from there. `autoUpdater.installAccess()` reports this state (`read-only-volume`) before an update check; see [apps the current user cannot replace](../features/auto-update.md#macos-install-access), which also covers apps installed by an MDM tool or an administrator.
 
+### `stagingPercentage` keeps fractions and is read with `Number()` {#staging-percentage-strings}
+
+**How you'll find out:** **Silent** at build time. On users' machines electron-updater logs a warning once per updater, with a link here, when it reads a string such as `"10%"` with `parseFloat`, and a warning when the value holds no percentage.
+
+electron-updater 6 read `stagingPercentage` from `latest*.yml` with `parseInt`: it dropped fractions (`12.5` was 12%), read `"10%"` as 10%, `"1e2"` as 1%, `"0x32"` as 0% and `[5]` as 5%, and offered the update to every user for `""`, `" "`, `true` and `false`. electron-updater 7 reads a number, boolean or string with `Number()`, and a string that `Number()` cannot read with `parseFloat`, as the percentage it starts with: `12.5` is 12.5%, `""`, `" "` and `false` are 0 (no user), `true` is 1%, `"1e2"` is 100%, `"0x32"` is 50%, and `"10%"` is 10%, with a warning. A string with no number in it, such as `"abc"`, a list or a mapping offers the update to every user, with a warning. electron-updater 7.0.0-alpha.8 to alpha.17 read the value with `Number()` alone, so a string such as `"10%"` offered the update to every user. A [signed manifest](../features/signed-update-manifests.md) cannot hold a string here.
+
+**Action:** write `stagingPercentage` as a plain number, such as `stagingPercentage: 10` or `stagingPercentage: 12.5`.
+
 ## electron-updater API {#electron-updater-api}
 
 ### electron-updater 7 is an ES module {#electron-updater-esm}
@@ -397,7 +406,7 @@ CommonJS code keeps `const { autoUpdater } = require("electron-updater")`, on th
 
 **How you'll find out:** **TypeScript error** on `autoUpdater` (typed `AppUpdater`). Plain JavaScript callers, and TypeScript code that calls it on an `NsisUpdater`, `MacUpdater` or Linux updater instance, get a **runtime warning** when they pass booleans.
 
-`AppUpdater.quitAndInstall` takes a single options object, `quitAndInstall({ isSilent, isForceRunAfter, waitUntilNextLaunch })`; electron-updater 6 took the positional booleans `quitAndInstall(isSilent?, isForceRunAfter?)`. TypeScript reports positional booleans on `autoUpdater` as a compile error. In plain JavaScript, and on an `NsisUpdater`, `MacUpdater` or Linux updater instance (whose signatures accept them until v28), `quitAndInstall(isSilent, isForceRunAfter)` is read as `{ isSilent, isForceRunAfter }` and logs a warning:
+`AppUpdater.quitAndInstall` takes a single options object, `quitAndInstall({ isSilent, isForceRunAfter, waitUntilNextLaunch })`; electron-updater 6 took the positional booleans `quitAndInstall(isSilent?, isForceRunAfter?)`. TypeScript reports positional booleans on `autoUpdater` as a compile error. In plain JavaScript, and on an `NsisUpdater`, `MacUpdater` or Linux updater instance (whose signatures accept them until electron-updater 8), `quitAndInstall(isSilent, isForceRunAfter)` is read as `{ isSilent, isForceRunAfter }` and logs a warning:
 
 ```ts
 // Before (v26)
@@ -415,7 +424,7 @@ The next launch installs an update deferred with `waitUntilNextLaunch` by itself
 
 **How you'll find out:** assigning `autoInstallOnAppQuit` **logs a runtime warning**; TypeScript marks it deprecated (no compile error). With the default `"onQuit"`, a quit caused by the OS session ending **logs a runtime warning** that the update is not installed.
 
-The `autoInstallOnAppQuit` boolean on `AppUpdater` is replaced by an enum, **`autoInstallEvent: "manual" | "onQuit" | "onNextLaunch"`** (default `"onQuit"`), as a boolean cannot represent the three states. Until v28 a deprecated `autoInstallOnAppQuit` accessor maps the boolean: assigning `true` sets `autoInstallEvent = "onQuit"` and `false` sets `"manual"`, with a warning, and reading it returns whether `autoInstallEvent` is `"onQuit"`.
+The `autoInstallOnAppQuit` boolean on `AppUpdater` is replaced by an enum, **`autoInstallEvent: "manual" | "onQuit" | "onNextLaunch"`** (default `"onQuit"`), as a boolean cannot represent the three states. Until electron-updater 8, a deprecated `autoInstallOnAppQuit` accessor maps the boolean: assigning `true` sets `autoInstallEvent = "onQuit"` and `false` sets `"manual"`, with a warning, and reading it returns whether `autoInstallEvent` is `"onQuit"`.
 
 | Before | After |
 |---|---|
@@ -431,11 +440,11 @@ autoUpdater.autoInstallOnAppQuit = false
 autoUpdater.autoInstallEvent = "manual"
 ```
 
-With the default `"onQuit"`, the update is installed when the app quits, except on a quit caused by the OS session ending. On Windows that is a shutdown, restart or log off that an app window receives as `session-end` (an app without windows is not covered); on Linux, a shutdown or restart that `powerMonitor` reports as `shutdown`. That quit logs a warning, and the update stays downloaded for the next quit; electron-updater 6 started the install on that quit too. If your users usually end the app by shutting down or logging off, set `autoInstallEvent = "onNextLaunch"`. macOS is not affected: Squirrel.Mac applies the update it staged. `"onNextLaunch"` defers the install to the next launch, so the OS cannot end the installer during session end, and is planned to become the default in v28 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
+With the default `"onQuit"`, the update is installed when the app quits, except on a quit caused by the OS session ending. On Windows that is a shutdown, restart or log off that an app window receives as `session-end` (an app without windows is not covered); on Linux, a shutdown or restart that `powerMonitor` reports as `shutdown`. That quit logs a warning, and the update stays downloaded for the next quit; electron-updater 6 started the install on that quit too. If your users usually end the app by shutting down or logging off, set `autoInstallEvent = "onNextLaunch"`: per-user NSIS and AppImage install the update at the next launch, and deb, rpm, pacman and per-machine NSIS keep it pending until the app calls `installPendingUpdateIfAvailable()`. macOS is not affected: Squirrel.Mac applies the update it staged. `"onNextLaunch"` defers the install to the next launch, so the OS cannot end the installer during session end, and is planned to become the default in electron-updater 8 — see [Install on Next Launch](../features/auto-update.md#install-on-next-launch-windowslinux).
 
 ### `downloadUpdate()` resolves with a `DownloadExecutorResult` object {#downloadupdate-resolves-with-a-downloadexecutorresult-object}
 
-**How you'll find out:** **TypeScript error.** Destructuring the result as an array **logs a runtime warning**, but `result[0]` is silently `undefined`.
+**How you'll find out:** **TypeScript error.** Plain JavaScript code that indexes (`files[0]`) or destructures the result as an array gets the files and a **runtime warning**, once per updater instance, until electron-updater 8.
 
 `AppUpdater.downloadUpdate()` — and `UpdateCheckResult.downloadPromise`, the same promise handed back by `checkForUpdates()` when `autoDownload` is enabled — resolves with a **`DownloadExecutorResult`** object (exported from `electron-updater`) that names both files; electron-updater 6 resolved with a positional `Array<string>`: `[updateFile]`, or `[updateFile, packageFile]` for NSIS *web* installers:
 
@@ -446,7 +455,7 @@ interface DownloadExecutorResult {
 }
 ```
 
-This is a **hard compile break in TypeScript**; plain JavaScript callers that index the result (`files[0]`) receive `undefined` and must update by hand:
+This is a **hard compile break in TypeScript**. In plain JavaScript, indexing (`files[0]`, `files[1]`) and array destructuring return the files in the order of the electron-updater 6 array until electron-updater 8 and log a warning; other array use does not work: `files.length` reads `undefined`, and array methods such as `files.forEach(...)` throw a `TypeError`. Update the call sites:
 
 ```ts
 // Before (v26 / electron-updater 6)
@@ -512,7 +521,7 @@ In plain JavaScript, `this._logger` reads the logger, `spawnSyncLog()` returns `
 
 ### `verifyUpdateCodeSignature` renamed to `verifyUpdateFileAuthenticodeSignature`
 
-**How you'll find out:** **Silent.** The old name keeps working through a deprecated shim until v28.
+**How you'll find out:** **Silent** for code that assigns the old names: they keep working through deprecated shims until electron-updater 8. Reading the protected `_verifyUpdateCodeSignature` logs a **runtime warning**, once per updater instance. A TypeScript subclass that redeclares `_verifyUpdateCodeSignature` as a class field gets a compile error (TS2610); a plain JavaScript one gets a **runtime warning**, once per updater instance.
 
 `NsisUpdater.verifyUpdateCodeSignature` is renamed to `verifyUpdateFileAuthenticodeSignature` and returns a result object; electron-updater 6 resolved `null` for success and a `string` for an error:
 
@@ -521,15 +530,18 @@ type VerifyUpdateFileResult = { response: "success" } | { response: "failure"; m
 ```
 
 ```ts
+import { autoUpdater, NsisUpdater } from "electron-updater"
+const updater = autoUpdater as NsisUpdater
+
 // Before (v6)
-autoUpdater.verifyUpdateCodeSignature = async (publisherNames, path) => (isValid ? null : "why it failed")
+updater.verifyUpdateCodeSignature = async (publisherNames, path) => (isValid ? null : "why it failed")
 
 // After (v7)
-autoUpdater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
+updater.verifyUpdateFileAuthenticodeSignature = async (publisherNames, path) =>
   isValid ? { response: "success" } : { response: "failure", message: "why it failed" }
 ```
 
-The old name is kept as a compatibility shim that translates in both directions, so code that uses it keeps working; it is deprecated and **will be removed in v28**. The same applies to the protected `_verifyUpdateCodeSignature` member, which is renamed to `_verifyUpdateFileAuthenticodeSignature` — a subclass that *assigns* the old name works through a deprecated accessor, but a subclass that *redeclares* it as a class field shadows that accessor and must be migrated.
+The old name is kept as a compatibility shim that translates in both directions, so code that uses it keeps working; it is deprecated and **will be removed in electron-updater 8**. The same applies to the protected `_verifyUpdateCodeSignature` member, renamed to `_verifyUpdateFileAuthenticodeSignature`: code that assigns it or reads it (for example to wrap the default verify function) keeps the electron-updater 6 contract (`null` when the file is verified, else the failure message) until electron-updater 8 (a read logs a warning once per updater instance), and a function assigned to it may also resolve the new result object. A subclass that *redeclares* it as a class field shadows that accessor, so the field is not called and a warning is logged once per updater instance. Migrate such a subclass: assign the function to `this._verifyUpdateCodeSignature` in its constructor in place of the field, or rename the field to `_verifyUpdateFileAuthenticodeSignature` and return the new result object.
 
 Additively, all updaters gain `AppUpdater.verifyUpdateFile` for app-defined verification of the downloaded file on every path that can lead to an install. See [Custom downloaded-file verification](../features/auto-update.md#custom-downloaded-file-verification).
 

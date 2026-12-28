@@ -796,7 +796,7 @@ describe("migrateConfig — win.sign unification", () => {
   test("warns when win.signAndEditExecutable is false (no equivalent in v27)", () => {
     const result = migrateConfig({ win: { signAndEditExecutable: false } })
     expect(result.migrated.win.signAndEditExecutable).toBeUndefined()
-    expect(result.warnings.some(w => w.includes("signAndEditExecutable"))).toBe(true)
+    expect(result.warnings.some(w => w.includes("signAndEditExecutable") && w.endsWith("v27-config-changes#winsignexecutable-winsignandeditexecutable-removed"))).toBe(true)
   })
 
   test("warns when both azureSignOptions and signtoolOptions are present", () => {
