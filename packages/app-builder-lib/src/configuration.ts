@@ -794,7 +794,7 @@ export interface ToolsetConfig {
    * Available versions:
    * | Version | WiX version | Notes |
    * |---------|-------------|-------|
-   * | `"0.0.0"` | 4.0.0.5512 (preview) | Legacy bundle (pre-v27). An `arm64` app is packaged in an `x64` MSI, because this toolset has no `arm64` |
+   * | `"0.0.0"` | 4.0.0.5512 (preview) | Legacy bundle (pre-v27). Has no `arm64`: an `arm64` `msi` or `msiWrapped` build fails (https://www.electron.build/docs/migration/v27-build-changes#msi-arm64-requires-wix-3) |
    * | `"2.0.0"` | 3.14.1 | Builds a native `arm64` MSI for `arm64` |
    *
    * The `.wxs` project uses the WiX 3 schema with `"2.0.0"`: an `msiProjectCreated` hook that inserts elements of a WiX 4
@@ -1126,8 +1126,8 @@ export interface Hooks {
    * Called after the WiX MSI project XML has been written to a temporary directory but before
    * `candle.exe` / `light.exe` compile it into a `.msi` package.
    *
-   * The hook receives the path to the project directory as a string. Use it to patch the generated
-   * `.wxs` files for customizations not exposed through electron-builder's options.
+   * The hook receives the path to the generated `.wxs` project file as a string. Use it to patch
+   * the file for customizations not exposed through electron-builder's options.
    */
   readonly msiProjectCreated?: Hook<string, void> | string | null
 

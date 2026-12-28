@@ -23,7 +23,7 @@ export function publisherNameDnNote(publisherNames: ReadonlyArray<unknown>): str
   }
   const names = invalid.map(it => (typeof it === "string" ? `"${it}"` : `(${typeof it})`)).join(", ")
   return (
-    `electron-updater 7 (electron-builder v27) matches a publisherName only when it is in distinguished name (DN) format, ` +
+    `A publisherName matches the signer of an update only when it is in distinguished name (DN) format, ` +
     `e.g. "CN=My Company, O=My Company, C=US": publisherName ${names} can never match the signer of an update. ` +
     `Build the app with electron-builder v27, which writes such a DN to app-update.yml, or set the publisherName of dev-app-update.yml (or the updateConfigPath file) to the certificate subject. ${PUBLISHER_NAME_DN_DOCS}`
   )
@@ -132,8 +132,8 @@ export interface CatalogSignatureUpdateContext {
  */
 export function catalogSignatureRejectedReason(): string {
   return (
-    "Windows reports the signer of a Windows security catalog for the update file instead of a signature embedded in it, which electron-updater 7 (electron-builder v27) " +
-    "does not accept by default. If your update installers are catalog-signed on purpose, set autoUpdater.allowCatalogSignature = true (or build with " +
+    "Windows reports the signer of a Windows security catalog for the update file, not a signature embedded in it, and such a signature is not accepted by default. " +
+    "If your update installers are catalog-signed on purpose, set autoUpdater.allowCatalogSignature = true (or build with " +
     "win.allowCatalogSignature and signed update manifests) to accept a catalog signature " +
     `whose signer matches publisherName (${SIGNATURE_UNVERIFIABLE_DOCS}). `
   )
@@ -211,7 +211,7 @@ function cannotVerify(reason: string, options: { cause?: unknown; isPowerShellPr
   const hint = options.isPowerShellProblem === false ? "" : ` ${CUSTOM_VERIFIER_HINT}`
   const error = newError(
     `Cannot verify the Authenticode signature of the update, so it is not installed: ${reason}.${hint} ` +
-      `electron-updater 7 (electron-builder v27) installs an update only when its signature is verified: ${SIGNATURE_UNVERIFIABLE_DOCS}`,
+      `An update is installed only when its signature is verified: ${SIGNATURE_UNVERIFIABLE_DOCS}`,
     "ERR_UPDATER_SIGNATURE_UNVERIFIABLE"
   )
   if (options.cause !== undefined) {

@@ -72,10 +72,19 @@ export function resolveWixVersion(wix: Exclude<ToolsetConfig["wix"], object> | N
   return resolveToolsetVersion(wix, WIX_LATEST)
 }
 
+/** The `.wxs` dialect of the bundle that `toolsets.wix` selects: only the legacy `"0.0.0"` bundle is the WiX 4 preview. */
+export function getWixSchema(wix: ToolsetConfig["wix"] | Nullish): WixSchema {
+  if (typeof wix === "object" && wix != null) {
+    return "v3"
+  }
+  return resolveWixVersion(wix) === "0.0.0" ? "v4-preview" : "v3"
+}
+
 export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourcesDir: string): Promise<WixToolset> {
+  const schema = getWixSchema(wix)
   if (typeof wix === "object" && wix != null) {
     // a custom bundle must mirror the WiX v3 layout (candle.exe, light.exe and the extensions at its root)
-    return { path: await getCustomToolsetPath(wix, resourcesDir), schema: "v3" }
+    return { path: await getCustomToolsetPath(wix, resourcesDir), schema }
   }
   const resolved = resolveWixVersion(wix)
   if (resolved === "0.0.0") {
@@ -86,7 +95,7 @@ export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourc
       filenameWithExt: file,
       checksums: { [file]: wixChecksums["0.0.0"][file] },
     })
-    return { path: toolsetPath, schema: "v4-preview" }
+    return { path: toolsetPath, schema }
   }
   const file = "wix-3.14.1.tar.gz"
   const toolsetPath = await downloadBuilderToolset({
@@ -94,15 +103,23 @@ export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourc
     filenameWithExt: file,
     checksums: { [file]: wixChecksums[resolved][file] },
   })
-  return { path: toolsetPath, schema: "v3" }
+  return { path: toolsetPath, schema }
 }
 
 /**
- * The architecture an MSI is built for: arm64 needs a toolset that supports it, otherwise it falls back to x64 (the
- * x64 package then runs on Windows on Arm under emulation).
+ * Fails an arm64 MSI build with a toolset that has no arm64: the legacy WiX 4 preview bundle (`toolsets.wix: "0.0.0"`)
+ * cannot build an arm64 MSI.
  */
-export function getWixArch(arch: Arch, schema: WixSchema): Arch {
-  return arch === Arch.arm64 && schema !== "v3" ? Arch.x64 : arch
+export function assertWixSupportsArch(arch: Arch, schema: WixSchema): void {
+  if (arch !== Arch.arm64 || schema === "v3") {
+    return
+  }
+  throw new InvalidConfigurationError(
+    `electron-builder 27 fails an arm64 MSI build with toolsets.wix "0.0.0": the legacy WiX 4.0.0.5512 preview bundle has no arm64 support ` +
+      `(electron-builder 26 packaged the arm64 app in an x64 MSI). ` +
+      `Remove the toolsets.wix pin or set it to "latest" to build a native arm64 MSI with the WiX 3.14.1 toolset, or build the msi target for x64 only. ` +
+      `See ${BUILD_CHANGES_URL}#msi-arm64-requires-wix-3`
+  )
 }
 
 /** The value of `candle -arch` for `wixArch`. */

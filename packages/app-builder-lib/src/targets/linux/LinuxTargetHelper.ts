@@ -7,6 +7,7 @@ import * as semver from "semver"
 import { CompressionLevel } from "../../core.js"
 import { LinuxPackager } from "../../linuxPackager.js"
 import { CommonLinuxOptions } from "../../options/linuxOptions.js"
+import { clonePlainObjects } from "../../platformPackager.js"
 import { SnapCore } from "./snap/SnapTarget.js"
 import { SnapCore24 } from "./snap/core24.js"
 import { SnapCoreCustom } from "./snap/coreCustom.js"
@@ -118,7 +119,9 @@ export class LinuxTargetHelper {
     // duplicate them under core24/core18/etc. Per-core options always win for conflicts.
     // linux.compression is a CompressionLevel ("store"/"normal"/"maximum"); snap compression is an
     // algorithm ("xz"/"lzo"). Map the level to the nearest algorithm; per-core options override.
-    const { compression: linuxCompression, ...linuxOptions } = this.packager.platformOptions
+    // The per-core options are merged into a copy of the linux options, so they don't change `linux.publish` or `linux.desktop`
+    // for the other Linux targets.
+    const { compression: linuxCompression, ...linuxOptions } = clonePlainObjects(this.packager.platformOptions)
     const snapLinuxOptions = { ...linuxOptions, compression: mapLinuxCompressionToSnap(linuxCompression) }
 
     if (snapcraft != null) {

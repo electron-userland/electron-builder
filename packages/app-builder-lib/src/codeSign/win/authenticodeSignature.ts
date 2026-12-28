@@ -83,6 +83,11 @@ export function authenticodeSignatureProblem(signer: AuthenticodeSignerInfo): st
 
 // ─── Windows: Get-AuthenticodeSignature ──────────────────────────────────────
 
+// How long reading a signature may take before the build fails. It usually takes a few seconds, but on a build machine busy with other
+// builds (CI runners building several installers at once) starting Windows PowerShell and reading the signature took over 60 s, and a
+// timeout fails the build.
+const AUTHENTICODE_READ_TIMEOUT_MS = 3 * 60 * 1000
+
 /**
  * Reads the signer with `Get-AuthenticodeSignature`, with the helpers electron-updater verifies downloaded updates
  * with (builder-util-runtime: the same PowerShell invocation and JSON parsing), so the build sees exactly what the
@@ -95,12 +100,16 @@ export function readAuthenticodeSignerWithPowerShell(file: string): Promise<Auth
     try {
       // a busy build machine may still be preparing the PowerShell modules on first use, and a timeout here fails the build
       // like every PowerShell the build starts: from toolsets.executables, or its default location when that has none
-      const [powershell, args, options] = prepareAuthenticodeSignatureExec(file, 60 * 1000, Executables.resolve("powershell"))
+      const [powershell, args, options] = prepareAuthenticodeSignatureExec(file, AUTHENTICODE_READ_TIMEOUT_MS, Executables.resolve("powershell"))
       execFile(powershell, args, { ...options, env: withoutInheritedCredentials(options.env ?? {}) }, (error, stdout, stderr) => {
         if (error != null) {
           const stderrText = String(stderr ?? "").trim()
           // the message of a non-zero exit is "Command failed: <the whole command line, the encoded script included>\n<stderr>"
-          const failure = error.killed ? "did not finish within 60s" : typeof error.code === "number" ? `exited with code ${error.code}` : error.message
+          const failure = error.killed
+            ? `did not finish within ${AUTHENTICODE_READ_TIMEOUT_MS / 1000}s`
+            : typeof error.code === "number"
+              ? `exited with code ${error.code}`
+              : error.message
           resolve({ type: "unreadable", reason: `Get-AuthenticodeSignature failed: ${failure}${stderrText.length > 0 ? `\n${stderrText}` : ""}` })
           return
         }

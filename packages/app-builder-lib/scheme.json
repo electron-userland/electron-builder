@@ -479,7 +479,7 @@
     },
     "AsarStableLayoutOptions": {
       "additionalProperties": false,
-      "description": "`asar.stableLayout`: lay `app.asar` out like the previous release's archive.\n\nBy default every file is packed right after the one before it, so adding, removing or growing one file\nshifts the offset of every later file and the asar header changes all over: a differential update then\nre-downloads most of the header even though the content blocks of the moved files are still found. With a\nstable layout a file that still fits its previous slot (its size plus the padding up to the next file) keeps its\noffset; a new file, or one that outgrew its slot, goes into a freed slot it fits or after the previous content, so\nit never shifts another file. Files are matched by path. When the unused space before the last kept file (freed\nslots, and slack left in a slot by a file that shrank) exceeds 10 % of the packed bytes the archive is laid out\nafresh (one update then pays for the whole header). Space after the last kept file is reused for appended files, so\ngrowing, shrinking or removing the last file does not count.\n\nEvery packed file starts at a multiple of `asar.contentAlignment` when that is set: a file only keeps an offset that\nis a multiple of it, so changing the alignment (or adopting it with a previous archive packed without it) moves\nevery misaligned file once, or lays the archive out afresh when that leaves too much unused.\n\nFile sizes, the header's entry order and per-file integrity are unchanged, and Electron's asar integrity is computed\nfrom the result. The layout is applied when electron-builder packs `app.asar`, so — like `contentAlignment` — it is\nlost when the archive is rebuilt afterwards (macOS universal builds with `mac.universal.mergeASARs`, `--prepackaged`).\nFiles that keep their offset ignore `asar.ordering`; it still orders the files that are placed afresh.\n\nMeasured with the v3 block map on a synthetic 25 MB asar with 1,962 files (`test/src/asarLayoutBenchTest.ts`): adding\n4 files cost 544 KB of differential download with the default layout and 27 KB with a stable layout plus\n`contentAlignment: 512`; over 10 releases that each grow, add, remove and edit a few files the mean update went\nfrom 567 KB to 84 KB, for 2.3 % more asar size (almost all of it the alignment).",
+      "description": "`asar.stableLayout`: lay `app.asar` out like the previous release's archive.\n\nBy default every file is packed right after the one before it, so adding, removing or growing one file\nshifts the offset of every later file and the asar header changes all over: a differential update then\nre-downloads most of the header even though the content blocks of the moved files are still found. With a\nstable layout a file that still fits its previous slot (its size plus the padding up to the next file) keeps its\noffset; a new file, or one that outgrew its slot, goes into a freed slot it fits or after the previous content, so\nit never shifts another file. Files are matched by path. When the unused space before the last kept file (freed\nslots, and slack left in a slot by a file that shrank) exceeds 10 % of the packed bytes the archive is laid out\nafresh (one update then pays for the whole header). Space after the last kept file is reused for appended files, so\ngrowing, shrinking or removing the last file does not count.\n\nEvery packed file starts at a multiple of `asar.contentAlignment` when that is set: a file only keeps an offset that\nis a multiple of it, so changing the alignment (or adopting it with a previous archive packed without it) moves\nevery misaligned file once, or lays the archive out afresh when that leaves too much unused.\n\nFile sizes, the header's entry order and per-file integrity are unchanged, and Electron's asar integrity is computed\nfrom the result. The layout is applied when electron-builder packs `app.asar`, so — like `contentAlignment` — it is\nlost when the archive is rebuilt afterwards (macOS universal builds with `mac.universal.mergeASARs`, `--prepackaged`).\nFiles that keep their offset ignore `asar.ordering`; it still orders the files that are placed afresh.\n\nMeasured with the v3 block map on a synthetic 25 MB asar with 1,962 files (`test/src/asarLayoutBenchTest.ts`): adding\n4 files cost 550 KB of differential download with the default layout and 36 KB with a stable layout plus\n`contentAlignment: 512`; over 10 releases that each grow, add, remove and edit a few files the mean update went\nfrom 572 KB to 90 KB, for 2.3 % more asar size (almost all of it the alignment).",
       "properties": {
         "growthMargin": {
           "default": 0,
@@ -513,7 +513,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -638,7 +638,7 @@
       "properties": {
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2279,7 +2279,7 @@
           "type": "boolean"
         },
         "enableEmbeddedAsarIntegrityValidation": {
-          "description": "Enables ASAR integrity validation — Electron verifies the embedded SHA-256 hash of\n`app.asar` before loading it.\n\nPlatform support:\n- macOS: Electron ≥ 16.0.0\n- Windows: Electron ≥ 30.0.0\n\nFor this fuse to be meaningful, `asar.disableIntegrity` must **not** be\n`true` (otherwise the hash is not embedded).\n\nOn macOS with Electron ≥ 41, electron-builder also embeds a digest of the `Info.plist` hashes\ninto the Electron Framework (see `mac.asarIntegrityDigest`), so they cannot be changed to match\na modified `app.asar` either.",
+          "description": "Enables ASAR integrity validation — Electron verifies the embedded SHA-256 hash of\n`app.asar` before loading it.\n\nPlatform support:\n- macOS: Electron ≥ 16.0.0\n- Windows: Electron ≥ 30.0.0\n\nFor this fuse to be meaningful, `asar.disableIntegrity` must **not** be\n`true` (otherwise the hash is not embedded).\n\nOn macOS with Electron ≥ 41, electron-builder also embeds a digest of the `Info.plist` hashes\ninto the Electron Framework (see `mac.asarIntegrityDigest`), and with this fuse Electron refuses to start\nan app whose `Info.plist` hashes do not match the digest.",
           "type": "boolean"
         },
         "enableNodeCliInspectArguments": {
@@ -2331,7 +2331,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2443,7 +2443,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2612,7 +2612,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2763,7 +2763,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -2969,7 +2969,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -3468,7 +3468,7 @@
         },
         "asarIntegrityDigest": {
           "default": true,
-          "description": "Whether to embed the [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) digest into the Electron Framework binary.\n\nThe digest covers the `ElectronAsarIntegrity` entries of `Info.plist`, so with the `enableEmbeddedAsarIntegrityValidation` fuse (see `electronFuses`) the app refuses to launch if those entries are changed, for example to match a modified `app.asar`. Embedding the digest modifies the Electron Framework, which is then signed again ad hoc; code signing the app replaces that signature.\n\nApplies only when:\n- Electron is 41 or later\n- the build runs on macOS (`codesign` signs the modified framework again)\n- `asar` is enabled and `asar.disableIntegrity` is not `true`\n\nSet to `false` if you change `app.asar` or `Info.plist` after the `afterPack` hook, sign the app yourself in `afterPack`, or merge separately built `x64` and `arm64` apps with `@electron/universal` yourself (build the `universal` arch instead).",
+          "description": "Whether to embed the [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) digest into the Electron Framework binary.\n\nThe digest covers the `ElectronAsarIntegrity` entries of `Info.plist`: with the `enableEmbeddedAsarIntegrityValidation` fuse (see `electronFuses`), Electron refuses to start an app whose entries do not match it. Embedding the digest modifies the Electron Framework, which is then signed again ad hoc; code signing the app replaces that signature.\n\nApplies only when:\n- Electron is 41 or later\n- the build runs on macOS (`codesign` signs the modified framework again)\n- `asar` is enabled and `asar.disableIntegrity` is not `true`\n\nSet to `false` if you change `app.asar` or `Info.plist` after the `afterPack` hook, sign the app yourself in `afterPack`, or merge separately built `x64` and `arm64` apps with `@electron/universal` yourself (build the `universal` arch instead).",
           "type": "boolean"
         },
         "bundleShortVersion": {
@@ -3563,7 +3563,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -3899,7 +3899,7 @@
         },
         "asarIntegrityDigest": {
           "default": true,
-          "description": "Whether to embed the [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) digest into the Electron Framework binary.\n\nThe digest covers the `ElectronAsarIntegrity` entries of `Info.plist`, so with the `enableEmbeddedAsarIntegrityValidation` fuse (see `electronFuses`) the app refuses to launch if those entries are changed, for example to match a modified `app.asar`. Embedding the digest modifies the Electron Framework, which is then signed again ad hoc; code signing the app replaces that signature.\n\nApplies only when:\n- Electron is 41 or later\n- the build runs on macOS (`codesign` signs the modified framework again)\n- `asar` is enabled and `asar.disableIntegrity` is not `true`\n\nSet to `false` if you change `app.asar` or `Info.plist` after the `afterPack` hook, sign the app yourself in `afterPack`, or merge separately built `x64` and `arm64` apps with `@electron/universal` yourself (build the `universal` arch instead).",
+          "description": "Whether to embed the [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) digest into the Electron Framework binary.\n\nThe digest covers the `ElectronAsarIntegrity` entries of `Info.plist`: with the `enableEmbeddedAsarIntegrityValidation` fuse (see `electronFuses`), Electron refuses to start an app whose entries do not match it. Embedding the digest modifies the Electron Framework, which is then signed again ad hoc; code signing the app replaces that signature.\n\nApplies only when:\n- Electron is 41 or later\n- the build runs on macOS (`codesign` signs the modified framework again)\n- `asar` is enabled and `asar.disableIntegrity` is not `true`\n\nSet to `false` if you change `app.asar` or `Info.plist` after the `afterPack` hook, sign the app yourself in `afterPack`, or merge separately built `x64` and `arm64` apps with `@electron/universal` yourself (build the `universal` arch instead).",
           "type": "boolean"
         },
         "bundleShortVersion": {
@@ -3994,7 +3994,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -6754,7 +6754,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -7367,7 +7367,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -8059,7 +8059,7 @@
               "type": "null"
             }
           ],
-          "description": "Environment variables injected into the snap's runtime environment (the app's `environment` in the snap YAML).\nMerged over the electron-builder defaults `PATH` (the snap's `bin`/`sbin` directories, then `$PATH`) and\n`SNAP_DESKTOP_RUNTIME` (`$SNAP/gnome-platform`); user-supplied values take precedence.\n`DISABLE_WAYLAND=1` is always added when native Wayland is disabled (see `allowNativeWayland`).\n\nThe snap's library path goes into the snap YAML as `ELECTRON_BUILDER_SNAP_LD_LIBRARY_PATH`, not `LD_LIBRARY_PATH`\n(snapd expands it as usual), and the snap's `command.sh` launcher exports it as `LD_LIBRARY_PATH` without empty\nentries, such as the one an unset `$SNAP_LIBRARY_PATH` or `$LD_LIBRARY_PATH` reference leaves, because the dynamic\nlinker searches the current directory for an empty entry. By default the library path is `$SNAP_LIBRARY_PATH`, the\nsnap's library directories, the caller's `$LD_LIBRARY_PATH`, then the snap's library directories again.\nSetting `LD_LIBRARY_PATH` here replaces that default library path, so include every directory the app needs.\n\nIgnored with `confinement: \"classic\"`, where no environment is written and the launcher does not set `LD_LIBRARY_PATH`."
+          "description": "Environment variables injected into the snap's runtime environment (the app's `environment` in the snap YAML).\nMerged over the electron-builder defaults `PATH` (the snap's `bin`/`sbin` directories, then `$PATH`) and\n`SNAP_DESKTOP_RUNTIME` (`$SNAP/gnome-platform`); user-supplied values take precedence.\n`DISABLE_WAYLAND=1` is always added when native Wayland is disabled (see `allowNativeWayland`).\n\nThe snap's library path goes into the snap YAML as `ELECTRON_BUILDER_SNAP_LD_LIBRARY_PATH`, not `LD_LIBRARY_PATH`\n(snapd expands it as usual), and the snap's `command.sh` launcher exports it as `LD_LIBRARY_PATH` without empty\nentries, such as the one an unset `$SNAP_LIBRARY_PATH` or `$LD_LIBRARY_PATH` reference leaves.\nBy default the library path is `$SNAP_LIBRARY_PATH`, the snap's library directories, the caller's `$LD_LIBRARY_PATH`,\nthen the snap's library directories again.\nSetting `LD_LIBRARY_PATH` here replaces that default library path, so include every directory the app needs.\n\nIgnored with `confinement: \"classic\"`, where no environment is written and the launcher does not set `LD_LIBRARY_PATH`."
         },
         "executableArgs": {
           "anyOf": [
@@ -8286,7 +8286,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -8787,7 +8787,7 @@
         },
         "maxUpdateInfoSize": {
           "default": 10485760,
-          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything\nverifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses\n(release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`\noverrides it at runtime. A positive integer, or `0` for no limit.",
+          "description": "The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with\n`ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written\ninto `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`\nfor no limit.",
           "type": [
             "null",
             "number"
@@ -9214,7 +9214,7 @@
             }
           ],
           "default": "latest",
-          "description": "Version of the WiX Toolset bundle used to build `msi` and `msiWrapped` installers.\n\nThe bundle ships **`candle.exe`** and **`light.exe`** (compile and link the generated `.wxs` project) and the WiX\nextensions (`WixUIExtension` for assisted installers). On macOS and Linux they run under Wine with wine-mono.\n\nAvailable versions:\n| Version | WiX version | Notes |\n|---------|-------------|-------|\n| `\"0.0.0\"` | 4.0.0.5512 (preview) | Legacy bundle (pre-v27). An `arm64` app is packaged in an `x64` MSI, because this toolset has no `arm64` |\n| `\"2.0.0\"` | 3.14.1 | Builds a native `arm64` MSI for `arm64` |\n\nThe `.wxs` project uses the WiX 3 schema with `\"2.0.0\"`: an `msiProjectCreated` hook that inserts elements of a WiX 4\nextension namespace must use the WiX 3 one (for example `http://schemas.microsoft.com/wix/UtilExtension`), or pin `\"0.0.0\"`.\n\nA custom bundle (a {@link ToolsetCustom} object) must have the WiX v3 layout: `candle.exe`, `light.exe` and the\nextensions at its root.\n\nReleases: https://github.com/electron-userland/electron-builder-binaries/blob/master/packages/wix/CHANGELOG.md"
+          "description": "Version of the WiX Toolset bundle used to build `msi` and `msiWrapped` installers.\n\nThe bundle ships **`candle.exe`** and **`light.exe`** (compile and link the generated `.wxs` project) and the WiX\nextensions (`WixUIExtension` for assisted installers). On macOS and Linux they run under Wine with wine-mono.\n\nAvailable versions:\n| Version | WiX version | Notes |\n|---------|-------------|-------|\n| `\"0.0.0\"` | 4.0.0.5512 (preview) | Legacy bundle (pre-v27). Has no `arm64`: an `arm64` `msi` or `msiWrapped` build fails (https://www.electron.build/docs/migration/v27-build-changes#msi-arm64-requires-wix-3) |\n| `\"2.0.0\"` | 3.14.1 | Builds a native `arm64` MSI for `arm64` |\n\nThe `.wxs` project uses the WiX 3 schema with `\"2.0.0\"`: an `msiProjectCreated` hook that inserts elements of a WiX 4\nextension namespace must use the WiX 3 one (for example `http://schemas.microsoft.com/wix/UtilExtension`), or pin `\"0.0.0\"`.\n\nA custom bundle (a {@link ToolsetCustom} object) must have the WiX v3 layout: `candle.exe`, `light.exe` and the\nextensions at its root.\n\nReleases: https://github.com/electron-userland/electron-builder-binaries/blob/master/packages/wix/CHANGELOG.md"
         }
       },
       "type": "object"
@@ -9306,13 +9306,43 @@
       },
       "type": "object"
     },
+    "WindowsAzureCredentialType": {
+      "description": "A credential type of the Azure.Identity `DefaultAzureCredential` chain, named as Azure Trusted Signing's `ExcludeCredentials` names it.",
+      "enum": [
+        "AzureCliCredential",
+        "AzureDeveloperCliCredential",
+        "AzurePowerShellCredential",
+        "EnvironmentCredential",
+        "InteractiveBrowserCredential",
+        "ManagedIdentityCredential",
+        "SharedTokenCacheCredential",
+        "VisualStudioCodeCredential",
+        "VisualStudioCredential",
+        "WorkloadIdentityCredential"
+      ],
+      "type": "string"
+    },
     "WindowsAzureSigningConfig": {
       "additionalProperties": false,
       "description": "The `signtool /dlib` Azure Trusted Signing integration was introduced in `toolsets.winCodeSign: 1.3.0`.\nThe legacy PowerShell integration is deprecated, but leverages the same underlying Azure APIs, so both interfaces share the same config shape.",
       "properties": {
         "additionalMetadata": {
           "$ref": "#/definitions/Record<string,string>",
-          "description": "Additional fields to include verbatim in the `metadata.json` file passed to\n`Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options\nnot covered by the typed fields above (e.g. `ExcludeCredentials`, `CorrelationId`)."
+          "description": "Additional fields to include verbatim in the `metadata.json` file passed to\n`Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options\nnot covered by the typed fields above (e.g. `CorrelationId`)."
+        },
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/WindowsAzureCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The Azure.Identity credential types Azure Trusted Signing may authenticate with, e.g.\n`[\"EnvironmentCredential\"]` for the `AZURE_*` environment variables. Every other type of the\n`DefaultAzureCredential` chain is excluded. Required unless `additionalMetadata` sets\n`ExcludeCredentials`, which it cannot be combined with; when neither is set the build fails.\nA later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the\nlist of an earlier one.\n\nSee [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials)."
         },
         "certificateProfileName": {
           "description": "The name of the Trusted Signing Certificate Profile to sign with, as created in your Azure\nCode Signing Account. Maps to the DLib metadata field `CertificateProfileName`.",
@@ -9452,7 +9482,7 @@
         },
         "electronUpdaterCompatibility": {
           "default": ">=7",
-          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+          "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.",
           "type": [
             "null",
             "string"
@@ -9662,7 +9692,7 @@
             }
           ],
           "default": "nsis",
-          "description": "The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msi-wrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.\nAppX and MSIX packages can be built on Windows 10 or Windows Server 2012 R2 (version 6.3+) or later, and on macOS via Parallels Desktop.\n\nTo use Squirrel.Windows please install `electron-builder-squirrel-windows` dependency."
+          "description": "The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msiWrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.\nAppX and MSIX packages can be built on Windows 10 or Windows Server 2012 R2 (version 6.3+) or later, and on macOS via Parallels Desktop.\n\nTo use Squirrel.Windows please install `electron-builder-squirrel-windows` dependency."
         },
         "updateManifest": {
           "anyOf": [
@@ -9680,7 +9710,7 @@
         },
         "verifyUpdateCodeSignature": {
           "default": true,
-          "description": "Whether the NSIS auto-updater should verify the Authenticode signature of a downloaded update\nbefore installing it. The verification itself runs in your app, via electron-updater.\n\nWhen enabled (the default), the resolved [publisher name](#publisherName) is embedded into\n`app-update.yml` at build time. At update time electron-updater inspects the certificate that\nsigned the downloaded installer and compares its subject (Distinguished Name) against that\npublisher name, refusing to install on a mismatch or when the signature cannot be verified.\nThis prevents a tampered or maliciously substituted update from being installed.\n\nWhile enabled, electron-builder also checks at build time that the signed NSIS installer (or\nnsis-web stub) is signed by a certificate matching that publisher name, using the same matching\nrules, and fails the build otherwise.\n\nSince v27 a build that writes `app-update.yml` (an `nsis`, `nsis-web` or `electronUpdaterAware`\n`appx` target with a publish configuration) fails while this is enabled and no publisher name\nresolves (`sign: false` / `null`, no certificate, `publisherName: null`): electron-updater 7\nrejects every update of an app whose `app-update.yml` has no publisher name. Sign the build, set\n[publisherName](#publisherName), or set this to `false`.\n\nSet to `false` to skip verification explicitly — the publisher name is then **not** embedded, and\n`app-update.yml` carries `verifyUpdateCodeSignature: false` instead, which tells electron-updater\nto install updates without verifying their signature. This is the only opt-out.\nDisable this only if your updates are not Authenticode-signed.",
+          "description": "Whether the NSIS auto-updater should verify the Authenticode signature of a downloaded update\nbefore installing it. The verification itself runs in your app, via electron-updater.\n\nWhen enabled (the default), the resolved [publisher name](#publisherName) is embedded into\n`app-update.yml` at build time. At update time electron-updater inspects the certificate that\nsigned the downloaded installer and compares its subject (Distinguished Name) against that\npublisher name, refusing to install on a mismatch or when the signature cannot be verified.\nThis prevents a tampered or maliciously substituted update from being installed.\n\nWhile enabled, electron-builder also checks at build time that the signed NSIS installer (or\nnsis-web stub) is signed by a certificate matching that publisher name, using the same matching\nrules, and fails the build otherwise.\n\nA build that writes `app-update.yml` (an `nsis`, `nsis-web` or `electronUpdaterAware`\n`appx` target with a publish configuration) fails while this is enabled and no publisher name\nresolves (`sign: false` / `null`, no certificate, `publisherName: null`): electron-updater\nrejects every update of an app whose `app-update.yml` has no publisher name. Sign the build, set\n[publisherName](#publisherName), or set this to `false`.\n\nSet to `false` to skip verification explicitly — the publisher name is then **not** embedded, and\n`app-update.yml` carries `verifyUpdateCodeSignature: false` instead, which tells electron-updater\nto install updates without verifying their signature. This is the only opt-out.\nDisable this only if your updates are not Authenticode-signed.",
           "type": "boolean"
         }
       },
@@ -9722,7 +9752,7 @@
           "type": "string"
         },
         "keyContainer": {
-          "description": "The key container name within the CSP. Maps to signtool's `/kc` flag.\n\nExample for Google Cloud KMS:\n`\"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1\"`",
+          "description": "The key container name within the CSP. Maps to signtool's `/kc` flag.\n\nExample for Google Cloud KMS:\n`\"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1\"`\n\nSet it from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file.\nelectron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.",
           "type": "string"
         },
         "publisherName": {
@@ -9740,7 +9770,7 @@
               ]
             }
           ],
-          "description": "The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code\nsigning certificate's subject, written with the attribute names Windows uses (e.g.\n`CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;\nattributes you leave out are not compared. A bare name (`My Company`) fails the build since v27,\nbecause electron-updater 7 never matches it — see\n[the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).\nMay be a single string or an array — an array is useful when rotating certificates, so updates\nsigned by either the old or the new certificate still verify.\n\nThis value is not a `signtool` argument; it is consumed in two places:\n- **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is\n  enabled, it is written into `app-update.yml` and electron-updater checks it against the\n  certificate that signed each downloaded update.\n- **AppX / MSIX identity** — the package `Publisher` attribute must equal the certificate\n  subject, so electron-builder derives it from this value (or the certificate) to keep them\n  in sync; a mismatch makes packaging fail with `ERROR_BAD_FORMAT`.\n\nDefaults to `CN=<common name>` of your code signing certificate, so a renewed certificate with the\nsame common name keeps updates working even when its other subject attributes change. For a stricter\npin, set a fuller DN explicitly (a renewal that changes a configured attribute then needs a release,\nsigned with the old certificate, that lists both DNs).\n**Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever\nno certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,\nfor a certificate without a CN, and when no certificate is configured (e.g. the build is signed\noutside electron-builder) — otherwise the build fails. `null` is no opt-out since v27: a build that\nwrites `app-update.yml` with it fails; set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)\nto `false` instead."
+          "description": "The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code\nsigning certificate's subject, written with the attribute names Windows uses (e.g.\n`CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;\nattributes you leave out are not compared. A bare name (`My Company`) fails the build,\nbecause electron-updater never matches it — see\n[the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).\nMay be a single string or an array — an array is useful when rotating certificates, so updates\nsigned by either the old or the new certificate verify.\n\nThis value is not a `signtool` argument; it is consumed in two places:\n- **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is\n  enabled, it is written into `app-update.yml` and electron-updater checks it against the\n  certificate that signed each downloaded update.\n- **AppX / MSIX identity** — the package `Publisher` attribute must equal the certificate\n  subject, so electron-builder derives it from this value (or the certificate) to keep them\n  in sync; a mismatch makes packaging fail with `ERROR_BAD_FORMAT`.\n\nDefaults to `CN=<common name>` of your code signing certificate, so a renewed certificate with the\nsame common name keeps updates working even when its other subject attributes change. For a stricter\npin, set a fuller DN explicitly (a renewal that changes a configured attribute then needs a release,\nsigned with the old certificate, that lists both DNs).\n**Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever\nno certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,\nfor a certificate without a CN, and when no certificate is configured (e.g. the build is signed\noutside electron-builder) — otherwise the build fails. `null` is not an opt-out: a build that\nwrites `app-update.yml` with it fails; to opt out, set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)\nto `false`."
         },
         "rfc3161TimeStampServer": {
           "default": "http://timestamp.digicert.com",
@@ -9845,7 +9875,7 @@
               ]
             }
           ],
-          "description": "The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code\nsigning certificate's subject, written with the attribute names Windows uses (e.g.\n`CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;\nattributes you leave out are not compared. A bare name (`My Company`) fails the build since v27,\nbecause electron-updater 7 never matches it — see\n[the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).\nMay be a single string or an array — an array is useful when rotating certificates, so updates\nsigned by either the old or the new certificate still verify.\n\nThis value is not a `signtool` argument; it is consumed in two places:\n- **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is\n  enabled, it is written into `app-update.yml` and electron-updater checks it against the\n  certificate that signed each downloaded update.\n- **AppX / MSIX identity** — the package `Publisher` attribute must equal the certificate\n  subject, so electron-builder derives it from this value (or the certificate) to keep them\n  in sync; a mismatch makes packaging fail with `ERROR_BAD_FORMAT`.\n\nDefaults to `CN=<common name>` of your code signing certificate, so a renewed certificate with the\nsame common name keeps updates working even when its other subject attributes change. For a stricter\npin, set a fuller DN explicitly (a renewal that changes a configured attribute then needs a release,\nsigned with the old certificate, that lists both DNs).\n**Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever\nno certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,\nfor a certificate without a CN, and when no certificate is configured (e.g. the build is signed\noutside electron-builder) — otherwise the build fails. `null` is no opt-out since v27: a build that\nwrites `app-update.yml` with it fails; set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)\nto `false` instead."
+          "description": "The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code\nsigning certificate's subject, written with the attribute names Windows uses (e.g.\n`CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;\nattributes you leave out are not compared. A bare name (`My Company`) fails the build,\nbecause electron-updater never matches it — see\n[the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).\nMay be a single string or an array — an array is useful when rotating certificates, so updates\nsigned by either the old or the new certificate verify.\n\nThis value is not a `signtool` argument; it is consumed in two places:\n- **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is\n  enabled, it is written into `app-update.yml` and electron-updater checks it against the\n  certificate that signed each downloaded update.\n- **AppX / MSIX identity** — the package `Publisher` attribute must equal the certificate\n  subject, so electron-builder derives it from this value (or the certificate) to keep them\n  in sync; a mismatch makes packaging fail with `ERROR_BAD_FORMAT`.\n\nDefaults to `CN=<common name>` of your code signing certificate, so a renewed certificate with the\nsame common name keeps updates working even when its other subject attributes change. For a stricter\npin, set a fuller DN explicitly (a renewal that changes a configured attribute then needs a release,\nsigned with the old certificate, that lists both DNs).\n**Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever\nno certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,\nfor a certificate without a CN, and when no certificate is configured (e.g. the build is signed\noutside electron-builder) — otherwise the build fails. `null` is not an opt-out: a build that\nwrites `app-update.yml` with it fails; to opt out, set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)\nto `false`."
         },
         "rfc3161TimeStampServer": {
           "default": "http://timestamp.digicert.com",
@@ -9963,7 +9993,7 @@
               ]
             }
           ],
-          "description": "The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code\nsigning certificate's subject, written with the attribute names Windows uses (e.g.\n`CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;\nattributes you leave out are not compared. A bare name (`My Company`) fails the build since v27,\nbecause electron-updater 7 never matches it — see\n[the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).\nMay be a single string or an array — an array is useful when rotating certificates, so updates\nsigned by either the old or the new certificate still verify.\n\nThis value is not a `signtool` argument; it is consumed in two places:\n- **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is\n  enabled, it is written into `app-update.yml` and electron-updater checks it against the\n  certificate that signed each downloaded update.\n- **AppX / MSIX identity** — the package `Publisher` attribute must equal the certificate\n  subject, so electron-builder derives it from this value (or the certificate) to keep them\n  in sync; a mismatch makes packaging fail with `ERROR_BAD_FORMAT`.\n\nDefaults to `CN=<common name>` of your code signing certificate, so a renewed certificate with the\nsame common name keeps updates working even when its other subject attributes change. For a stricter\npin, set a fuller DN explicitly (a renewal that changes a configured attribute then needs a release,\nsigned with the old certificate, that lists both DNs).\n**Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever\nno certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,\nfor a certificate without a CN, and when no certificate is configured (e.g. the build is signed\noutside electron-builder) — otherwise the build fails. `null` is no opt-out since v27: a build that\nwrites `app-update.yml` with it fails; set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)\nto `false` instead."
+          "description": "The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code\nsigning certificate's subject, written with the attribute names Windows uses (e.g.\n`CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;\nattributes you leave out are not compared. A bare name (`My Company`) fails the build,\nbecause electron-updater never matches it — see\n[the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).\nMay be a single string or an array — an array is useful when rotating certificates, so updates\nsigned by either the old or the new certificate verify.\n\nThis value is not a `signtool` argument; it is consumed in two places:\n- **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is\n  enabled, it is written into `app-update.yml` and electron-updater checks it against the\n  certificate that signed each downloaded update.\n- **AppX / MSIX identity** — the package `Publisher` attribute must equal the certificate\n  subject, so electron-builder derives it from this value (or the certificate) to keep them\n  in sync; a mismatch makes packaging fail with `ERROR_BAD_FORMAT`.\n\nDefaults to `CN=<common name>` of your code signing certificate, so a renewed certificate with the\nsame common name keeps updates working even when its other subject attributes change. For a stricter\npin, set a fuller DN explicitly (a renewal that changes a configured attribute then needs a release,\nsigned with the old certificate, that lists both DNs).\n**Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever\nno certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,\nfor a certificate without a CN, and when no certificate is configured (e.g. the build is signed\noutside electron-builder) — otherwise the build fails. `null` is not an opt-out: a build that\nwrites `app-update.yml` with it fails; to opt out, set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)\nto `false`."
         },
         "rfc3161TimeStampServer": {
           "default": "http://timestamp.digicert.com",
@@ -10415,7 +10445,7 @@
     },
     "electronUpdaterCompatibility": {
       "default": ">=7",
-      "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.",
+      "description": "The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the\nelectron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the\n`.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.",
       "type": [
         "null",
         "string"
@@ -10603,7 +10633,7 @@
           ]
         }
       ],
-      "description": "Called after the WiX MSI project XML has been written to a temporary directory but before\n`candle.exe` / `light.exe` compile it into a `.msi` package.\n\nThe hook receives the path to the project directory as a string. Use it to patch the generated\n`.wxs` files for customizations not exposed through electron-builder's options."
+      "description": "Called after the WiX MSI project XML has been written to a temporary directory but before\n`candle.exe` / `light.exe` compile it into a `.msi` package.\n\nThe hook receives the path to the generated `.wxs` project file as a string. Use it to patch\nthe file for customizations not exposed through electron-builder's options."
     },
     "msiWrapped": {
       "anyOf": [

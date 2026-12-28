@@ -21,7 +21,7 @@ import {
   sanitizeDirPath,
   statOrNull,
 } from "builder-util"
-import { CancellationToken, deepAssign, MemoLazy, Nullish } from "builder-util-runtime"
+import { CancellationToken, deepAssign, isValidKey, MemoLazy, Nullish } from "builder-util-runtime"
 import type { KeyObject } from "crypto"
 import { readdir } from "fs/promises"
 import { Lazy } from "lazy-val"
@@ -36,7 +36,7 @@ import type { ArtifactBuildStarted, ArtifactCreated } from "./packagerApi.js"
 import { AppInfo } from "./appInfo.js"
 import { isSignResultSigned, SigningResult } from "./codeSign/signResult.js"
 import { FORCE_CODE_SIGNING_DOCS, forceCodeSigningOverrideHint } from "./codeSign/forceCodeSigning.js"
-import { BUILD_CHANGES_URL } from "./util/config/legacyOptions.js"
+import { BUILD_CHANGES_URL, DEVELOPER_CHANGES_URL } from "./util/config/legacyOptions.js"
 import { checkFilesInArchive } from "./asar/asarFileChecker.js"
 import { AsarPackager } from "./asar/asarUtil.js"
 import { AsarIntegrity, computeData } from "./asar/integrity.js"
@@ -115,10 +115,12 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
 
   /**
    * Merge platform-level options with target-specific config under `key`.
-   * Replaces the manual `deepAssign({}, packager.platformSpecificBuildOptions, config.X)` pattern.
+   * The target-specific config is merged into a copy of the platform-level options (see {@link clonePlainObjects}), so `config.mac`,
+   * `config.win` and `config.linux` keep their values for the other targets of the platform: `pkg.publish` does not change the
+   * `mac.publish` of dmg and zip.
    */
   getOptionsForTarget<T>(key: string): T {
-    return deepAssign({}, this.platformSpecificBuildOptions, (this.config as any)[key] ?? {}) as T
+    return deepAssign({}, clonePlainObjects(this.platformSpecificBuildOptions), (this.config as any)[key] ?? {}) as T
   }
 
   private externalLinkPolicy: Promise<ExternalLinkPolicy> | null = null
@@ -270,6 +272,10 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
 
   get metadata(): Metadata {
     return this.info.metadata
+  }
+
+  get devMetadata(): Metadata | null {
+    return this.info.devMetadata
   }
 
   get originalMetadata(): Metadata {
@@ -737,7 +743,13 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
     if (isSignResultSigned(signResult)) {
       await this.info.emitAfterSign(packContext)
     } else if (this.info.filterPackagerEventListeners("afterSign", "user").length) {
-      log.warn(null, `skipping "afterSign" hook as no signing occurred, perhaps you intended "afterPack"?`)
+      log
+        .once("after-sign-skipped")
+        .warn(
+          null,
+          `skipping "afterSign" hook as no signing occurred: since electron-builder v27, afterSign runs only after something was signed. ` +
+            `Move steps that must also run in unsigned builds to "afterPack". See ${DEVELOPER_CHANGES_URL}#aftersign-runs-only-when-signed`
+        )
     }
   }
 
@@ -1207,6 +1219,30 @@ export function normalizeExt(ext: string) {
 
 export function chooseNotNull<T>(v1: T | Nullish, v2: T | Nullish): T | Nullish {
   return v1 == null ? v2 : v1
+}
+
+/**
+ * Copies the plain objects of `value` recursively, so that a deepAssign merge of the copy with later sources leaves `value` unchanged:
+ * deepAssign stores a plain object taken from a source by reference, and merges a later source into that stored object in place
+ * (other deepAssign callers rely on that, e.g. the snap targets change a source object after merging it). Arrays, class instances
+ * (RegExp, Date, ...), functions and primitives are kept as they are; keys isValidKey rejects and undefined values are left out, as
+ * deepAssign leaves them out.
+ */
+export function clonePlainObjects(value: any): any {
+  if (value == null) {
+    return value
+  }
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    return value
+  }
+  const clone: any = {}
+  for (const key of Object.keys(value)) {
+    if (isValidKey(key) && value[key] !== undefined) {
+      clone[key] = clonePlainObjects(value[key])
+    }
+  }
+  return clone
 }
 
 function capitalizeFirstLetter(text: string) {
