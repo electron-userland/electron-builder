@@ -20,6 +20,9 @@ import { createStageDir, getWindowsInstallationDirName } from "./targetUtil"
 const ELECTRON_BUILDER_UPGRADE_CODE_NS_UUID = UUID.parse("d752fe43-5d44-44d5-9fc9-6dd1bf19d5cc")
 const ROOT_DIR_ID = "APPLICATIONFOLDER"
 
+// warned once per process: every arm64 MSI built by v26 is an x64 package
+let isArm64AsX64Warned = false
+
 // WiX doesn't support Mono, so, dontnet462 is required to be installed for wine (preinstalled in our bundled wine)
 export default class MsiTarget extends Target {
   protected readonly vm = process.platform === "win32" ? new VmManager() : new WineVmManager(this.packager.config.toolsets?.wine)
@@ -60,6 +63,16 @@ export default class MsiTarget extends Target {
   }
 
   async build(appOutDir: string, arch: Arch) {
+    if (arch === Arch.arm64 && !isArm64AsX64Warned) {
+      isArm64AsX64Warned = true
+      log.warn(
+        { target: this.name, arch: Arch[arch] },
+        "electron-builder 26 builds an x64 MSI for arm64: its WiX bundle (4.0.0.5512 preview) has no arm64, so the x64 MSI installs the arm64 app. " +
+          'electron-builder 27 builds a native arm64 MSI with the WiX 3.14.1 toolset (toolsets.wix "latest", the default) and fails this build with the legacy bundle (toolsets.wix "0.0.0"). ' +
+          "See https://www.electron.build/docs/migration/v27-build-changes#msi-arm64-requires-wix-3"
+      )
+    }
+
     const packager = this.packager
     const artifactName = packager.expandArtifactBeautyNamePattern(this.options, "msi", arch)
     const artifactPath = path.join(this.outDir, artifactName)
