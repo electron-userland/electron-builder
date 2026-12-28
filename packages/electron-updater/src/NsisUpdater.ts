@@ -157,6 +157,10 @@ export class NsisUpdater extends BaseUpdater {
   // reading the plain field used to; invalidated whenever the underlying implementation changes
   private _legacyVerifyUpdateCodeSignature: { implementation: VerifyUpdateFileAuthenticodeSignature; shim: VerifyUpdateCodeSignature } | null = null
 
+  // the failures the function read from a deprecated verifier name resolved (counted, with the last message), so that a function assigned to
+  // one of those names cannot turn such a failure into a { response: "success" } result (see setLegacyVerifier)
+  private legacyReadFailure: { count: number; message: string } = { count: 0, message: "" }
+
   /**
    * @deprecated Use `verifyUpdateFileAuthenticodeSignature` instead, which differs in return type.
    * This is a compatibility shim that keeps the old contract: reading it returns a function that resolves null if the file is verified, else
@@ -166,7 +170,9 @@ export class NsisUpdater extends BaseUpdater {
   protected get _verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
     this.limitedLogger("read-verify-update-code-signature").warn(
       "NsisUpdater._verifyUpdateCodeSignature is deprecated: reading it returns a function that resolves null when the file is verified, else the failure message (a string), not a { response } result. " +
-        "Read this._verifyUpdateFileAuthenticodeSignature for the result object. This compatibility shim is removed in electron-updater 8. " +
+        "Read this._verifyUpdateFileAuthenticodeSignature for the result object. " +
+        'A function assigned to _verifyUpdateCodeSignature that resolves { response: "success" } after the function read from it resolved a failure message rejects the update. ' +
+        "This compatibility shim is removed in electron-updater 8. " +
         "See https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read"
     )
     return this.verifyUpdateCodeSignature
@@ -208,8 +214,13 @@ export class NsisUpdater extends BaseUpdater {
     if (this._legacyVerifyUpdateCodeSignature?.implementation !== implementation) {
       this._legacyVerifyUpdateCodeSignature = {
         implementation,
-        shim: async (publisherNames: Array<string>, unescapedTempUpdateFile: string) =>
-          verificationFailureMessage(await implementation.call(this, publisherNames, unescapedTempUpdateFile)),
+        shim: async (publisherNames: Array<string>, unescapedTempUpdateFile: string) => {
+          const failure = verificationFailureMessage(await implementation.call(this, publisherNames, unescapedTempUpdateFile))
+          if (failure != null) {
+            this.legacyReadFailure = { count: this.legacyReadFailure.count + 1, message: failure }
+          }
+          return failure
+        },
       }
     }
     return this._legacyVerifyUpdateCodeSignature.shim
@@ -221,6 +232,9 @@ export class NsisUpdater extends BaseUpdater {
 
   // a function assigned to one of the deprecated names may resolve with the contract of electron-updater 6: `null` or `undefined` when the
   // file is verified, else the failure message (any string, the empty one included), or a `VerifyUpdateFileResult`. Anything else is a failure.
+  // A success result is a failure too when the function read from a deprecated name (which resolves null or the failure message, not a
+  // result object) resolved a failure during the call: the pattern `const r = await read(…); if (r.response === "failure") return r; return
+  // { response: "success" }` reads `undefined` from the message and would accept a file whose signature check failed.
   private setLegacyVerifier(value: VerifyUpdateCodeSignature | VerifyUpdateFileAuthenticodeSignature | null | undefined): void {
     if (value == null) {
       this._verifyUpdateFileAuthenticodeSignature = this._defaultVerifyUpdateFileAuthenticodeSignature
@@ -228,6 +242,7 @@ export class NsisUpdater extends BaseUpdater {
     }
     const verify: (publisherNames: Array<string>, unescapedTempUpdateFile: string) => Promise<unknown> = value
     this._verifyUpdateFileAuthenticodeSignature = async (publisherNames: Array<string>, unescapedTempUpdateFile: string): Promise<VerifyUpdateFileResult> => {
+      const readFailuresBefore = this.legacyReadFailure.count
       const result = await verify.call(this, publisherNames, unescapedTempUpdateFile)
       if (result == null) {
         return { response: "success" }
@@ -237,7 +252,17 @@ export class NsisUpdater extends BaseUpdater {
       }
       if (typeof result === "object" && "response" in result) {
         if (result.response === "success") {
-          return { response: "success" }
+          if (this.legacyReadFailure.count === readFailuresBefore) {
+            return { response: "success" }
+          }
+          return {
+            response: "failure",
+            message:
+              `${this.legacyReadFailure.message}. The update is rejected: the verify function assigned to _verifyUpdateCodeSignature (or verifyUpdateCodeSignature) ` +
+              'resolved { response: "success" } after the function read from it resolved this failure message. The function read from _verifyUpdateCodeSignature ' +
+              "resolves null when the file is verified, else the failure message (a string), not a { response } result: read this._verifyUpdateFileAuthenticodeSignature for the result object. " +
+              "See https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read",
+          }
         }
         const message = result.response === "failure" && "message" in result && typeof result.message === "string" ? result.message : ""
         return { response: "failure", message: message || "unknown error" }
