@@ -235,7 +235,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   /**
    * @deprecated Removed in v27 — use {@link autoInstallEvent}. This accessor is a compatibility shim
-   * and will be deleted in v28.
+   * and will be deleted in electron-updater 8.
    *
    * A boolean cannot express the three install timings, so `autoInstallOnAppQuit` was replaced rather
    * than extended. Without this shim the property assignment silently no-ops on a plain object: an app
@@ -251,7 +251,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     this.log.warn(
       `autoInstallOnAppQuit was removed in electron-updater 7 (electron-builder v27) — use autoInstallEvent instead. ` +
         `Mapping autoInstallOnAppQuit = ${value} to autoInstallEvent = "${mapped}". ` +
-        `This compatibility shim is removed in v28. ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
         `https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit`
     )
     this.autoInstallEvent = mapped
@@ -1387,7 +1387,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     this.log.warn(
       `quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter }) in electron-updater 7 (electron-builder v27). ` +
         `Interpreting the positional arguments as { isSilent: ${isSilent}, isForceRunAfter: ${isForceRunAfter} }. ` +
-        `This compatibility shim is removed in v28. ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
         `https://www.electron.build/docs/migration/v27-runtime-changes#quitandinstall-takes-an-options-object`
     )
     return { isSilent, isForceRunAfter }
@@ -2112,7 +2112,7 @@ function withLegacyArrayCompat(result: DownloadExecutorResult, logger: Logger): 
       logger.warn(
         "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7 (electron-builder v27), not an array. " +
           "Replace `const [updateFile] = await downloadUpdate()` with `const { updateFile } = await downloadUpdate()`. " +
-          "This compatibility shim is removed in v28. " +
+          "This compatibility shim is removed in electron-updater 8. " +
           "https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object"
       )
       yield result.updateFile

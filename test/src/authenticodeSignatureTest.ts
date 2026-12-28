@@ -266,7 +266,7 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
     expect(Object.keys(env ?? {}).filter(it => it.toLowerCase() === "psmodulepath")).toEqual([])
   })
 
-  test("maps a signature to the signer and its numeric status, with a 60s timeout", async ({ expect }) => {
+  test("maps a signature to the signer and its numeric status, with a 180s timeout", async ({ expect }) => {
     mockExecFile(null, signatureJson({ Status: AuthenticodeSignatureStatus.NotTrusted }))
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "signed", subject: SUBJECT, status: AuthenticodeSignatureStatus.NotTrusted })
     const { file, args, options } = lastExecFileCall()
@@ -274,7 +274,7 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
     // the command electron-updater runs, with the path passed the same way
     expect(decodeScript(args)).toContain(`Get-AuthenticodeSignature -LiteralPath $env:${FILE_ENV} -ErrorAction Stop | ConvertTo-Json -Compress`)
     expect(options.env?.[FILE_ENV]).toBe(FILE)
-    expect(options).toMatchObject({ shell: false, timeout: 60_000, windowsHide: true })
+    expect(options).toMatchObject({ shell: false, timeout: 180_000, windowsHide: true })
   })
 
   test("a non-ASCII subject escaped as \\uXXXX by the script reads back losslessly", async ({ expect }) => {
@@ -335,7 +335,7 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
     mockExecFile(Object.assign(new Error("Command failed: powershell.exe -EncodedCommand JABQAHIA\nboom"), { code: 1 }), "", "boom\r\n")
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: exited with code 1\nboom" })
     mockExecFile(Object.assign(new Error("Command failed: powershell.exe -EncodedCommand JABQAHIA"), { killed: true, signal: "SIGTERM" }), "")
-    await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: did not finish within 60s" })
+    await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: did not finish within 180s" })
     mockExecFile(null, "garbage")
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toMatchObject({
       type: "unreadable",

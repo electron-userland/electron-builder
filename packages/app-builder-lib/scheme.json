@@ -9306,6 +9306,22 @@
       },
       "type": "object"
     },
+    "WindowsAzureCredentialType": {
+      "description": "A credential type of the Azure.Identity `DefaultAzureCredential` chain, named as Azure Trusted Signing's `ExcludeCredentials` names it.",
+      "enum": [
+        "AzureCliCredential",
+        "AzureDeveloperCliCredential",
+        "AzurePowerShellCredential",
+        "EnvironmentCredential",
+        "InteractiveBrowserCredential",
+        "ManagedIdentityCredential",
+        "SharedTokenCacheCredential",
+        "VisualStudioCodeCredential",
+        "VisualStudioCredential",
+        "WorkloadIdentityCredential"
+      ],
+      "type": "string"
+    },
     "WindowsAzureSigningConfig": {
       "additionalProperties": false,
       "description": "The `signtool /dlib` Azure Trusted Signing integration was introduced in `toolsets.winCodeSign: 1.3.0`.\nThe legacy PowerShell integration is deprecated, but leverages the same underlying Azure APIs, so both interfaces share the same config shape.",
@@ -9313,6 +9329,20 @@
         "additionalMetadata": {
           "$ref": "#/definitions/Record<string,string>",
           "description": "Additional fields to include verbatim in the `metadata.json` file passed to\n`Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options\nnot covered by the typed fields above (e.g. `CorrelationId`)."
+        },
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/WindowsAzureCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The Azure.Identity credential types Azure Trusted Signing may authenticate with, e.g.\n`[\"EnvironmentCredential\"]` for the `AZURE_*` environment variables. Every other type of the\n`DefaultAzureCredential` chain is excluded. Required unless `additionalMetadata` sets\n`ExcludeCredentials`, which it cannot be combined with; when neither is set the build fails.\nA later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the\nlist of an earlier one.\n\nSee [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials)."
         },
         "certificateProfileName": {
           "description": "The name of the Trusted Signing Certificate Profile to sign with, as created in your Azure\nCode Signing Account. Maps to the DLib metadata field `CertificateProfileName`.",
@@ -9323,7 +9353,7 @@
           "type": "string"
         },
         "endpoint": {
-          "description": "The Trusted Signing Account endpoint. The URI value must align to the region your Trusted\nSigning Account and Certificate Profile were created in.\n\nThe signer authenticates through Azure.Identity's\n[`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential?view=azure-dotnet),\nwhich uses the first credential source that authenticates: the `AZURE_*` environment variables\n([`EnvironmentCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.environmentcredential?view=azure-dotnet#definition),\nthen workload identity), a managed identity, and the sign-ins of the build machine, such as an\n`az login` session. electron-builder passes the `AZURE_*` variables to the signer and does not\ncheck them. On macOS and Linux the signer runs under Wine and does not see the sign-ins of the\nhost, so set the `AZURE_*` variables or use a managed identity there.",
+          "description": "The Trusted Signing Account endpoint. The URI value must align to the region your Trusted\nSigning Account and Certificate Profile were created in.\n\nThe signer authenticates through Azure.Identity's\n[`DefaultAzureCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.defaultazurecredential?view=azure-dotnet),\nlimited to the types in `allowedCredentials`, which uses the first allowed credential source that\nauthenticates: the `AZURE_*` environment variables\n([`EnvironmentCredential`](https://learn.microsoft.com/en-us/dotnet/api/azure.identity.environmentcredential?view=azure-dotnet#definition),\nthen workload identity), a managed identity, and the sign-ins of the build machine, such as an\n`az login` session. electron-builder passes the `AZURE_*` variables to the signer and does not\ncheck them. On macOS and Linux the signer runs under Wine and does not see the sign-ins of the\nhost, so set the `AZURE_*` variables or use a managed identity there.",
           "type": "string"
         },
         "fileDigest": {
@@ -9619,7 +9649,7 @@
               "type": "null"
             }
           ],
-          "description": "Code signing configuration. Code signing stamps every installer and executable\nelectron-builder produces with an Authenticode signature, so that Windows (SmartScreen / UAC)\nand your auto-updater can verify the publisher and that the files were not tampered with.\n\nHow this option behaves:\n- Leave **unset** to sign using credentials discovered from the environment — primarily a\n  certificate supplied via `WIN_CSC_LINK` (or `CSC_LINK`) with its password in\n  `WIN_CSC_KEY_PASSWORD` (or `CSC_KEY_PASSWORD`). `WIN_CSC_LINK` accepts a file path, an\n  `https://` URL, or a base64-encoded certificate. This is the recommended setup for CI.\n- Set to `false` or `null` to **disable** code signing entirely (executable resources such as\n  the icon and metadata are still edited). A build that writes `app-update.yml` then also needs\n  [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) set to `false`, since no publisher\n  name is derived; if you sign outside electron-builder, use `{ type: \"signtool\", publisherName: [...] }`\n  instead.\n- Set to an **object** to configure signing explicitly. The **required** `type` field selects the\n  signing backend (`signtool`, `hsm`, `pkcs11`, or `azure`) and dispatches to a dedicated sign\n  manager; provide exactly one of the modes below. When `win.sign` is left unset, the `signtool`\n  backend is used with env-discovered credentials. Each output artifact is signed individually,\n  and by default executables are dual-signed (see `signingHashAlgorithms`).\n\n- `{ type: \"signtool\", ... }` — Sign with a local certificate file (.pfx/.p12) or a\n  certificate from the Windows certificate store. Uses Microsoft `signtool.exe` on Windows and\n  `osslsigncode` on macOS/Linux.\n- `{ type: \"hsm\", ... }` — Sign using a Hardware Security Module (HSM) or FIPS-compliant\n  hardware token via signtool's `/csp` (cryptographic service provider) and `/kc` (key\n  container) flags. Requires a modern `winCodeSign` toolset (the default — only the legacy\n  `\"0.0.0\"` pin is unsupported). Windows-only.\n- `{ type: \"pkcs11\", ... }` — Sign using a PKCS#11 hardware token via osslsigncode.\n  Available on macOS and Linux CI without a Windows VM.\n- `{ type: \"azure\", ... }` — Sign via Azure Trusted Signing (cloud service). Authenticates\n  through Azure.Identity's `DefaultAzureCredential`: the first credential source that\n  authenticates, starting with the `AZURE_*` environment variables, then a managed identity\n  and the sign-ins of the build machine, such as an `az login` session. On macOS and Linux the\n  signer runs under Wine and does not see the sign-ins of the host: set the `AZURE_*` variables.\n\nSee [Code Signing](https://www.electron.build/docs/features/code-signing)."
+          "description": "Code signing configuration. Code signing stamps every installer and executable\nelectron-builder produces with an Authenticode signature, so that Windows (SmartScreen / UAC)\nand your auto-updater can verify the publisher and that the files were not tampered with.\n\nHow this option behaves:\n- Leave **unset** to sign using credentials discovered from the environment — primarily a\n  certificate supplied via `WIN_CSC_LINK` (or `CSC_LINK`) with its password in\n  `WIN_CSC_KEY_PASSWORD` (or `CSC_KEY_PASSWORD`). `WIN_CSC_LINK` accepts a file path, an\n  `https://` URL, or a base64-encoded certificate. This is the recommended setup for CI.\n- Set to `false` or `null` to **disable** code signing entirely (executable resources such as\n  the icon and metadata are still edited). A build that writes `app-update.yml` then also needs\n  [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) set to `false`, since no publisher\n  name is derived; if you sign outside electron-builder, use `{ type: \"signtool\", publisherName: [...] }`\n  instead.\n- Set to an **object** to configure signing explicitly. The **required** `type` field selects the\n  signing backend (`signtool`, `hsm`, `pkcs11`, or `azure`) and dispatches to a dedicated sign\n  manager; provide exactly one of the modes below. When `win.sign` is left unset, the `signtool`\n  backend is used with env-discovered credentials. Each output artifact is signed individually,\n  and by default executables are dual-signed (see `signingHashAlgorithms`).\n\n- `{ type: \"signtool\", ... }` — Sign with a local certificate file (.pfx/.p12) or a\n  certificate from the Windows certificate store. Uses Microsoft `signtool.exe` on Windows and\n  `osslsigncode` on macOS/Linux.\n- `{ type: \"hsm\", ... }` — Sign using a Hardware Security Module (HSM) or FIPS-compliant\n  hardware token via signtool's `/csp` (cryptographic service provider) and `/kc` (key\n  container) flags. Requires a modern `winCodeSign` toolset (the default — only the legacy\n  `\"0.0.0\"` pin is unsupported). Windows-only.\n- `{ type: \"pkcs11\", ... }` — Sign using a PKCS#11 hardware token via osslsigncode.\n  Available on macOS and Linux CI without a Windows VM.\n- `{ type: \"azure\", ... }` — Sign via Azure Trusted Signing (cloud service). Authenticates\n  through Azure.Identity's `DefaultAzureCredential`, limited to the types in `allowedCredentials`:\n  the first allowed credential source that authenticates, starting with the `AZURE_*`\n  environment variables, then a managed identity and the sign-ins of the build machine, such as\n  an `az login` session. On macOS and Linux the signer runs under Wine and does not see the\n  sign-ins of the host: set the `AZURE_*` variables.\n\nSee [Code Signing](https://www.electron.build/docs/features/code-signing)."
         },
         "signExts": {
           "anyOf": [
@@ -9662,7 +9692,7 @@
             }
           ],
           "default": "nsis",
-          "description": "The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msi-wrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.\nAppX and MSIX packages can be built on Windows 10 or Windows Server 2012 R2 (version 6.3+) or later, and on macOS via Parallels Desktop.\n\nTo use Squirrel.Windows please install `electron-builder-squirrel-windows` dependency."
+          "description": "The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msiWrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.\nAppX and MSIX packages can be built on Windows 10 or Windows Server 2012 R2 (version 6.3+) or later, and on macOS via Parallels Desktop.\n\nTo use Squirrel.Windows please install `electron-builder-squirrel-windows` dependency."
         },
         "updateManifest": {
           "anyOf": [
@@ -9722,7 +9752,7 @@
           "type": "string"
         },
         "keyContainer": {
-          "description": "The key container name within the CSP. Maps to signtool's `/kc` flag.\n\nExample for Google Cloud KMS:\n`\"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1\"`",
+          "description": "The key container name within the CSP. Maps to signtool's `/kc` flag.\n\nExample for Google Cloud KMS:\n`\"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1\"`\n\nSet it from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file.\nelectron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.",
           "type": "string"
         },
         "publisherName": {
@@ -10603,7 +10633,7 @@
           ]
         }
       ],
-      "description": "Called after the WiX MSI project XML has been written to a temporary directory but before\n`candle.exe` / `light.exe` compile it into a `.msi` package.\n\nThe hook receives the path to the project directory as a string. Use it to patch the generated\n`.wxs` files for customizations not exposed through electron-builder's options."
+      "description": "Called after the WiX MSI project XML has been written to a temporary directory but before\n`candle.exe` / `light.exe` compile it into a `.msi` package.\n\nThe hook receives the path to the generated `.wxs` project file as a string. Use it to patch\nthe file for customizations not exposed through electron-builder's options."
     },
     "msiWrapped": {
       "anyOf": [

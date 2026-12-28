@@ -205,7 +205,7 @@ Add to GitHub Secrets:
           ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 ```
 
-Configure `win.sign` with `type: "azure"` in your electron-builder config (this replaces the v26 `win.azureSignOptions` key). `endpoint`, `codeSigningAccountName`, `certificateProfileName`, and `publisherName` are required. See [Windows Code Signing](./code-signing/code-signing-win.md#azure-trusted-signing-type-azure-beta).
+Configure `win.sign` with `type: "azure"` in your electron-builder config (this replaces the v26 `win.azureSignOptions` key). `endpoint`, `codeSigningAccountName`, `certificateProfileName`, `publisherName` and `allowedCredentials` (e.g. `["EnvironmentCredential"]` for the `AZURE_*` variables above) are required. See [Windows Code Signing](./code-signing/code-signing-win.md#azure-trusted-signing-type-azure-beta).
 
 ## Caching for Faster Builds
 
