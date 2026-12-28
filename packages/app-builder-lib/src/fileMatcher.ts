@@ -145,12 +145,35 @@ export function getMainFileMatchers(
     matchers = [new FileMatcher(appDir, destination, macroExpander)]
   }
 
-  const matcher = matchers[0]
-  // add default patterns, but only if from equals to app dir
-  if (matcher.from !== appDir) {
-    return matchers
+  // add default patterns, but only if from equals to app dir. The configuration root's `files` patterns are a FileSet after the merge, so with patterns
+  // in a platform section too (or after a FileSet for another directory) they have a matcher of their own, which needs the default exclusions as well.
+  const appDestination = new FileMatcher(appDir, destination, macroExpander).to
+  for (const matcher of matchers) {
+    if (matcher === matchers[0] ? matcher.from === appDir : matcher.from === appDir && matcher.to === appDestination) {
+      addDefaultPatterns(matcher, matcher === matchers[0], packager, buildResourceDir, outDir, isElectronCompile)
+      if (matcher !== matchers[0] && !isRootExclusionsWarned) {
+        isRootExclusionsWarned = true
+        log.warn(
+          null,
+          "the default exclusions (the output and build resources directories, .git, lockfiles, the electron-builder configuration file, ...) apply to all `files` patterns for the app directory, " +
+            "also to the root ones when a platform section has `files` patterns too; electron-builder 26.18.1 and earlier packed them in that case. " +
+            'If the app needs such a file at runtime, copy its folder with a FileSet, e.g. { "from": "build", "to": "build" }, or with `extraResources`'
+        )
+      }
+    }
   }
 
+  const debugLogger = packager.debugLogger
+  if (debugLogger.isEnabled && matchers[0].from === appDir) {
+    //tslint:disable-next-line:no-invalid-template-strings
+    debugLogger.add(`${macroExpander("${arch}")}.firstOrDefaultFilePatterns`, matchers[0].patterns)
+  }
+  return matchers
+}
+
+let isRootExclusionsWarned = false
+
+function addDefaultPatterns(matcher: FileMatcher, isFirst: boolean, packager: Packager, buildResourceDir: string, outDir: string, isElectronCompile: boolean): void {
   // https://github.com/electron-userland/electron-builder/issues/1741#issuecomment-311111418 so, do not use inclusive patterns
   const patterns = matcher.patterns
 
@@ -158,7 +181,7 @@ export function getMainFileMatchers(
   // electron-webpack - we need to copy only package.json and node_modules from root dir (and these files are added by default), so, explicit empty array is specified
   if (!matcher.isSpecifiedAsEmptyArray && (matcher.isEmpty() || matcher.containsOnlyIgnore())) {
     customFirstPatterns.push("**/*")
-  } else if (!patterns.includes("package.json")) {
+  } else if (isFirst && !patterns.includes("package.json")) {
     patterns.push("package.json")
   }
 
@@ -211,13 +234,6 @@ export function getMainFileMatchers(
   // exclude ony for app root, use .yarnclean to clean node_modules
   patterns.push("!.editorconfig")
   patterns.push("!.yarnrc.yml")
-
-  const debugLogger = packager.debugLogger
-  if (debugLogger.isEnabled) {
-    //tslint:disable-next-line:no-invalid-template-strings
-    debugLogger.add(`${macroExpander("${arch}")}.firstOrDefaultFilePatterns`, patterns)
-  }
-  return matchers
 }
 
 /** @internal */
