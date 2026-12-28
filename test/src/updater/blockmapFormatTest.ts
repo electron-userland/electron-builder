@@ -65,7 +65,7 @@ function v2Map(blocks: Array<BlockInput>): Buffer {
   return gzipSync(JSON.stringify(map))
 }
 
-/** A v3 map of a 2^50-byte file: one super-group, one group and `blockCount` records, all zero (about 1000:1 under gzip). */
+/** A v3 map that declares a 2^50-byte file: one super-group, one group and `blockCount` records, all zero. */
 function hostileV3Map(blockCount: number): Buffer {
   const map = Buffer.alloc(HEADER_FIXED_SIZE + SUPER_SIZE + GROUP_SIZE + blockCount * RECORD_SIZE)
   map.write(BLOCK_MAP_V3_MAGIC, 0, 4, "latin1")

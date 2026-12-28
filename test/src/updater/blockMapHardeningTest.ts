@@ -136,7 +136,7 @@ describe("differentialDownloadInstaller rejects unusable block maps", { concurre
     expectOneLineFallback(log, `The size of the update "https://example.com/TestApp-Setup-2.0.0.exe" is ${described}, it cannot be downloaded differentially`)
   })
 
-  test("the size error names the update without its query, which may hold a pre-signed URL's signature", async () => {
+  test("the size error names the update without its query", async () => {
     expect(await differentialDownloadInstaller({ size: undefined }, "https://example.com/TestApp-Setup-2.0.0.exe?X-Amz-Signature=secret")).toBe(true)
     expectOneLineFallback(log, `The size of the update "https://example.com/TestApp-Setup-2.0.0.exe" is unknown`)
     expect(log.errors.join(" ")).not.toContain("secret")

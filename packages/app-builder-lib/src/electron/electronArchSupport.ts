@@ -2,6 +2,7 @@ import { Arch, InvalidConfigurationError, isEmptyOrSpaces, log } from "builder-u
 import * as semver from "semver"
 import { Configuration } from "../configuration.js"
 import { Platform } from "../core.js"
+import { BUILD_CHANGES_URL } from "../util/config/legacyOptions.js"
 
 /**
  * Electron 44 removed Windows ia32 and Linux armv7l builds (https://github.com/electron/electron/pull/51816).
@@ -11,6 +12,8 @@ import { Platform } from "../core.js"
  * check is on the semver major (a plain `semver.gte(version, "44.0.0")` would let 44.0.0-alpha.x through).
  */
 const FIRST_ELECTRON_MAJOR_WITHOUT_32BIT = 44
+
+const MIGRATION_DOCS = `See ${BUILD_CHANGES_URL}#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44`
 
 function isArchRemovedFromElectron(platform: Platform, arch: Arch): boolean {
   return (platform === Platform.WINDOWS && arch === Arch.ia32) || (platform === Platform.LINUX && arch === Arch.armv7l)
@@ -61,9 +64,9 @@ export function assertElectronArchSupported(platform: Platform, arch: Arch, elec
   if (hasCustomElectronDistribution(config)) {
     log.warn(
       { platform: platform.name, arch: archName, electronVersion },
-      `${message} Proceeding anyway because a custom electronDist or Electron mirror is configured — ensure it actually provides a ${platform.name} ${archName} build.`
+      `${message} Proceeding anyway because a custom electronDist or Electron mirror is configured — ensure it actually provides a ${platform.name} ${archName} build. ${MIGRATION_DOCS}`
     )
     return
   }
-  throw new InvalidConfigurationError(message)
+  throw new InvalidConfigurationError(`${message} ${MIGRATION_DOCS}`)
 }
