@@ -1,7 +1,7 @@
 import { doMergeConfigs, readAsarJson, validateConfiguration } from "app-builder-lib/internal"
 import { AsarPackager } from "app-builder-lib/src/asar/asarUtil"
 import { createTransformer } from "app-builder-lib/src/fileTransformer"
-import { DebugLogger, ERR_PATH_OUTSIDE_ROOT, ExternalLinkPolicy, Filter, InvalidConfigurationError, log } from "builder-util"
+import { DebugLogger, ERR_PATH_OUTSIDE_ROOT, ExternalLinkPolicy, Filter, InvalidConfigurationError, log, SYMLINK_CONTAINMENT_MIGRATION_URL } from "builder-util"
 import { CancellationToken, GenericServerOptions } from "builder-util-runtime"
 import { copyFiles, FileMatcher } from "app-builder-lib/src/fileMatcher"
 import { writeAppUpdateYaml } from "app-builder-lib/src/publish/PublishManager"
@@ -125,7 +125,7 @@ describe.runIf(process.platform !== "win32")("app files without asar (copyAppFil
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain("outside the package")
     expect(error.message).toContain("electron-builder only packages files whose real path is inside the workspace root")
-    expect(error.message.endsWith(`See ${LINKED_FILES_DOCS_URL}`)).toBe(true)
+    expect(error.message.endsWith(`See ${LINKED_FILES_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`)).toBe(true)
     await expect(fs.lstat(path.join(resourcesDir, "app", "leak.txt"))).rejects.toThrow("ENOENT")
   })
 
@@ -226,7 +226,7 @@ describe.runIf(process.platform !== "win32")("archives that dereference symlinks
     const error = await rejection(archive("zip", path.join(path.dirname(appOutDir), "app.zip"), appOutDir, { withoutDir: true, preserveSymlinks: false }))
     expect(error).toBeInstanceOf(InvalidConfigurationError)
     expect(error.message).toContain('cannot build the zip archive "app.zip"')
-    expect(error.message).toContain("Files from elsewhere on the build machine would be packaged, so this is refused")
+    expect(error.message).toContain('"). Replace the symlink with a copy of what it points to, or exclude it. ')
     expect(error.message).toContain(SYMLINK_DOCS)
   })
 })
@@ -263,7 +263,7 @@ describe.runIf(process.platform !== "win32")("allowExternalLinks", () => {
     expect(error.message).toContain(
       `To allow it, set "fileOptions": { "allowExternalLinks": ${JSON.stringify([await fs.realpath(lib)])} } (or { "allowExternalLinks": true }) in your build configuration.`
     )
-    expect(error.message.endsWith(`See ${LINKED_FILES_DOCS_URL}`)).toBe(true)
+    expect(error.message.endsWith(`See ${LINKED_FILES_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`)).toBe(true)
   })
 
   test("true, or a list with the linked package's directory (relative or absolute), packages it", async ({ expect, tmpDir }) => {

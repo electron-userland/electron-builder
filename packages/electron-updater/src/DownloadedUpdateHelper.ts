@@ -266,7 +266,7 @@ export class DownloadedUpdateHelper {
     if (typeof infoUrl === "string") {
       downloadFileNames.push(path.basename(infoUrl))
     }
-    // Windows starts a file whose name has no extension, or ends with a dot or a space, under another name
+    // the cached file is used only under a name a download of this file gives it, ending with an extension of letters and digits
     const cachedUpdateFile = await this.getValidCachedUpdateFile(fileInfo, fileName => downloadFileNames.includes(fileName) && /\.[A-Za-z0-9]+$/.test(fileName))
     if (cachedUpdateFile != null) {
       this._file = cachedUpdateFile
@@ -279,9 +279,9 @@ export class DownloadedUpdateHelper {
   }
 
   /**
-   * Hashes the downloaded update file, and the web installer package, again, right before they are installed: they sit in
-   * the pending directory, which the user can write to, from the download until then. The checksums are those of the
-   * update info the files were verified against in this session, kept in memory and never read back from that directory.
+   * Hashes the downloaded update file, and the web installer package, again, right before they are installed. The checksums are
+   * those of the update info the files were verified against in this session, kept in memory and never read back from the pending
+   * directory.
    * Synchronous, so that the install on quit can call it before the app exits.
    * @returns `null` when the files are unchanged, otherwise which file changed.
    */
@@ -448,7 +448,7 @@ export class DownloadedUpdateHelper {
         return null
       }
     }
-    // how the installer is started comes from the update info just fetched, not from update-info.json, which the user can write to
+    // how the installer is started comes from the update info just fetched
     this._downloadedFileInfo = { ...cachedInfo, isAdminRightsRequired: fileInfo.info.isAdminRightsRequired === true }
     this._downloadedUpdateId = updateFileId(fileInfo.info, updateFile, cachedInfo.version ?? null)
     this._packageFile = packageFile

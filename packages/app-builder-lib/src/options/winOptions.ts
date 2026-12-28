@@ -4,7 +4,7 @@ import { PlatformSpecificBuildOptions } from "./PlatformSpecificBuildOptions.js"
 
 export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
   /**
-   * The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msi-wrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.
+   * The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msiWrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.
    * AppX and MSIX packages can be built on Windows 10 or Windows Server 2012 R2 (version 6.3+) or later, and on macOS via Parallels Desktop.
    *
    * To use Squirrel.Windows please install `electron-builder-squirrel-windows` dependency.
@@ -75,9 +75,9 @@ export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
    * nsis-web stub) is signed by a certificate matching that publisher name, using the same matching
    * rules, and fails the build otherwise.
    *
-   * Since v27 a build that writes `app-update.yml` (an `nsis`, `nsis-web` or `electronUpdaterAware`
+   * A build that writes `app-update.yml` (an `nsis`, `nsis-web` or `electronUpdaterAware`
    * `appx` target with a publish configuration) fails while this is enabled and no publisher name
-   * resolves (`sign: false` / `null`, no certificate, `publisherName: null`): electron-updater 7
+   * resolves (`sign: false` / `null`, no certificate, `publisherName: null`): electron-updater
    * rejects every update of an app whose `app-update.yml` has no publisher name. Sign the build, set
    * [publisherName](#publisherName), or set this to `false`.
    *
@@ -145,11 +145,11 @@ interface WindowsSigningSharedOptions {
    * The publisher name(s) to associate with the signature: a Distinguished Name (DN) of your code
    * signing certificate's subject, written with the attribute names Windows uses (e.g.
    * `CN=My Company, O=My Company, C=US`). Every attribute you list must equal the certificate's;
-   * attributes you leave out are not compared. A bare name (`My Company`) fails the build since v27,
-   * because electron-updater 7 never matches it — see
+   * attributes you leave out are not compared. A bare name (`My Company`) fails the build,
+   * because electron-updater never matches it — see
    * [the migration guide](https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-must-be-a-distinguished-name).
    * May be a single string or an array — an array is useful when rotating certificates, so updates
-   * signed by either the old or the new certificate still verify.
+   * signed by either the old or the new certificate verify.
    *
    * This value is not a `signtool` argument; it is consumed in two places:
    * - **Update verification** — when [verifyUpdateCodeSignature](#verifyUpdateCodeSignature) is
@@ -166,9 +166,9 @@ interface WindowsSigningSharedOptions {
    * **Required** (while `verifyUpdateCodeSignature` is enabled and `app-update.yml` is written) whenever
    * no certificate supplies it: with a custom [sign](#sign) hook, even if a certificate is configured,
    * for a certificate without a CN, and when no certificate is configured (e.g. the build is signed
-   * outside electron-builder) — otherwise the build fails. `null` is no opt-out since v27: a build that
-   * writes `app-update.yml` with it fails; set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)
-   * to `false` instead.
+   * outside electron-builder) — otherwise the build fails. `null` is not an opt-out: a build that
+   * writes `app-update.yml` with it fails; to opt out, set [verifyUpdateCodeSignature](#verifyUpdateCodeSignature)
+   * to `false`.
    *
    * @see https://github.com/electron-userland/electron-builder/issues/1187#issuecomment-278972073
    */
@@ -319,6 +319,9 @@ export interface WindowsHsmSigningConfig extends WindowsSigningSharedOptions {
    *
    * Example for Google Cloud KMS:
    * `"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1"`
+   *
+   * Set it from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file.
+   * electron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.
    */
   readonly keyContainer: string
 
@@ -451,12 +454,37 @@ export interface WindowsAzureSigningConfig {
   readonly timestampDigest?: string
 
   /**
+   * The Azure.Identity credential types Azure Trusted Signing may authenticate with, e.g.
+   * `["EnvironmentCredential"]` for the `AZURE_*` environment variables. Every other type of the
+   * `DefaultAzureCredential` chain is excluded. Required unless `additionalMetadata` sets
+   * `ExcludeCredentials`, which it cannot be combined with; when neither is set the build fails.
+   * A later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the
+   * list of an earlier one.
+   *
+   * See [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials).
+   */
+  readonly allowedCredentials?: Array<WindowsAzureCredentialType> | null
+
+  /**
    * Additional fields to include verbatim in the `metadata.json` file passed to
    * `Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options
-   * not covered by the typed fields above (e.g. `ExcludeCredentials`, `CorrelationId`).
+   * not covered by the typed fields above (e.g. `CorrelationId`).
    */
   readonly additionalMetadata?: Record<string, string>
 }
+
+/** A credential type of the Azure.Identity `DefaultAzureCredential` chain, named as Azure Trusted Signing's `ExcludeCredentials` names it. */
+export type WindowsAzureCredentialType =
+  | "EnvironmentCredential"
+  | "WorkloadIdentityCredential"
+  | "ManagedIdentityCredential"
+  | "SharedTokenCacheCredential"
+  | "VisualStudioCredential"
+  | "VisualStudioCodeCredential"
+  | "AzureCliCredential"
+  | "AzurePowerShellCredential"
+  | "AzureDeveloperCliCredential"
+  | "InteractiveBrowserCredential"
 
 // ─── Discriminated union ──────────────────────────────────────────────────────
 

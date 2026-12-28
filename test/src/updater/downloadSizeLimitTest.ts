@@ -101,8 +101,8 @@ describe("HttpExecutor download maxSize", () => {
   })
 
   // createWriteStream opens the destination asynchronously, so a body that passes maxSize before that open has finished fails the download
-  // while the file does not exist yet. The failure must be reported once the destination is closed: a caller that removes the partly
-  // written file on the failure (electron-updater empties pending/) would otherwise run before the open creates it, and leave it behind
+  // while the file does not exist yet. The failure is reported once the destination is closed, so a caller that removes the partly
+  // written file on the failure (electron-updater empties pending/) finds it created
   test("a body that passes maxSize before the destination is open fails only once the destination is closed", async ({ expect, tmpDir }) => {
     const dir = await tmpDir.getTempDir({ prefix: "download-size-limit" })
     await fsExtra.ensureDir(dir)

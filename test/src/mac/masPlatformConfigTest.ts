@@ -1,5 +1,6 @@
 import { Configuration, MacPackager, Platform } from "app-builder-lib"
-import { describe, test } from "vitest"
+import { log } from "builder-util"
+import { afterEach, describe, test } from "vitest"
 
 // just enough of a MacPackager for getPlatformConfig and applyCommonInfo: `config.mac` is its platform options, as in a build
 function packagerWith(config: Configuration): MacPackager {
@@ -73,6 +74,45 @@ describe("getPlatformConfig of the Mac App Store flavors", () => {
     const inheritedPackager = packagerWith({ mac: { sign: macSigner }, mas: { category: "public.app-category.productivity" } })
     expect(inheritedPackager.getPlatformConfig("mas").config.sign).toBe(macSigner)
   })
+
+  // the warning is the feature here: whether it was logged is read from its once-per-process limit, not from a spy on log
+  describe("the warning that a custom signer and a sign object replace each other", () => {
+    const MAS_CUSTOM_SIGN_WARNING = "mas-custom-sign"
+
+    function warns(config: Configuration, platformType: "mas" | "mas-dev"): boolean {
+      log.resetLimits(MAS_CUSTOM_SIGN_WARNING)
+      packagerWith(config).getPlatformConfig(platformType)
+      return log.once(MAS_CUSTOM_SIGN_WARNING).isExhausted
+    }
+
+    afterEach(() => {
+      log.resetLimits(MAS_CUSTOM_SIGN_WARNING)
+    })
+
+    test("is logged when a module path signer and a sign object follow each other in the cascade", ({ expect }) => {
+      const config: Configuration = { mac: { sign: "./sign.js" }, mas: { sign: { ...masSign } } }
+      expect(warns(config, "mas")).toBe(true)
+      expect(packagerWith(config).getPlatformConfig("mas").config.sign).toEqual(masSign)
+
+      const masConfig: Configuration = { mac: { sign: { ...macSign } }, mas: { sign: "./sign-mas.js" } }
+      expect(warns(masConfig, "mas")).toBe(true)
+      expect(packagerWith(masConfig).getPlatformConfig("mas").config.sign).toBe("./sign-mas.js")
+
+      expect(warns({ mas: { sign: "./sign-mas.js" }, masDev: { sign: { type: "development" } } }, "mas-dev")).toBe(true)
+    })
+
+    test("is logged when a signing function and a sign object follow each other in the cascade", ({ expect }) => {
+      expect(warns({ mac: { sign: () => Promise.resolve() }, mas: { sign: { ...masSign } } }, "mas")).toBe(true)
+      expect(warns({ mac: { sign: { ...macSign } }, mas: { sign: () => Promise.resolve() } }, "mas")).toBe(true)
+    })
+
+    test("is not logged when the layers set sign objects only, custom signers only, or one sign", ({ expect }) => {
+      expect(warns({ mac: { sign: { ...macSign } }, mas: { sign: { ...masSign } } }, "mas")).toBe(false)
+      expect(warns({ mac: { sign: "./sign.js" }, mas: { sign: () => Promise.resolve() } }, "mas")).toBe(false)
+      expect(warns({ mac: { sign: "./sign.js" }, mas: { category: "public.app-category.productivity" } }, "mas")).toBe(false)
+      expect(warns({ mac: { sign: "./sign.js" }, mas: { sign: null } }, "mas")).toBe(false)
+    })
+  })
 })
 
 describe("applyCommonInfo of the Mac App Store flavors", () => {
@@ -97,6 +137,19 @@ describe("applyCommonInfo of the Mac App Store flavors", () => {
     expect(macInfo).toMatchObject({ NSCameraUsageDescription: "Scans receipts" })
     expect(macInfo).not.toHaveProperty("ITSAppUsesNonExemptEncryption")
     expect(macInfo).not.toHaveProperty("NSMicrophoneUsageDescription")
+  })
+
+  // the Info.plist comparison with electron-builder 26 leaves out a mac.extendInfo that is not an object: the build completes, and mac.extendInfo keeps its value
+  test.for([
+    ["a string", "build/Info.plist"],
+    ["an array", ["CFBundleName"]],
+  ])("a mac.extendInfo that is %s next to a mas.extendInfo object", async ([, extendInfo], { expect }) => {
+    const config: Configuration = { mac: { target: ["mas-dev"], extendInfo }, mas: { extendInfo: { ITSAppUsesNonExemptEncryption: false } }, masDev: { extendInfo: null } }
+    const before = structuredClone(extendInfo)
+    const packager = packagerWith(config)
+    await packager.applyCommonInfo({}, "/out/mas-dev/Acme.app/Contents", packager.getPlatformConfig("mas-dev").config)
+    expect(Object.keys(config.mac?.extendInfo)).toEqual(Object.keys(before))
+    expect(config.mac?.extendInfo).toStrictEqual(before)
   })
 
   test("the mas and mas-dev apps take minimumSystemVersion, category and darkModeSupport from the cascade, the macOS app from mac", async ({ expect }) => {

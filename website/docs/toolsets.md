@@ -32,12 +32,11 @@ Each property of `toolsets` corresponds to one downloadable bundle, hosted at [e
 | `wix` | Building `msi` and `msiWrapped` installers (`candle.exe`, `light.exe`, WiX extensions) | `2.0.0` (WiX 3.14.1) |
 
 :::note[Platform notes]
-- **`wine`** is only needed to build **Windows targets on a non-Windows machine**. On Windows it has no effect. It defaults to the **host-installed `wine`** (`"system"`) on both macOS and Linux, so a macOS host that builds Windows targets needs Wine installed (`brew install --cask wine-stable`). See [Host Wine](#host-wine) for where it is looked for. `toolsets.wine: "1.0.1"` still downloads the Wine 11.0 bundle on macOS when pinned explicitly, but the published bundle ships no PE builtins, so it cannot run Windows tools on its own.
+- **`wine`** is only needed to build **Windows targets on a non-Windows machine**. On Windows it has no effect. It defaults to the **host-installed `wine`** (`"system"`) on both macOS and Linux, so a macOS build needs Wine installed (`brew install --cask wine-stable`) for the `msi`, `msiWrapped` and `squirrel` targets and Azure Trusted Signing; AppX/MSIX and certificate-store signing need a Parallels Windows VM. `nsis`, `portable` and the archive targets build without Wine unless the NSIS uninstaller has to be written by running the installer, which runs in a Parallels Windows VM when there is one, else with Wine. See [Host Wine](#host-wine) for where it is looked for. `toolsets.wine: "1.0.1"` downloads the Wine 11.0 bundle on macOS when pinned explicitly, but the published bundle ships no PE builtins, so it cannot run Windows tools on its own.
 - **`winCodeSign`** is used on all platforms (`signtool.exe` on Windows, `osslsigncode` on macOS/Linux).
 - **`squirrel`** is only used by the `squirrelWindows` target. It runs natively on Windows; on macOS/Linux it needs a host-installed `mono` (see [`executables`](#executables)), and `rcedit` (from `winCodeSign`) runs under Wine.
 - **`archive`** ships for Linux x64, arm64 and ia32 and macOS arm64 and x64; its `bin/` goes first on fpm's `PATH`. The bundle needs glibc 2.28 or newer on Linux x64 and arm64, glibc 2.17 or newer on Linux ia32, and macOS 15 or newer, and does not run on musl (e.g. Alpine); on older or musl hosts, set `toolsets.archive: "system"`. Other hosts, and `toolsets.archive: "system"` on any host, use their own tools (`lzip` from [`executables`](#executables)). `rpm`/`rpmbuild` are bundled only on Linux x64 and arm64 and macOS arm64: on **Intel macOS** and **32-bit Linux**, building `rpm` uses the host `rpmbuild` on `PATH` (e.g. `brew install rpm`, `apt-get install rpm`). A custom `archive` bundle must have the same `bin/` layout.
-- **`appimage`** `"1.2.0"` was withdrawn because the bundle was missing license files: a `"1.2.0"` pin fails as an unknown version. Use `"1.2.1"`, its license-corrected re-release, or `"latest"`; `electron-builder migrate-schema` rewrites a `"1.2.0"` pin to `"1.2.1"`.
-- **`icons`** has only one published version today, so `"latest"` and the listed version are equivalent.
+- **`icons`** takes one version, `"1.2.3"`, which is what `"latest"` resolves to, so the two are equivalent.
 - **`wix`** `"latest"` is WiX 3.14.1, which builds a native **arm64** MSI for `arm64`; `"0.0.0"` is the legacy WiX 4.0.0.5512 preview bundle, which has no arm64: an `arm64` MSI build with it fails. On macOS/Linux, `candle.exe` and `light.exe` run under Wine with [wine-mono](https://gitlab.winehq.org/wine-mono/wine-mono). If an `msiProjectCreated` hook adds elements in a WiX 4 namespace (for example `http://wixtoolset.org/schemas/v4/wxs/util`), switch it to the WiX 3 one (`http://schemas.microsoft.com/wix/UtilExtension`), or pin `"0.0.0"`; with WiX 3 the build fails with an error that names the namespace.
 :::
 
@@ -53,7 +52,7 @@ Every `toolsets.*` property defaults to **`"latest"`**. An **unset** property an
 ```
 
 :::note
-`null` is no longer accepted: it was dropped from the `ToolsetConfig` type and the configuration schema rejects it, so use `"latest"` or omit the key. `electron-builder migrate-schema` removes `null` entries (and rewrites the retired `appimage` pins `"1.0.2"` to `"1.0.3"` and `"1.2.0"` to `"1.2.1"`).
+The bundle entries of `toolsets` take no `null`: their `ToolsetConfig` types have none and the configuration schema rejects it, so use `"latest"` or omit the key. `electron-builder migrate-schema` removes those `null` entries (and rewrites the retired `appimage` pin `"1.0.2"` to `"1.0.3"`).
 :::
 
 Pinning to a concrete version is as simple as naming it:
@@ -66,7 +65,7 @@ toolsets:
 
 ## Pinning the legacy bundle (`"0.0.0"`) {#pinning-the-legacy-bundle}
 
-Every toolset accepts the sentinel version **`"0.0.0"`**, which selects the **pre-v27 legacy bundle** for that tool. It is the escape hatch if a newer bundle introduces a regression:
+The `winCodeSign`, `nsis`, `appimage`, `wine` and `wix` toolsets accept the sentinel version **`"0.0.0"`**, which selects the **pre-v27 legacy bundle** for that tool; on Linux, `wine: "0.0.0"` selects the host Wine, as every `wine` version does there (see [Host Wine](#host-wine)). It is the escape hatch if a newer bundle introduces a regression:
 
 ```json5
 {
@@ -104,7 +103,7 @@ toolsets.<name>: { url: string, checksum?: string, version?: string }
 **`url` accepts two forms:**
 
 - **`https://…`** — the bundle is **downloaded, checksum-verified, extracted, and cached** locally.
-- **`file://…`** — a local path. A bare **directory** is used **as-is** (no checksum, no extraction). A local **archive file** is **checksum-verified**, then extracted and cached (checksum required); a mismatch fails the build and leaves the file untouched. Relative `file://` paths must resolve inside the project's build-resources directory; absolute paths are used directly.
+- **`file://…`** — a local path. A bare **directory** is used **as-is** (no checksum, no extraction). A local **archive file** is **checksum-verified**, then extracted and cached (checksum required); a mismatch fails the build and leaves the file untouched. The path must be absolute; a relative `file://` path fails the build.
 
 ```json5
 // Remote bundle (URL) — checksum required
@@ -170,7 +169,7 @@ Because 7-Zip is the tool electron-builder uses to extract `.7z` and `.tar.xz` a
 ### Custom NSIS bundle layout {#custom-nsis-bundle-layout}
 
 :::warning[Did you use deprecated `.customNsisBinary`/`.customNsisResources` properties in `v26` config?]
-Checkout our [`v26`-> `v27` migration guide](./migration/v26-to-v27#step-4-custom-nsis-migration-guide) and relevant [breaking changes note](./migration/v27-config-changes#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis).
+Checkout our [`v26`-> `v27` migration guide](./migration/v26-to-v27.md#step-4-custom-nsis-migration-guide) and relevant [breaking changes note](./migration/v27-config-changes.md#customnsisbinary-and-customnsisresources-replaced-by-toolsetsnsis).
 :::
 
 
@@ -347,16 +346,25 @@ v27 **removes** the toolset environment-variable overrides. Replace each with a 
 | Removed env var | Toolset it controlled | Replacement |
 |---|---|---|
 | `APPIMAGE_TOOLS_PATH` | AppImage build tools | `toolsets.appimage: { url }` |
+| `MKSQUASHFS_PATH` | `mksquashfs` for legacy (core18/20/22) snap builds | `toolsets.appimage: { url }` |
 | `LINUX_TOOLS_MAC_PATH` | linux-tools-mac bundle | `toolsets.archive: { url }` |
 | `CUSTOM_FPM_PATH` | FPM executable | `toolsets.fpm: { url }` |
 | `ELECTRON_BUILDER_NSIS_DIR` | NSIS compiler bundle | `toolsets.nsis: { url }` |
 | `ELECTRON_BUILDER_NSIS_RESOURCES_DIR` | NSIS resources/plugins | `toolsets.nsis: { url }` |
 | `CUSTOM_NSIS_RESOURCES` | Alternate NSIS resources | `toolsets.nsis: { url }` |
 | `ELECTRON_BUILDER_WINE_TOOLSET_DIR` | Wine bundle | `toolsets.wine: { url }` |
+| `ELECTRON_BUILDER_7ZIP_PATH` | 7-Zip executable | `toolsets.sevenZip: { url }` |
+| `ELECTRON_BUILDER_ICONS_TOOLSET_DIR` | icon-conversion tools | `toolsets.icons: { url }` |
+| `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH` | `osslsigncode` | `toolsets.winCodeSign: { url }` |
+| `ELECTRON_BUILDER_RCEDIT_PATH` | `rcedit` | `toolsets.winCodeSign: { url }` |
+| `ELECTRON_BUILDER_WINDOWS_KITS_PATH` | Windows Kits / signtool | `toolsets.winCodeSign: { url }` |
+| `SIGNTOOL_PATH` | `signtool.exe` | `win.sign` + `toolsets.winCodeSign: { url }` |
 | `USE_SYSTEM_WINE` | Host Wine instead of the bundle | `toolsets.wine: "system"` |
 | `USE_SYSTEM_SIGNCODE` | Host `signtool`/`signcode` | Configure via [`win.sign`](./features/code-signing/code-signing-win.md) + `winCodeSign` |
 | `USE_SYSTEM_OSSLSIGNCODE` | Host `osslsigncode` | Configure via [`win.sign`](./features/code-signing/code-signing-win.md) + `winCodeSign` |
 | `USE_SYSTEM_FPM` | Host `fpm` instead of the bundle | `toolsets.fpm: { url }` |
+
+A build with one of them set to a non-empty value fails, except `MKSQUASHFS_PATH`, `CUSTOM_NSIS_RESOURCES`, `ELECTRON_BUILDER_OSSL_SIGNCODE_PATH`, `ELECTRON_BUILDER_RCEDIT_PATH` and `ELECTRON_BUILDER_WINDOWS_KITS_PATH`, which have no effect and warn. Set to an empty value, any of them has no effect and warns.
 
 ```json5
 { "build": { "toolsets": { "nsis": {
