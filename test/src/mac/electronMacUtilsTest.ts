@@ -26,6 +26,9 @@ describe("electronMacUtils", () => {
 
     test("error message includes the field name and the offending value", () => {
       expect(() => assertSafeHelperName("foo/bar", "executableName")).toThrow(/executableName "foo\/bar"/)
+      expect(() => assertSafeHelperName("foo/bar", "executableName")).toThrow(
+        "See https://www.electron.build/docs/migration/v27-build-changes#macos-productname-and-executablename-are-validated-not-sanitized"
+      )
     })
   })
 
