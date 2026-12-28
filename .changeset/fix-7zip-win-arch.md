@@ -2,4 +2,4 @@
 "app-builder-lib": patch
 ---
 
-fix: update the 7-Zip toolset to `7zip@1.0.1`, which ships correct per-arch Windows binaries. `7zip@1.0.0` bundled the 32-bit `7za.exe` for every Windows arch, capping 7-Zip's memory at 1.75 GiB and breaking LZMA2 multithreading on win-x64/win-arm64 hosts (electron-userland/electron-builder-binaries#222). Checksums for all platform bundles are updated to the new release assets.
+fix: the 7-Zip toolset (1.0.1 and later) ships the 7za.exe of each Windows arch, so 7-Zip can use more than 1.75 GiB of memory and LZMA2 multithreading on win-x64/win-arm64 hosts.

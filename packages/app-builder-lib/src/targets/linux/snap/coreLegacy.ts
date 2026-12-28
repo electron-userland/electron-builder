@@ -526,10 +526,10 @@ export function buildCommandShContent(opts: { isTemplate: boolean; executableNam
   const { isTemplate, executableName, extraAppArgs, setLibraryPath } = opts
   validateShellEmbeddable(executableName, "executableName")
   const appPrefix = isTemplate ? "" : "app/"
-  // snapd expands an unset `$LD_LIBRARY_PATH` or `$SNAP_LIBRARY_PATH` in the snap.yaml `environment` to "", and releases
-  // before 2.77 have no `${VAR:+...}` form, so the library path in LD_LIBRARY_PATH_CARRIER_VAR may hold empty entries,
-  // which make the dynamic linker search the current directory. The shell wraps it in colons, collapses doubled colons
-  // and trims the ends, then exports what remains as LD_LIBRARY_PATH, or unsets it if nothing remains.
+  // snapd expands an unset `$LD_LIBRARY_PATH` or `$SNAP_LIBRARY_PATH` in the snap.yaml `environment` to "", and snapd releases
+  // older than 2.77 have no `${VAR:+...}` form, so the library path in LD_LIBRARY_PATH_CARRIER_VAR may hold empty entries.
+  // The shell wraps it in colons, collapses doubled colons and trims the ends, then exports what remains as LD_LIBRARY_PATH,
+  // or unsets it if nothing remains.
   const preamble =
     setLibraryPath === true
       ? [

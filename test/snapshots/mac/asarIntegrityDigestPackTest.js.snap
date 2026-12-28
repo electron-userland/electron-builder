@@ -12,7 +12,7 @@ exports[`ASAR integrity digest > is embedded into the Electron Framework and enf
 }
 `;
 
-exports[`ASAR integrity digest > is not embedded with asarIntegrityDigest set to false, and a changed Info.plist entry goes unnoticed 1`] = `
+exports[`ASAR integrity digest > is not embedded with asarIntegrityDigest set to false, and the app starts with a changed Info.plist entry 1`] = `
 {
   "mac": [],
 }

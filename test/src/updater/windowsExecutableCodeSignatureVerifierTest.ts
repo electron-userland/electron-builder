@@ -14,6 +14,7 @@ import type { TmpDir } from "temp-file"
 import type { VerifyUpdateFileResult } from "electron-updater/src/index"
 import type { Logger } from "electron-updater/src/types"
 import { missingPublisherNameMessage, publisherNameDnNote, verifySignature } from "electron-updater/src/windowsExecutableCodeSignatureVerifier"
+import { withWindowsMachineRootLock } from "../helpers/crossProcessLock"
 import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFixture } from "../helpers/windowsSignedFixture"
 import { createNsisUpdater, writeRawUpdateConfig } from "../helpers/updaterTestUtil.js"
 import { CancellationToken, type GenericServerOptions } from "builder-util-runtime"
@@ -138,7 +139,7 @@ describe("publisherNameDnNote", () => {
   test("names only the entries that can never match, what is required and the migration guide", () => {
     const note = publisherNameDnNote(["CN=Acme Corp, O=Acme Corp", "Acme Corp", "CN=Acme Corp", "CN="])
     expect(note).toBe(
-      'electron-updater 7 (electron-builder v27) matches a publisherName only when it is in distinguished name (DN) format, e.g. "CN=My Company, O=My Company, C=US": ' +
+      'A publisherName matches the signer of an update only when it is in distinguished name (DN) format, e.g. "CN=My Company, O=My Company, C=US": ' +
         'publisherName "Acme Corp", "CN=" can never match the signer of an update. ' +
         `Build the app with electron-builder v27, which writes such a DN to app-update.yml, or set the publisherName of dev-app-update.yml (or the updateConfigPath file) to the certificate subject. ${DN_DOCS}`
     )
@@ -236,7 +237,6 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       mockPsSuccess(makeJson())
       await verifySignature([DEFAULT_SUBJECT], defaultFile, logger)
       const { exe, options } = lastCall()
-      // a bare powershell.exe would be searched for in the current directory first
       expect(exe).toBe(POWERSHELL)
       expect(options.shell).toBe(false)
       expect(options.windowsHide).toBe(true)
@@ -338,7 +338,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       mockPsSuccess(makeJson({ subject: "CN=Acme Corp, O=Acme Corp, C=US" }))
       const message = expectVerificationFailure(await verifySignature(["Acme Corp"], defaultFile, logger))
       expect(message).toContain('publisherName "Acme Corp" can never match')
-      expect(message).toContain("electron-updater 7 (electron-builder v27)")
+      expect(message).toContain("A publisherName matches the signer of an update only when it is in distinguished name (DN) format")
       expect(message).toContain('"CN=My Company, O=My Company, C=US"')
       expect(message.endsWith(DN_DOCS)).toBe(true)
     })
@@ -357,7 +357,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       expect(message).not.toContain(DN_DOCS)
     })
 
-    test("a Valid signature without a signer certificate subject cannot be verified, without a fail-open probe", async ({ tmpDir }) => {
+    test("a Valid signature without a signer certificate subject cannot be verified, and no other PowerShell command runs", async ({ tmpDir }) => {
       const { defaultFile, logger } = await setup(tmpDir)
       for (const signerCertificate of [null, {}, { Subject: 42 }]) {
         mockPsSuccess(JSON.stringify({ SignerCertificate: signerCertificate, Status: 0, Path: defaultFile }))
@@ -366,6 +366,8 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
           message: expect.stringContaining("a valid signature without a signer certificate subject"),
         })
       }
+      // one Get-AuthenticodeSignature run for each of the three verifications
+      expect(vi.mocked(execFile)).toHaveBeenCalledTimes(3)
       expect(vi.mocked(execFileSync)).not.toHaveBeenCalled()
     })
 
@@ -518,7 +520,7 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       mockPsSuccess(makeJson({ signatureType: 2 }))
       const message = expectVerificationFailure(await verifySignature([DEFAULT_SUBJECT], defaultFile, logger))
       expect(message).toContain("Windows security catalog")
-      expect(message).toContain("electron-updater 7 (electron-builder v27)")
+      expect(message).toContain("such a signature is not accepted by default")
       expect(message).toContain("autoUpdater.allowCatalogSignature = true")
       expect(message).toContain(UNVERIFIABLE_DOCS)
       expect(
@@ -659,12 +661,11 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
   })
 
   // ---------------------------------------------------------------------------
-  // An update is installed only when PowerShell positively verifies it: before v27, a failure on old Windows
-  // or with a failing "ConvertTo-Json test" probe accepted the update unverified.
+  // An update is installed only when PowerShell positively verifies it: any failure rejects it, and no other PowerShell command runs.
   describe("fail-closed error handling", () => {
     const CUSTOM_VERIFIER_HINT = /verifyUpdateFileAuthenticodeSignature/
 
-    test("a PowerShell failure rejects, naming the exit code and stderr; no fallback probe runs", async ({ tmpDir }) => {
+    test("a PowerShell failure rejects, naming the exit code and stderr, and no other PowerShell command runs", async ({ tmpDir }) => {
       const { defaultFile, logger } = await setup(tmpDir)
       const error = execError("Command failed: powershell.exe ...", { code: 1, killed: false, signal: null })
       mockPsError(error, "Get-AuthenticodeSignature : boom\r\n")
@@ -675,11 +676,13 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
       expect(rejection?.message).toMatch(/^Cannot verify the Authenticode signature of the update, so it is not installed: /)
       expect(rejection?.message).toContain("Get-AuthenticodeSignature failed with exit code 1: Get-AuthenticodeSignature : boom")
       expect(rejection?.message).toMatch(CUSTOM_VERIFIER_HINT)
-      // self-announces the v27 behavior change with the migration guide
-      expect(rejection?.message).toContain(`electron-updater 7 (electron-builder v27) installs an update only when its signature is verified: ${UNVERIFIABLE_DOCS}`)
+      // names the rule and the migration guide
+      expect(rejection?.message).toContain(`An update is installed only when its signature is verified: ${UNVERIFIABLE_DOCS}`)
       // the original error is kept for diagnostics, and the code tells "cannot verify" apart from an invalid signature
       expect(rejection?.cause).toBe(error)
       expect((rejection as any)?.code).toBe("ERR_UPDATER_SIGNATURE_UNVERIFIABLE")
+      // the failed Get-AuthenticodeSignature run is the only one
+      expect(vi.mocked(execFile)).toHaveBeenCalledTimes(1)
       expect(vi.mocked(execFileSync)).not.toHaveBeenCalled()
     })
 
@@ -744,17 +747,17 @@ describe("windowsExecutableCodeSignatureVerifier (unit)", () => {
   })
 
   // ---------------------------------------------------------------------------
-  // The path travels in an environment variable, so no character of it can end the -LiteralPath argument or run as code.
+  // The path reaches PowerShell verbatim in an environment variable: the script is the same for every path.
   describe("path passing", () => {
     test.for([
       ["a single quote", "it's-an-update.exe"],
       ["several single quotes", "it's-really-it's.exe"],
-      ["a typographic apostrophe (U+2019, a PowerShell quote character)", "D’Andre-update.exe"],
+      ["a typographic apostrophe (U+2019)", "D’Andre-update.exe"],
       ["all Unicode single-quote variants (U+2018-U+201B)", "‘a’b‚c‛d.exe"],
-      ["a dollar sign and a subexpression", "$important $(whoami)-update.exe"],
+      ["a dollar sign and a subexpression", "$stable $(beta)-update.exe"],
       ["a backtick", "`update.exe"],
-      ["cmd.exe metacharacters", "AT&T %USERNAME% Updates.exe"],
-      ["PowerShell syntax", "update '; & calc; $(whoami) `x.exe"],
+      ["an ampersand and percent signs", "AT&T %USERNAME% Updates.exe"],
+      ["a single quote, semicolons, an ampersand, a subexpression and a backtick", "update '; & draft; $(beta) `x.exe"],
       ["non-ASCII characters", "üñícodé Pálfi 你好 😀.exe"],
     ])("a path with %s is passed verbatim and leaves the script unchanged", async ([, name], { tmpDir }) => {
       const { defaultFile, logger, makeJson } = await setup(tmpDir)
@@ -1071,18 +1074,17 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
     expectVerificationFailure(await verifySignature(["CN=Any Publisher"], p, logger))
   })
 
-  // Each of these paths broke the old invocations (embedded in the command; before that, run through cmd.exe): now the path is
-  // read from an environment variable, so the unsigned file just verifies as unsigned instead of crashing or rejecting.
+  // Paths with these characters reach PowerShell unchanged in an environment variable: the unsigned file verifies as unsigned.
   test.for([
     ["spaces", "path with spaces"],
     ["a single quote", "it's a test"],
-    ["a typographic apostrophe (U+2019, a PowerShell quote character)", "D’Andre"],
+    ["a typographic apostrophe (U+2019)", "D’Andre"],
     ["non-ASCII characters (issue #8162)", "üñícodé-path"],
-    ["& (cmd.exe)", "AT&T Updates"],
-    ["%VAR% (cmd.exe)", "%USERNAME% Updates"],
+    ["an ampersand", "AT&T Updates"],
+    ["percent signs", "%USERNAME% Updates"],
     ["$", "$Updates"],
     ["a backtick", "`Updates"],
-    ["PowerShell syntax", "update '; & calc; $(whoami) `x"],
+    ["a single quote, semicolons, an ampersand, a subexpression and a backtick", "update '; & draft; $(beta) `x"],
   ])("unsigned file in a directory with %s returns a failure", { timeout: UNSIGNED_TIMEOUT }, async ([, directoryName], { tmpDir }) => {
     const { logger } = await setup()
     expectVerificationFailure(await verifySignature(["CN=Any Publisher"], await unsignedFileIn(tmpDir, directoryName), logger))
@@ -1121,6 +1123,9 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
   describe("really-signed executable (self-signed certificate in LocalMachine Root)", () => {
     afterAll(() => cleanupWindowsSignedFixture())
 
+    // the asserted reads of a fixture signature hold the lock that store changes take (not re-entrant: never sign inside it)
+    const verifyHoldingMachineRootLock: typeof verifySignature = (...args) => withWindowsMachineRootLock(() => verifySignature(...args))
+
     async function signedExecutable(context: TestContext, directoryName?: string) {
       const fixture = await getWindowsSignedFixture()
       if (fixture == null) {
@@ -1138,7 +1143,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
     test("full DN publisher match (subject as reported by PowerShell) succeeds", { timeout: 120_000 }, async (context: TestContext) => {
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
-      expectVerificationSuccess(await verifySignature([fixture.subject], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
     })
 
     test("full DN match is RDN-order-insensitive (parseDn compares per key)", { timeout: 120_000 }, async (context: TestContext) => {
@@ -1146,16 +1151,16 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { fixture, exe } = await signedExecutable(context)
       // .NET may render the subject RDNs in a different order than requested from OpenSSL;
       // matching is per-key, so the canonical requested order must match either way.
-      expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}, O=EB Test Org, C=US`], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([`CN=${fixture.commonName}, O=EB Test Org, C=US`], exe, logger))
     })
 
     test("a bare name does not match the really-signed executable, a CN-only DN does (electron-updater 7)", { timeout: 120_000 }, async (context: TestContext) => {
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
-      const result = expectVerificationFailure(await verifySignature([fixture.commonName], exe, logger))
-      expect(result).toContain("electron-updater 7 (electron-builder v27)")
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock([fixture.commonName], exe, logger))
+      expect(result).toContain("only when it is in distinguished name (DN) format")
       expect(result).toContain(DN_DOCS)
-      expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}`], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([`CN=${fixture.commonName}`], exe, logger))
     })
 
     test("partial DN (subset of the subject's keys) matches when all provided keys agree", { timeout: 120_000 }, async (context: TestContext) => {
@@ -1163,26 +1168,26 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { fixture, exe } = await signedExecutable(context)
       // C=US is present in the certificate subject but omitted here — extra subject keys
       // beyond the publisherName spec do not prevent a match.
-      expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}, O=EB Test Org`], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([`CN=${fixture.commonName}, O=EB Test Org`], exe, logger))
     })
 
     test("wrong publisher returns a failure naming the mismatch", { timeout: 120_000 }, async (context: TestContext) => {
       const { logger } = await setup()
       const { exe } = await signedExecutable(context)
-      const result = expectVerificationFailure(await verifySignature(["CN=Definitely Not The Publisher, O=Evil Org, C=US"], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock(["CN=Definitely Not The Publisher, O=Evil Org, C=US"], exe, logger))
       expect(result).toContain("Definitely Not The Publisher")
     })
 
     // The unsigned-file path tests above only prove "no crash"; these prove a genuine Valid + LiteralPath + DN-match positive.
     test.for([
       ["a smart quote and spaces", "D’Andre’s signed updates"],
-      ["PowerShell syntax (the path is never parsed)", "update '; & calc; $(whoami) `x"],
+      ["a single quote, semicolons, an ampersand, a subexpression and a backtick", "update '; & draft; $(beta) `x"],
       // the LiteralPath guard compares the Path PowerShell reports: it reads back losslessly through the \uXXXX escaping (#8822)
       ["non-ASCII characters", "İlker Pálfi 你好 😀"],
     ])("signed exe inside a directory with %s verifies", { timeout: 120_000 }, async ([, directoryName], context: TestContext) => {
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context, directoryName)
-      expectVerificationSuccess(await verifySignature([fixture.subject], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
     })
 
     test("symlink to a validly-signed exe never yields a publisher mismatch — LiteralPath guard or genuine pass", { timeout: 120_000 }, async (context: TestContext) => {
@@ -1198,7 +1203,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
 
       let result: VerifyUpdateFileResult
       try {
-        result = await verifySignature([fixture.subject], symlinkPath, logger)
+        result = await verifyHoldingMachineRootLock([fixture.subject], symlinkPath, logger)
       } catch (error) {
         // PowerShell reported the resolved target path — the LiteralPath guard must be the rejection reason.
         expect(String(error)).toMatch(/LiteralPath/)
@@ -1214,10 +1219,10 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
       // Sanity: the untouched copy verifies, so a failure below is caused by the tampering alone.
-      expectVerificationSuccess(await verifySignature([fixture.subject], exe, createLogger()))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([fixture.subject], exe, createLogger()))
       await fs.appendFile(exe, Buffer.from("tampered"))
       // Appended bytes break the Authenticode hash → Status HashMismatch → a failure naming the mismatch.
-      const result = expectVerificationFailure(await verifySignature([fixture.subject], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
       // the reason carries the requested publisher and the raw Get-AuthenticodeSignature payload, so the app can log why
       expect(result).toContain(fixture.subject)
       expect(result).toContain("raw info:")
@@ -1232,7 +1237,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const certificateTableEntry = optionalHeader + (bytes.readUInt16LE(optionalHeader) === 0x20b ? 112 : 96) + 4 * 8
       bytes.fill(0, certificateTableEntry, certificateTableEntry + 8)
       await fs.writeFile(exe, bytes)
-      const result = expectVerificationFailure(await verifySignature([fixture.subject], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
       expect(rawInfoOf(result).Status).toBe(2)
     })
   })
