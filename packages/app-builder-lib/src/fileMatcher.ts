@@ -528,7 +528,25 @@ function addDefaultAppPatterns(
   if (isOutDirInside) {
     customFirstPatterns.push(`!${relativeOutDir}{,/**/*}`)
   }
-  warnTwoPackageOutputDir(matcher, userSpecifiedPatterns, options)
+
+  // v26 excluded the output directory by its path relative to the project directory, although the patterns are relative to the app directory
+  const v26OutDir = matcher.normalizePattern(path.relative(options.projectDir, options.outDir))
+  if (relativeOutDir !== v26OutDir) {
+    const namedPatterns = userSpecifiedPatterns
+      .filter(it => it !== unpackedOutputExclusion(relativeOutDir)) // added by getFileMatchers and getAppFileMatchers, not by the user
+      .map(it => (it.startsWith("!") ? it.substring(1) : it))
+    const isNamed = [relativeOutDir, v26OutDir].some(dir => namedPatterns.some(it => it === dir || it.startsWith(`${dir}/`)))
+    if (!isNamed && (isOutDirInside || (!v26OutDir.startsWith(".") && existsSync(path.join(matcher.from, v26OutDir))))) {
+      log
+        .once("files-two-package-output")
+        .warn(
+          { output: options.outDir, app: matcher.from },
+          "Since v27, the output directory is excluded from the app files only where it is; v26 excluded " +
+            `"${v26OutDir}" in the app directory instead, which is packed now if it exists. Add a \`!\` pattern to \`fileOptions.files\` to keep it out, and name the files the app needs from the output directory. ` +
+            `${BUILD_CHANGES_URL}#output-directory-in-a-two-package-structure`
+        )
+    }
+  }
 
   // add our default exclusions after last user possibly defined "all"/permissive pattern
   let insertIndex = 0
@@ -725,9 +743,11 @@ function excludeUnpackedOutput(matcher: FileMatcher, outDir: string): void {
   // we cannot exclude the whole out dir, because sometimes users want to use some file in the out dir in the patterns
   const relativeOutDir = matcher.normalizePattern(path.relative(matcher.from, outDir))
   if (!relativeOutDir.startsWith(".")) {
-    matcher.addPattern(`!${relativeOutDir}/*-unpacked{,/**/*}`)
+    matcher.addPattern(unpackedOutputExclusion(relativeOutDir))
   }
 }
+
+const unpackedOutputExclusion = (relativeOutDir: string) => `!${relativeOutDir}/*-unpacked{,/**/*}`
 
 function warnDefaultExclusionsExtended(): void {
   log
@@ -737,26 +757,6 @@ function warnDefaultExclusionsExtended(): void {
         "and a `!` pattern of a platform section excludes from the root patterns too; v26 applied both to the first set of patterns only and packed the files the others matched. " +
         `To keep a default-excluded file, name it in \`fileOptions.files\`, or copy it with \`extraResources\` if it cannot be named there. ${BUILD_CHANGES_URL}#platform-files-are-merged-with-the-root-ones`
     )
-}
-
-/** v26 excluded the output directory by its path relative to the project directory, although the patterns are relative to the app directory. */
-function warnTwoPackageOutputDir(matcher: FileMatcher, userPatterns: ReadonlyArray<string>, options: { projectDir: string; outDir: string }): void {
-  const relativeOutDir = matcher.normalizePattern(path.relative(matcher.from, options.outDir))
-  const v26OutDir = matcher.normalizePattern(path.relative(options.projectDir, options.outDir))
-  const isNamed = userPatterns.map(it => (it.startsWith("!") ? it.substring(1) : it)).some(it => [relativeOutDir, v26OutDir].some(dir => it === dir || it.startsWith(`${dir}/`)))
-  if (relativeOutDir === v26OutDir || isNamed) {
-    return
-  }
-  if (!relativeOutDir.startsWith(".") || (!v26OutDir.startsWith(".") && existsSync(path.join(matcher.from, v26OutDir)))) {
-    log
-      .once("files-two-package-output")
-      .warn(
-        { output: options.outDir, app: matcher.from },
-        "Since v27, the output directory is excluded from the app files only where it is; v26 excluded " +
-          `"${v26OutDir}" in the app directory instead, which is packed now if it exists. Add a \`!\` pattern to \`fileOptions.files\` to keep it out, and name the files the app needs from the output directory. ` +
-          `${BUILD_CHANGES_URL}#output-directory-in-a-two-package-structure`
-      )
-  }
 }
 
 /**

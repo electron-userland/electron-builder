@@ -565,12 +565,51 @@ describe("fileOptions.files of the root and the platform section", () => {
     expect(await packedFiles(tmpDir, [files(["main.js", "dist/**"])], outputInApp)).toEqual(["dist/bundle.js", "main.js", "package.json"])
   })
 
+  // the notices are the feature here: whether one was logged is read from its once-per-process limit
+  describe("the notices about files that are packed differently than by v26", () => {
+    const EXCLUSIONS = "files-default-exclusions"
+    const OUTPUT = "files-two-package-output"
+    const resetNotices = () => [EXCLUSIONS, OUTPUT].forEach(it => log.resetLimits(it))
+    beforeEach(resetNotices)
+    afterEach(resetNotices)
+
+    const outputInApp = { twoPackage: true, output: "app/dist" }
+    const copy = { from: ".", to: "copy", filter: ["docs/**"] }
+
+    test.for<[string, Record<string, any>, Parameters<typeof packedFiles>[2], Array<string>]>([
+      ["patterns at the root only", files(["**/*"]), {}, []],
+      ["patterns in the platform section only", linux(["**/*", "dist/**"]), {}, []],
+      ["patterns in both sections", { ...files(["**/*"]), ...linux(["!nothing"]) }, {}, [EXCLUSIONS]],
+      ["a FileSet that copies the app directory", files(["main.js", copy]), {}, [EXCLUSIONS]],
+      [
+        "the app directory after a FileSet for another directory",
+        files([
+          { from: "docs", to: "." },
+          { from: ".", filter: ["main.js"] },
+        ]),
+        {},
+        [EXCLUSIONS],
+      ],
+      ["`dist/**` at the root", files(["main.js", "dist/**"]), {}, [EXCLUSIONS]],
+      ["the output directory in the app directory, root patterns", files(["**/*"]), outputInApp, [OUTPUT]],
+      ["the output directory in the app directory, platform patterns", linux(["**/*"]), outputInApp, [OUTPUT]],
+      ["the output directory in the app directory, named", linux(["**/*", "dist/bundle.js"]), outputInApp, []],
+      ["the output directory in the app directory, excluded by the user", linux(["**/*", "!dist"]), outputInApp, []],
+      ["a folder of the app with the path of the output directory", files(["**/*"]), { twoPackage: true }, [OUTPUT]],
+      ["a folder of the app with the path of the output directory, excluded by the user", files(["**/*", "!dist"]), { twoPackage: true }, []],
+      ["no folder of the app with the path of the output directory", files(["**/*"]), { twoPackage: true, output: "release" }, []],
+    ])("%s", async ([, config, options, expected], { expect, tmpDir }) => {
+      await packedFiles(tmpDir, [config], options)
+      expect([EXCLUSIONS, OUTPUT].filter(it => log.once(it).isExhausted)).toEqual(expected)
+    })
+  })
+
   test("extraResources of the root and the platform section stay separate and get no default exclusions", ({ expect }) => {
     const projectDir = path.resolve("/project")
-    const config = merge({ fileOptions: { extraResources: ["assets/**"] }, linux: { fileOptions: { extraResources: ["!assets/x"] } } })
+    const config = merge({ fileOptions: { extraResources: ["assets/**"] }, linux: { fileOptions: { extraResources: ["icons/**"] } } })
     const options = { macroExpander: noMacro, customBuildOptions: config.linux ?? {}, globalOutDir: path.join(projectDir, "dist"), defaultSrc: projectDir }
     const matchers = getFileMatchers(config, "extraResources", path.join(projectDir, "dist", "linux-unpacked", "resources"), options)
-    expect(matchers?.map(it => it.patterns)).toEqual([["!assets/x", "!dist/*-unpacked{,/**/*}"], ["assets/**"]])
+    expect(matchers?.map(it => it.patterns)).toEqual([["icons/**", "!dist/*-unpacked{,/**/*}"], ["assets/**"]])
   })
 })
 
