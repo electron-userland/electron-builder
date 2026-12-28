@@ -101,21 +101,21 @@ function isInside(dir: string, file: string): boolean {
 }
 
 /**
- * Where a path given relative to the app prefix lands in the build directory. One that leaves the prefix is refused: the copy or
- * the link would be written elsewhere on the build machine, such as over the metadata of the build directory.
+ * Where a path given relative to the app prefix lands in the build directory. A path that leaves the prefix fails the build.
  */
 function inAppPrefix(prefix: string, relativePath: string, what: string): string {
   const resolved = path.join(prefix, relativePath)
   if (!isInside(prefix, resolved)) {
-    throw new InvalidConfigurationError(`${what} "${relativePath}" is outside the app prefix (/app in the sandbox): use a path inside it, such as "/lib/<name>". ${NEW_IN_V27}`)
+    throw new InvalidConfigurationError(
+      `${what} "${relativePath}" is outside the app prefix (/app in the sandbox): use a path inside it, such as "/lib/<name>". See ${BUILD_CHANGES_URL}#flatpak-tooling-requirements`
+    )
   }
   return resolved
 }
 
 /**
- * Refuses to write `file` when a symlink takes its directory out of the app prefix, which inAppPrefix cannot see: the base app, the
- * modules and an earlier flatpak.files pair put files into the prefix that are not checked, and a link among them, such as
- * `lib -> ../..` or `lib -> /home`, would make the copy or the link land elsewhere on the build machine. Only the directory is
+ * Refuses to write `file` when its directory resolves outside the app prefix through a symlink, which inAppPrefix cannot
+ * see: the base app, the modules and earlier flatpak.files pairs can place links in the prefix. Only the directory is
  * resolved: what is at `file` itself is replaced, not followed, by both cp and symlink.
  */
 async function requireDirectoryInAppPrefix(prefix: string, realPrefix: string, file: string, what: string): Promise<void> {
@@ -142,7 +142,7 @@ async function requireDirectoryInAppPrefix(prefix: string, realPrefix: string, f
   if (!isInside(realPrefix, resolved)) {
     const shown = `/${relative.split(path.sep).join("/")}`
     throw new InvalidConfigurationError(
-      `${what} "${shown}" resolves outside the app prefix (/app in the sandbox) through a symlink, to "${resolved}": a link in the prefix, from the base app, a module or an earlier flatpak.files pair, points outside it. ${NEW_IN_V27}`
+      `${what} "${shown}" resolves outside the app prefix (/app in the sandbox) through a symlink, to "${resolved}": a link in the prefix, from the base app, a module or an earlier flatpak.files pair, points outside it. See ${BUILD_CHANGES_URL}#flatpak-tooling-requirements`
     )
   }
 }

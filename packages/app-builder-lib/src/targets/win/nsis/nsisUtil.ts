@@ -142,7 +142,7 @@ export class CopyElevateHelper {
     if (!this.stagedUnpackedCopies.has(appOutDir)) {
       this.stagedUnpackedCopies.add(appOutDir)
       target.packager.addBuildFinalizeTask(async () => {
-        // into a directory that extraResources were copied into: replace, never follow, a symlink at the name
+        // replace, never follow, a symlink at the name
         const unpackedElevate = path.join(appOutDir, "resources", "elevate.exe")
         await prepareFixedNameWrite(appOutDir, unpackedElevate, "elevate.exe helper")
         await copyFile(stagedElevate, unpackedElevate, false)
