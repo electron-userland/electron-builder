@@ -10,10 +10,16 @@ const asar = () => dynamicImport<Asar>("@electron/asar")
 
 const fullLib = "module.exports = 1\n".repeat(80)
 const shortLib = fullLib.slice(0, 160)
-const full = { size: fullLib.length, sha256: createHash("sha256").update(fullLib).digest("hex") }
-const short = { size: 160, sha256: createHash("sha256").update(shortLib).digest("hex") }
-const shortAsar = { ...short, headerIntegrity: short.sha256 }
-const fullAsar = { ...full, headerIntegrity: full.sha256 }
+// as long as the complete file, with different content
+const otherLib = fullLib.replace("1", "2")
+const longLib = fullLib + "module.exports = 1\n"
+const facts = (data: string) => ({ size: data.length, sha256: createHash("sha256").update(data).digest("hex") })
+const asarFacts = (data: string) => ({ ...facts(data), headerIntegrity: facts(data).sha256 })
+const full = facts(fullLib)
+const short = facts(shortLib)
+const other = facts(otherLib)
+const shortAsar = asarFacts(shortLib)
+const fullAsar = asarFacts(fullLib)
 
 async function write(file: string, data: string) {
   await fs.mkdir(path.dirname(file), { recursive: true })
@@ -104,6 +110,48 @@ test("a cache copy shorter than the file in its tarball is reported as a short c
 
   expect(await compareAsarWithInstalledNodeModules(resourceDir, appDir, cacheDir)).toEqual(
     libMismatch("yarn's cache entry is short (the cache copy is shorter than the file in its .yarn-tarball.tgz)", shortAsar, short, short)
+  )
+})
+
+test("a cache copy as long as the file in its tarball but different is reported as a differing cache entry, ahead of the install differing from it", async ({ expect, tmpDir }) => {
+  const { appDir, cacheDir, resourceDir } = await setup(await tmpDir.getTempDir({ prefix: "asar-install" }), { packed: fullLib, disk: fullLib, cache: otherLib })
+
+  expect(await compareAsarWithInstalledNodeModules(resourceDir, appDir, cacheDir)).toEqual(
+    libMismatch("yarn's cache copy differs from the file in its .yarn-tarball.tgz", fullAsar, full, other)
+  )
+})
+
+test("a file the install wrote as long as yarn's cache copy but different is reported as the install writing different content", async ({ expect, tmpDir }) => {
+  const { appDir, cacheDir, resourceDir } = await setup(await tmpDir.getTempDir({ prefix: "asar-install" }), { packed: otherLib, disk: otherLib, cache: fullLib })
+
+  expect(await compareAsarWithInstalledNodeModules(resourceDir, appDir, cacheDir)).toEqual(
+    libMismatch("install wrote different content (the file on disk differs from yarn's cache copy, the asar entry matches the disk)", asarFacts(otherLib), other, full)
+  )
+})
+
+test("a file on disk and an asar entry that differ from each other and from yarn's cache copy are reported as both differing", async ({ expect, tmpDir }) => {
+  const { appDir, cacheDir, resourceDir } = await setup(await tmpDir.getTempDir({ prefix: "asar-install" }), { packed: shortLib, disk: otherLib, cache: fullLib })
+
+  expect(await compareAsarWithInstalledNodeModules(resourceDir, appDir, cacheDir)).toEqual(
+    libMismatch("the file on disk and the asar entry both differ from yarn's cache copy", shortAsar, other, full)
+  )
+})
+
+test("an asar entry longer than the file on disk is reported as differing from it, not as read short", async ({ expect, tmpDir }) => {
+  const { appDir, cacheDir, resourceDir } = await setup(await tmpDir.getTempDir({ prefix: "asar-install" }), { packed: longLib, disk: fullLib, cache: fullLib })
+
+  expect(await compareAsarWithInstalledNodeModules(resourceDir, appDir, cacheDir)).toEqual(
+    libMismatch("the asar entry differs from the file on disk, which matches yarn's cache copy", asarFacts(longLib), full, full)
+  )
+  // without a yarn cache to compare with, the disk alone is the reference
+  expect((await compareAsarWithInstalledNodeModules(resourceDir, appDir, null)).mismatches.map(it => it.verdict)).toEqual(["the asar entry differs from the file on disk"])
+})
+
+test("an asar entry as long as the file on disk but different is reported as differing from it", async ({ expect, tmpDir }) => {
+  const { appDir, cacheDir, resourceDir } = await setup(await tmpDir.getTempDir({ prefix: "asar-install" }), { packed: otherLib, disk: fullLib, cache: fullLib })
+
+  expect(await compareAsarWithInstalledNodeModules(resourceDir, appDir, cacheDir)).toEqual(
+    libMismatch("the asar entry differs from the file on disk, which matches yarn's cache copy", asarFacts(otherLib), full, full)
   )
 })
 
