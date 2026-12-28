@@ -69,7 +69,7 @@ function computeChannelNames(packager: PlatformPackager<any>, publishConfig: Pub
 /**
  * v26 only expanded a channel to its lower channels when the name was exactly alpha/beta/latest, so a
  * suffixed channel (the per-arch `${channel}-${arch}` pattern) published a single file. v27 reads the
- * base channel off the front and reattaches the suffix, which means a `latest-x64` publish now
+ * base channel off the front and reattaches the suffix, which means a `latest-x64` publish
  * overwrites `beta-x64.yml` in the same bucket — changing what live beta-x64 users are offered.
  */
 function warnAboutSuffixedChannelExpansion(currentChannel: string, suffix: string, channels: Array<string>): Array<string> {
@@ -392,7 +392,7 @@ async function writeOldMacInfo(
 /**
  * The default `electronUpdaterCompatibility` moved to ">=2.16", which is what stops the deprecated
  * top-level path/sha512 descriptor from being written. A range pinned below that keeps emitting it —
- * along with the SHA-256 `sha2` checksum on Windows, which electron-updater 8 will reject outright. Nothing said so.
+ * along with the SHA-256 `sha2` checksum on Windows, which electron-updater 8 will reject outright.
  */
 function warnAboutLegacyUpdaterCompatibility(electronUpdaterCompatibility: string, needsLegacyPathSha512: boolean): void {
   if (!needsLegacyPathSha512) {
