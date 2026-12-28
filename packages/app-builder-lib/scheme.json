@@ -1183,7 +1183,7 @@
         },
         "title": {
           "default": "${productName} ${shortVersion}${arch}",
-          "description": "The title of the produced DMG, which will be shown when mounted (volume name).\n\nMacros `${productName}`, `${name}`, `${version}`, `${shortVersion}` (`mac.bundleShortVersion` or else the version) and\n`${arch}` (a suffix such as `-arm64`, empty for the default architecture) are supported.",
+          "description": "The title of the produced DMG, which will be shown when mounted (volume name).\n\nMacros `${productName}`, `${name}`, `${version}`, `${shortVersion}` (`mac.bundleShortVersion` or else the version) and\n`${arch}` (a suffix such as `-arm64`, empty for the default architecture) are supported. In the default, the product name is written as in file names.",
           "type": [
             "null",
             "string"
@@ -10718,7 +10718,7 @@
           ]
         }
       ],
-      "description": "Called for every file inside each `node_modules` package directory as electron-builder\ndecides whether to include it in the packaged app.\n\nReturn `true` to force-include the file regardless of the default exclusion rules. This works only if\n`fileOptions.files` is set, for example to `[\"**\\/*\"]`.\nReturn `false` or `undefined` to let electron-builder apply its normal filtering logic.\n\nReceives the absolute path of the file as a string."
+      "description": "Called for every file inside each `node_modules` package directory as electron-builder\ndecides whether to include it in the packaged app.\n\nReturn `true` to force-include the file regardless of the default exclusion rules. This works only if\n`fileOptions.files` is set at the root of the configuration, for example to `[\"**\\/*\"]`, or if a platform section's\n`fileOptions.files` has a `!` pattern or a file set with a `filter`.\nReturn `false` or `undefined` to let electron-builder apply its normal filtering logic.\n\nReceives the absolute path of the file as a string."
     },
     "p5p": {
       "anyOf": [

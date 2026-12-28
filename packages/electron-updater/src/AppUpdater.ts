@@ -411,6 +411,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * The path is the one of the new update file, with the new version replaced by the installed one: for the update
    * `https://dl.example.com/app/2.0.0/App-2.0.0.exe` and the override `https://cdn.example.com`, version 1.0.0 downloads
    * `https://cdn.example.com/app/1.0.0/App-1.0.0.exe.blockmap`. Default: the origin of the update file.
+   * The GitLab provider with `uploadTarget: "project_upload"` ignores it: the file is one of the assets of the installed version's release.
    *
    * @default null
    */

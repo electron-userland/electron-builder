@@ -1155,7 +1155,8 @@ export interface Hooks {
    * decides whether to include it in the packaged app.
    *
    * Return `true` to force-include the file regardless of the default exclusion rules. This works only if
-   * `fileOptions.files` is set, for example to `["**\/*"]`.
+   * `fileOptions.files` is set at the root of the configuration, for example to `["**\/*"]`, or if a platform section's
+   * `fileOptions.files` has a `!` pattern or a file set with a `filter`.
    * Return `false` or `undefined` to let electron-builder apply its normal filtering logic.
    *
    * Receives the absolute path of the file as a string.

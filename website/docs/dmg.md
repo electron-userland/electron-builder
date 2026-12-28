@@ -107,7 +107,7 @@ The default `title` is `${productName} ${shortVersion}${arch}`: `${shortVersion}
 
 ## Disk Image Format
 
-The `format` option controls the compression algorithm. The default follows the [`compression`](configuration.md) option: `UDRO` for `store`, `UDBZ` for `maximum`, else `UDZO`.
+The `format` option controls the compression algorithm. The default follows the [`compression`](configuration.md) option: `UDRO` for `store`, `UDBZ` for `maximum`, else `UDZO`, which is also the default when the `ELECTRON_BUILDER_COMPRESSION_LEVEL` environment variable is set.
 
 | Format | Description | Use Case |
 |---|---|---|

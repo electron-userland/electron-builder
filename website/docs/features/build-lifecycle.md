@@ -157,7 +157,7 @@ This is the main packaging phase. electron-builder:
 | Property | Value |
 |---|---|
 | **Fires** | Once per file inside `node_modules` during packaging |
-| **Return `true`** | Keep a file that is excluded by default, if `fileOptions.files` is set |
+| **Return `true`** | Keep a file that is excluded by default, if `fileOptions.files` is set at the root of the configuration ([details](./hooks.md#onnodemodulefile)) |
 | **Any other result** | Use default inclusion logic |
 
 ```js

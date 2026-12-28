@@ -263,7 +263,7 @@ pkgDistributionCreated: async (distributionPath) => {
 
 ### `onNodeModuleFile`
 
-Called for each file and directory in `node_modules` during packaging. Return `true` to keep one that is excluded by default, such as a `README.md` or `.d.ts` file. This works only if `fileOptions.files` is set, for example to `["**/*"]`. Any other result, also `false`, applies the default rules.
+Called for each file and directory in `node_modules` during packaging. Return `true` to keep one that is excluded by default, such as a `README.md` or `.d.ts` file. This works only if `fileOptions.files` is set at the root of the configuration, for example to `["**/*"]`, or if the one of a platform section has a `!` pattern or a file set with a `filter`. Any other result, also `false`, applies the default rules.
 
 ```js
 fileOptions: {

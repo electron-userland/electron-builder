@@ -295,7 +295,7 @@ export interface DmgOptions extends TargetSpecificOptions {
    * The title of the produced DMG, which will be shown when mounted (volume name).
    *
    * Macros `${productName}`, `${name}`, `${version}`, `${shortVersion}` (`mac.bundleShortVersion` or else the version) and
-   * `${arch}` (a suffix such as `-arm64`, empty for the default architecture) are supported.
+   * `${arch}` (a suffix such as `-arm64`, empty for the default architecture) are supported. In the default, the product name is written as in file names.
    * @default ${productName} ${shortVersion}${arch}
    */
   readonly title?: string | null
