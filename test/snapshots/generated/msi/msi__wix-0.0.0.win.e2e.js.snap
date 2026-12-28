@@ -2,13 +2,8 @@
 
 exports[`msi > arm64 1`] = `
 {
-  "win": [
-    {
-      "arch": "arm64",
-      "file": "Test MSI arm64 1.1.0 arm64.msi",
-      "safeArtifactName": "Test-MSI-arm64-1.1.0-arm64.msi",
-    },
-  ],
+  "arch": "arm64",
+  "error": "InvalidConfigurationError",
 }
 `;
 

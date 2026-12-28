@@ -10,6 +10,7 @@ import {
   isPathWithin,
   Link,
   log,
+  mapConcurrently,
   MAX_FILE_REQUESTS,
   rebaseCopiedSymlinkTarget,
   statOrNull,
@@ -21,7 +22,6 @@ import { Stats } from "fs"
 import fsExtra from "fs-extra"
 import { readlink } from "fs/promises"
 import * as path from "path"
-import asyncPool from "tiny-async-pool"
 import { isLibOrExe } from "../asar/unpackDetector.js"
 import { Platform } from "../core.js"
 import { FileMatcher, resolveExcludedExtensions } from "../fileMatcher.js"
@@ -114,7 +114,7 @@ export async function copyAppFiles(fileSet: ResolvedFileSet, packager: Pick<Pack
     await taskManager.awaitTasks()
   }
 
-  await asyncPool(MAX_FILE_REQUESTS, links, async it => {
+  await mapConcurrently(MAX_FILE_REQUESTS, links, async it => {
     await containment.prepareFile(it.file)
     await fsExtra.ensureSymlink(it.link, it.file)
   })
@@ -167,8 +167,8 @@ export async function transformFiles(transformer: FileTransformer, fileSet: Reso
     transformedFiles!.set(index, transformedValue as string | Buffer)
     return
   })
-  // `asyncPool` doesn't provide `index` in it's handler, so we `map` first before using it
-  await asyncPool(MAX_FILE_REQUESTS, filesPromise, promise => promise)
+  // `mapConcurrently` doesn't provide `index` in its handler, so we `map` first before using it
+  await mapConcurrently(MAX_FILE_REQUESTS, filesPromise, promise => promise)
 }
 
 export async function computeFileSets(matchers: Array<FileMatcher>, transformer: FileTransformer | null, platformPackager: PlatformPackager<any>): Promise<Array<ResolvedFileSet>> {

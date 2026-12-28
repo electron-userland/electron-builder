@@ -1,8 +1,7 @@
-import { FilterStats, MAX_FILE_REQUESTS } from "builder-util"
+import { FilterStats, mapConcurrently, MAX_FILE_REQUESTS } from "builder-util"
 import { realpathSync } from "fs"
 import fsExtra from "fs-extra"
 import * as path from "path"
-import asyncPool from "tiny-async-pool"
 import { DEFAULT_EXCLUDED_NAMES, FileMatcher } from "../fileMatcher.js"
 import { PlatformPackager } from "../platformPackager.js"
 import { FileCopyHelper } from "./AppFileWalker.js"
@@ -85,7 +84,7 @@ export class NodeModuleCopyHelper extends FileCopyHelper {
         return dirMatched
       }
       // our handler is async, but we should add sorted files, so, we add file to result not in the mapper, but after map
-      const sortedFilePaths = await asyncPool(MAX_FILE_REQUESTS, childNames, async name => {
+      const sortedFilePaths = await mapConcurrently(MAX_FILE_REQUESTS, childNames, async name => {
         const filePath = path.join(dirPath, name)
 
         const forceIncluded = onNodeModuleFile != null && !!(await Promise.resolve(onNodeModuleFile(filePath)))

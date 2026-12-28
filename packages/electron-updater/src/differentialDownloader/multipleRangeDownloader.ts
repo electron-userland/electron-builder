@@ -161,17 +161,9 @@ function doExecuteTasks(differentialDownloader: DifferentialDownloader, options:
       return
     }
 
-    // The watchdog below only exists for a response that ends before every part was handled. It must not outlive a
-    // successful batch: the next batch reuses the same `reject`, so a stale watchdog used to fail any multi-batch
-    // download whose later batches took longer than the grace period.
     let isBatchFinished = false
-    let watchdog: ReturnType<typeof setTimeout> | null = null
     const onBatchFinished = (): void => {
       isBatchFinished = true
-      if (watchdog != null) {
-        clearTimeout(watchdog)
-        watchdog = null
-      }
       resolve()
     }
 
@@ -191,21 +183,17 @@ function doExecuteTasks(differentialDownloader: DifferentialDownloader, options:
       }
     )
     dicer.on("error", reject)
-    response.pipe(dicer)
-
-    response.on("end", () => {
-      if (isBatchFinished) {
-        return
-      }
-      watchdog = setTimeout(() => {
-        watchdog = null
-        if (isBatchFinished) {
-          return
-        }
+    // The splitter finishes once the response ended and it has handled all the data of the response, the copies from the old file
+    // between and after the parts included: a batch that is not finished by then misses parts, and nothing else would end the download.
+    // Not a time after the response ended: the copies may take longer than any grace period (a large unchanged range, a slow disk), and a
+    // valid answer would fall back to a full download.
+    dicer.once("finish", () => {
+      if (!isBatchFinished) {
         request.abort()
-        reject(new Error("Response ends without calling any handlers"))
-      }, 10000)
+        reject(new Error(`The multipart answer ended before all ${partCount} parts of the requested ranges were received`))
+      }
     })
+    response.pipe(dicer)
   }
   requestRange(differentialDownloader, { options: differentialDownloader.createRequestOptions() }, ranges.substring(0, ranges.length - 2), onResponse, reject, out)
 }
