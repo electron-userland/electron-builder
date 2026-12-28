@@ -241,7 +241,7 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
   /**
    * Whether to embed the [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) digest into the Electron Framework binary.
    *
-   * The digest covers the `ElectronAsarIntegrity` entries of `Info.plist`, so with the `enableEmbeddedAsarIntegrityValidation` fuse (see `electronFuses`) the app refuses to launch if those entries are changed, for example to match a modified `app.asar`. Embedding the digest modifies the Electron Framework, which is then signed again ad hoc; code signing the app replaces that signature.
+   * The digest covers the `ElectronAsarIntegrity` entries of `Info.plist`: with the `enableEmbeddedAsarIntegrityValidation` fuse (see `electronFuses`), Electron refuses to start an app whose entries do not match it. Embedding the digest modifies the Electron Framework, which is then signed again ad hoc; code signing the app replaces that signature.
    *
    * Applies only when:
    * - Electron is 41 or later
