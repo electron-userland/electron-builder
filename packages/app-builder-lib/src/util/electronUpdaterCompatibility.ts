@@ -42,12 +42,12 @@ export const ALLOW_UNVERIFIED_LINUX_PACKAGES_MIN_UPDATER_RELEASE = "7.0.0-alpha.
 export const TAR_GZ_UPDATER_MIN_UPDATER_RELEASE = "7.0.0-alpha.18"
 
 /**
- * Whether the `electronUpdaterCompatibility` range includes only electron-updater versions with the `TarGzUpdater`. With prereleases, unlike
- * the binary block map: the 7.0.0 prereleases before {@link TAR_GZ_UPDATER_MIN_UPDATER_RELEASE} are published and have no `TarGzUpdater`,
- * so `">=7"` (the default) does not qualify, `">=7.0.0"` and `">=7.0.0-alpha.18"` do.
+ * Whether the `electronUpdaterCompatibility` range includes only electron-updater versions with the `TarGzUpdater`. A range such as `">=7"`
+ * (the default) qualifies although 7.0.0 prereleases without it are published: the build checks the app's own electron-updater
+ * against {@link TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}. A range that names such a prerelease (`">=7.0.0-alpha.17"`) does not.
  */
 export function isTarGzUpdaterSupported(range: string): boolean {
-  return !semver.intersects(range, `<${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}`, { includePrerelease: true })
+  return !semver.intersects(range, "<7.0.0") || !semver.intersects(range, `<${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}`, { includePrerelease: true })
 }
 
 /**
@@ -130,6 +130,8 @@ export interface ElectronUpdaterRequirement {
   readonly range: string
   /** whether the platform publishes binary `.blockmap` files that electron-updater reads */
   readonly binaryBlockMap: boolean
+  /** whether the platform publishes a `tar.gz` archive that electron-updater's `TarGzUpdater` installs (`linux.tarGzAutoUpdate`) */
+  readonly tarGzUpdater: boolean
 }
 
 /**
@@ -137,15 +139,23 @@ export interface ElectronUpdaterRequirement {
  * then the default). `builtTargets`: the target names each platform builds (see `resolveTargetNames`).
  */
 export function electronUpdaterRequirements(
-  config: CompatibilityOptions & { readonly blockmap?: unknown } & { readonly [platform in PlatformKey]?: CompatibilityOptions | null },
+  config: CompatibilityOptions & { readonly blockmap?: unknown } & {
+    readonly [platform in PlatformKey]?: (CompatibilityOptions & { readonly tarGzAutoUpdate?: boolean | null }) | null
+  },
   builtTargets: Iterable<readonly [Pick<Platform, "name" | "buildConfigurationKey">, Iterable<string>]>
 ): Array<ElectronUpdaterRequirement> {
   const requirements: Array<ElectronUpdaterRequirement> = []
   for (const [{ name, buildConfigurationKey: key }, targetNames] of builtTargets) {
     const isKnown = key === "mac" || key === "win" || key === "linux"
     const range = resolveElectronUpdaterCompatibility(isKnown ? config[key] : null, config)
-    const writesBlockMapFile = isKnown && [...targetNames].some(it => BLOCK_MAP_FILE_TARGETS[key].includes(it))
-    requirements.push({ platform: name, range, binaryBlockMap: writesBlockMapFile && writesBinaryBlockMap(config.blockmap, range) })
+    const names = [...targetNames]
+    const writesBlockMapFile = isKnown && names.some(it => BLOCK_MAP_FILE_TARGETS[key].includes(it))
+    requirements.push({
+      platform: name,
+      range,
+      binaryBlockMap: writesBlockMapFile && writesBinaryBlockMap(config.blockmap, range),
+      tarGzUpdater: key === "linux" && names.includes("tar.gz") && config.linux?.tarGzAutoUpdate === true && isTarGzUpdaterSupported(range),
+    })
   }
   return requirements
 }

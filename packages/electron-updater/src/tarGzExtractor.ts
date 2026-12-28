@@ -194,11 +194,15 @@ function isWithin(root: string, file: string): boolean {
   return file === root || file.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
 }
 
+function errorCode(e: unknown): string | null {
+  return e instanceof Error && "code" in e && typeof e.code === "string" ? e.code : null
+}
+
 function lstatOrNull(file: string): Stats | null {
   try {
     return lstatSync(file)
-  } catch (e: any) {
-    if (e.code === "ENOENT") {
+  } catch (e: unknown) {
+    if (errorCode(e) === "ENOENT") {
       return null
     }
     throw e
@@ -532,7 +536,7 @@ export class TarExtractor {
     const fd = openSync(target, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600)
     try {
       fchmodSync(fd, header.mode & MODE_MASK)
-    } catch (e: any) {
+    } catch (e: unknown) {
       closeSync(fd)
       throw e
     }
@@ -721,11 +725,11 @@ export function extractTarGzSync(file: string, dir: string, limits: TarGzLimits 
     let data: Buffer
     try {
       data = gunzipSync(readFileSync(file), { maxOutputLength: maxSize })
-    } catch (e: any) {
-      if (e?.code === "ERR_BUFFER_TOO_LARGE") {
+    } catch (e: unknown) {
+      if (errorCode(e) === "ERR_BUFFER_TOO_LARGE") {
         throw tooLarge(maxSize)
       }
-      throw invalidArchive(`it cannot be decompressed (${e.message})`)
+      throw invalidArchive(`it cannot be decompressed (${e instanceof Error ? e.message : String(e)})`)
     }
     extractor.write(data)
     extractor.end()
@@ -756,10 +760,10 @@ export async function extractTarGz(file: string, dir: string, limits: TarGzLimit
         }
         extractor.write(data)
       }
-    } catch (e: any) {
+    } catch (e: unknown) {
       // zlib's errors (Z_DATA_ERROR, Z_BUF_ERROR...): not a gzip file, or a damaged one
-      if (typeof e?.code === "string" && e.code.startsWith("Z_")) {
-        throw invalidArchive(`it cannot be decompressed (${e.message})`)
+      if (errorCode(e)?.startsWith("Z_")) {
+        throw invalidArchive(`it cannot be decompressed (${e instanceof Error ? e.message : String(e)})`)
       }
       throw e
     }

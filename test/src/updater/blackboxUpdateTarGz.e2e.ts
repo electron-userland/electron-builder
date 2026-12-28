@@ -1,3 +1,13 @@
+import { vi } from "vitest"
+
+// the test app links this repository's electron-updater, which has the TarGzUpdater but keeps the version of the last release until the next one
+vi.mock("app-builder-lib/src/util/electronUpdaterCompatibility", async importOriginal => {
+  const { readFileSync } = await import("fs")
+  const actual = await importOriginal<typeof import("app-builder-lib/src/util/electronUpdaterCompatibility")>()
+  const { version } = JSON.parse(readFileSync(new URL("../../../packages/electron-updater/package.json", import.meta.url), "utf8"))
+  return { ...actual, TAR_GZ_UPDATER_MIN_UPDATER_RELEASE: version }
+})
+
 import { Arch } from "electron-builder"
 import { copy } from "fs-extra"
 import { existsSync, readdirSync, readFileSync } from "fs"
@@ -35,8 +45,8 @@ async function waitForMarker(file: string): Promise<RelaunchMarker | null> {
 async function runTarGzUpdateTest(context: TestContext): Promise<void> {
   const { expect, tmpDir } = context
   const outDirs: Array<ApplicationUpdatePaths> = []
-  // the default range (">=7") includes the 7.0.0 prereleases without the TarGzUpdater: the target would be built without it
-  await doBuild(expect, outDirs, "tar.gz", Arch.x64, tmpDir, false, { linux: { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7.0.0-alpha.18" } })
+  // the default range: the shared configuration of these tests sets one that includes electron-updater 6
+  await doBuild(expect, outDirs, "tar.gz", Arch.x64, tmpDir, false, { linux: { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7" } })
   const [oldApp, newApp] = outDirs
 
   const manifest = await readUpdateManifest(newApp.dir)

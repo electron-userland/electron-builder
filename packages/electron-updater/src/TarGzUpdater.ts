@@ -56,6 +56,9 @@ const STALE_STAGING_MS = 10 * 60 * 1000
  * codes: 3 the app did not exit in time, 4 `<install>.old` exists, 5 the install cannot be moved aside, 6 the update cannot be moved into
  * place (rolled back), 7 the rollback failed too. After 4, 5 and 6 it relaunches the installed version, and after 3 to 6 it removes the
  * staging directory. After 7 it leaves everything as it is: the installed version is in `<install>.old`. The app removes `<install>.old` and stale staging directories at its next start.
+ *
+ * The existence checks before the two renames are not atomic with them: a directory that appears in between makes `mv` move into it.
+ * Only the same user can create one there (a folder every user can write to is refused), and `mv -T` is not in every `mv`.
  * @internal
  */
 export const TAR_GZ_SWAP_SCRIPT = `

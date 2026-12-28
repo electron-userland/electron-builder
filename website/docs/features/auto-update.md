@@ -546,14 +546,13 @@ An app that users extract from a `tar.gz` archive into a folder of their own (su
 linux:
   target: [AppImage, tar.gz]
   tarGzAutoUpdate: true
-  electronUpdaterCompatibility: ">=7.0.0-alpha.18"
 publish:
   provider: github
 ```
 
 With `linux.tarGzAutoUpdate` and `publish` configured, the `tar.gz` archive contains `resources/app-update.yml`, `resources/package-type` (`tar.gz`) and `resources/package-files.json` (the list of everything in the archive), and it is added to `latest-linux.yml` (`latest-linux-arm64.yml`, ...) next to the AppImage, deb, rpm or pacman file of the same build. The archive is always listed last. Each install picks its own file: an AppImage keeps updating from the AppImage, a tar.gz install from the archive. Keep publishing every format that your users have installed: when a release has no AppImage, the electron-updater 6 of an installed AppImage downloads the archive instead. The other targets of the build do not ship this package type. Without the option the archive is built as before.
 
-The option takes effect only when [`electronUpdaterCompatibility`](#compatibility) includes no electron-updater version before 7.0.0-alpha.18, prereleases included, because those have no `TarGzUpdater`: an older one picks the `AppImageUpdater` for such an install and fails. The default `">=7"` does not qualify, since it includes the published 7.0.0 prereleases before alpha.18; set `electronUpdaterCompatibility: ">=7.0.0-alpha.18"` (or `">=7.0.0"` once electron-updater 7.0.0 is released) under `linux` or at the root. With a range that does not qualify, such as `">=7"` or `">=6"`, the build warns and builds the archive without the update files. The range is your declaration: the build does not check which electron-updater version the app actually ships, so the app must use one with the `TarGzUpdater`.
+The `TarGzUpdater` is in electron-updater 7.0.0-alpha.18 and later. An older one picks the `AppImageUpdater` for such an install and fails, so the build fails when the app's own electron-updater is older: upgrade it, or remove the option. The option takes effect only when [`electronUpdaterCompatibility`](#compatibility) includes no version before 7, as the default `">=7"` does. With a range that includes electron-updater 6, such as `">=6"`, or that names an older 7.0.0 prerelease, such as `">=7.0.0-alpha.17"`, the build warns and builds the archive without the update files. The archive's file name has to end with `.tar.gz` (an `artifactName` that ends with `.tgz` fails the build).
 
 How an update is installed:
 

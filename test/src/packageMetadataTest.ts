@@ -331,14 +331,40 @@ describe("electronUpdaterRequirements", () => {
     const config = { electronUpdaterCompatibility: ">=7.1", win: { electronUpdaterCompatibility: ">=6" }, linux: { electronUpdaterCompatibility: ">=8" } }
     const defaults = (...platforms: Array<Platform>) => platforms.map(it => [it, [DEFAULT_TARGET]] as const)
     expect(electronUpdaterRequirements(config, defaults(Platform.WINDOWS, Platform.MAC, Platform.LINUX))).toEqual([
-      { platform: "windows", range: ">=6", binaryBlockMap: false },
-      { platform: "mac", range: ">=7.1", binaryBlockMap: true },
-      { platform: "linux", range: ">=8", binaryBlockMap: false },
+      { platform: "windows", range: ">=6", binaryBlockMap: false, tarGzUpdater: false },
+      { platform: "mac", range: ">=7.1", binaryBlockMap: true, tarGzUpdater: false },
+      { platform: "linux", range: ">=8", binaryBlockMap: false, tarGzUpdater: false },
     ])
-    expect(electronUpdaterRequirements({}, defaults(Platform.MAC))).toEqual([{ platform: "mac", range: ">=7", binaryBlockMap: true }])
-    expect(electronUpdaterRequirements({ blockmap: "v2" }, defaults(Platform.WINDOWS))).toEqual([{ platform: "windows", range: ">=7", binaryBlockMap: false }])
-    expect(electronUpdaterRequirements({ blockmap: "latest" }, defaults(Platform.WINDOWS))).toEqual([{ platform: "windows", range: ">=7", binaryBlockMap: true }])
-    expect(electronUpdaterRequirements({}, [[Platform.WINDOWS, ["portable"]]])).toEqual([{ platform: "windows", range: ">=7", binaryBlockMap: false }])
+    expect(electronUpdaterRequirements({}, defaults(Platform.MAC))).toEqual([{ platform: "mac", range: ">=7", binaryBlockMap: true, tarGzUpdater: false }])
+    expect(electronUpdaterRequirements({ blockmap: "v2" }, defaults(Platform.WINDOWS))).toEqual([{ platform: "windows", range: ">=7", binaryBlockMap: false, tarGzUpdater: false }])
+    expect(electronUpdaterRequirements({ blockmap: "latest" }, defaults(Platform.WINDOWS))).toEqual([
+      { platform: "windows", range: ">=7", binaryBlockMap: true, tarGzUpdater: false },
+    ])
+    expect(electronUpdaterRequirements({}, [[Platform.WINDOWS, ["portable"]]])).toEqual([{ platform: "windows", range: ">=7", binaryBlockMap: false, tarGzUpdater: false }])
+  })
+})
+
+describe("linux.tarGzAutoUpdate", () => {
+  const check =
+    (projectDir: string, linux: CompatibilityConfig["linux"], targets = ["tar.gz"]) =>
+    () =>
+      checkDependencies({ "electron-updater": "^7.0.0-alpha.0" }, projectDir, { linux }, [[Platform.LINUX, targets]])
+
+  test("the app's electron-updater must have the TarGzUpdater", async ({ expect, tmpDir }) => {
+    await withProjectDir(tmpDir, "7.0.0-alpha.17", projectDir => {
+      const floor = /electron-updater 7\.0\.0-alpha\.17 cannot update an app installed from the tar\.gz archive.*from 7\.0\.0-alpha\.18/
+      expect(check(projectDir, { tarGzAutoUpdate: true })).toThrow(floor)
+      expect(check(projectDir, { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=7.0.0-alpha.18" })).toThrow(floor)
+      // no archive that is an update target
+      expect(check(projectDir, { tarGzAutoUpdate: true }, ["AppImage"])).not.toThrow()
+      expect(check(projectDir, {})).not.toThrow()
+      expect(check(projectDir, { tarGzAutoUpdate: true, electronUpdaterCompatibility: ">=6" })).not.toThrow()
+    })
+    for (const version of ["7.0.0-alpha.18", "7.0.0", "7.1.0"]) {
+      await withProjectDir(tmpDir, version, projectDir => {
+        expect(check(projectDir, { tarGzAutoUpdate: true })).not.toThrow()
+      })
+    }
   })
 })
 

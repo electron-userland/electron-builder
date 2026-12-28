@@ -1,4 +1,4 @@
-import { Arch, defaultArchFromString } from "builder-util"
+import { Arch, defaultArchFromString, InvalidConfigurationError } from "builder-util"
 import * as path from "path"
 import { Platform, Target, TargetSpecificOptions } from "../core.js"
 import { copyFiles, getFileMatchers } from "../fileMatcher.js"
@@ -46,6 +46,12 @@ export class ArchiveTarget extends Target {
     const work = (async () => {
       const artifactName = packager.expandArtifactNamePattern(this.options, format, arch, defaultPattern, false)
       const artifactPath = path.join(this.outDir, artifactName)
+      const isTarGzUpdate = this.isWriteUpdateInfo && packager.platform === Platform.LINUX && format === "tar.gz"
+      if (isTarGzUpdate && !artifactName.endsWith(".tar.gz")) {
+        throw new InvalidConfigurationError(
+          `With linux.tarGzAutoUpdate, the artifactName of the tar.gz target has to end with ".tar.gz", but it is "${artifactName}": electron-updater finds the archive by that extension.`
+        )
+      }
 
       await packager.emitArtifactBuildStarted({
         targetPresentableName: `${isMac ? "macOS " : ""}${format}`,
@@ -54,7 +60,7 @@ export class ArchiveTarget extends Target {
       })
       let updateInfo: any = null
       if (format.startsWith("tar.")) {
-        const replacedEntries = this.isWriteUpdateInfo && packager.platform === Platform.LINUX && format === "tar.gz" ? await this.tarGzUpdateResources(appOutDir, arch) : null
+        const replacedEntries = isTarGzUpdate ? await this.tarGzUpdateResources(appOutDir, arch) : null
         await tar({
           replacedEntries,
           compression: packager.compression,

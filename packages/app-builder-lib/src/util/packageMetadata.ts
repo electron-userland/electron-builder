@@ -10,6 +10,7 @@ import {
   BLOCK_MAP_FORMAT_DOCS_URL,
   DEFAULT_ELECTRON_UPDATER_COMPATIBILITY,
   ElectronUpdaterRequirement,
+  TAR_GZ_UPDATER_MIN_UPDATER_RELEASE,
 } from "./electronUpdaterCompatibility.js"
 import { normalizePackageData } from "./normalizePackageData.js"
 
@@ -245,6 +246,13 @@ function checkElectronUpdater(metadata: Metadata, devMetadata: any | null, error
   }
 
   const lowest = lowestVersion(version)
+  if (lowest != null && requirements.some(it => it.tarGzUpdater) && semver.lt(lowest, TAR_GZ_UPDATER_MIN_UPDATER_RELEASE)) {
+    errors.push(
+      `electron-updater ${version}${source} cannot update an app installed from the tar.gz archive that linux.tarGzAutoUpdate publishes: ` +
+        `electron-updater can from ${TAR_GZ_UPDATER_MIN_UPDATER_RELEASE}. Upgrade electron-updater, or remove linux.tarGzAutoUpdate. ` +
+        `See https://www.electron.build/docs/features/auto-update#linux-targz`
+    )
+  }
   const binary = requirements.filter(it => it.binaryBlockMap)
   if (lowest == null || binary.length === 0 || semver.gte(lowest, BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE)) {
     return

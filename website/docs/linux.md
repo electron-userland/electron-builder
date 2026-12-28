@@ -263,9 +263,8 @@ With `linux.tarGzAutoUpdate: true` and `publish` configured, the `tar.gz` archiv
 ```yaml
 linux:
   target: tar.gz
+  # needs electron-updater 7.0.0-alpha.18 or later in the app
   tarGzAutoUpdate: true
-  # the TarGzUpdater is in electron-updater 7.0.0-alpha.18 and later
-  electronUpdaterCompatibility: ">=7.0.0-alpha.18"
 ```
 
 ## FPM Passthrough Options

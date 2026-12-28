@@ -34,7 +34,7 @@ function archivedEntries(file: string, extractDir: string): Array<ArchivedEntry>
 }
 
 /** Builds the tar.gz target of a stand-in Linux packager from an app dir whose resources already hold a package type of another target. */
-async function buildTarGz(tmpDir: TmpDir, isWriteUpdateInfo: boolean) {
+async function buildTarGz(tmpDir: TmpDir, isWriteUpdateInfo: boolean, artifactName = "testapp-1.0.1.tar.gz") {
   const root = await tmpDir.getTempDir({ prefix: "tar-gz-target" })
   const appOutDir = path.join(root, "linux-unpacked")
   const outDir = path.join(root, "dist")
@@ -57,7 +57,7 @@ async function buildTarGz(tmpDir: TmpDir, isWriteUpdateInfo: boolean) {
     tempDirManager: tmpDir,
     buildResourcesDir: path.join(root, "build"),
     pendingPackWork: new Map(),
-    expandArtifactNamePattern: () => "testapp-1.0.1.tar.gz",
+    expandArtifactNamePattern: () => artifactName,
     computeSafeArtifactName: () => null,
     getResourcesDir: (dir: string) => path.join(dir, "resources"),
     getPackTargets: () => undefined,
@@ -71,7 +71,7 @@ async function buildTarGz(tmpDir: TmpDir, isWriteUpdateInfo: boolean) {
   await target.finishBuild()
   const extractDir = path.join(root, "extracted")
   await mkdir(extractDir)
-  const file = path.join(outDir, "testapp-1.0.1.tar.gz")
+  const file = path.join(outDir, artifactName)
   const entries = archivedEntries(file, extractDir)
   return {
     appOutDir,
@@ -117,6 +117,11 @@ describe.ifLinux("tar.gz auto-update target", () => {
     expect(resource("package-files.json")[0].content).toBe("stale")
   })
 
+  test("rejects an artifactName the updater would not find", async ({ tmpDir, expect }) => {
+    publishConfig.value = { provider: "generic", url: "https://example.com/updates" }
+    await expect(buildTarGz(tmpDir, true, "testapp-1.0.1.tgz")).rejects.toThrow('has to end with ".tar.gz", but it is "testapp-1.0.1.tgz"')
+  })
+
   test("is unchanged without linux.tarGzAutoUpdate", async ({ tmpDir, expect }) => {
     publishConfig.value = { provider: "generic", url: "https://example.com/updates" }
     const { completed, resource } = await buildTarGz(tmpDir, false)
@@ -127,11 +132,12 @@ describe.ifLinux("tar.gz auto-update target", () => {
 
 describe("linux.tarGzAutoUpdate", () => {
   test.for([
-    // the 7.0.0 prereleases before alpha.18 have no TarGzUpdater
-    { range: ">=7", supported: false },
+    { range: ">=7", supported: true },
+    { range: "7.x", supported: true },
     { range: "^7.0.0", supported: true },
     { range: ">=7.0.0", supported: true },
     { range: ">=7.0.0-alpha.18", supported: true },
+    // names a prerelease without the TarGzUpdater
     { range: ">=7.0.0-alpha.17", supported: false },
     { range: ">=6", supported: false },
     { range: ">=2.16", supported: false },
@@ -149,7 +155,7 @@ describe("linux.tarGzAutoUpdate", () => {
   }
 
   test.for([
-    { name: "opted in, the default range", platformOptions: { tarGzAutoUpdate: true }, config: {}, writesUpdateInfo: false },
+    { name: "opted in, the default range", platformOptions: { tarGzAutoUpdate: true }, config: {}, writesUpdateInfo: true },
     {
       name: "opted in, a range with the TarGzUpdater",
       platformOptions: { tarGzAutoUpdate: true },
