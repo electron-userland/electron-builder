@@ -149,9 +149,8 @@ export default class AppXTarget extends Target {
   }
 
   private getExtensions(executable: string, displayName: string): Promise<string> {
-    // Delegate to the shared, XML-escaped helper so AppX and MSIX produce identical (and safely
-    // escaped) extension XML and cannot drift. Raw interpolation here previously left protocol
-    // schemes/names, file-association extensions, displayName and executable unescaped.
+    // Delegate to the shared helper, which XML-escapes protocol schemes and names, file-association extensions,
+    // displayName and executable, so AppX and MSIX produce identical extension XML and cannot drift.
     return buildExtensionsXml({
       protocols: asArray(this.packager.config.protocols).concat(asArray(this.packager.platformOptions.protocols)),
       fileAssociations: asArray(this.packager.config.fileAssociations).concat(asArray(this.packager.platformOptions.fileAssociations)),

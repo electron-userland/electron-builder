@@ -70,11 +70,8 @@ const SENSITIVE_STEM_ALT = SENSITIVE_FLAG_STEMS.map(s => s.replace(/[.*+?^${}()|
 const SENSITIVE_FLAG_ONLY_RE = new RegExp(`^(?:--?|/)(?:${SENSITIVE_STEM_ALT})$`, "i")
 
 /**
- * Redacts secrets from a spawn/exec argv for logging. Redacts **per-argument**, so a secret value that
- * contains whitespace is hashed in full instead of leaking every token after the first — which is what
- * happens when the argv is joined into one string first (the argument boundary is lost, and the flag
- * pattern can only capture up to the next space). Inline forms (`pass:value`, `/b … /c`) still go
- * through {@link removePassword}.
+ * Redacts secrets from a spawn/exec argv for logging, one argument at a time: a secret value is hashed in full, whitespace included.
+ * Inline forms (`pass:value`, `/b … /c`) go through {@link removePassword}.
  */
 export function removePasswordFromArgs(args: Array<string>): string {
   const joined = args
@@ -90,9 +87,8 @@ export function removePasswordFromArgs(args: Array<string>): string {
       return removePassword(arg)
     })
     .join(" ")
-  // `/b <cert> /c` spans separate argv elements, so redact the block on the joined string.
-  // The value is a single token (a cert thumbprint), so `\S+` — not `.*?` between two `\s+` — keeps
-  // this linear and ReDoS-safe (CodeQL: polynomial regexp on `/b ` + many spaces).
+  // `/b <cert> /c` spans separate argv elements, so redact the block on the joined string. The value is a single token (a cert
+  // thumbprint), matched as `\S+`.
   return joined.replace(/(\/b\s+)(\S+)(\s+\/c)/g, (_match, p1, p2, p3) => `${p1}${hashSensitiveValue(p2)}${p3}`)
 }
 
@@ -118,7 +114,7 @@ export function removePassword(input: string): string {
     return quote ? `pass:${quote}${hashSensitiveValue(value)}${quote}` : `pass:${hashSensitiveValue(value)}`
   })
 
-  // /b … /c block format. `\S+` (single-token value) not `.*?` between two `\s+` — ReDoS-safe.
+  // /b … /c block format: the value is a single token (`\S+`).
   return input.replace(/(\/b\s+)(\S+)(\s+\/c)/g, (_match, p1, p2, p3) => {
     return `${p1}${hashSensitiveValue(p2)}${p3}`
   })
@@ -149,6 +145,8 @@ export function filterSensitiveEnv(env: Record<string, string | undefined>): Rec
   return out
 }
 
+const CHILD_PROCESS_CREDENTIAL_ENV_DOCS = "https://www.electron.build/docs/migration/v27-developer-changes#child-processes-get-no-credential-variables"
+
 function getProcessEnv(env: Record<string, string | undefined> | Nullish): NodeJS.ProcessEnv | undefined {
   // When no explicit env is provided, strip credential env vars so child processes
   // (package managers, signing tools, etc.) don't inherit secrets they don't need. A caller that
@@ -156,7 +154,21 @@ function getProcessEnv(env: Record<string, string | undefined> | Nullish): NodeJ
   if (process.platform === "win32") {
     // Only credentials are removed: the system variables that Windows tools need (PATH, SystemRoot, TEMP, …) are kept.
     // The locale variables below are a POSIX convention and are not set on Windows.
-    return env == null ? stripSensitiveEnvVars(process.env) : env
+    if (env != null) {
+      return env
+    }
+    const stripped = stripSensitiveEnvVars(process.env)
+    // the names of the variables left out, never their values
+    const leftOut = Object.keys(process.env).filter(name => !Object.hasOwn(stripped, name))
+    if (leftOut.length > 0) {
+      log
+        .once("child-process-credential-env")
+        .info(
+          { variables: leftOut.join(", ") },
+          `programs started without an environment of their own get the build's environment without credential variables. See ${CHILD_PROCESS_CREDENTIAL_ENV_DOCS}`
+        )
+    }
+    return stripped
   }
 
   const finalEnv = {
@@ -196,9 +208,8 @@ function redactCommandLine(text: string, file: string, args: Array<string> | Nul
     .join(`${file} ${removePasswordFromArgs(args)}`)
 }
 
-// The `execFile` error holds the raw arguments in its message, stack, `cmd` and `spawnargs`, and an API caller that
-// logs or inspects the ExecError prints its `cause` too. Keep only the fields callers read (`isTransientSpawnError`
-// reads `code` and `syscall`), with every text redacted.
+// The cause of an ExecError keeps only the fields callers read (`isTransientSpawnError` reads `code` and `syscall`), with every
+// text redacted.
 function redactedExecCause(error: ExecFileException, file: string, args: Array<string> | Nullish): Error {
   const redact = (text: string) => redactCommandLine(text, file, args)
   const cause = new Error(redact(error.message))
@@ -376,7 +387,17 @@ export function spawnAndWrite(command: string, args: Array<string>, data: string
   })
 }
 
-export function spawnAndWriteWithOutput(command: string, args: Array<string>, data: string, options?: SpawnOptions): Promise<{ stdout: string; stderr: string }> {
+/**
+ * Spawns `command`, writes `data` to its stdin and collects its output. The process is killed, and the promise rejected, when it runs
+ * longer than `timeoutMs` (default 4 minutes).
+ */
+export function spawnAndWriteWithOutput(
+  command: string,
+  args: Array<string>,
+  data: string,
+  options?: SpawnOptions,
+  timeoutMs = 4 * 60 * 1000
+): Promise<{ stdout: string; stderr: string }> {
   const childProcess = doSpawn(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] as any })
   const isDebugEnabled = debug.enabled
 
@@ -385,13 +406,10 @@ export function spawnAndWriteWithOutput(command: string, args: Array<string>, da
     let stderr = ""
     let timedOut = false
 
-    const timeout = setTimeout(
-      () => {
-        timedOut = true
-        childProcess.kill()
-      },
-      4 * 60 * 1000
-    )
+    const timeout = setTimeout(() => {
+      timedOut = true
+      childProcess.kill()
+    }, timeoutMs)
 
     childProcess.on("error", (err: Error) => {
       clearTimeout(timeout)
@@ -422,7 +440,7 @@ export function spawnAndWriteWithOutput(command: string, args: Array<string>, da
     childProcess.once("close", (code: number) => {
       clearTimeout(timeout)
       if (timedOut) {
-        reject(new Error(`${command} timed out after 4 minutes`))
+        reject(new Error(`${command} timed out after ${timeoutMs / (60 * 1000)} minutes`))
       } else if (code === 0) {
         resolve({ stdout, stderr })
       } else {

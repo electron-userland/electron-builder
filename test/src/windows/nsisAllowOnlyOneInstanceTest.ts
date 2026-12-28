@@ -445,8 +445,10 @@ function run(file: string, env: NodeJS.ProcessEnv): Promise<number | null> {
   })
 }
 
-// APP_PROCESS_QUERY_TIMEOUT of the probes that run a stand-in, which leaves a stand-in time to start and answer on a loaded machine, and
-// the statement of a stand-in that waits without output until nsExec's inactivity timeout ends it
+// APP_PROCESS_QUERY_TIMEOUT of the probes that run a stand-in that hangs, and the statement of a stand-in that waits without output until
+// nsExec's inactivity timeout ends it. The timeout also ends a stand-in that has not logged its command yet: a probe whose stand-ins all
+// answer keeps the template's own timeout, as a stand-in can take seconds to start on a loaded machine (Windows shards run four test files
+// at once), and one that nsExec ended before it logged would leave a command out of the log, while the check goes on as for a failed query.
 const STAND_IN_TIMEOUT = 5000
 const HANG = "Sleep 20000"
 
@@ -501,12 +503,13 @@ async function compilePowerShellStandIn(dir: string, name: string, answers: Powe
 }
 
 // The installer's running-app check, the template's own, for the app under the given image name, with the stand-in in place of
-// PowerShell and APP_PROCESS_QUERY_TIMEOUT set to STAND_IN_TIMEOUT: a customCheckAppRunning, which CHECK_APP_RUNNING inserts once it has
-// set $PowerShellPath, sets the stand-in and inserts what CHECK_APP_RUNNING inserts without it. The real tasklist command of FIND_PROCESS
+// PowerShell and, for a stand-in that hangs (`isHanging`), APP_PROCESS_QUERY_TIMEOUT set to STAND_IN_TIMEOUT: a customCheckAppRunning,
+// which CHECK_APP_RUNNING inserts once it has set $PowerShellPath, sets the stand-in and inserts what CHECK_APP_RUNNING inserts without
+// it. The real tasklist command of FIND_PROCESS
 // keeps the time the template defines: a tasklist that times out counts the app as not running, so a tasklist slower than STAND_IN_TIMEOUT
 // (on a loaded machine) would change the result. Silent, as a /S run: the probe exits with 0 when the check is done, and with 2 when the
 // app runs and cannot be closed (the default answer, Cancel, of the Retry/Cancel dialog).
-async function compileStandInCheck(dir: string, name: string, standIn: string, imageName: string): Promise<string> {
+async function compileStandInCheck(dir: string, name: string, standIn: string, imageName: string, isHanging = true): Promise<string> {
   const probe = path.join(dir, `${name}.exe`)
   const plugins = await getNsisPluginsPath(undefined, dir)
   // a copy of the template whose tasklist command, per machine and per user, has the template's own APP_PROCESS_QUERY_TIMEOUT
@@ -525,7 +528,7 @@ async function compileStandInCheck(dir: string, name: string, standIn: string, i
     `!addincludedir "${path.dirname(templatePath)}"`,
     `!addplugindir /x86-unicode "${path.join(plugins, "x86-unicode")}"`,
     "!include LogicLib.nsh",
-    `!define APP_PROCESS_QUERY_TIMEOUT ${STAND_IN_TIMEOUT}`,
+    ...(isHanging ? [`!define APP_PROCESS_QUERY_TIMEOUT ${STAND_IN_TIMEOUT}`] : []),
     '!define APP_GUID "nsis-process-check-test"',
     '!define INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
     `!define APP_EXECUTABLE_FILENAME "${imageName}"`,
@@ -1033,7 +1036,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       const killMacro = templateContent.match(/!macro KILL_PROCESS[\s\S]*?!macroend/)
       expect(killMacro).not.toBeNull()
       const body = killMacro![0]
-      // a bare name is looked up in the installer's directory and the current directory first; $1 holds the image name
+      // taskkill only by absolute path, from $SYSDIR; $1 holds the image name
       expect(withoutComments(body)).not.toMatch(/[`\s]taskkill[\s`]/)
       expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid"`')
       expect(body).toContain('nsExec::Exec `"$SYSDIR\\taskkill.exe" $0 /IM "$1" /FI "PID ne $pid" /FI "USERNAME eq $processUserName"`')
@@ -1157,7 +1160,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
       for (const command of commands) {
         expect(run(command), command).toBe(false)
       }
-      // control run: without the fixed module path, the module is loaded
+      // control run: the fixture module loads in this environment, so the runs above would have seen a load
       const findProcess = commands[2]
       expect(findProcess).toContain("Get-CimInstance")
       expect(
@@ -1460,7 +1463,7 @@ describe("allowOnlyOneInstallerInstance.nsh", { concurrent: false }, () => {
         const probes: Array<string> = []
         for (const [index, [, find]] of failures.entries()) {
           const standIn = await compilePowerShellStandIn(dir, `powershell-query-${index}`, { probe: "SetErrorLevel 37", policy: "SetErrorLevel 0", find, kill: "SetErrorLevel 0" })
-          probes.push(await compileStandInCheck(dir, `query-${index}`, standIn, imageName))
+          probes.push(await compileStandInCheck(dir, `query-${index}`, standIn, imageName, find === HANG))
         }
         const results: Record<string, Array<StandInRun>> = {}
         for (const [index, [name]] of failures.entries()) {
