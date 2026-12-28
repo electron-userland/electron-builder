@@ -30,6 +30,7 @@ function mergePublish(config: Configuration, configFromOptions: Configuration) {
   const fileConfig = normalizeFileOptions(config)
   deepAssign(config, configFromOptions)
   replaceMergedConfigExcludedExts(config, [fileConfig, configFromOptions])
+  replaceMergedAllowedCredentials(config, [fileConfig, configFromOptions])
 
   if (publish == null) {
     return
@@ -230,8 +231,30 @@ export function doMergeConfigs(inputConfigs: Configuration[]): Configuration {
     result.fileOptions = { ...result.fileOptions, files: mergeFileSets(fileLists) }
   }
   replaceMergedConfigExcludedExts(result, layers)
+  replaceMergedAllowedCredentials(result, layers)
   forwardFlatFileOptionReads(result)
   return result
+}
+
+/**
+ * Sets `win.sign.allowedCredentials` of `merged` (the `deepAssign` of `layers`) to the value of the last layer that sets it. `deepAssign`
+ * merges two arrays, but a later configuration (`extends` child, or the configuration passed to `build()` / `-c`) must be able to narrow
+ * the credential types a parent allows. `win.sign` is replaced by a copy, since `deepAssign` may have left it shared with one of `layers`.
+ */
+function replaceMergedAllowedCredentials(merged: Configuration, layers: ReadonlyArray<Configuration | Nullish>): void {
+  const win: Record<string, any> | Nullish = merged.win
+  if (win == null || !isPlainObject(win.sign)) {
+    return
+  }
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const sign: unknown = layers[i]?.win?.sign
+    if (isPlainObject(sign) && sign.allowedCredentials !== undefined) {
+      if (win.sign.allowedCredentials !== sign.allowedCredentials) {
+        win.sign = { ...win.sign, allowedCredentials: sign.allowedCredentials }
+      }
+      return
+    }
+  }
 }
 
 function getDefaultConfig(): Configuration {
@@ -244,12 +267,12 @@ function getDefaultConfig(): Configuration {
 }
 
 /**
- * Configuration fields that hold a credential but match none of the sensitive-name patterns of safeStringifyJson (password, token,
- * secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a base64 value or a link to one, a
- * PKCS#11 key URI, which can carry the token PIN (`pin-value=`), and the publish `requestHeaders`, whose names (such as `Cookie`) need not
- * look sensitive (an object, so written as a whole as `<stripped sensitive data>`).
+ * Configuration fields that hold a credential, masked in addition to every field that matches the sensitive-name patterns of
+ * safeStringifyJson (password, token, secret, auth, credential, apikey, passphrase, `*key`): a certificate or Snap Store login, as a
+ * base64 value or a link to one, a PKCS#11 key URI, which can carry the token PIN (`pin-value=`), an HSM key container name (see
+ * WindowsHsmSigningConfig.keyContainer), and the publish `requestHeaders` (an object, so written as a whole as `<stripped sensitive data>`).
  */
-const CONFIG_SECRET_FIELD_NAMES = ["cscLink", "cscInstallerLink", "pkcs11KeyUri", "requestHeaders"]
+const CONFIG_SECRET_FIELD_NAMES = ["cscLink", "cscInstallerLink", "pkcs11KeyUri", "keyContainer", "requestHeaders"]
 
 /**
  * The user info of a URL, in text that starts right after its `//` (or where user info without `//` starts): up to the last `@`, so that an

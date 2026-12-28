@@ -123,8 +123,8 @@ describe("createClient — feedBaseUrl", () => {
   })
 })
 
-// The channel file (latest*.yml) is read into memory and parsed before anything verifies it: its size is limited. Release feeds and API
-// responses (release listings and lookups) grow with the release history and are not limited.
+// The size of a channel file (latest*.yml) is limited. Release feeds and API responses (release listings and lookups) grow with the
+// release history and are not limited.
 describe("createClient — channel file size", () => {
   const LIMIT = 1024
   const padding = "a".repeat(2 * LIMIT)

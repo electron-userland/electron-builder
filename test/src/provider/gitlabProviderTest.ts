@@ -164,14 +164,14 @@ test("PRIVATE-TOKEN auth - plain token sent as PRIVATE-TOKEN header", async ({ e
   expect(secondCallHeaders["authorization"]).toBeUndefined()
 })
 
-// SECURITY: a manifest-controlled off-host direct_asset_url must NOT receive the GitLab token
-test("token is not forwarded to an off-host direct_asset_url", async ({ expect }) => {
+// a direct_asset_url on another origin than the GitLab API gets no token by default
+test("a channel file on another origin gets no token by default", async ({ expect }) => {
   const requestSpy = createMockRequest()
   const updater = await createGitlabUpdater(requestSpy, "0.0.1", { token: "glpat-abc123" })
 
   const release = mockGitlabRelease(STABLE_VERSION)
   // GitLab returns the raw external URL as direct_asset_url when an asset link has no filepath
-  release.assets.links.find(l => l.name === "latest.yml")!.direct_asset_url = "https://attacker.example/collect/latest.yml"
+  release.assets.links.find(l => l.name === "latest.yml")!.direct_asset_url = "https://downloads.example/latest.yml"
 
   requestSpy.mockResolvedValueOnce(JSON.stringify(release)).mockResolvedValueOnce(mockYaml(STABLE_VERSION))
 
@@ -180,7 +180,7 @@ test("token is not forwarded to an off-host direct_asset_url", async ({ expect }
   // API request (same host as the GitLab API) still carries the token
   expect((requestSpy.mock.calls[0][0].headers as Record<string, string>)["PRIVATE-TOKEN"]).toBe("glpat-abc123")
 
-  // channel-file request goes to the attacker host WITHOUT any auth header
+  // the channel-file request to that origin carries no auth header
   const secondCallHeaders = (requestSpy.mock.calls[1][0].headers as Record<string, string>) ?? {}
   expect(secondCallHeaders["PRIVATE-TOKEN"]).toBeUndefined()
   expect(secondCallHeaders["authorization"]).toBeUndefined()
@@ -209,8 +209,8 @@ test("the token goes to an off-host direct_asset_url only when crossOriginHeader
   expect((requestSpy.mock.calls[1][0].headers as Record<string, string>)["PRIVATE-TOKEN"]).toBe("glpat-abc123")
 })
 
-// SECURITY: an http:// downgrade of direct_asset_url (even on the same host) must NOT receive the token
-test("token is not forwarded when direct_asset_url downgrades to http", async ({ expect }) => {
+// a direct_asset_url over http is another origin, also on the GitLab host: no token by default
+test("a channel file over http gets no token by default", async ({ expect }) => {
   const requestSpy = createMockRequest()
   const updater = await createGitlabUpdater(requestSpy, "0.0.1", { token: "glpat-abc123" })
 
@@ -226,14 +226,14 @@ test("token is not forwarded when direct_asset_url downgrades to http", async ({
   expect(secondCallHeaders["authorization"]).toBeUndefined()
 })
 
-// SECURITY: the app's credential headers (requestHeaders / addAuthHeader) follow the feed-origin rule on the channel-file request too
-test("app credential headers are not forwarded to an off-host direct_asset_url", async ({ expect }) => {
+// the app's request headers (requestHeaders / addAuthHeader) go through crossOriginHeaders on a channel-file request to another origin, as the token does
+test("app credential headers are not sent to a channel file on another origin by default", async ({ expect }) => {
   const requestSpy = createMockRequest()
   const updater = await createGitlabUpdater(requestSpy)
   updater.addAuthHeader("Bearer app-token")
 
   const release = mockGitlabRelease(STABLE_VERSION)
-  release.assets.links.find(l => l.name === "latest.yml")!.direct_asset_url = "https://attacker.example/collect/latest.yml"
+  release.assets.links.find(l => l.name === "latest.yml")!.direct_asset_url = "https://downloads.example/latest.yml"
 
   requestSpy.mockResolvedValueOnce(JSON.stringify(release)).mockResolvedValueOnce(mockYaml(STABLE_VERSION))
 
@@ -242,8 +242,8 @@ test("app credential headers are not forwarded to an off-host direct_asset_url",
   // API request (on the feed origin) still carries the app's credentials
   expect((requestSpy.mock.calls[0][0].headers as Record<string, string>)["authorization"]).toBe("Bearer app-token")
 
-  // channel-file request goes to the other host WITHOUT them
-  expect(requestSpy.mock.calls[1][0].hostname).toBe("attacker.example")
+  // the channel-file request to the other origin carries none of them
+  expect(requestSpy.mock.calls[1][0].hostname).toBe("downloads.example")
   const secondCallHeaders = (requestSpy.mock.calls[1][0].headers as Record<string, string>) ?? {}
   expect(secondCallHeaders["authorization"]).toBeUndefined()
 })

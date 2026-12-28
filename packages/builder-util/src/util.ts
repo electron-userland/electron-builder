@@ -63,7 +63,8 @@ export function serializeToYaml(object: any, skipInvalid = false, noRefs = false
 // Sensitive parameter stems — any of `-`, `--`, or `/` prefix is accepted for all stems.
 // `pass:` is intentionally absent; the dedicated pass: handler in removePassword covers it without double-processing.
 // `key`/`k` cover osslsigncode `-key <pkcs11-uri>` (a URI may embed `pin-value=<PIN>`) and `security … -k <password>`.
-const SENSITIVE_FLAG_STEMS = ["accessKey", "secretKey", "privateToken", "apiKey", "passphrase", "password", "secret", "token", "String", "key", "pass", "p", "k"]
+// `kc` covers the signtool `/kc <container>` key container (see WindowsHsmSigningConfig.keyContainer in app-builder-lib).
+const SENSITIVE_FLAG_STEMS = ["accessKey", "secretKey", "privateToken", "apiKey", "passphrase", "password", "secret", "token", "String", "key", "pass", "kc", "p", "k"]
 const SENSITIVE_STEM_ALT = SENSITIVE_FLAG_STEMS.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")
 // Matches a standalone flag argument (e.g. `-P`, `-k`, `--password`, `/p`) whose secret *value* is the next argv element.
 const SENSITIVE_FLAG_ONLY_RE = new RegExp(`^(?:--?|/)(?:${SENSITIVE_STEM_ALT})$`, "i")
@@ -375,7 +376,17 @@ export function spawnAndWrite(command: string, args: Array<string>, data: string
   })
 }
 
-export function spawnAndWriteWithOutput(command: string, args: Array<string>, data: string, options?: SpawnOptions): Promise<{ stdout: string; stderr: string }> {
+/**
+ * Spawns `command`, writes `data` to its stdin and collects its output. The process is killed, and the promise rejected, when it runs
+ * longer than `timeoutMs` (default 4 minutes).
+ */
+export function spawnAndWriteWithOutput(
+  command: string,
+  args: Array<string>,
+  data: string,
+  options?: SpawnOptions,
+  timeoutMs = 4 * 60 * 1000
+): Promise<{ stdout: string; stderr: string }> {
   const childProcess = doSpawn(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] as any })
   const isDebugEnabled = debug.enabled
 
@@ -384,13 +395,10 @@ export function spawnAndWriteWithOutput(command: string, args: Array<string>, da
     let stderr = ""
     let timedOut = false
 
-    const timeout = setTimeout(
-      () => {
-        timedOut = true
-        childProcess.kill()
-      },
-      4 * 60 * 1000
-    )
+    const timeout = setTimeout(() => {
+      timedOut = true
+      childProcess.kill()
+    }, timeoutMs)
 
     childProcess.on("error", (err: Error) => {
       clearTimeout(timeout)
@@ -421,7 +429,7 @@ export function spawnAndWriteWithOutput(command: string, args: Array<string>, da
     childProcess.once("close", (code: number) => {
       clearTimeout(timeout)
       if (timedOut) {
-        reject(new Error(`${command} timed out after 4 minutes`))
+        reject(new Error(`${command} timed out after ${timeoutMs / (60 * 1000)} minutes`))
       } else if (code === 0) {
         resolve({ stdout, stderr })
       } else {
