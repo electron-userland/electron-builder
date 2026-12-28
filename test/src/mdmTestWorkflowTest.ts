@@ -203,6 +203,11 @@ bashTests("report.sh", () => {
     expect(result.stdout).toContain("1 of 2 results failed (report-only)")
   })
 
+  test("escapes the annotation of a failed result", async ({ expect, tmpDir }) => {
+    const result = await report(tmpDir, "failed\ta, b: c\t100%0A,x.pkg\tbad: version\n", false)
+    expect(result.stdout).toContain("::error title=a%2C b%3A c::100%250A,x.pkg: bad: version\n")
+  })
+
   test("fails the job when the check recorded nothing, also with report-only", async ({ expect, tmpDir }) => {
     const result = await report(tmpDir, null, true)
     expect(result.code).toBe(1)
@@ -291,7 +296,7 @@ bashTests("verify.sh", () => {
     const log = [
       "  • skipped         check=MDM notarization file=mdm-installers/a.pkg reason=needs the macOS tools",
       "  • cannot be verified  check=MDM signature timestamp file=mdm-installers/a.exe reason=needs Windows",
-      "  ⨯ cannot be verified  check=MDM upgrade code file=mdm-installers/a.msi reason=needs Windows Installer",
+      "  ⨯ cannot be verified  check=MDM upgrade code file=mdm-installers\\a.msi reason=needs Windows Installer",
       "  ⨯ verification failed  check=update manifest YAML file=mdm-installers/sub dir/latest.yml reason=not valid",
       '  • verified        check=MDM install scope file=mdm-installers/a.pkg result=not relocatable: installs to "/Applications"',
       "",
@@ -398,6 +403,7 @@ switch (tool) {
     let command = args[0] === "-n" ? args.slice(1) : args
     if (command[0] === "true") process.exit(state.sudo ? 0 : 1)
     if (command[0] === "env") install(command[command.indexOf("-pkg") + 1])
+    else if (command[0] === "/usr/local/bin/jamf" && command[1] === "version") process.exit(state.sudo ? 0 : 1)
     else if (command[0] === "/usr/local/bin/jamf") install(Object.keys(state.pkgs)[0])
     else if (command[0] === "pkgutil" && command[1] === "--forget") { delete state.receipts[command[2]]; save() }
     else if (command[0] === "rm") fs.rmSync(command[command.length - 1], { recursive: true, force: true })
@@ -549,6 +555,15 @@ bashTests("install-pkg.sh", () => {
     expect(result.results).toEqual([])
   })
 
+  test("in jamf mode, asks sudo only for the commands the tier uses", async ({ expect, tmpDir }) => {
+    const refused = await installPkgs(tmpDir, { "app.pkg": app }, { mode: "jamf", sudo: false })
+    expect(refused.code).toBe(1)
+    expect(refused.stdout).toContain("needs passwordless sudo")
+
+    const result = await installPkgs(tmpDir, { "app.pkg": app }, { mode: "jamf" })
+    expect(new Set(result.calls.filter(it => it[0] === "sudo").map(it => it[2]))).toEqual(new Set(["/usr/local/bin/jamf", "pkgutil", "rm"]))
+  })
+
   test("deploys through the Jamf policy, and checks the receipt", async ({ expect, tmpDir }) => {
     const result = await installPkgs(tmpDir, { "app.pkg": app }, { mode: "jamf" })
     expect(result.calls).toContainEqual(["sudo", "-n", "/usr/local/bin/jamf", "policy", "-event", "mdm-test", "-verbose"])
@@ -562,6 +577,64 @@ bashTests("install-pkg.sh", () => {
     const result = await installPkgs(tmpDir, { "a.pkg": app, "b.pkg": app }, { mode: "jamf" })
     expect(result.results).toEqual([["failed", "pkg deploys through Jamf", "(artifact)", "the Jamf tier deploys exactly one .pkg, and the artifact has 2"]])
     expect(result.calls.some(it => it.includes("/usr/local/bin/jamf"))).toBe(false)
+  })
+})
+
+// ─── jamf-upload.sh, with curl and plutil stubbed ───────────────────────────────
+
+bashTests("jamf-upload.sh", () => {
+  async function upload(tmpDir: TmpDir, pkgs: Array<string>, env: Record<string, string> = {}) {
+    const dir = await newDir(tmpDir, "mdm-jamf-upload")
+    const bin = path.join(dir, "bin")
+    const installers = path.join(dir, "installers")
+    const calls = path.join(dir, "calls")
+    await mkdir(bin)
+    await mkdir(installers)
+    await writeFile(calls, "")
+    const stubs = { curl: `printf '%s\\n' "$*" >> ${JSON.stringify(calls)}`, plutil: "echo the-token" }
+    for (const [tool, script] of Object.entries(stubs)) {
+      await writeFile(path.join(bin, tool), `#!/bin/sh\n${script}\n`)
+      await chmod(path.join(bin, tool), 0o755)
+    }
+    for (const name of pkgs) {
+      await writeFile(path.join(installers, name), "a pkg")
+    }
+    const result = await run("bash", [path.join(actionDir, "jamf-upload.sh")], {
+      INSTALLERS: installers,
+      JAMF_URL: "https://jamf.example.com",
+      JAMF_PACKAGE_ID: "42",
+      JAMF_CLIENT_ID: "the-client-id",
+      JAMF_CLIENT_SECRET: "the-client-secret",
+      RUNNER_TEMP: dir,
+      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+      ...env,
+    })
+    return { ...result, installers, calls: (await readFile(calls, "utf8")).split("\n").filter(it => it.length > 0) }
+  }
+
+  test("uploads the pkg to the package record, with no credential on a command line", async ({ expect, tmpDir }) => {
+    const result = await upload(tmpDir, ["My App-1.0.0.pkg"])
+    expect(result.code).toBe(0)
+    expect(result.calls.map(it => it.split(" ").at(-1))).toEqual([
+      "https://jamf.example.com/api/oauth/token",
+      "https://jamf.example.com/api/v1/packages/42/upload",
+      "https://jamf.example.com/api/v1/auth/invalidate-token",
+    ])
+    expect(result.calls[1]).toContain(`--form file=@"${path.join(result.installers, "My App-1.0.0.pkg")}"`)
+    expect(result.calls.join("\n")).not.toMatch(/the-client-id|the-client-secret|the-token/)
+  })
+
+  test.for<[string, Array<string>, Record<string, string>, string]>([
+    ["no client ID", ["app.pkg"], { JAMF_CLIENT_ID: "" }, "needs the JAMF_CLIENT_ID and JAMF_CLIENT_SECRET secrets"],
+    ["no client secret", ["app.pkg"], { JAMF_CLIENT_SECRET: "" }, "needs the JAMF_CLIENT_ID and JAMF_CLIENT_SECRET secrets"],
+    ["no pkg", [], {}, "deploys exactly one .pkg, and the artifact has 0"],
+    ["two pkgs", ["a.pkg", "b.pkg"], {}, "deploys exactly one .pkg, and the artifact has 2"],
+    ["a file name with curl's form syntax", ["app;type=x.pkg"], {}, "characters other than letters"],
+  ])("refuses %s, before any request", async ([, pkgs, env, error], { expect, tmpDir }) => {
+    const result = await upload(tmpDir, pkgs, env)
+    expect(result.code).toBe(1)
+    expect(result.stdout).toContain(error)
+    expect(result.calls).toEqual([])
   })
 })
 

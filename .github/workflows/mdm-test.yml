@@ -24,7 +24,7 @@ on:
         type: string
         required: true
       electron-builder-version:
-        description: "The electron-builder version (from npm) that runs `verify --mdm`, e.g. the one your build uses. Required by the verify-* checks"
+        description: "The electron-builder version (from npm) that runs `verify --mdm`, e.g. the one your build uses. Required by the verify-* checks. `workspace` runs the electron-builder of the checked-out repository, for electron-builder's own CI and its forks"
         type: string
         default: ''
       project-dir:

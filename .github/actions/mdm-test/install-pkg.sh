@@ -152,7 +152,9 @@ if [ "$mode" = "jamf" ] && [ ${#pkgs[@]} -ne 1 ]; then
   record failed "$INSTALL_CHECK" "(artifact)" "the Jamf tier deploys exactly one .pkg, and the artifact has ${#pkgs[@]}"
   exit 0
 fi
-if ! sudo -n true; then
+# in jamf mode, with a command the runner user is allowed to run: its sudoers entry can name only the commands this script uses
+if [ "$mode" = "jamf" ]; then probe=(/usr/local/bin/jamf version); else probe=(true); fi
+if ! sudo -n "${probe[@]}" > /dev/null; then
   echo "::error::Installing as root needs passwordless sudo on this runner"
   exit 1
 fi

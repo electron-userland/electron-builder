@@ -47,10 +47,10 @@ while IFS= read -r line; do
   fi
   level=${BASH_REMATCH[1]} outcome=${BASH_REMATCH[2]} check=${BASH_REMATCH[3]} file=${BASH_REMATCH[4]} message=${BASH_REMATCH[6]}
   if [ "$outcome" = "verified" ]; then
-    record verified "$prefix / $check" "${file##*/}" "$message"
+    record verified "$prefix / $check" "${file##*[\\/]}" "$message"
   elif [ "$level" = "⨯" ]; then
     failed=$((failed + 1))
-    record failed "$prefix / $check" "${file##*/}" "$outcome: $message"
+    record failed "$prefix / $check" "${file##*[\\/]}" "$outcome: $message"
   fi
 done < "$log"
 rm -f "$log"

@@ -3,7 +3,7 @@
 MDM tools such as Jamf and Intune install differently from a person double-clicking an installer: `installer -pkg <file> -target /` as root on macOS, and msiexec or the NSIS installer as SYSTEM on Windows, with no user session. electron-builder ships a reusable GitHub Actions workflow, `.github/workflows/mdm-test.yml`, that checks your installers that way before you hand them to your MDM admins.
 
 :::note
-New in v27, and still taking shape: see [#10758](https://github.com/electron-userland/electron-builder/issues/10758). The e2e tier is experimental.
+Still taking shape: see [#10758](https://github.com/electron-userland/electron-builder/issues/10758). The e2e tier is experimental.
 :::
 
 It has two tiers:
@@ -23,7 +23,7 @@ jobs:
     runs-on: macos-latest
     steps:
       # ... build and sign your app, e.g. `electron-builder --mac pkg`
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-mac
           path: dist/*.pkg
@@ -32,7 +32,7 @@ jobs:
     runs-on: windows-latest
     steps:
       # ... build and sign your app, e.g. `electron-builder --win msi nsis`
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: installers-windows
           path: |
@@ -104,7 +104,7 @@ With `e2e-runner`, the workflow also deploys the pkg through **your own** Jamf P
 - A Jamf Pro sandbox or test instance, never a production one.
 - A package record in it, whose file this tier replaces with your pkg (`POST /api/v1/packages/{id}/upload`), and a policy that installs that package with a custom event as its trigger, scoped to the test Mac only.
 - An API client with Read Packages and Update Packages privileges.
-- An enrolled test Mac registered as a self-hosted runner, whose runner user can run `sudo -n /usr/local/bin/jamf`, `installer`, `pkgutil` and `rm` (the tier removes the app and its receipt before and after the deployment). The job refuses a GitHub-hosted runner.
+- An enrolled test Mac registered as a self-hosted runner, whose runner user can run `/usr/local/bin/jamf`, `pkgutil` and `rm` with `sudo -n` (the tier removes the app and its receipt before and after the deployment). The job refuses a GitHub-hosted runner.
 - One pkg in the artifact.
 
 ```yaml
