@@ -113,7 +113,7 @@ export class MacUpdater extends AppUpdater {
       downloadUpdateOptions,
       task: async (destinationFile, downloadOptions) => {
         const { cacheDir } = await this.getOrCreateDownloadHelper()
-        const checkpoint = await getMacZipCheckpoint(cacheDir, zipFileInfo.info, downloadOptions)
+        const checkpoint = await getMacZipCheckpoint(cacheDir, zipFileInfo.info)
         const cachedUpdateFilePath = path.join(cacheDir, CURRENT_MAC_APP_ZIP_FILE_NAME)
         const canDifferentialDownload = () => {
           if (!fsExtra.pathExistsSync(cachedUpdateFilePath)) {

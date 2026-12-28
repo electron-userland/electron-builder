@@ -1,18 +1,12 @@
-import { CancellationError, DownloadOptions, hashFile, HttpError, HttpExecutor, newError, UpdateFileInfo } from "builder-util-runtime"
+import { CancellationError, DownloadOptions, hashFile, HttpError, newError, UpdateFileInfo } from "builder-util-runtime"
 import { createHash } from "crypto"
-import { lstat, mkdir, mkdtemp, readdir, rename, rm } from "fs/promises"
+import { lstat, mkdir, mkdtemp, readdir, rename, rm, rmdir } from "fs/promises"
 import * as path from "path"
-import { ResolvedUpdateFileInfo } from "./types.js"
+import type { ElectronHttpExecutor } from "./electronHttpExecutor.js"
+import type { ResolvedUpdateFileInfo } from "./types.js"
 
-export async function getMacZipCheckpoint(cacheDir: string, { sha512, size }: UpdateFileInfo, options: DownloadOptions): Promise<string | null> {
-  if (
-    typeof size !== "number" ||
-    !Number.isSafeInteger(size) ||
-    size <= 0 ||
-    typeof sha512 !== "string" ||
-    !/^(?:[a-f\d]{128}|[A-Za-z\d+/]{86}==)$/i.test(sha512) ||
-    options.sha2 != null
-  ) {
+export async function getMacZipCheckpoint(cacheDir: string, { sha512, size }: UpdateFileInfo): Promise<string | null> {
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || typeof sha512 !== "string" || !/^(?:[a-f\d]{128}|[A-Za-z\d+/]{86}==)$/i.test(sha512)) {
     return null
   }
 
@@ -23,7 +17,7 @@ export async function getMacZipCheckpoint(cacheDir: string, { sha512, size }: Up
 }
 
 export async function downloadMacZip(
-  executor: Pick<HttpExecutor<Electron.ClientRequest>, "download">,
+  executor: Pick<ElectronHttpExecutor, "download">,
   asset: ResolvedUpdateFileInfo,
   destination: string,
   options: DownloadOptions,
@@ -60,7 +54,6 @@ export async function downloadMacZip(
             ...options,
             headers: { ...options.headers, ...ownHeaders },
             ownHeaders,
-            sha512: undefined,
             resume: { offset, size },
           })
         }
@@ -79,7 +72,11 @@ export async function downloadMacZip(
       await rm(partial, { force: true })
       await executor.download(asset.url, partial, options)
       if ((await partialSize(partial)) !== size) {
-        throw newError("The update ZIP size does not match the published size", "ERR_UPDATER_DOWNLOAD_SIZE_MISMATCH")
+        throw newError(
+          `The macOS update ZIP does not match its declared size of ${size} bytes. Publish the ZIP and latest-mac.yml from the same build. ` +
+            "See https://www.electron.build/docs/migration/v27-runtime-changes#full-downloads-stop-at-the-declared-size",
+          "ERR_UPDATER_DOWNLOAD_SIZE_MISMATCH"
+        )
       }
     }
     if (options.cancellationToken.cancelled) {
@@ -118,13 +115,26 @@ async function partialSize(file: string): Promise<number> {
 async function removeExpiredCheckpoints(directory: string): Promise<void> {
   const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
   for (const entry of await readdir(directory).catch(() => [])) {
-    if (!/^[a-f\d]{64}\.part$/.test(entry)) {
+    const workDir = /^download-[a-zA-Z0-9]{6}$/.test(entry)
+    if (!workDir && !/^[a-f\d]{64}\.part$/.test(entry)) {
       continue
     }
     const file = path.join(directory, entry)
     const info = await lstat(file).catch(() => null)
-    if (info != null && info.mtimeMs < cutoff) {
+    if (info == null || info.mtimeMs >= cutoff) {
+      continue
+    }
+    if (!workDir && info.isFile()) {
       await rm(file, { force: true }).catch(() => {})
+    } else if (workDir && info.isDirectory()) {
+      // A crash can leave a working directory behind. Writes update the ZIP's mtime, not its parent's.
+      const partial = path.join(file, "update.zip")
+      const zip = await lstat(partial).catch(() => null)
+      if (zip?.isFile() && zip.mtimeMs < cutoff) {
+        await rm(partial, { force: true }).catch(() => {})
+      }
+      // Only remove empty directories. Never recursively remove another downloader's files.
+      await rmdir(file).catch(() => {})
     }
   }
 }

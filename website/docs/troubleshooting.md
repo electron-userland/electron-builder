@@ -126,6 +126,18 @@ asar:
 **`ERR_UPDATER_DOWNLOAD_SIZE_EXCEEDED`: "The download is larger than the … bytes declared for it"**
 : The server sent more bytes than the `size` that `latest*.yml` declares for the file, so electron-updater stopped the download. As with a checksum mismatch, the artifact and the `.yml` were not generated together, or the file was changed after the `.yml` was written. Publish the `.yml` generated with the file. See [Full downloads stop at the declared size](./migration/v27-runtime-changes.md#full-downloads-stop-at-the-declared-size).
 
+**`ERR_UPDATER_REQUEST_TIMEOUT`**
+
+The Electron request was idle for too long. Check the connection and the update host. After a [full macOS ZIP download](./features/auto-update.md#mac-zip-resume) times out, call `downloadUpdate()` again to resume from a saved checkpoint if one exists.
+
+**`ERR_UPDATER_INVALID_DOWNLOAD_RANGE`**
+
+The server or CDN did not return the requested ZIP suffix. The updater handles this internally by downloading the entire ZIP again. To enable resume, serve the exact byte range with status `206`, the matching `Content-Range` and no content compression.
+
+**`ERR_UPDATER_DOWNLOAD_SIZE_MISMATCH`**
+
+A full macOS ZIP eligible for resume was shorter than its published `size`, even though its SHA-512 matched. Regenerate the manifest from the final ZIP and publish them together. See [Full downloads stop at the declared size](./migration/v27-runtime-changes.md#full-downloads-stop-at-the-declared-size).
+
 **Delta updates (AppImage / NSIS-Web) fail**
 : For AppImage delta updates, electron-builder embeds a blockmap directly in the AppImage binary — no separate file needs to be published. If delta updates aren't working, verify the AppImage was built with electron-builder and that a publish provider is configured. For NSIS differential packages, `nsis.differentialPackage` must not be `false` (any other value — `true`, `"compressed"`, `"store-asar"`, or unset — builds a differential-aware package; `"store-asar"` additionally stores `resources/app.asar` uncompressed so app-code deltas stay proportional to what changed).
 

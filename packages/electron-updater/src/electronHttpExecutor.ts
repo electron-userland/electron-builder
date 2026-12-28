@@ -1,14 +1,6 @@
 import { createRequire } from "node:module"
-import {
-  ApiRequestOptions,
-  CrossOriginHeaderPolicy,
-  DownloadOptions,
-  HttpExecutor,
-  configureRequestOptions,
-  configureRequestUrl,
-  isLoopbackHostname,
-  newError,
-} from "builder-util-runtime"
+import { ApiRequestOptions, CrossOriginHeaderPolicy, HttpExecutor, configureRequestOptions, configureRequestUrl, isLoopbackHostname, newError } from "builder-util-runtime"
+import type { FileDownloadOptions } from "builder-util-runtime/internal"
 
 // import.meta is empty when a bundler inlines this module into a CommonJS bundle; Electron resolves "electron" from any base path
 const require = createRequire(import.meta.url ?? process.execPath)
@@ -51,7 +43,7 @@ export class ElectronHttpExecutor extends HttpExecutor<Electron.ClientRequest> {
     this.isInsecureFeedAllowed = options.isInsecureFeedAllowed ?? (() => false)
   }
 
-  async download(url: URL, destination: string, options: DownloadOptions): Promise<string> {
+  async download(url: URL, destination: string, options: FileDownloadOptions): Promise<string> {
     return await options.cancellationToken.createPromise<string>((resolve, reject, onCancel) => {
       const requestOptions = {
         headers: options.headers || undefined,

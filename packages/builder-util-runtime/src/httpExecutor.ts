@@ -165,9 +165,6 @@ export interface DownloadOptions {
    */
   readonly maxSize?: number | null
 
-  /** @internal Append a validated suffix to a file containing the first offset bytes. */
-  readonly resume?: { readonly offset: number; readonly size: number }
-
   readonly cancellationToken: CancellationToken
 
   // noinspection JSUnusedLocalSymbols
@@ -543,6 +540,8 @@ Please double check that your authentication token is correct. Due to security r
           safeGetHeader(response, "content-range") !== `bytes ${resume.offset}-${resume.size - 1}/${resume.size}` ||
           (encoding != null && String(encoding).toLowerCase() !== "identity")
         ) {
+          // Aborting may also report an aborted request. Deliver the range error only once.
+          reportFailure = () => {}
           options.callback(newError("The server did not return the requested update range", "ERR_UPDATER_INVALID_DOWNLOAD_RANGE"))
           request.abort()
           return
@@ -716,13 +715,18 @@ Please double check that your authentication token is correct. Due to security r
   }
 }
 
+export interface FileDownloadOptions extends DownloadOptions {
+  /** Append only the requested suffix. The caller must verify the assembled file's size and digest. */
+  readonly resume?: { readonly offset: number; readonly size: number }
+}
+
 export interface DownloadCallOptions {
   /** `abort` aborts the request of `response`, so that the rest of its body is not received. */
   responseHandler: ((response: IncomingMessage, callback: (error: Error | null) => void, abort: () => void) => void) | null
   onCancel: (callback: () => void) => void
   callback: (error: Error | null) => void
 
-  options: DownloadOptions
+  options: FileDownloadOptions
 
   destination: string | null
 }
@@ -949,11 +953,15 @@ function configurePipes(options: DownloadCallOptions, response: IncomingMessage,
     }
   }
 
-  const sha512 = options.options.sha512
-  if (sha512 != null) {
-    streams.push(new DigestTransform(sha512, "sha512", detectSha512Encoding(sha512)))
-  } else if (options.options.sha2 != null) {
-    streams.push(new DigestTransform(options.options.sha2, "sha256", "hex"))
+  // Keep the X-Checksum-Sha2 header check above. A suffix cannot be compared with a whole-file
+  // digest, so the caller hashes the assembled file after a resumed transfer.
+  if (resume == null) {
+    const sha512 = options.options.sha512
+    if (sha512 != null) {
+      streams.push(new DigestTransform(sha512, "sha512", detectSha512Encoding(sha512)))
+    } else if (options.options.sha2 != null) {
+      streams.push(new DigestTransform(options.options.sha2, "sha256", "hex"))
+    }
   }
 
   const fileOut = createWriteStream(destination, resume == null ? undefined : { flags: "a" })
