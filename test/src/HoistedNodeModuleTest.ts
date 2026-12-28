@@ -2,8 +2,7 @@ import { AsarFilesystem, PM, PnpmNodeModulesCollector, readAsar } from "app-buil
 import { spawn } from "builder-util"
 import { Arch, DIR_TARGET, Platform } from "electron-builder"
 import * as path from "path"
-import { compareAsarWithInstalledNodeModules } from "./helpers/asarVerifier"
-import { appTwoThrows, assertPack, getWorkerYarnCacheDir, linuxDirTarget, modifyPackageJson, verifyAsarFileTree } from "./helpers/packTester"
+import { appTwoThrows, assertPack, linuxDirTarget, modifyPackageJson, verifyAsarFileTree } from "./helpers/packTester"
 import { ELECTRON_VERSION } from "./helpers/testConfig"
 import { copy, lstat, mkdir, outputFile, outputJson, pathExists, readJson, realpath, rm, symlink, writeJson } from "fs-extra"
 import { assertThat } from "./helpers/fileAssert"
@@ -23,7 +22,7 @@ describe("node_module collectors", () => {
       {
         storeDepsLockfileSnapshot: true,
         packageManager: PM.YARN,
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -38,7 +37,7 @@ describe("node_module collectors", () => {
       {
         storeDepsLockfileSnapshot: true,
         packageManager: PM.YARN,
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -86,7 +85,7 @@ describe("node_module collectors", () => {
       {
         storeDepsLockfileSnapshot: true,
         packageManager: PM.YARN,
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -104,7 +103,7 @@ describe("node_module collectors", () => {
       {
         storeDepsLockfileSnapshot: true,
         packageManager: PM.YARN,
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -118,7 +117,7 @@ describe("node_module collectors", () => {
       {
         storeDepsLockfileSnapshot: true,
         packageManager: PM.YARN,
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     )
   )
@@ -241,7 +240,7 @@ describe("node_module collectors", () => {
             stdio: "ignore",
           })
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -286,7 +285,7 @@ describe("node_module collectors", () => {
           delete packageJson.scripts
           await writeJson(path.join(projectDir, "app", "package.json"), packageJson)
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -364,7 +363,7 @@ describe("node_module collectors", () => {
             }
           })
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -388,7 +387,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -498,7 +497,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -524,7 +523,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     )
   )
@@ -551,7 +550,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.WINDOWS)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.WINDOWS), context.packager.appDir),
       }
     ))
 
@@ -577,7 +576,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.WINDOWS)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.WINDOWS), context.packager.appDir),
       }
     ))
 
@@ -600,7 +599,7 @@ describe("node_module collectors", () => {
             }
           })
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.WINDOWS)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.WINDOWS), context.packager.appDir),
       }
     ))
 
@@ -624,16 +623,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: async context => {
-          const resourceDir = context.getResources(Platform.LINUX)
-          // On Windows this snapshot flakes with one es-abstract file short in the asar: tell whether the install wrote it short or packing read it short
-          const check = await compareAsarWithInstalledNodeModules(resourceDir, context.projectDir, getWorkerYarnCacheDir())
-          expect(check.compared).toBeGreaterThan(0)
-          expect(check.missingOnDisk).toEqual([])
-          expect(check.uncheckedCacheEntries).toEqual([])
-          expect(check.mismatches.slice(0, 10), `${check.mismatches.length} of ${check.compared} packed node_modules files differ from the install (first 10 shown)`).toEqual([])
-          await verifyAsarFileTree(expect, resourceDir)
-        },
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -656,7 +646,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -687,7 +677,7 @@ describe("node_module collectors", () => {
             stdio: "ignore",
           })
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -711,7 +701,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -735,7 +725,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -757,7 +747,7 @@ describe("node_module collectors", () => {
               dayjs: "1.11.13",
             }
           }),
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
   test("pnpm shamefully-hoist=true", ({ expect }) =>
@@ -777,7 +767,7 @@ describe("node_module collectors", () => {
               dayjs: "1.11.13",
             }
           }),
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
   test("pnpm public-hoist-pattern=*", ({ expect }) =>
@@ -797,7 +787,7 @@ describe("node_module collectors", () => {
               dayjs: "1.11.13",
             }
           }),
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -837,7 +827,7 @@ describe("node_module collectors", () => {
             }),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -871,7 +861,7 @@ describe("node_module collectors", () => {
             outputFile(path.join(projectDir, "pnpm-workspace.yaml"), dump({ packages: ["packages/*"], allowBuilds: { electron: true } })),
           ])
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 
@@ -1041,7 +1031,7 @@ describe("node_module collectors", () => {
             }
           })
         },
-        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX)),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
       }
     ))
 

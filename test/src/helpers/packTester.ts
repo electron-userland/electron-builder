@@ -1,7 +1,7 @@
 import { PublishManager } from "app-builder-lib"
 import { verifyAsarFileTree as _verifyAsarFileTree } from "./asarVerifier"
 import { computeArchToTargetNamesMap, getArchiveToolsetBinDir, parsePlistFile, PlistObject } from "app-builder-lib/internal"
-import { addValue, copyDir, deepAssign, exec, executeFinally, exists, FileCopier, isEmptyOrSpaces, log, retry, USE_HARD_LINKS, walk } from "builder-util"
+import { addValue, copyDir, deepAssign, exec, executeFinally, exists, FileCopier, httpExecutor, isEmptyOrSpaces, log, retry, USE_HARD_LINKS, walk } from "builder-util"
 import { CancellationToken, UpdateFileInfo } from "builder-util-runtime"
 import {
   AfterPackContext,
@@ -282,11 +282,6 @@ export interface PackedContext {
   readonly tmpDir: TmpDir
 }
 
-/** The yarn 1 cache of this vitest worker, which `assertPack` installs yarn 1 fixtures from. */
-export function getWorkerYarnCacheDir(): string {
-  return path.join(inject("packageManagerCacheDir"), `worker-${process.env.VITEST_POOL_ID}`, "yarn")
-}
-
 export function appThrows(expect: ExpectStatic, packagerOptions: PackagerOptions, checkOptions: AssertPackOptions = {}, customErrorAssert?: (error: Error) => void) {
   return assertThat(expect, assertPack(expect, "test-app-one", packagerOptions, checkOptions)).throws(customErrorAssert)
 }
@@ -420,7 +415,7 @@ export async function assertPack(expect: ExpectStatic, fixtureName: string, pack
         // yarn
         HOME: tmpHome,
         USERPROFILE: tmpHome, // for Windows compatibility
-        YARN_CACHE_FOLDER: getWorkerYarnCacheDir(), // yarn 1 (yarn berry uses its global folder's cache instead)
+        YARN_CACHE_FOLDER: path.join(workerCacheDir, "yarn"), // yarn 1 (yarn berry uses its global folder's cache instead)
         YARN_GLOBAL_FOLDER: path.join(workerCacheDir, "yarn-berry"),
         // YARN_DISABLE_TELEMETRY: "1",
         // YARN_ENABLE_TELEMETRY: "false",
@@ -1271,8 +1266,22 @@ export function removeUnstableProperties(data: any) {
   )
 }
 
-export async function verifyAsarFileTree(expect: ExpectStatic, resourceDir: string) {
-  return _verifyAsarFileTree(expect, resourceDir)
+/**
+ * Snapshots the asar file tree. With `installedAppDir`, the directory the asar was packed from, a snapshot mismatch also reports what went
+ * wrong with the node_modules files involved, compared with their published tarballs from the registry the fixture installed from.
+ */
+export async function verifyAsarFileTree(expect: ExpectStatic, resourceDir: string, installedAppDir?: string) {
+  return _verifyAsarFileTree(
+    expect,
+    resourceDir,
+    installedAppDir == null
+      ? undefined
+      : {
+          appDir: installedAppDir,
+          registry: [process.env.npm_config_registry, process.env.COREPACK_NPM_REGISTRY].find(it => !isEmptyOrSpaces(it)) ?? "https://registry.npmjs.org",
+          download: url => httpExecutor.downloadToBuffer(new URL(url), { cancellationToken: new CancellationToken() }),
+        }
+  )
 }
 
 export function toSystemIndependentPath(s: string): string {
