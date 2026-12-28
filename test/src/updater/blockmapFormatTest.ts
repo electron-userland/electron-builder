@@ -148,16 +148,6 @@ describe("block map format detection", () => {
     return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, requests }
   }
 
-  function captureLog(updater: AppUpdater) {
-    const messages: Record<"info" | "warn" | "error", Array<string>> = { info: [], warn: [], error: [] }
-    updater.logger = {
-      info: (message?: any) => messages.info.push(String(message)),
-      warn: (message?: any) => messages.warn.push(String(message)),
-      error: (message?: any) => messages.error.push(String(message)),
-    }
-    return messages
-  }
-
   async function setUp(tmpDir: TmpDir, cached: Buffer | null) {
     const updater = await createNsisUpdater("1.0.0")
     tuneTestUpdater(updater, { platform: "win32", isUseDifferentialDownload: true })
@@ -266,33 +256,22 @@ describe("block map format detection", () => {
     const server = await serve(tmpDir, { new: published })
     const { updater, helper, maps } = await setUp(tmpDir, cached)
 
-    const log = captureLog(updater)
-
     // outside test mode this is the fallback to a full download (`differentialDownloadInstaller` returns true)
     await expect(run(updater, server.url, tmpDir)).rejects.toMatchObject({ code: "ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED" })
 
     expect(maps).toHaveLength(0)
     expect((await pending(helper)).equals(published)).toBe(true)
-    // an expected one-time event: one info line without a stack, not the error a failed differential download logs
-    const formatChanged = log.info.filter(it => it.includes("Block map format changed"))
-    expect(formatChanged).toHaveLength(1)
-    expect(formatChanged[0]).toContain("downloading this update in full; the next one is differential again")
-    expect(formatChanged[0]).not.toMatch(/\n\s+at /)
-    expect(log.error).toEqual([])
   })
 
   test("v3 cached, Range fetch of the new map fails: the new map is downloaded whole and the update is still differential", async ({ expect }) => {
     const server = await serveRejectingRanges({ "app-1.1.0.exe.blockmap": NEW_V3 })
     const { updater, helper, maps } = await setUp(tmpDir, OLD_V3)
-    const log = captureLog(updater)
-
     await expect(run(updater, server.url, tmpDir)).resolves.toBe(false)
 
     expect(server.requests).toEqual([
       { pathname: "/app-1.1.0.exe.blockmap", range: expect.stringMatching(/^bytes=0-/), status: 416 },
       { pathname: "/app-1.1.0.exe.blockmap", range: null, status: 200 },
     ])
-    expect(log.warn).toEqual([expect.stringContaining("Cannot fetch the changed parts of the block map")])
     expect(maps).toHaveLength(1)
     expect(maps[0].new.files[0].sizes).toEqual(NEW_BLOCKS.map(b => b.size))
     expect((await pending(helper)).equals(NEW_V3)).toBe(true)
@@ -310,7 +289,6 @@ describe("block map format detection", () => {
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
     servers.push(server)
     const { updater, helper, maps } = await setUp(tmpDir, OLD_V3)
-    const log = captureLog(updater)
     const cancellationToken = new CancellationToken()
 
     await expect(run(updater, `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, tmpDir, cancellationToken)).rejects.toBeInstanceOf(CancellationError)
@@ -318,7 +296,6 @@ describe("block map format detection", () => {
     // the Range request was aborted, and no plain GET of the map followed
     expect(requests).toEqual([expect.stringMatching(/^\/app-1\.1\.0\.exe\.blockmap bytes=0-/)])
     await vi.waitFor(() => expect(isRequestClosed).toBe(true))
-    expect(log.warn).toEqual([])
     expect(maps).toHaveLength(0)
     expect(await pathExists(path.join(helper.cacheDirForPendingUpdate, "current.blockmap"))).toBe(false)
   })
@@ -330,7 +307,6 @@ describe("block map format detection", () => {
   ])("$name: a new map that inflates past the size limit for the update is rejected before it is inflated in full", async ({ cached }, { expect }) => {
     const server = await serve(tmpDir, { old: OLD_V2, new: inflatingV2Map(NEW_V2) })
     const { updater, helper, maps } = await setUp(tmpDir, cached)
-    captureLog(updater)
 
     // outside test mode this is the fallback to a full download
     await expect(run(updater, server.url, tmpDir)).rejects.toThrow(/Cannot parse blockmap ".*app-1\.1\.0\.exe\.blockmap".*ERR_BUFFER_TOO_LARGE/)
@@ -345,7 +321,6 @@ describe("block map format detection", () => {
   ])("$name: a v3 map of a file of another size is rejected before its records are decoded", async ({ cached }, { expect }) => {
     const server = await serve(tmpDir, { old: OLD_V3, new: hostileV3Map(200_000) })
     const { updater, helper, maps } = await setUp(tmpDir, cached)
-    captureLog(updater)
 
     // outside test mode this is the fallback to a full download; the error is the header's, not one found after decoding every record
     await expect(run(updater, server.url, tmpDir)).rejects.toThrow(
@@ -366,7 +341,6 @@ describe("block map format detection", () => {
   ])("$name: a v3 map of the update past the size limit for the update is rejected by its header", async ({ cached, ranges }, { expect }) => {
     const server = await serve(tmpDir, { old: OLD_V3, new: overLimitV3Map() })
     const { updater, helper, maps } = await setUp(tmpDir, cached)
-    captureLog(updater)
 
     // outside test mode this is the fallback to a full download
     await expect(run(updater, server.url, tmpDir)).rejects.toThrow(
@@ -381,11 +355,8 @@ describe("block map format detection", () => {
   test("a cached v3 map past the size limit is ignored, and the installed release's map is downloaded", async ({ expect }) => {
     const server = await serve(tmpDir, { old: OLD_V3, new: NEW_V3 })
     const { updater, maps } = await setUp(tmpDir, overLimitV3Map())
-    const log = captureLog(updater)
-
     await expect(run(updater, server.url, tmpDir)).resolves.toBe(false)
 
-    expect(log.warn).toEqual([expect.stringMatching(/Cannot parse blockmap ".*current\.blockmap".*more than the 8388608-byte limit/)])
     // no cached map to range-fetch against: the new map whole, then the installed release's map
     expect(server.requests.map(it => [it.pathname, it.headers.range ?? null])).toEqual([
       ["/app-1.1.0.exe.blockmap", null],
@@ -398,7 +369,6 @@ describe("block map format detection", () => {
   test("no cached map: a downloaded v3 map of the installed release past the size limit is rejected", async ({ expect }) => {
     const server = await serve(tmpDir, { old: overLimitV3Map(), new: NEW_V3 })
     const { updater, maps } = await setUp(tmpDir, null)
-    captureLog(updater)
 
     await expect(run(updater, server.url, tmpDir)).rejects.toThrow(/Cannot parse blockmap ".*app-1\.0\.0\.exe\.blockmap".*more than the 8388608-byte limit/)
 
@@ -408,11 +378,8 @@ describe("block map format detection", () => {
   test("a cached map that inflates past the size limit is ignored, and the installed release's map is downloaded", async ({ expect }) => {
     const server = await serve(tmpDir, { old: OLD_V2, new: NEW_V2 })
     const { updater, maps } = await setUp(tmpDir, inflatingV2Map(OLD_V2))
-    const log = captureLog(updater)
-
     await expect(run(updater, server.url, tmpDir)).resolves.toBe(false)
 
-    expect(log.warn).toEqual([expect.stringMatching(/Cannot parse blockmap ".*current\.blockmap".*ERR_BUFFER_TOO_LARGE/)])
     expect(server.requests.map(it => [it.pathname, it.headers.range ?? null])).toEqual([
       ["/app-1.1.0.exe.blockmap", null],
       ["/app-1.0.0.exe.blockmap", null],

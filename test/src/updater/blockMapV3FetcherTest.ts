@@ -650,6 +650,11 @@ describe("blockMapV3Fetcher", () => {
     })
   })
 
+  test("an error names the block map without the query of its URL, which can hold a signature", async () => {
+    server.files.set("empty.blockmap", Buffer.alloc(0))
+    await expect(fetchWith("empty.blockmap?sig=secret", null, false)).rejects.toThrow(`Blockmap "${new URL("empty.blockmap", server.url).href}" is empty`)
+  })
+
   test("corrupted records (group hash mismatch) → throws", async () => {
     // full download path: verification catches a flipped byte in the last record
     const corrupt = Buffer.from(OLD)

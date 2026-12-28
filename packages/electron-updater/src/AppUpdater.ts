@@ -34,7 +34,7 @@ import type { AuthInfo } from "electron"
 import { gunzipSync, gzipSync } from "zlib"
 import { blockMapSizeLimit, DifferentialDownloaderOptions } from "./differentialDownloader/DifferentialDownloader"
 import { GenericDifferentialDownloader } from "./differentialDownloader/GenericDifferentialDownloader"
-import { fetchBlockMapV3 } from "./differentialDownloader/blockMapV3Fetcher"
+import { fetchBlockMapV3, urlWithoutQuery } from "./differentialDownloader/blockMapV3Fetcher"
 import { decodeBlockMapV3, isBlockMapV3, toBlockMap } from "builder-util-runtime/out/blockMapV3"
 import { DOWNLOAD_PROGRESS, Logger, ResolvedUpdateFileInfo, UPDATE_DOWNLOADED, UpdateCheckResult, UpdateDownloadedEvent, UpdaterSignal } from "./types"
 import { VerifyUpdateSupport } from "./main"
@@ -837,7 +837,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         downloadUpdateOptions.updateInfoAndProvider.info.version,
         this.previousBlockmapBaseUrlOverride
       )
-      this._logger.info(`Download block maps (old: "${blockmapFileUrls[0]}", new: ${blockmapFileUrls[1]})`)
+      this._logger.info(`Download block maps (old: "${urlWithoutQuery(blockmapFileUrls[0])}", new: ${urlWithoutQuery(blockmapFileUrls[1])})`)
 
       // a v2 map may inflate to, and a v3 map may be, at most this many bytes; the old map is held to the new file's limit too: it has
       // ample headroom for a release of a different size
@@ -852,13 +852,13 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         })
 
         if (data == null || data.length === 0) {
-          throw new Error(`Blockmap "${url.href}" is empty`)
+          throw new Error(`Blockmap "${urlWithoutQuery(url)}" is empty`)
         }
 
         try {
           return parseBlockMapData(data, blockMapLimit, expectedFileSize)
         } catch (e: any) {
-          throw new Error(`Cannot parse blockmap "${url.href}", error: ${e}`)
+          throw new Error(`Cannot parse blockmap "${urlWithoutQuery(url)}", error: ${e}`)
         }
       }
 
@@ -929,7 +929,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
           }
           // a host or CDN that mishandles Range requests, or a map that fails verification: a plain GET of the new map still
           // allows a differential update
-          this._logger.warn(`Cannot fetch the changed parts of the block map "${blockmapFileUrls[1].href}", downloading it whole: ${e?.message ?? e}`)
+          this._logger.warn(`Cannot fetch the changed parts of the block map "${urlWithoutQuery(blockmapFileUrls[1])}", downloading it whole: ${e?.message ?? e}`)
         }
       }
       if (newBlockMapData == null) {
@@ -938,7 +938,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       await saveBlockMapToCacheDir(newBlockMapData, this.downloadedUpdateHelper!.cacheDirForPendingUpdate)
 
       if (oldBlockMapData == null) {
-        this._logger.info(`No cached blockmap for the old installer, downloading it from "${blockmapFileUrls[0]}"`)
+        this._logger.info(`No cached blockmap for the old installer, downloading it from "${urlWithoutQuery(blockmapFileUrls[0])}"`)
         oldBlockMapData = await downloadBlockMap(blockmapFileUrls[0], null)
       }
 

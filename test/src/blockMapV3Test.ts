@@ -312,6 +312,28 @@ describe("block map v3 format", () => {
     expect(() => decodeBlockMapV3(buf)).toThrow("empty block")
   })
 
+  test("a map without blocks is rejected", ({ expect }) => {
+    const empty = encodeBlockMapV3([], { fileSize: 0, defaultChunker: DEFAULT })
+    expect(() => decodeBlockMapV3(empty)).toThrow("empty map (fileSize 0, blocks 0)")
+  })
+
+  test("blocks that do not cover the file are rejected", ({ expect }) => {
+    const { buf } = tampered({ offset: recordsStart(encodedHeader) + 8, value: blocks[0].size + 1, bits: 16 })
+    expect(() => decodeBlockMapV3(buf)).toThrow(`blocks cover ${fileSize + 1} bytes, file size is ${fileSize}`)
+  })
+
+  test("a region that is empty or extends past the file is rejected", ({ expect }) => {
+    const withRegion = encodeBlockMapV3(blocks, { fileSize, defaultChunker: DEFAULT, regions: [{ offset: 0, size: blocks[0].size, min: 512, avg: 1024, max: 2048 }] })
+    const withSize = (size: number) => {
+      const result = Buffer.from(withRegion)
+      result.writeBigUInt64LE(BigInt(size), HEADER_FIXED_SIZE + 8)
+      return result
+    }
+    expect(parseBlockMapV3Header(withSize(fileSize)).regions).toHaveLength(1)
+    expect(() => parseBlockMapV3Header(withSize(0))).toThrow("region 0 [0, 0) is empty or extends past")
+    expect(() => parseBlockMapV3Header(withSize(fileSize + 1))).toThrow(`region 0 [0, ${fileSize + 1}) is empty or extends past`)
+  })
+
   test("@noble/hashes is loaded on first hash, not with the module: a v3 map decodes where it cannot be loaded", ({ expect }) => {
     // a fresh process, where requiring @noble/hashes fails as it does for an ESM-only 2.x on a Node without require(esm)
     const script = `
