@@ -95,6 +95,11 @@ function multipart(ranges: Array<[number, number]>, boundary = "test-boundary", 
   return Buffer.concat([...parts, Buffer.from(`\r\n--${bodyBoundary}--\r\n`)])
 }
 
+// How long a test waits for a download to settle before it calls it a hang. A download settles in milliseconds, but on a loaded CI runner
+// this process can stall for seconds (Windows shards run four test files at once, next to installers): a hang never settles, so the wait
+// can be generous. The tests that wait for it have a timeout of twice as long.
+const HANG_MS = 30_000
+
 describe("differential download failures fall back to a verified full download, a cancel or a throwing listener does not", { concurrent: false }, () => {
   let server: Server | null = null
   let requests: Array<Req> = []
@@ -399,7 +404,7 @@ describe("differential download failures fall back to a verified full download, 
                 (e: any) => `rejected: ${e?.message}`
               ),
               new Promise<string>(resolve => {
-                hangTimer = setTimeout(() => resolve("still pending after 5s (hang)"), 5000)
+                hangTimer = setTimeout(() => resolve(`still pending after ${HANG_MS} ms (hang)`), HANG_MS)
               }),
             ])
             expect(outcome).toBe("resolved with the new file")
@@ -416,7 +421,7 @@ describe("differential download failures fall back to a verified full download, 
             clearTimeout(hangTimer)
             process.off("uncaughtException", onUncaught)
           }
-        }, 15000)
+        }, 60_000)
       }
     }
   })
@@ -558,30 +563,22 @@ describe("differential download failures fall back to a verified full download, 
       const { updateFile } = await updater.downloadUpdate()
       expect((await fsExtra.readFile(updateFile)).equals(NEW)).toBe(true)
     })
-    test(
-      "one part missing",
-      ({ tmpDir }) =>
-        expectFallback(
-          tmpDir,
-          onMulti((res, ranges) => {
-            res.writeHead(206, { "Content-Type": "multipart/byteranges; boundary=test-boundary" })
-            res.end(multipart(ranges.slice(0, 1)))
-          })
-        ),
-      20000
-    )
-    test(
-      "parts of the wrong size",
-      ({ tmpDir }) =>
-        expectFallback(
-          tmpDir,
-          onMulti((res, ranges) => {
-            res.writeHead(206, { "Content-Type": "multipart/byteranges; boundary=test-boundary" })
-            res.end(multipart(ranges.map(([s, e]) => [s, e - 100] as [number, number])))
-          })
-        ),
-      20000
-    )
+    test("one part missing", ({ tmpDir }) =>
+      expectFallback(
+        tmpDir,
+        onMulti((res, ranges) => {
+          res.writeHead(206, { "Content-Type": "multipart/byteranges; boundary=test-boundary" })
+          res.end(multipart(ranges.slice(0, 1)))
+        })
+      ))
+    test("parts of the wrong size", ({ tmpDir }) =>
+      expectFallback(
+        tmpDir,
+        onMulti((res, ranges) => {
+          res.writeHead(206, { "Content-Type": "multipart/byteranges; boundary=test-boundary" })
+          res.end(multipart(ranges.map(([s, e]) => [s, e - 100] as [number, number])))
+        })
+      ))
     test("truncated body (connection closed early)", ({ tmpDir }) =>
       expectFallback(
         tmpDir,
@@ -646,7 +643,7 @@ describe("differential download failures fall back to a verified full download, 
             async ({ updateFile: file }) => ((await fsExtra.readFile(file)).equals(NEW) ? "resolved with the new file" : "resolved with a WRONG file"),
             (e: any) => `rejected: ${e?.message}`
           ),
-          new Promise<string>(resolve => setTimeout(() => resolve("still pending after 5s (hang)"), 5000)),
+          new Promise<string>(resolve => setTimeout(() => resolve(`still pending after ${HANG_MS} ms (hang)`), HANG_MS)),
         ])
         expect(outcome).toBe("resolved with the new file")
         expect(calls).toBeGreaterThan(0)
@@ -654,7 +651,7 @@ describe("differential download failures fall back to a verified full download, 
         expect(fullDownloads()).toHaveLength(mode === "full" ? 1 : 0)
         expect(logs.filter(it => it.includes("fallback to full download"))).toEqual([])
         expect(logs.filter(it => it.includes('"download-progress" listener threw'))).toHaveLength(1)
-      }, 15000)
+      }, 60_000)
     }
 
     test("a throwing download-progress listener does not keep progress from the listeners after it", async ({ tmpDir }) => {
@@ -714,14 +711,14 @@ describe("differential download failures fall back to a verified full download, 
             () => "resolved",
             (e: any) => `rejected: ${e?.constructor?.name} ${e?.message}`
           ),
-          new Promise<string>(resolve => setTimeout(() => resolve("still pending 5s after cancel (hang)"), 5000)),
+          new Promise<string>(resolve => setTimeout(() => resolve(`still pending ${HANG_MS} ms after cancel (hang)`), HANG_MS)),
         ])
         // a user cancellation is not a differential failure: it must not be logged as one
         expect(logs.filter(it => it.includes("fallback to full download"))).toEqual([])
         expect(outcome).toMatch(/^rejected: CancellationError/)
         expect(fullDownloads()).toHaveLength(0)
         expect(cancelledEvents).toBe(1)
-      }, 15000)
+      }, 60_000)
     }
 
     test("cancel while a single-range retry request is stalled does not start a full download and settles", async ({ tmpDir }) => {
@@ -760,7 +757,7 @@ describe("differential download failures fall back to a verified full download, 
           () => "resolved",
           (e: any) => `rejected: ${e?.constructor?.name} ${e?.message}`
         ),
-        new Promise<string>(resolve => setTimeout(() => resolve("still pending 5s after cancel (hang)"), 5000)),
+        new Promise<string>(resolve => setTimeout(() => resolve(`still pending ${HANG_MS} ms after cancel (hang)`), HANG_MS)),
       ])
       // the stall is on the retry, not on the multi-range request
       expect(logs.some(it => it.includes("retrying with one range per request"))).toBe(true)
@@ -777,7 +774,7 @@ describe("differential download failures fall back to a verified full download, 
       expect(await Promise.race([retryClosed, new Promise<string>(resolve => setTimeout(() => resolve("still open"), 2000))])).toBe("closed")
       // the differential download unsubscribes from the token once settled
       expect(token.listenerCount("cancel")).toBe(0)
-    }, 15000)
+    }, 60_000)
 
     // The NSIS web package and the AppImage carry their blockmap at the end of the file, and their differential download first
     // reads it with a range request: a cancel while that request is stalled must not fall back to a full download either.
@@ -824,14 +821,14 @@ describe("differential download failures fall back to a verified full download, 
             isFallback => `resolved (fallback: ${isFallback})`,
             (e: any) => `rejected: ${e?.constructor?.name} ${e?.message}`
           ),
-          new Promise<string>(resolve => setTimeout(() => resolve("still pending 5s after cancel (hang)"), 5000)),
+          new Promise<string>(resolve => setTimeout(() => resolve(`still pending ${HANG_MS} ms after cancel (hang)`), HANG_MS)),
         ])
         expect(logs.filter(it => it.includes("fallback to full download"))).toEqual([])
         expect(outcome).toMatch(/^rejected: CancellationError/)
         // the stalled request is aborted, not left open
         expect(await Promise.race([requestClosed, new Promise<string>(resolve => setTimeout(() => resolve("still open"), 2000))])).toBe("closed")
         expect(token.listenerCount("cancel")).toBe(0)
-      }, 15000)
+      }, 60_000)
     }
 
     for (const multiRange of [true, false]) {
@@ -887,7 +884,7 @@ describe("differential download failures fall back to a verified full download, 
           const isSettledWhileReading = isSettled
           const release: () => void = releaseHeldRead ?? (() => {})
           release()
-          const outcome = await Promise.race([download, new Promise<string>(resolve => setTimeout(() => resolve("still pending 5s after cancel (hang)"), 5000))])
+          const outcome = await Promise.race([download, new Promise<string>(resolve => setTimeout(() => resolve(`still pending ${HANG_MS} ms after cancel (hang)`), HANG_MS))])
 
           expect(outcome).toMatch(/^rejected: CancellationError/)
           // the download must not settle (and close the old file) while the copy still reads it
@@ -898,7 +895,7 @@ describe("differential download failures fall back to a verified full download, 
         } finally {
           readSpy.mockRestore()
         }
-      }, 15000)
+      }, 60_000)
     }
 
     test("cancel during a write to the new file settles only once the new file is closed", async ({ tmpDir }) => {
@@ -982,7 +979,7 @@ describe("differential download failures fall back to a verified full download, 
         const isSettledWhileWriting = events.includes("settled")
         const release: () => void = releaseHeldWrite ?? (() => {})
         release()
-        const outcome = await Promise.race([download, new Promise<string>(resolve => setTimeout(() => resolve("still pending 5s after cancel (hang)"), 5000))])
+        const outcome = await Promise.race([download, new Promise<string>(resolve => setTimeout(() => resolve(`still pending ${HANG_MS} ms after cancel (hang)`), HANG_MS))])
 
         expect(outcome).toMatch(/^rejected: CancellationError/)
         // the download must not settle while the new file is still written
@@ -997,6 +994,6 @@ describe("differential download failures fall back to a verified full download, 
         writevSpy.mockRestore()
         closeSpy.mockRestore()
       }
-    }, 15000)
+    }, 60_000)
   })
 })

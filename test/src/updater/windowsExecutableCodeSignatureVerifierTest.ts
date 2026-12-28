@@ -14,6 +14,7 @@ import type { TmpDir } from "temp-file"
 import type { VerifyUpdateFileResult } from "electron-updater/src/index"
 import type { Logger } from "electron-updater/src/types"
 import { missingPublisherNameMessage, publisherNameDnNote, verifySignature } from "electron-updater/src/windowsExecutableCodeSignatureVerifier"
+import { withWindowsMachineRootLock } from "../helpers/crossProcessLock"
 import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFixture } from "../helpers/windowsSignedFixture"
 import { createNsisUpdater, writeRawUpdateConfig } from "../helpers/updaterTestUtil.js"
 import { CancellationToken, type GenericServerOptions } from "builder-util-runtime"
@@ -1121,6 +1122,9 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
   describe("really-signed executable (self-signed certificate in LocalMachine Root)", () => {
     afterAll(() => cleanupWindowsSignedFixture())
 
+    // the asserted reads of a fixture signature hold the lock that store changes take (not re-entrant: never sign inside it)
+    const verifyHoldingMachineRootLock: typeof verifySignature = (...args) => withWindowsMachineRootLock(() => verifySignature(...args))
+
     async function signedExecutable(context: TestContext, directoryName?: string) {
       const fixture = await getWindowsSignedFixture()
       if (fixture == null) {
@@ -1138,7 +1142,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
     test("full DN publisher match (subject as reported by PowerShell) succeeds", { timeout: 120_000 }, async (context: TestContext) => {
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
-      expectVerificationSuccess(await verifySignature([fixture.subject], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
     })
 
     test("full DN match is RDN-order-insensitive (parseDn compares per key)", { timeout: 120_000 }, async (context: TestContext) => {
@@ -1146,16 +1150,16 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { fixture, exe } = await signedExecutable(context)
       // .NET may render the subject RDNs in a different order than requested from OpenSSL;
       // matching is per-key, so the canonical requested order must match either way.
-      expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}, O=EB Test Org, C=US`], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([`CN=${fixture.commonName}, O=EB Test Org, C=US`], exe, logger))
     })
 
     test("a bare name does not match the really-signed executable, a CN-only DN does (electron-updater 7)", { timeout: 120_000 }, async (context: TestContext) => {
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
-      const result = expectVerificationFailure(await verifySignature([fixture.commonName], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock([fixture.commonName], exe, logger))
       expect(result).toContain("electron-updater 7 (electron-builder v27)")
       expect(result).toContain(DN_DOCS)
-      expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}`], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([`CN=${fixture.commonName}`], exe, logger))
     })
 
     test("partial DN (subset of the subject's keys) matches when all provided keys agree", { timeout: 120_000 }, async (context: TestContext) => {
@@ -1163,13 +1167,13 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { fixture, exe } = await signedExecutable(context)
       // C=US is present in the certificate subject but omitted here — extra subject keys
       // beyond the publisherName spec do not prevent a match.
-      expectVerificationSuccess(await verifySignature([`CN=${fixture.commonName}, O=EB Test Org`], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([`CN=${fixture.commonName}, O=EB Test Org`], exe, logger))
     })
 
     test("wrong publisher returns a failure naming the mismatch", { timeout: 120_000 }, async (context: TestContext) => {
       const { logger } = await setup()
       const { exe } = await signedExecutable(context)
-      const result = expectVerificationFailure(await verifySignature(["CN=Definitely Not The Publisher, O=Evil Org, C=US"], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock(["CN=Definitely Not The Publisher, O=Evil Org, C=US"], exe, logger))
       expect(result).toContain("Definitely Not The Publisher")
     })
 
@@ -1182,7 +1186,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
     ])("signed exe inside a directory with %s verifies", { timeout: 120_000 }, async ([, directoryName], context: TestContext) => {
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context, directoryName)
-      expectVerificationSuccess(await verifySignature([fixture.subject], exe, logger))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
     })
 
     test("symlink to a validly-signed exe never yields a publisher mismatch — LiteralPath guard or genuine pass", { timeout: 120_000 }, async (context: TestContext) => {
@@ -1198,7 +1202,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
 
       let result: VerifyUpdateFileResult
       try {
-        result = await verifySignature([fixture.subject], symlinkPath, logger)
+        result = await verifyHoldingMachineRootLock([fixture.subject], symlinkPath, logger)
       } catch (error) {
         // PowerShell reported the resolved target path — the LiteralPath guard must be the rejection reason.
         expect(String(error)).toMatch(/LiteralPath/)
@@ -1214,10 +1218,10 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const { logger } = await setup()
       const { fixture, exe } = await signedExecutable(context)
       // Sanity: the untouched copy verifies, so a failure below is caused by the tampering alone.
-      expectVerificationSuccess(await verifySignature([fixture.subject], exe, createLogger()))
+      expectVerificationSuccess(await verifyHoldingMachineRootLock([fixture.subject], exe, createLogger()))
       await fs.appendFile(exe, Buffer.from("tampered"))
       // Appended bytes break the Authenticode hash → Status HashMismatch → a failure naming the mismatch.
-      const result = expectVerificationFailure(await verifySignature([fixture.subject], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
       // the reason carries the requested publisher and the raw Get-AuthenticodeSignature payload, so the app can log why
       expect(result).toContain(fixture.subject)
       expect(result).toContain("raw info:")
@@ -1232,7 +1236,7 @@ describe.ifWindows("windowsExecutableCodeSignatureVerifier (e2e, real PowerShell
       const certificateTableEntry = optionalHeader + (bytes.readUInt16LE(optionalHeader) === 0x20b ? 112 : 96) + 4 * 8
       bytes.fill(0, certificateTableEntry, certificateTableEntry + 8)
       await fs.writeFile(exe, bytes)
-      const result = expectVerificationFailure(await verifySignature([fixture.subject], exe, logger))
+      const result = expectVerificationFailure(await verifyHoldingMachineRootLock([fixture.subject], exe, logger))
       expect(rawInfoOf(result).Status).toBe(2)
     })
   })
