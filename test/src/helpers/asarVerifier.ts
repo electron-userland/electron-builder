@@ -159,7 +159,7 @@ export async function diagnoseNodeModulesFiles(
   const references = new Map<string, Promise<{ label: string; files: Map<string, Buffer> }>>()
   const fetchReference = async (packageRoot: Array<string>) => {
     const { name, version } = await asarFs.readJson(path.join(...packageRoot, "package.json"))
-    const { dist = {} } = JSON.parse((await download(`${registry.replace(/\/+$/, "")}/${name.replace("/", "%2f")}/${version}`)).toString())
+    const { dist = {} } = JSON.parse((await download(`${registry.replace(/\/+$/, "")}/${name.replaceAll("/", "%2f")}/${version}`)).toString())
     const integrity: string | null = dist.integrity ?? (dist.shasum == null ? null : `sha1-${Buffer.from(dist.shasum, "hex").toString("base64")}`)
     if (integrity == null) {
       throw new Error(`the registry lists no dist.integrity or dist.shasum for ${name}@${version}`)

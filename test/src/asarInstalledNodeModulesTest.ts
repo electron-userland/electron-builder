@@ -72,12 +72,12 @@ async function setup(
         await write(path.join(tarballSrc, "package", file), data)
       }
     }
-    const tarballFile = path.join(tmp, `${name.replace("/", "-")}-${version}.tgz`)
+    const tarballFile = path.join(tmp, `${name.replaceAll("/", "-")}-${version}.tgz`)
     await tar.c({ gzip: true, file: tarballFile, cwd: tarballSrc }, ["package"])
     const tarball = await fs.readFile(tarballFile)
     const tarballUrl = `${registry}${name}/-/${path.basename(tarballFile)}`
     served.set(tarballUrl, tarball)
-    served.set(`${registry}${name.replace("/", "%2f")}/${version}`, Buffer.from(JSON.stringify({ name, version, dist: dist(tarballUrl, tarball) })))
+    served.set(`${registry}${name.replaceAll("/", "%2f")}/${version}`, Buffer.from(JSON.stringify({ name, version, dist: dist(tarballUrl, tarball) })))
   }
   const resourceDir = path.join(tmp, "resources")
   await (await asar()).createPackage(appDir, path.join(resourceDir, "app.asar"))
