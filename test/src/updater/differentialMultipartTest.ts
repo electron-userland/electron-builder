@@ -1,11 +1,11 @@
-import { DataSplitter, PartListDataTask } from "electron-updater/out/differentialDownloader/DataSplitter"
+import { DataSplitter, parseMultipartBoundary, PartListDataTask } from "electron-updater/out/differentialDownloader/DataSplitter"
 import { Operation, OperationKind } from "electron-updater/out/differentialDownloader/downloadPlanBuilder"
 import { executeTasksUsingMultipleRangeRequests } from "electron-updater/out/differentialDownloader/multipleRangeDownloader"
 import { closeSync, openSync, writeFileSync } from "fs"
 import { createServer, IncomingMessage, request as httpRequest, RequestOptions, Server, ServerResponse } from "http"
 import { AddressInfo } from "net"
 import * as path from "path"
-import { Writable } from "stream"
+import { PassThrough, Writable } from "stream"
 import { TmpDir } from "temp-file"
 import { afterEach, describe, expect, test, vi } from "vitest"
 
@@ -243,5 +243,80 @@ describe("differential multipart download", () => {
         closeSync(bigOldFileFd)
       }
     })
+  })
+})
+
+describe("parseMultipartBoundary", () => {
+  test("returns the boundary of a multipart Content-Type", () => {
+    expect(parseMultipartBoundary("multipart/byteranges; boundary=3d6b6a416f9b5")).toBe("3d6b6a416f9b5")
+    expect(parseMultipartBoundary('Multipart/ByteRanges;BOUNDARY="a b"')).toBe("a b")
+    expect(parseMultipartBoundary("multipart/byteranges; boundary=abc ")).toBe("abc")
+    expect(parseMultipartBoundary("multipart/byteranges; charset=x; boundary=abc")).toBe("abc")
+    expect(parseMultipartBoundary("multipart/byteranges; boundary=abc; x=y")).toBe("abc")
+    expect(parseMultipartBoundary(`multipart/byteranges; boundary=${"b".repeat(70)}`)).toBe("b".repeat(70))
+    expect(parseMultipartBoundary(`multipart/byteranges; boundary="${"b".repeat(70)}"`)).toBe("b".repeat(70))
+  })
+
+  test("returns null when the type is not multipart or names no valid boundary", () => {
+    for (const contentType of [
+      null,
+      undefined,
+      "",
+      "application/zip",
+      "application/zip; boundary=abc",
+      "multipart/",
+      "multipart/; boundary=abc",
+      "multipart/byteranges",
+      "multipart/byteranges; boundary=",
+      'multipart/byteranges; boundary=""',
+      "multipart/byteranges; boundary=a b",
+      'multipart/byteranges; boundary="abc',
+      'multipart/byteranges; boundary="a"b"',
+      // RFC 2046 limits a boundary to 70 characters
+      `multipart/byteranges; boundary=${"b".repeat(71)}`,
+      `multipart/byteranges; boundary="${"b".repeat(71)}"`,
+    ]) {
+      expect(parseMultipartBoundary(contentType)).toBeNull()
+    }
+  })
+
+  test("takes linear time on a long whitespace run", () => {
+    for (const whitespace of [" ", "\t"]) {
+      const start = performance.now()
+      expect(parseMultipartBoundary(`multipart/x${whitespace.repeat(250_000)}x`)).toBeNull()
+      expect(parseMultipartBoundary(`multipart/x;${whitespace.repeat(250_000)}boundary=${whitespace.repeat(250_000)}x`)).toBe("x")
+      expect(performance.now() - start).toBeLessThan(3000)
+    }
+  })
+
+  test("the installer download rejects a 206 whose long Content-Type names no boundary without backtracking over it", () => {
+    const tasks: Array<Operation> = [
+      { kind: OperationKind.DOWNLOAD, start: 0, end: 10 },
+      { kind: OperationKind.DOWNLOAD, start: 20, end: 30 },
+    ]
+    const response = Object.assign(new PassThrough(), {
+      statusCode: 206,
+      // a whitespace run followed by a non-space character (Electron trims only trailing whitespace); Electron's net accepts
+      // response headers of about 256 KB
+      headers: { "content-type": `multipart/x${" ".repeat(100_000)}x` },
+    })
+    let isAborted = false
+    const differentialDownloader: any = {
+      fileMetadataBuffer: null,
+      options: { onProgress: undefined },
+      createRequestOptions: (): RequestOptions => ({ hostname: "127.0.0.1", path: "/new.bin", method: "GET", headers: {} }),
+      httpExecutor: {
+        createRequest: (_options: RequestOptions, callback: (response: any) => void) => ({ on: () => undefined, end: () => callback(response), abort: () => (isAborted = true) }),
+        addErrorAndTimeoutHandlers: () => undefined,
+      },
+    }
+
+    const errors: Array<Error> = []
+    const start = performance.now()
+    executeTasksUsingMultipleRangeRequests(differentialDownloader, tasks, collector().out, 0, e => errors.push(e))(0)
+    expect(performance.now() - start).toBeLessThan(3000)
+    // the error message quotes only the first 200 characters of the header
+    expect(errors.map(it => it.message)).toEqual([`Content-Type "multipart/byteranges" is expected, but got "multipart/x${" ".repeat(189)}"`])
+    expect(isAborted).toBe(true)
   })
 })

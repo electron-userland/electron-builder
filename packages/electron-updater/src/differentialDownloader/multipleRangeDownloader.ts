@@ -1,7 +1,7 @@
 import { createHttpError, HttpExecutor, safeGetHeader } from "builder-util-runtime"
 import { IncomingMessage, RequestOptions } from "http"
 import { Writable } from "stream"
-import { copyData, DataSplitter, PartListDataTask } from "./DataSplitter"
+import { copyData, DataSplitter, parseMultipartBoundary, PartListDataTask } from "./DataSplitter"
 import { DifferentialDownloader } from "./DifferentialDownloader"
 import { Operation, OperationKind } from "./downloadPlanBuilder"
 
@@ -104,11 +104,11 @@ function doExecuteTasks(differentialDownloader: DifferentialDownloader, options:
     }
 
     const contentType = safeGetHeader(response, "content-type")
-    const m = /^multipart\/.+?\s*;\s*boundary=(?:"([^"]+)"|([^\s";]+))\s*$/i.exec(contentType)
-    if (m == null) {
+    const boundary = parseMultipartBoundary(contentType)
+    if (boundary == null) {
       response.destroy()
       request.abort()
-      reject(new Error(`Content-Type "multipart/byteranges" is expected, but got "${contentType}"`))
+      reject(new Error(`Content-Type "multipart/byteranges" is expected, but got "${String(contentType).substring(0, 200)}"`))
       return
     }
 
@@ -126,7 +126,7 @@ function doExecuteTasks(differentialDownloader: DifferentialDownloader, options:
       resolve()
     }
 
-    const dicer = new DataSplitter(out, options, partIndexToTaskIndex, m[1] || m[2], partIndexToLength, onBatchFinished, grandTotalBytes, differentialDownloader.options.onProgress)
+    const dicer = new DataSplitter(out, options, partIndexToTaskIndex, boundary, partIndexToLength, onBatchFinished, grandTotalBytes, differentialDownloader.options.onProgress)
     dicer.on("error", reject)
     response.pipe(dicer)
 
