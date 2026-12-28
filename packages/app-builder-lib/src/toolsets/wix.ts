@@ -107,17 +107,17 @@ export async function getWixToolset(wix: ToolsetConfig["wix"] | Nullish, resourc
 }
 
 /**
- * Fails an arm64 MSI build with a toolset that has no arm64. The legacy WiX 4 preview bundle (`toolsets.wix: "0.0.0"`)
- * cannot build an arm64 MSI; before v27 such a build silently produced an x64 MSI that installs the arm64 app.
+ * Fails an arm64 MSI build with a toolset that has no arm64: the legacy WiX 4 preview bundle (`toolsets.wix: "0.0.0"`)
+ * cannot build an arm64 MSI.
  */
 export function assertWixSupportsArch(arch: Arch, schema: WixSchema): void {
   if (arch !== Arch.arm64 || schema === "v3") {
     return
   }
   throw new InvalidConfigurationError(
-    `Cannot build an arm64 MSI with toolsets.wix "0.0.0": the legacy WiX 4.0.0.5512 preview bundle has no arm64 support. ` +
-      `electron-builder v27 fails this build instead of packaging the arm64 app in an x64 MSI, as v26 did. ` +
-      `Remove the toolsets.wix pin or set it to "latest" to build a native arm64 MSI with the WiX 3.14.1 toolset, or build the msi target for x64. ` +
+    `electron-builder 27 fails an arm64 MSI build with toolsets.wix "0.0.0": the legacy WiX 4.0.0.5512 preview bundle has no arm64 support ` +
+      `(electron-builder 26 packaged the arm64 app in an x64 MSI). ` +
+      `Remove the toolsets.wix pin or set it to "latest" to build a native arm64 MSI with the WiX 3.14.1 toolset, or build the msi target for x64 only. ` +
       `See ${BUILD_CHANGES_URL}#msi-arm64-requires-wix-3`
   )
 }

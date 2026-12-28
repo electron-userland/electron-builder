@@ -22,7 +22,7 @@ const HTTPS_TARGET_URL = "https://bucket.example.net/app-1.1.0.exe"
 const HTTP_TARGET_URL = "http://bucket.example.net/app-1.1.0.exe"
 const BODY = Buffer.from("update")
 const DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#update-requests-require-https"
-// without the fix, a request that cannot be created from a callback leaves the download pending forever: fail fast instead
+// the longest a test waits for a download to settle
 const GUARD_TIMEOUT = 10_000
 
 const INSECURE_FEED = { code: "ERR_UPDATER_INSECURE_FEED" }
@@ -120,7 +120,7 @@ describe("ElectronHttpExecutor rejects plain http", () => {
     })
   }
 
-  // a host that is not loopback must not reach the user's machine through a redirect: loopback is exempt only for a chain that stayed on it
+  // a redirect to this machine is followed only for a chain that stayed on loopback hosts, whatever the scheme and allowInsecureFeed
   describe("a redirect to a loopback host", () => {
     const LOOPBACK_REDIRECT = { code: "ERR_UPDATER_LOOPBACK_REDIRECT" }
     for (const [kind, send] of REQUESTS) {
@@ -132,7 +132,7 @@ describe("ElectronHttpExecutor rejects plain http", () => {
         "https://[::]/app.exe",
         "https://[::ffff:7f00:1]/app.exe",
         // Chromium resolves these to loopback without DNS
-        "https://evil.localhost/app.exe",
+        "https://app.localhost/app.exe",
         "https://localhost./app.exe",
       ]) {
         test(`from a host that is not loopback to ${target} fails ${kind}, also with allowInsecureFeed`, async ({ tmpDir, expect }) => {

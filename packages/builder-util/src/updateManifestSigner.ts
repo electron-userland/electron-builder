@@ -165,9 +165,7 @@ export function loadUpdateSigningKeys(config?: UpdateSigningKeySources | null, b
 
 /**
  * Reads a signing key file. An unreadable file is an InvalidConfigurationError naming only `source` (and the entry's position when
- * there are several) and the error code — never the configured value: a secret put where its path belongs (the base64 value in
- * ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE, a PEM in `signingKeyFile`) would otherwise land in the CI log, and no check on the value's
- * shape can tell every encoding of a key apart from a path.
+ * there are several) and the error code, never the configured value.
  */
 function readKeyFile(file: string, source: string, index: number, count: number): string {
   try {

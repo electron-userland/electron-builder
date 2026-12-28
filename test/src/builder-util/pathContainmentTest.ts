@@ -11,12 +11,14 @@ import {
   prepareFixedNameWrite,
   resolvePhysicalPath,
   SYMLINK_CONTAINMENT_DOCS_URL,
+  SYMLINK_CONTAINMENT_MIGRATION_URL,
 } from "builder-util"
 import * as fs from "fs/promises"
 import * as path from "path"
 import { afterEach, vi } from "vitest"
 
 const DOCS_LINK = "https://www.electron.build/docs/contents#symlinks-that-leave-the-app-are-refused"
+const MIGRATION_LINK = "https://www.electron.build/docs/migration/v27-build-changes#packaged-files-and-symlinks-are-checked-by-real-path"
 
 async function layout(base: string) {
   const root = path.join(base, "root")
@@ -34,11 +36,18 @@ async function expectEscapeError(promise: Promise<unknown>, expect: any) {
   expect(error).toBeInstanceOf(InvalidConfigurationError)
   expect((error as NodeJS.ErrnoException).code).toBe(ERR_PATH_OUTSIDE_ROOT)
   expect((error as Error).message).toContain(DOCS_LINK)
+  expect((error as Error).message).toContain(MIGRATION_LINK)
   return error as Error
 }
 
 test("the docs link of the containment errors points at the symbolic links documentation", ({ expect }) => {
   expect(SYMLINK_CONTAINMENT_DOCS_URL).toBe(DOCS_LINK)
+})
+
+test("the migration link of the containment errors points at a section of the build changes page", async ({ expect }) => {
+  expect(SYMLINK_CONTAINMENT_MIGRATION_URL).toBe(MIGRATION_LINK)
+  const doc = await fs.readFile(path.join(import.meta.dirname, "../../../website/docs/migration/v27-build-changes.md"), "utf8")
+  expect(doc).toContain("{#packaged-files-and-symlinks-are-checked-by-real-path}")
 })
 
 test("isPathWithin does not treat a sibling with a shared prefix as inside", ({ expect }) => {
@@ -257,7 +266,7 @@ describe.runIf(process.platform !== "win32")("copyDir containment", () => {
     const message = String(warn.mock.calls[0][1])
     expect(message).toContain("Windows archives and installers refuse such a symlink")
     expect(message).toContain("points outside the packaged app")
-    expect(message.endsWith(`See ${DOCS_LINK}`)).toBe(true)
+    expect(message.endsWith(`See ${DOCS_LINK} and ${MIGRATION_LINK}`)).toBe(true)
   })
 })
 
@@ -319,7 +328,7 @@ describe.runIf(process.platform !== "win32")("allowExternalLinks", () => {
     const error = await expectEscapeError(copyDir(src, root, { externalLinks: await ExternalLinkPolicy.create(false, base) }), expect)
     expect(error.message).toContain(`resolves to "${path.join(await fs.realpath(outside), "secret")}"`)
     expect(error.message).toContain(`To allow it, set "fileOptions": { "allowExternalLinks": ["outside"] } (or { "allowExternalLinks": true }) in your build configuration.`)
-    expect(error.message.endsWith(`See ${DOCS_LINK}`)).toBe(true)
+    expect(error.message.endsWith(`See ${DOCS_LINK} and ${MIGRATION_LINK}`)).toBe(true)
     await expect(fs.lstat(path.join(root, "leak"))).rejects.toThrow("ENOENT")
   })
 
