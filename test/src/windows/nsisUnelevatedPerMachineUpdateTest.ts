@@ -245,7 +245,8 @@ for (const { name, nsis, extraDefines, installer, uninstaller } of cases) {
 // - innerInstanceInstallsPerMachine: the elevated instance installs per-machine, whatever initMultiUser selected for its account. Only
 //   when silent and only in the inner instance, and before the blocks that elevate.
 // - withoutInstallation: what a run does that is in the per-machine mode without a per-machine installation to update
-//   (nsis.selectPerMachineByDefault) and isn't admin. "elevates", as a silent update of a per-machine installation does, and then quits;
+//   (nsis.selectPerMachineByDefault) and isn't admin. "elevates", as a silent update of a per-machine installation does, and then quits,
+//   with exit code 1223 when the UAC prompt was declined;
 //   "exits with 740" without asking (nsis.allowElevation false). Every guard is part of the block: only without a per-machine
 //   installation (that case is handled before it, with allowUnelevatedPerMachineUpdate), only in the per-machine mode, only when silent
 //   and only when not admin. The block follows the one for the update, it is not part of it.
@@ -282,7 +283,8 @@ function silentPerMachineInstall(lines: Array<string>) {
     const bodyStart = start + 1 + guards.length
     const body = statements.slice(bodyStart, statements.indexOf(`${end}:`, bodyStart))
     if (guards.every((guard, i) => statements[start + 1 + i] === guard) && updateEnd >= 0 && updateEnd < start && body.at(-1) === "Quit") {
-      if (body[0] === "ShowWindow $HWNDPARENT 0" && body[1] === "UAC::_ 0") {
+      const declined = body.map(it => jumpIfNot(it, "StrCmp `\\$0` `1223` `(_LogicLib_\\w+)` ``")).find(it => it != null)
+      if (body[0] === "ShowWindow $HWNDPARENT 0" && body[1] === "UAC::_ 0" && body[body.indexOf(`${declined}:`) + 1] === "SetErrorLevel 1223") {
         withoutInstallation = "elevates"
       } else if (body.length === 2 && body[0] === "SetErrorLevel 740") {
         withoutInstallation = "exits with 740"

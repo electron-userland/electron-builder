@@ -104,6 +104,7 @@ Section "install" INSTALL_SECTION_ID
               ${Case} 0
                 ${Break}
               ${Case} 1223 ;user aborted
+                SetErrorLevel 1223 # ERROR_CANCELLED, a documented exit code; the UAC plugin sets it too
                 ${Break}
               ${Default}
                 MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "Unable to elevate, error $0" /SD IDOK

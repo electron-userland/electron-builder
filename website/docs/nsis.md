@@ -237,7 +237,7 @@ A caller that quotes the whole argument (`"/D=C:\Program Files\My App"`, as Node
 - **One at a time.** A second installer of the same app started in the same Windows session quits with exit code `2` while the first one is still running. Installers in different sessions, such as one running as SYSTEM and one in the user's session, are not kept apart.
 
 :::note[`selectPerMachineByDefault` and silent installs]
-With `selectPerMachineByDefault: true`, a silent assisted installer that gets no switch and finds no installation installs per-machine. Run without administrator rights, it asks for elevation with a UAC prompt; when the prompt is declined, nothing is installed and the exit code is `1223`. With `allowElevation: false` it does not ask: it installs nothing and quits with exit code `740`. Pass `/currentuser` to install per-user, without elevation. electron-builder 26 did not elevate in this case: the app was not installed, and the exit code was still `0`.
+With `selectPerMachineByDefault: true`, a silent assisted installer that gets no switch and finds no installation installs per-machine. Run without administrator rights, it asks for elevation with a UAC prompt; when the prompt is declined, nothing is installed and the exit code is `1223`. With `allowElevation: false` it does not ask: it installs nothing and quits with exit code `740`. Pass `/currentuser` to install per-user, without elevation.
 :::
 
 ### Exit codes
@@ -252,6 +252,7 @@ The script sets these exit codes itself:
 | `2` | `nsis-web`: the app package is missing, does not match or cannot be downloaded, see [Web Installer](#web-installer). |
 | `2` | An app package in zip format cannot be decompressed. |
 | `740` | An assisted installer with `allowElevation: false` would install per-machine for the first time, silently and without administrator rights. |
+| `1223` | A silent installation or update of an assisted installer that has to elevate: the UAC prompt was declined. |
 
 Everything else follows the [stock NSIS error levels](https://nsis.sourceforge.io/Docs/AppendixD.html#errorlevels): `0` for a normal end (also of the assisted installer and uninstaller), `1` when the user cancels the wizard, `2` when the script aborts. Treat any non-zero exit code as a failure.
 
