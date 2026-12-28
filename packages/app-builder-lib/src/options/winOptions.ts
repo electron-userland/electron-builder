@@ -4,7 +4,7 @@ import { PlatformSpecificBuildOptions } from "./PlatformSpecificBuildOptions.js"
 
 export interface WindowsConfiguration extends PlatformSpecificBuildOptions {
   /**
-   * The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msi-wrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.
+   * The target package type: list of `nsis`, `nsis-web` (Web installer), `portable` ([portable app](https://www.electron.build/nsis#portable) without installation), `appx`, `msix`, `msi`, `msiWrapped`, `squirrel`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.
    * AppX and MSIX packages can be built on Windows 10 or Windows Server 2012 R2 (version 6.3+) or later, and on macOS via Parallels Desktop.
    *
    * To use Squirrel.Windows please install `electron-builder-squirrel-windows` dependency.
@@ -319,6 +319,9 @@ export interface WindowsHsmSigningConfig extends WindowsSigningSharedOptions {
    *
    * Example for Google Cloud KMS:
    * `"projects/PROJECT_ID/locations/LOCATION/keyRings/KEY_RING/cryptoKeys/KEY_NAME/cryptoKeyVersions/1"`
+   *
+   * Set it from a CI secret when it carries a credential, for example from `process.env` in a JavaScript configuration file.
+   * electron-builder masks it in its log output, error messages and `builder-effective-config.yaml`.
    */
   readonly keyContainer: string
 
@@ -451,12 +454,37 @@ export interface WindowsAzureSigningConfig {
   readonly timestampDigest?: string
 
   /**
+   * The Azure.Identity credential types Azure Trusted Signing may authenticate with, e.g.
+   * `["EnvironmentCredential"]` for the `AZURE_*` environment variables. Every other type of the
+   * `DefaultAzureCredential` chain is excluded. Required unless `additionalMetadata` sets
+   * `ExcludeCredentials`, which it cannot be combined with; when neither is set the build fails.
+   * A later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the
+   * list of an earlier one.
+   *
+   * See [Azure credentials](https://www.electron.build/docs/features/code-signing/code-signing-win#azure-credentials).
+   */
+  readonly allowedCredentials?: Array<WindowsAzureCredentialType> | null
+
+  /**
    * Additional fields to include verbatim in the `metadata.json` file passed to
    * `Azure.CodeSigning.Dlib.dll` via `signtool /dmdf`. Use this for DLib-specific options
-   * not covered by the typed fields above (e.g. `ExcludeCredentials`, `CorrelationId`).
+   * not covered by the typed fields above (e.g. `CorrelationId`).
    */
   readonly additionalMetadata?: Record<string, string>
 }
+
+/** A credential type of the Azure.Identity `DefaultAzureCredential` chain, named as Azure Trusted Signing's `ExcludeCredentials` names it. */
+export type WindowsAzureCredentialType =
+  | "EnvironmentCredential"
+  | "WorkloadIdentityCredential"
+  | "ManagedIdentityCredential"
+  | "SharedTokenCacheCredential"
+  | "VisualStudioCredential"
+  | "VisualStudioCodeCredential"
+  | "AzureCliCredential"
+  | "AzurePowerShellCredential"
+  | "AzureDeveloperCliCredential"
+  | "InteractiveBrowserCredential"
 
 // ─── Discriminated union ──────────────────────────────────────────────────────
 

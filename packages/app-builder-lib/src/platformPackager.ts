@@ -274,6 +274,10 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
     return this.info.metadata
   }
 
+  get devMetadata(): Metadata | null {
+    return this.info.devMetadata
+  }
+
   get originalMetadata(): Metadata {
     return this.info.originalMetadata
   }

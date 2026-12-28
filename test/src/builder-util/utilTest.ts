@@ -328,6 +328,14 @@ describe("removePassword: -k / -key single-letter and pkcs11 stems (string form,
   })
 })
 
+describe("removePassword: signtool /kc key container (string form)", () => {
+  test("redacts the `/kc` value", ({ expect }) => {
+    const out = removePassword("signtool sign /kc [{{CONTAINER_SECRET}}]=p11#abc a.exe")
+    expect(out).not.toContain("CONTAINER_SECRET")
+    expect(out).toContain("a.exe")
+  })
+})
+
 describe("removePasswordFromArgs (per-argument redaction)", () => {
   test("hashes a whitespace-containing password in full", ({ expect }) => {
     const out = removePasswordFromArgs(["signtool", "-P", "my pass phrase", "/some/keychain"])
@@ -353,6 +361,14 @@ describe("removePasswordFromArgs (per-argument redaction)", () => {
     expect(out).not.toContain("1234")
     expect(out).not.toContain("pin-value")
     expect(out).toContain("cert.pem")
+  })
+
+  test("redacts the signtool `/kc` key container", ({ expect }) => {
+    const out = removePasswordFromArgs(["sign", "/csp", "eToken Base Cryptographic Provider", "/kc", "[{{CONTAINER_SECRET}}]=p11#abc", "a.exe"])
+    expect(out).not.toContain("CONTAINER_SECRET")
+    expect(out).not.toContain("[{{")
+    expect(out).toContain("/csp eToken Base Cryptographic Provider /kc")
+    expect(out).toContain("a.exe")
   })
 
   test("does not redact a non-secret flag value", ({ expect }) => {
@@ -661,6 +677,14 @@ describe("spawnAndWriteWithOutput", () => {
     const promise = spawnAndWriteWithOutput(process.execPath, ["-e", script], "")
     vi.advanceTimersByTime(4 * 60 * 1000 + 100)
     await expect(promise).rejects.toThrow(/timed out/i)
+  })
+
+  test("a timeout passed by the caller replaces the 4 minutes", async ({ expect }) => {
+    vi.useFakeTimers()
+    const script = `setInterval(() => {}, 999999)`
+    const promise = spawnAndWriteWithOutput(process.execPath, ["-e", script], "", undefined, 15 * 60 * 1000)
+    vi.advanceTimersByTime(15 * 60 * 1000 + 100)
+    await expect(promise).rejects.toThrow("timed out after 15 minutes")
   })
 })
 

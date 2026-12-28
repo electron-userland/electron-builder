@@ -189,8 +189,8 @@ export class GitHubProvider extends BaseGitHubProvider<GithubUpdateInfo> {
   }
 
   private getBaseDownloadPath(tag: string, fileName: string): string {
-    // guard against path traversal: the tag is interpolated into the download URL, so a tag with
-    // a "." / ".." path segment could redirect the request outside the releases download path.
+    // the tag becomes a segment of the download URL path: a tag with a "." or ".." segment (split on a slash or a backslash) is refused
+    // with ERR_UPDATER_INVALID_TAG
     if (tag.split(/[/\\]/).some(segment => segment === "." || segment === "..")) {
       throw newError(`Invalid release tag: ${tag}`, "ERR_UPDATER_INVALID_TAG")
     }

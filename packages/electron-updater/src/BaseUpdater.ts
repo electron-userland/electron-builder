@@ -279,7 +279,7 @@ export abstract class BaseUpdater extends AppUpdater {
 
   private warnQuitAndInstallCalledRemoved(): void {
     this.limitedLogger("removed-quit-and-install-called").warn(
-      "BaseUpdater.quitAndInstallCalled was removed in electron-updater 7 (electron-builder v27): reading it returns undefined and setting it does nothing. " +
+      "BaseUpdater.quitAndInstallCalled was removed in electron-updater 7: reading it returns undefined and setting it does nothing. " +
         "The updater tracks the install itself: an install that failed can be retried as is, and one started while another runs or after one handed the update off is ignored, so remove the code that reads or sets it. " +
         'To keep the update from installing when the app quits, set autoInstallEvent = "manual". ' +
         "See https://www.electron.build/docs/migration/v27-runtime-changes#baseupdaterquitandinstallcalled-is-removed"
@@ -631,8 +631,8 @@ export abstract class BaseUpdater extends AppUpdater {
       return false
     }
 
-    // the pending cache, which the user can write to, can only make the automatic install skip an update here, which spares
-    // the request for the latest update info; an update it marks per-user is checked against the latest update info below
+    // the pending cache can only make the automatic install skip an update here, which spares the request for the latest update
+    // info; an update it marks per-user is checked against the latest update info below
     if (isAutomatic && pendingInfo.isAdminRightsRequired) {
       this.log.info(
         "Skipping automatic install of the pending update on launch: it is a per-machine installation (isAdminRightsRequired is true). Call installPendingUpdateIfAvailable() explicitly to install it."
@@ -678,7 +678,7 @@ export abstract class BaseUpdater extends AppUpdater {
       return false
     }
 
-    // read from the latest update info, not from the pending cache, which the user can write to
+    // the per-machine flag (isAdminRightsRequired) is read from the latest update info
     if (isAutomatic && fileInfo.info.isAdminRightsRequired === true) {
       this.log.info(
         "Skipping automatic install of the pending update on launch: the latest update info marks it as a per-machine installation (isAdminRightsRequired is true). Call installPendingUpdateIfAvailable() explicitly to install it."
@@ -839,7 +839,7 @@ export abstract class BaseUpdater extends AppUpdater {
       return {
         level: "warn",
         message:
-          "Update will not be installed on quit because the OS session is ending — the OS would kill the installer before it finishes and can leave the app in a broken state (https://github.com/electron-userland/electron-builder/issues/7807). The downloaded update stays cached and will be installed on the next quit. Set autoInstallEvent to 'onNextLaunch' (planned default in v28) to install it on the next launch instead.",
+          "Update will not be installed on quit because the OS session is ending — the OS would kill the installer before it finishes and can leave the app in a broken state (https://github.com/electron-userland/electron-builder/issues/7807). The downloaded update stays cached and will be installed on the next quit. Set autoInstallEvent to 'onNextLaunch' to defer the install to the next launch. See https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit",
       }
     }
     if (this.isDownloadedUpdateSkippedOnQuit) {
@@ -1100,7 +1100,7 @@ export abstract class BaseUpdater extends AppUpdater {
    * `stdin`, a file descriptor, becomes the command's stdin; without it the command gets none.
    */
   protected async spawnAsyncLog(cmd: string, args: string[] = [], env = {}, useShell = true, stdin?: number): Promise<void> {
-    // logging runs in child-process callbacks, where a throwing logger would escape as an uncaught exception
+    // logging runs in child-process callbacks, through this.log, which ignores a logger call that throws
     const logger = this.log
     logger.info(`Executing: ${cmd} with args: ${loggedArgs(args)}`)
     const mergedEnv: NodeJS.ProcessEnv = { ...process.env, ...env }

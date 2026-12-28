@@ -125,23 +125,31 @@ MSI packages take the standard Windows Installer (`msiexec`) command line:
 
 ```cmd
 rem Silent install (no UI); /quiet is the same as /qn
-msiexec /i "MyApp 1.0.0.msi" /qn
+msiexec /i "MyApp 1.0.0.msi" /qn /norestart
 
 rem Passive install (progress bar only)
-msiexec /i "MyApp 1.0.0.msi" /passive
+msiexec /i "MyApp 1.0.0.msi" /passive /norestart
 
 rem Silent install with a verbose log
-msiexec /i "MyApp 1.0.0.msi" /qn /l*v "%TEMP%\MyApp-install.log"
+msiexec /i "MyApp 1.0.0.msi" /qn /norestart /l*v "%TEMP%\MyApp-install.log"
 
 rem Install per-machine
-msiexec /i "MyApp 1.0.0.msi" /qn ALLUSERS=1
+msiexec /i "MyApp 1.0.0.msi" /qn /norestart ALLUSERS=1
 
 rem Install to a custom directory
-msiexec /i "MyApp 1.0.0.msi" /qn INSTALLDIR="C:\MyCustomPath\MyApp"
+msiexec /i "MyApp 1.0.0.msi" /qn /norestart INSTALLDIR="C:\MyCustomPath\MyApp"
 
 rem Silent uninstall, with the .msi that was installed
-msiexec /x "MyApp 1.0.0.msi" /qn
+msiexec /x "MyApp 1.0.0.msi" /qn /norestart
 ```
+
+Keep `/norestart` in unattended commands: without a restart option, Windows Installer [restarts the computer whenever necessary, without a prompt or warning](https://learn.microsoft.com/en-us/windows/win32/msi/standard-installer-command-line-options#norestart). These [exit codes](https://learn.microsoft.com/en-us/windows/win32/msi/error-codes) are not plain failures:
+
+- `3010`: success, and a restart is needed to complete it.
+- `1641`: success, and Windows Installer has started a restart.
+- `1618`: another installation is running and nothing was installed. Try again later.
+
+A silent installation or uninstallation [may close the running app](https://learn.microsoft.com/en-us/windows/win32/msi/using-windows-installer-with-restart-manager) without asking when it uses files that have to be replaced or removed, and unsaved work can be lost. An installation that runs as SYSTEM does not reach an app in the session of a user: the app keeps running, `msiexec` exits with `3010`, and files in use, such as `app.asar`, are replaced at the next restart, so the app runs its old code until then. In Configuration Manager, [Check for running executable files](https://learn.microsoft.com/en-us/intune/configmgr/apps/deploy-use/check-for-running-executable-files) controls what happens when the app is running.
 
 ### Install directory
 
@@ -155,12 +163,12 @@ The directory is remembered: the installer writes it to the registry value `Inst
 
 ### Upgrades, downgrades and detection
 
-- **Upgrades are major upgrades.** Every build gets a new product code, and the [`upgradeCode`](#upgrade-code) ties the versions together: installing a newer MSI removes the installed version and installs the new one. A rebuild of the same version (it has a new product code) replaces the installed one too. Running the same `.msi` again starts a maintenance installation that changes nothing; repair with `msiexec /fa "MyApp 1.0.0.msi" /qn`.
+- **Upgrades are major upgrades.** Every build gets a new product code, and the [`upgradeCode`](#upgrade-code) ties the versions together: installing a newer MSI removes the installed version and installs the new one. A rebuild of the same version (it has a new product code) replaces the installed one too. Running the same `.msi` again starts a maintenance installation that changes nothing; repair with `msiexec /fa "MyApp 1.0.0.msi" /qn /norestart`.
 - **Downgrades are blocked.** Installing an older MSI over a newer one fails with `A newer version of "<product name>" is already installed.` Uninstall the newer version first.
 - **Versions are compared on major.minor.patch only.** Builds that differ only in a prerelease tag or a build number count as the same version and replace each other, whichever is installed second.
 - **Upgrades and the downgrade check stay within one installation context.** A per-machine MSI does not find a per-user installation, or the other way round, so both stay installed. Keep `perMachine` (and `ALLUSERS`) the same across versions, and remove per-user installations before you deploy per-machine.
 - **Detection.** The product code changes with every build, so a detection rule of a deployment tool that names a product code matches that one build only. Use a rule that matches this version and any later one, such as the main executable with a file version greater than or equal to the deployed version, or look the product up by its `upgradeCode` and compare its version. The [`InstallLocation` registry value](#detecting-the-install-directory) is stable across versions and says where the app is installed.
-- **Uninstall.** `msiexec /x` takes the `.msi` that was installed, or its product code (`msiexec /x {PRODUCT-CODE} /qn`).
+- **Uninstall.** `msiexec /x` takes the `.msi` that was installed, or its product code (`msiexec /x {PRODUCT-CODE} /qn /norestart`).
 - **Auto-update.** `electron-updater` does not update an MSI installation, and the `msi` target writes no update metadata (`latest.yml`). Deploy a new version by installing its MSI. An MSI built on its own contains no `app-update.yml`, so `electron-updater` stays inactive in it. When the same build also makes an `nsis` or `nsis-web` target, the MSI contains `app-update.yml`, and an MSI-installed app that calls `autoUpdater` downloads and runs the NSIS installer, which installs next to or over the MSI's files. Build the MSI in a separate build, or don't call `autoUpdater` in an MSI installation.
 
 ### Detecting the install directory
