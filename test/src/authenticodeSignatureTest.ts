@@ -93,7 +93,7 @@ afterEach(() => {
 describe("PowerShell script construction", () => {
   test("the system Windows PowerShell runs the command without a shell or a console window, after the module setup", ({ expect }) => {
     const [file, args, options] = preparePowerShellExec("Write-Output 1", 1234)
-    // by absolute path: a bare powershell.exe is searched for in the current directory first
+    // the in-box Windows PowerShell, by its absolute path under SystemRoot
     expect(file).toBe(POWERSHELL)
     expect(args.slice(0, -1)).toEqual(["-NoProfile", "-NonInteractive", "-InputFormat", "None", "-EncodedCommand"])
     expect(args[args.length - 1]).toMatch(/^[A-Za-z0-9+/]+=*$/)
@@ -141,25 +141,25 @@ describe("PowerShell script construction", () => {
     expect(decodeScript(args)).toContain("Write-Output 1")
     expect(options).toMatchObject({ shell: false, timeout: 1234, windowsHide: true })
     expect(prepareAuthenticodeSignatureExec("C:\\update.exe", 1, "D:\\Tools\\powershell.exe")[0]).toBe("D:\\Tools\\powershell.exe")
-    // without one, the absolute path still comes from SystemRoot
+    // without one, the absolute path comes from SystemRoot
     expect(() => prepareAuthenticodeSignatureExec("C:\\update.exe", 1)).toThrow("SystemRoot is not set")
   })
 
   test("the file is passed verbatim in an environment variable, never in the script", ({ expect }) => {
-    const file = "C:\\Users\\D’Andre\\it's ‘a’b‚c‛d $(whoami) `x %USERNAME% & calc\\Pálfi 你好 😀.exe"
+    const file = "C:\\Users\\D’Andre\\it's ‘a’b‚c‛d $(draft) `x %USERNAME% & notes\\Pálfi 你好 😀.exe"
     const [, args, options] = prepareAuthenticodeSignatureExec(file, 1)
     expect(options.env?.[FILE_ENV]).toBe(file)
     const script = decodeScript(args)
     expect(script).toContain(`Get-AuthenticodeSignature -LiteralPath $env:${FILE_ENV} -ErrorAction Stop | ConvertTo-Json -Compress`)
     expect(script).not.toContain("D’Andre")
-    expect(script).not.toContain("whoami")
+    expect(script).not.toContain("draft")
     expect(process.env[FILE_ENV]).toBeUndefined()
   })
 
   // One casing per test: on Windows process.env is case-insensitive, so two casings stubbed together collapse into one variable.
   for (const key of [FILE_ENV, FILE_ENV.toLowerCase(), "Electron_Builder_Authenticode_File"]) {
     test(`an inherited ${key} is replaced, not duplicated in another casing`, ({ expect }) => {
-      vi.stubEnv(key, "C:\\attacker.exe")
+      vi.stubEnv(key, "C:\\inherited.exe")
       const [, , options] = prepareAuthenticodeSignatureExec("C:\\update.exe", 1)
       const keys = Object.keys(options.env ?? {}).filter(it => it.toLowerCase() === FILE_ENV.toLowerCase())
       expect(keys).toEqual([FILE_ENV])
@@ -266,7 +266,7 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
     expect(Object.keys(env ?? {}).filter(it => it.toLowerCase() === "psmodulepath")).toEqual([])
   })
 
-  test("maps a signature to the signer and its numeric status, with a 60s timeout", async ({ expect }) => {
+  test("maps a signature to the signer and its numeric status, with a 180s timeout", async ({ expect }) => {
     mockExecFile(null, signatureJson({ Status: AuthenticodeSignatureStatus.NotTrusted }))
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "signed", subject: SUBJECT, status: AuthenticodeSignatureStatus.NotTrusted })
     const { file, args, options } = lastExecFileCall()
@@ -274,7 +274,7 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
     // the command electron-updater runs, with the path passed the same way
     expect(decodeScript(args)).toContain(`Get-AuthenticodeSignature -LiteralPath $env:${FILE_ENV} -ErrorAction Stop | ConvertTo-Json -Compress`)
     expect(options.env?.[FILE_ENV]).toBe(FILE)
-    expect(options).toMatchObject({ shell: false, timeout: 60_000, windowsHide: true })
+    expect(options).toMatchObject({ shell: false, timeout: 180_000, windowsHide: true })
   })
 
   test("a non-ASCII subject escaped as \\uXXXX by the script reads back losslessly", async ({ expect }) => {
@@ -335,7 +335,7 @@ describe("readAuthenticodeSignerWithPowerShell (electron-builder adapter)", () =
     mockExecFile(Object.assign(new Error("Command failed: powershell.exe -EncodedCommand JABQAHIA\nboom"), { code: 1 }), "", "boom\r\n")
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: exited with code 1\nboom" })
     mockExecFile(Object.assign(new Error("Command failed: powershell.exe -EncodedCommand JABQAHIA"), { killed: true, signal: "SIGTERM" }), "")
-    await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: did not finish within 60s" })
+    await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toEqual({ type: "unreadable", reason: "Get-AuthenticodeSignature failed: did not finish within 180s" })
     mockExecFile(null, "garbage")
     await expect(readAuthenticodeSignerWithPowerShell(FILE)).resolves.toMatchObject({
       type: "unreadable",

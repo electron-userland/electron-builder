@@ -900,7 +900,7 @@ describe("safeStringifyJson field redaction", () => {
     expect(parsed.url).toBe("https://example.com")
   })
 
-  // a fingerprint is costly to compute, and the data can come from a server (an error response body or its headers)
+  // each fingerprint takes a few milliseconds of synchronous work
   test("computes at most 16 fingerprints per call and logs the other sensitive values as <redacted>", () => {
     const data = Array.from({ length: 1000 }, (_, i) => ({ key: `v${i}`, secretKey: { nested: true }, name: `n${i}` }))
     const parsed = JSON.parse(safeStringifyJson(data))
@@ -999,10 +999,8 @@ describe("detectSha512Encoding", () => {
 })
 
 describe("HttpExecutor redirect limit", () => {
-  // A minimal executor whose fake request always responds with a 302 back to the same URL — an infinite
-  // redirect loop. Before the redirect-counter fix the counter was never advanced (doApiRequest/doDownload
-  // recursed with an unchanged / post-incremented value), so this looped forever; it must now terminate
-  // with the max-redirect error after `maxRedirects` hops.
+  // A minimal executor whose fake request always responds with a 302 back to the same URL, a redirect loop: the request ends with the
+  // max-redirect error after `maxRedirects` hops.
   class LoopingExecutor extends HttpExecutor<any> {
     requestCount = 0
 
@@ -1031,7 +1029,7 @@ describe("HttpExecutor redirect limit", () => {
     }
   }
 
-  test("doDownload terminates with a max-redirect error instead of looping forever", () => {
+  test("doDownload ends a redirect loop with a max-redirect error after maxRedirects hops", () => {
     const executor = new LoopingExecutor()
     let error: Error | null = null
     executor.runDownload(e => {
@@ -1043,7 +1041,7 @@ describe("HttpExecutor redirect limit", () => {
     expect(executor.requestCount).toBe(executor["maxRedirects"] + 1)
   })
 
-  test("doApiRequest rejects with a max-redirect error instead of looping forever", async () => {
+  test("doApiRequest rejects a redirect loop with a max-redirect error after maxRedirects hops", async () => {
     const executor = new LoopingExecutor()
     await expect(executor.doApiRequest({ protocol: "https:", hostname: "example.com", path: "/start" }, new CancellationToken(), request => request.end())).rejects.toThrow(
       /Too many redirects/
@@ -1079,7 +1077,7 @@ class NodeExecutor extends HttpExecutor<http.ClientRequest> {
 
 describe("HttpExecutor download Location handling", () => {
   // Answers every request synchronously with `statusCode` and a Location to `location`; like http.request, createRequest throws for a
-  // protocol other than http(s). Without the guard, that throw escaped from the response listener (an uncaught exception).
+  // protocol other than http(s).
   class LocationExecutor extends HttpExecutor<any> {
     requestCount = 0
 
@@ -1493,7 +1491,7 @@ describe("createDefaultCrossOriginHeaderPolicy", () => {
   })
 })
 
-// a query or fragment can carry a credential (a pre-signed URL's signature, a feed token): logs and error messages name a URL without them
+// logs and error messages name a URL without its query, fragment and user info
 describe("urlWithoutQuery", () => {
   test.each([
     ["https://cdn.example.net/app.exe?X-Amz-Signature=secret#frag", "https://cdn.example.net/app.exe"],
@@ -1746,7 +1744,7 @@ describe("hashSensitiveValue", () => {
     expect(hashSensitiveValue("")).toMatch(FINGERPRINT)
   })
 
-  // a plain (unkeyed) hash of a weak secret in a log could be checked against guesses offline
+  // the fingerprint is keyed with a random secret of the process: no digest of the value alone matches it
   test("is not a plain hash of the value, and does not contain it", ({ expect }) => {
     const output = hashSensitiveValue("hunter2")
     const fingerprint = output.split(" ")[0]

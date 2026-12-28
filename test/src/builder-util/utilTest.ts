@@ -337,7 +337,7 @@ describe("removePassword: signtool /kc key container (string form)", () => {
 })
 
 describe("removePasswordFromArgs (per-argument redaction)", () => {
-  test("hashes a whitespace-containing password in full — no tail leak", ({ expect }) => {
+  test("hashes a whitespace-containing password in full", ({ expect }) => {
     const out = removePasswordFromArgs(["signtool", "-P", "my pass phrase", "/some/keychain"])
     expect(out).not.toContain("pass phrase")
     expect(out).not.toContain("my pass")
@@ -436,7 +436,7 @@ describe("resolveEnvShellValue", () => {
 // ─── exec ───────────────────────────────────────────────────────────────────
 
 describe("exec failure", () => {
-  // a value with spaces, so a redaction that only sees the joined command line would leak its tail
+  // a value with spaces: every part of it is redacted
   const secret = "s3cret token value"
   const secretParts = ["s3cret", "token value", "hunter2"]
   // `--` ends node's own options, so the flags reach the script as its arguments
@@ -677,6 +677,14 @@ describe("spawnAndWriteWithOutput", () => {
     const promise = spawnAndWriteWithOutput(process.execPath, ["-e", script], "")
     vi.advanceTimersByTime(4 * 60 * 1000 + 100)
     await expect(promise).rejects.toThrow(/timed out/i)
+  })
+
+  test("a timeout passed by the caller replaces the 4 minutes", async ({ expect }) => {
+    vi.useFakeTimers()
+    const script = `setInterval(() => {}, 999999)`
+    const promise = spawnAndWriteWithOutput(process.execPath, ["-e", script], "", undefined, 15 * 60 * 1000)
+    vi.advanceTimersByTime(15 * 60 * 1000 + 100)
+    await expect(promise).rejects.toThrow("timed out after 15 minutes")
   })
 })
 

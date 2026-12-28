@@ -34,11 +34,11 @@ describe("toolsets.wix", () => {
     expect(getWixSchema({ url: "https://example.com/wix.7z", checksum: "0".repeat(64) } as any)).toBe("v3")
   })
 
-  test("arm64 fails with the legacy bundle, which has no arm64, instead of falling back to an x64 MSI", () => {
+  test("arm64 fails with the legacy bundle, which has no arm64", () => {
     expect(() => assertWixSupportsArch(Arch.arm64, "v3")).not.toThrow()
     expect(() => assertWixSupportsArch(Arch.arm64, "v4-preview")).toThrow(InvalidConfigurationError)
     expect(() => assertWixSupportsArch(Arch.arm64, "v4-preview")).toThrow(
-      /toolsets\.wix "0\.0\.0".*WiX 3\.14\.1.*https:\/\/www\.electron\.build\/docs\/migration\/v27-build-changes#msi-arm64-requires-wix-3/
+      /^electron-builder 27 fails an arm64 MSI build with toolsets\.wix "0\.0\.0": the legacy WiX 4\.0\.0\.5512 preview bundle has no arm64 support \(electron-builder 26 packaged the arm64 app in an x64 MSI\)\. .*WiX 3\.14\.1.*for x64 only\. See https:\/\/www\.electron\.build\/docs\/migration\/v27-build-changes#msi-arm64-requires-wix-3$/
     )
     for (const schema of ["v3", "v4-preview"] as const) {
       expect(() => assertWixSupportsArch(Arch.x64, schema)).not.toThrow()

@@ -22,6 +22,7 @@ const sidebars: SidebarsConfig = {
             { type: "doc", id: "migration/v27-build-changes", label: "Build & Publish" },
             { type: "doc", id: "migration/v27-runtime-changes", label: "Runtime (Shipped App)" },
             { type: "doc", id: "migration/v27-developer-changes", label: "Developer-Only" },
+            { type: "link", label: "From a v27 Prerelease", href: "/docs/migration/v27-breaking-changes#upgrading-from-a-v27-prerelease" },
           ],
         },
         { type: "link", label: "Changelog", href: "/changelog" },

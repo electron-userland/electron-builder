@@ -1,4 +1,4 @@
-import { exec } from "builder-util"
+import { exec, log, stripSensitiveEnvVars } from "builder-util"
 import { execFile } from "child_process"
 import { afterEach, beforeEach, describe, test, vi } from "vitest"
 
@@ -72,4 +72,45 @@ test("sets the locale variables on POSIX only", async ({ expect }) => {
   expect(await childEnv()).not.toHaveProperty("LC_ALL")
   setPlatform("darwin")
   expect((await childEnv())?.LC_ALL).toBe("en_US.UTF-8")
+})
+
+// the notice is the feature here: whether it was logged is read from its once-per-process limit, not from a spy on log
+describe("the notice that a child process gets no credential variables", () => {
+  const NOTICE = "child-process-credential-env"
+
+  beforeEach(() => {
+    log.resetLimits(NOTICE)
+  })
+
+  afterEach(() => {
+    log.resetLimits(NOTICE)
+  })
+
+  test("is logged on Windows when a program started without an environment gets credential variables left out", async ({ expect }) => {
+    setPlatform("win32")
+    await childEnv()
+    expect(log.once(NOTICE).isExhausted).toBe(true)
+  })
+
+  test("is not logged on Windows when the environment has no credential variables", async ({ expect }) => {
+    setPlatform("win32")
+    const kept = stripSensitiveEnvVars(process.env)
+    for (const name of Object.keys(process.env).filter(name => !Object.hasOwn(kept, name))) {
+      vi.stubEnv(name, undefined)
+    }
+    await childEnv()
+    expect(log.once(NOTICE).isExhausted).toBe(false)
+  })
+
+  test("is not logged on Windows when the caller passes an environment", async ({ expect }) => {
+    setPlatform("win32")
+    await childEnv({ env: { GH_TOKEN: "github-token", PATH: "/bin" } })
+    expect(log.once(NOTICE).isExhausted).toBe(false)
+  })
+
+  test.for(["linux", "darwin"] as const)("is not logged on %s", async (platform, { expect }) => {
+    setPlatform(platform)
+    await childEnv()
+    expect(log.once(NOTICE).isExhausted).toBe(false)
+  })
 })
