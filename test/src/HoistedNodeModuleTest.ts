@@ -650,6 +650,29 @@ describe("node_module collectors", () => {
       }
     ))
 
+  // Control for "yarn max stack": the same dependencies, installed by pnpm into a hoisted node_modules, so a node_modules file that comes
+  // out different in only one of the two points at that package manager's install rather than at packing.
+  test("pnpm max stack with node-linker=hoisted", ({ expect }) =>
+    assertPack(
+      expect,
+      "test-app-hoisted",
+      {
+        targets: linuxDirTarget,
+      },
+      {
+        storeDepsLockfileSnapshot: true,
+        packageManagerSettings: { nodeLinker: "hoisted" },
+        projectDirCreated: projectDir =>
+          modifyPackageJson(projectDir, data => {
+            data.packageManager = PNPM_11_PACKAGE_MANAGER
+            data.dependencies = {
+              "npm-run-all": "4.1.5",
+            }
+          }),
+        packed: context => verifyAsarFileTree(expect, context.getResources(Platform.LINUX), context.packager.appDir),
+      }
+    ))
+
   //github.com/electron-userland/electron-builder/issues/8842
   test("yarn ms", ({ expect }) =>
     assertPack(
