@@ -214,7 +214,7 @@ describe("differential multipart download", () => {
       }
     })
 
-    // The watchdog armed when a batch response ends must not fail the download while a later batch is still running.
+    // A finished batch must not fail the download while a later batch is still running (a timer armed when a batch response ended used to).
     test("a finished batch does not fail a slower next batch", async ({ expect, tmpDir }) => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
 
@@ -281,7 +281,7 @@ describe("differential multipart download", () => {
         // the second request is only sent after the first batch was fully handled
         await waitForRequest(2)
 
-        // well past the 10s grace period of the first batch, while the second batch is still in flight
+        // well past the 10s grace period the first batch had, while the second batch is still in flight
         await vi.advanceTimersByTimeAsync(11_000)
         expect(failure).toBeNull()
 
@@ -299,6 +299,91 @@ describe("differential multipart download", () => {
         expect(data().equals(expectedOutput(tasks, bigOldFile, bigNewFile))).toBe(true)
       } finally {
         closeSync(bigOldFileFd)
+      }
+    })
+  })
+
+  describe("an answer that ended before its copies are done", () => {
+    let server: Server | null = null
+
+    afterEach(async () => {
+      vi.useRealTimers()
+      if (server != null) {
+        server.closeAllConnections()
+        await new Promise<void>(resolve => server!.close(() => resolve()))
+        server = null
+      }
+    })
+
+    // The response of a batch ends as soon as the splitter took all its data, while the copies from the old file between and after its
+    // parts can still take long (a large unchanged range, a slow disk): the batch is complete only once they are, however long they take.
+    // A timer armed when the response ended used to fail the download after 10s, which then fell back to a full download.
+    test("a copy that outlasts the response does not fail the download", async ({ expect, tmpDir }) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+      // DOWNLOAD, COPY, DOWNLOAD, COPY: the copies come after the first part and after the last one
+      const tasks = makeTasks(4, fileSize)
+      const boundary = "slow-copy-boundary"
+      server = createServer((req: IncomingMessage, res: ServerResponse) => {
+        const ranges = req.headers
+          .range!.slice("bytes=".length)
+          .split(", ")
+          .map(range => range.split("-").map(Number) as [number, number])
+        res.writeHead(206, { "Content-Type": `multipart/byteranges; boundary=${boundary}` })
+        res.end(multipartBody(ranges, newFile, { eol: "\r\n", boundary, leadingEol: true }))
+      })
+      await new Promise<void>(resolve => server!.listen(0, "127.0.0.1", resolve))
+      const port = (server.address() as AddressInfo).port
+
+      let onResponseEnded: () => void = () => {}
+      const responseEnded = new Promise<void>(resolve => (onResponseEnded = resolve))
+      const createRequest = (options: RequestOptions, callback: (response: IncomingMessage) => void) =>
+        httpRequest(options, response => {
+          response.once("end", () => onResponseEnded())
+          callback(response)
+        })
+      const differentialDownloader: any = {
+        fileMetadataBuffer: null,
+        options: { onProgress: undefined, cancellationToken: new CancellationToken() },
+        createRequestOptions: (): RequestOptions => ({ hostname: "127.0.0.1", port, path: "/new.bin", method: "GET", headers: {} }),
+        createRangeRequest: createRequest,
+        httpExecutor: {
+          createRequest,
+          addErrorAndTimeoutHandlers: (request: any, reject: (error: Error) => void) => request.on("error", reject),
+          addRedirectHandlers: () => {},
+        },
+      }
+
+      const oldFileFd = await openOldFile(tmpDir, oldFile)
+      // holds the first read of the old file, the copy after the first part, until released
+      let releaseHeldRead: (() => void) | null = null
+      let onReadHeld: () => void = () => {}
+      const readHeld = new Promise<void>(resolve => (onReadHeld = resolve))
+      const realRead = fs.read
+      const readSpy = vi.spyOn(fs, "read").mockImplementation(((...args: Array<any>) => {
+        if (args[0] !== oldFileFd || releaseHeldRead != null) {
+          return (realRead as any)(...args)
+        }
+        releaseHeldRead = () => (realRead as any)(...args)
+        onReadHeld()
+      }) as any)
+      try {
+        const { out, data } = collector()
+        const failures: Array<unknown> = []
+        const finished = new Promise<void>(resolve => out.on("finish", resolve))
+        executeTasksUsingMultipleRangeRequests(differentialDownloader, tasks, out, oldFileFd, error => failures.push(error))(0)
+
+        await Promise.all([readHeld, responseEnded])
+        // the copy takes longer than the 10s grace period the batch had after its response ended
+        await vi.advanceTimersByTimeAsync(11_000)
+        const release: () => void = releaseHeldRead ?? (() => {})
+        release()
+        await finished
+
+        expect(failures).toEqual([])
+        expect(data().equals(expectedOutput(tasks, oldFile, newFile))).toBe(true)
+      } finally {
+        readSpy.mockRestore()
+        closeSync(oldFileFd)
       }
     })
   })

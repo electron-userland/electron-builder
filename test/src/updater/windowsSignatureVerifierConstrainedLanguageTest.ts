@@ -13,6 +13,7 @@ import type { Logger } from "electron-updater/src/types"
 import { verifySignature } from "electron-updater/src/windowsExecutableCodeSignatureVerifier"
 import * as fs from "fs/promises"
 import * as path from "path"
+import { withWindowsMachineRootLock } from "../helpers/crossProcessLock"
 import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFixture } from "../helpers/windowsSignedFixture"
 
 // PowerShell runs in Constrained Language Mode under AppLocker / WDAC script enforcement, where e.g. assigning
@@ -108,8 +109,10 @@ describe.ifWindows("Windows update signature verifier in PowerShell Constrained 
     const dir = path.join(await context.tmpDir.createTempDir(), NON_ASCII)
     await fs.mkdir(dir, { recursive: true })
     const exe = await createSignedExecutable(fixture, dir)
-    expect(await verifySignature([fixture.subject], exe, logger)).toEqual({ response: "success" })
-    // the build-time check reads the signer with the same script
-    expect(await readAuthenticodeSignerWithPowerShell(exe)).toMatchObject({ type: "signed", subject: fixture.subject })
+    await withWindowsMachineRootLock(async () => {
+      expect(await verifySignature([fixture.subject], exe, logger)).toEqual({ response: "success" })
+      // the build-time check reads the signer with the same script
+      expect(await readAuthenticodeSignerWithPowerShell(exe)).toMatchObject({ type: "signed", subject: fixture.subject })
+    })
   })
 })
