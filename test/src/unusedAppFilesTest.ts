@@ -1,8 +1,11 @@
-import { Arch } from "electron-builder"
+import { Arch, DIR_TARGET, log, Platform } from "electron-builder"
 import { directorySource, findUnusedAppFiles, warnAboutUnusedAppFiles } from "app-builder-lib/src/util/nativeBinaryVerifier.js"
 import fse from "fs-extra"
 import * as path from "path"
 import { TmpDir } from "temp-file"
+import { afterEach, beforeEach, describe, test } from "vitest"
+import { dynamicImport } from "app-builder-lib/src/util/dynamicImport"
+import { appTwo } from "./helpers/packTester.js"
 
 // Files the packed app ships but never loads: native binaries for another platform or arch, and source maps. Their content is never
 // read, only their path, package and size.
@@ -96,11 +99,103 @@ describe("findUnusedAppFiles", () => {
   })
 })
 
-test("the check never fails the build: a package.json it cannot evaluate skips it", async ({ expect, tmpDir }) => {
-  const resourcesDir = await tree(tmpDir, {
-    // a non-string `cpu` entry, which npm rejects, makes the os/cpu comparison throw
-    "app/node_modules/bad/package.json": { name: "bad", cpu: [null] },
-    "app/node_modules/bad/build/Release/bad.node": bytes(10),
+// the notices are the feature here: whether one was logged is read from its once-per-process limit, not from a spy on log
+describe("warnAboutUnusedAppFiles", () => {
+  const MB = 1024 * 1024
+  const SOURCE_MAPS = "unused-app-files-source-maps"
+  const binaries = (target: string) => `unused-app-files-binaries:${target}`
+  const TARGETS = ["linux x64", "darwin x64", "darwin arm64", "darwin universal"]
+  const reported = () => [SOURCE_MAPS, ...TARGETS.map(binaries)].filter(it => log.once(it).isExhausted)
+
+  beforeEach(() => log.resetLimits())
+  afterEach(() => log.resetLimits())
+
+  const linuxX64 = { platform: "linux" as const, arch: Arch.x64 }
+
+  test("reports nothing below 1 MB per category", async ({ expect, tmpDir }) => {
+    const resourcesDir = await tree(tmpDir, {
+      "app.asar.unpacked/node_modules/foo/prebuilds/win32-x64/foo.node": bytes(MB - 1),
+      "app/dist/main.js.map": bytes(MB - 1),
+    })
+    await warnAboutUnusedAppFiles({ resourcesDir, ...linuxX64 })
+    expect(reported()).toEqual([])
   })
-  await expect(warnAboutUnusedAppFiles({ resourcesDir, platform: "linux", arch: Arch.x64 })).resolves.toBeUndefined()
+
+  test("reports each category from 1 MB on, added up over its files", async ({ expect, tmpDir }) => {
+    const binariesOnly = await tree(tmpDir, {
+      "app.asar.unpacked/node_modules/foo/prebuilds/win32-x64/foo.node": bytes(MB / 2),
+      "app/node_modules/foo/prebuilds/darwin-arm64/foo.node": bytes(MB / 2),
+      "app/dist/main.js.map": bytes(MB - 1),
+    })
+    await warnAboutUnusedAppFiles({ resourcesDir: binariesOnly, ...linuxX64 })
+    expect(reported()).toEqual([binaries("linux x64")])
+
+    log.resetLimits()
+    await warnAboutUnusedAppFiles({ resourcesDir: await tree(tmpDir, { "app/dist/main.js.map": bytes(MB) }), ...linuxX64 })
+    expect(reported()).toEqual([SOURCE_MAPS])
+  })
+
+  test("counts the files inside app.asar", async ({ expect, tmpDir }) => {
+    const app = await tree(tmpDir, { "package.json": {}, "dist/main.js.map": bytes(MB), "native/prebuilds/win32-x64/addon.node": bytes(MB) })
+    const resourcesDir = await tmpDir.getTempDir({ prefix: "unused-app-files" })
+    await fse.ensureDir(resourcesDir)
+    const { createPackage } = await dynamicImport<{ createPackage(src: string, dest: string): Promise<void> }>("@electron/asar")
+    await createPackage(app, path.join(resourcesDir, "app.asar"))
+    await warnAboutUnusedAppFiles({ resourcesDir, ...linuxX64 })
+    expect(reported()).toEqual([SOURCE_MAPS, binaries("linux x64")])
+  })
+
+  test("a universal slice counts the binaries of both macOS arches as loaded, but not another platform's", async ({ expect, tmpDir }) => {
+    const bothArches = {
+      "app/node_modules/foo/prebuilds/darwin-x64/foo.node": bytes(MB),
+      "app/node_modules/foo/prebuilds/darwin-arm64/foo.node": bytes(MB),
+    }
+    const resourcesDir = await tree(tmpDir, bothArches)
+    await warnAboutUnusedAppFiles({ resourcesDir, platform: "darwin", arch: Arch.x64, universalSlice: true })
+    expect(reported()).toEqual([])
+    // the same files in a single-arch build
+    await warnAboutUnusedAppFiles({ resourcesDir, platform: "darwin", arch: Arch.x64 })
+    expect(reported()).toEqual([binaries("darwin x64")])
+
+    log.resetLimits()
+    const withWindows = await tree(tmpDir, { ...bothArches, "app/node_modules/foo/prebuilds/win32-x64/foo.node": bytes(MB) })
+    await warnAboutUnusedAppFiles({ resourcesDir: withWindows, platform: "darwin", arch: Arch.arm64, universalSlice: true })
+    expect(reported()).toEqual([binaries("darwin universal")])
+  })
+
+  test("the merged universal app is not checked: each slice is, before the merge", async ({ expect, tmpDir }) => {
+    await warnAboutUnusedAppFiles({ resourcesDir: await tree(tmpDir, { "app/dist/main.js.map": bytes(MB) }), platform: "darwin", arch: Arch.universal })
+    expect(reported()).toEqual([])
+  })
+
+  test("never fails the build: a package.json it cannot evaluate skips the check", async ({ expect, tmpDir }) => {
+    const resourcesDir = await tree(tmpDir, {
+      // a non-string `cpu` entry, which npm rejects, makes the os/cpu comparison throw
+      "app/node_modules/bad/package.json": { name: "bad", cpu: [null] },
+      "app/node_modules/bad/build/Release/bad.node": bytes(MB),
+      "app/dist/main.js.map": bytes(MB),
+    })
+    await warnAboutUnusedAppFiles({ resourcesDir, ...linuxX64 })
+    expect(reported()).toEqual([])
+  })
+
+  const packWith = (prebuilds: Array<string>) => ({
+    projectDirCreated: async (projectDir: string) => {
+      for (const name of prebuilds) {
+        await fse.outputFile(path.join(projectDir, "app", "native", "prebuilds", name, "addon.node"), bytes(MB))
+      }
+    },
+  })
+
+  // without the call in PlatformPackager.doPack nothing is reported
+  test.skipIf(process.platform === "win32")("a pack is checked", async ({ expect }) => {
+    await appTwo(expect, { targets: Platform.LINUX.createTarget(DIR_TARGET, Arch.x64) }, packWith(["win32-x64"]))
+    expect(reported()).toEqual([binaries("linux x64")])
+  })
+
+  // each slice is packed through doPack, which has to pass `universalSlice`
+  test.skipIf(process.platform !== "darwin")("a universal pack is checked as one target", async ({ expect }) => {
+    await appTwo(expect, { targets: Platform.MAC.createTarget(DIR_TARGET, Arch.universal) }, packWith(["darwin-x64", "darwin-arm64", "win32-x64"]))
+    expect(reported()).toEqual([binaries("darwin universal")])
+  })
 })

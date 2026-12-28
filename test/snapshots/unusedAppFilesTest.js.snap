@@ -1,0 +1,13 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`warnAboutUnusedAppFiles > a pack is checked 1`] = `
+{
+  "linux": [],
+}
+`;
+
+exports[`warnAboutUnusedAppFiles > a universal pack is checked as one target 1`] = `
+{
+  "mac": [],
+}
+`;
