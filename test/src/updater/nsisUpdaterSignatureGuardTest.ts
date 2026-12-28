@@ -1,7 +1,8 @@
 import { GenericServerOptions } from "builder-util-runtime"
-import type { VerifyUpdateCodeSignature } from "electron-updater"
+import { NsisUpdater, verificationFailureMessage, type VerifyUpdateCodeSignature, type VerifyUpdateFileAuthenticodeSignature, type VerifyUpdateFileResult } from "electron-updater"
+import type { AppAdapter } from "electron-updater/src/AppAdapter"
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createNsisUpdater, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
+import { createNsisUpdater, createTestAppAdapter, writeRawUpdateConfig, writeUpdateConfig } from "../helpers/updaterTestUtil.js"
 
 // NsisUpdater.verifySignature guard: an update is verified against the publisherName of the update config, else NsisUpdater.publisherName.
 // Without either, no custom verifyUpdateCodeSignature hook is called, and the update is rejected unless the config opts out explicitly with
@@ -583,6 +584,120 @@ describe("NsisUpdater verifySignature publisherName guard", () => {
       // @ts-expect-error accessing a private method
       await expect(updater.verifySignature("/path/to/installer.exe")).resolves.toEqual({ response: "failure", message: "rejected by the extra check" })
       expect(extraCheck).toHaveBeenCalledWith("/path/to/installer.exe")
+    })
+
+    describe("a subclass that reads _verifyUpdateCodeSignature as a { response } function and wraps it", () => {
+      const READ_DOCS = "https://www.electron.build/docs/migration/v27-breaking-changes#prerelease-verify-update-code-signature-read"
+      type Wrap = (inner: (publisherNames: Array<string>, file: string) => Promise<any>, publisherNames: Array<string>, file: string) => Promise<unknown>
+
+      // what a subclass written against 7.0.0-alpha.9 to alpha.17 does: read the inherited verifier in its constructor and assign a wrapper
+      class WrappingUpdater extends NsisUpdater {
+        constructor(app: AppAdapter, base: VerifyUpdateFileAuthenticodeSignature, wrap: Wrap) {
+          super(null, app)
+          this.verifyUpdateFileAuthenticodeSignature = base
+          const inner: (publisherNames: Array<string>, file: string) => Promise<any> = this._verifyUpdateCodeSignature
+          this._verifyUpdateCodeSignature = async (publisherNames: Array<string>, file: string) => (await wrap(inner, publisherNames, file)) as VerifyUpdateFileResult
+        }
+
+        verify(file: string): Promise<VerifyUpdateFileResult> {
+          // @ts-expect-error accessing a private method
+          return this.verifySignature(file)
+        }
+      }
+
+      async function createWrappingUpdater(base: VerifyUpdateFileAuthenticodeSignature, wrap: Wrap) {
+        const updater = new WrappingUpdater(await createTestAppAdapter(), base, wrap)
+        updater.logger = mockLogger()
+        updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({
+          provider: "generic",
+          url: "https://example.com/updates",
+          publisherName: ["Acme Corp"],
+        })
+        return updater
+      }
+
+      const rejectedBySigner: VerifyUpdateFileAuthenticodeSignature = async () => ({ response: "failure", message: "wrong signer" })
+      const verified: VerifyUpdateFileAuthenticodeSignature = async () => ({ response: "success" })
+
+      test("a failure the read function resolved is not turned into a success result", async () => {
+        const extraCheck = vi.fn(async () => ({ response: "success" as const }))
+        const updater = await createWrappingUpdater(rejectedBySigner, async (inner, publisherNames, file) => {
+          const result = await inner(publisherNames, file)
+          return result.response === "failure" ? result : extraCheck()
+        })
+
+        const result = await updater.verify("/path/to/installer.exe")
+        expect(result.response).toBe("failure")
+        const message = verificationFailureMessage(result)
+        expect(message?.startsWith("wrong signer. The update is rejected")).toBe(true)
+        expect(message?.endsWith(READ_DOCS)).toBe(true)
+        expect(extraCheck).toHaveBeenCalledTimes(1)
+      })
+
+      test.each([
+        ["a failure result", { response: "failure", message: "rejected by the wrapper" }, { response: "failure", message: "rejected by the wrapper" }],
+        ["the failure message it read", "wrong signer", { response: "failure", message: "wrong signer" }],
+        ["null", null, { response: "success" }],
+      ])("a wrapper that resolves %s after a failure is read as it resolved", async (_label, resolved, expected) => {
+        const updater = await createWrappingUpdater(rejectedBySigner, async (inner, publisherNames, file) => {
+          await inner(publisherNames, file)
+          return resolved
+        })
+        await expect(updater.verify("/path/to/installer.exe")).resolves.toEqual(expected)
+      })
+
+      test("a verified file passes a wrapper that tolerates the null the read function resolves", async () => {
+        const updater = await createWrappingUpdater(verified, async (inner, publisherNames, file) => {
+          const result = await inner(publisherNames, file)
+          return result?.response === "failure" ? result : { response: "success" }
+        })
+        await expect(updater.verify("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+      })
+
+      test("a verified file is rejected by a wrapper that reads response from the null the read function resolves", async () => {
+        const updater = await createWrappingUpdater(verified, async (inner, publisherNames, file) => {
+          const result = await inner(publisherNames, file)
+          return result.response === "failure" ? result : { response: "success" }
+        })
+        await expect(updater.verify("/path/to/installer.exe")).rejects.toThrow(TypeError)
+      })
+
+      test("the failure of another verification does not reject a later success", async () => {
+        const updater = await createWrappingUpdater(rejectedBySigner, async (inner, publisherNames, file) => {
+          const result = await inner(publisherNames, file)
+          return result?.response === "failure" ? result : { response: "success" }
+        })
+        await expect(updater.verify("/path/to/installer.exe")).resolves.toEqual(expect.objectContaining({ response: "failure" }))
+
+        updater.verifyUpdateFileAuthenticodeSignature = verified
+        await expect(updater.verify("/path/to/installer.exe")).resolves.toEqual({ response: "success" })
+      })
+
+      test("a subclass that wraps super.verifyUpdateCodeSignature keeps the electron-updater 6 contract", async () => {
+        const extraCheck = vi.fn(async (_file: string): Promise<string | null> => null)
+        class SuperWrappingUpdater extends NsisUpdater {
+          get verifyUpdateCodeSignature(): VerifyUpdateCodeSignature {
+            const inner = super.verifyUpdateCodeSignature
+            return async (publisherNames: Array<string>, file: string) => (await inner(publisherNames, file)) ?? extraCheck(file)
+          }
+
+          set verifyUpdateCodeSignature(value: VerifyUpdateCodeSignature | null | undefined) {
+            super.verifyUpdateCodeSignature = value
+          }
+        }
+        const updater = new SuperWrappingUpdater(null, await createTestAppAdapter())
+        updater.logger = mockLogger()
+
+        updater.verifyUpdateFileAuthenticodeSignature = rejectedBySigner
+        await expect(updater.verifyUpdateCodeSignature(["Acme Corp"], "/path/to/installer.exe")).resolves.toBe("wrong signer")
+        expect(extraCheck).not.toHaveBeenCalled()
+
+        updater.verifyUpdateFileAuthenticodeSignature = verified
+        await expect(updater.verifyUpdateCodeSignature(["Acme Corp"], "/path/to/installer.exe")).resolves.toBeNull()
+        extraCheck.mockResolvedValueOnce("rejected by the extra check")
+        await expect(updater.verifyUpdateCodeSignature(["Acme Corp"], "/path/to/installer.exe")).resolves.toBe("rejected by the extra check")
+        expect(extraCheck).toHaveBeenCalledTimes(2)
+      })
     })
 
     describe.each(["verifyUpdateCodeSignature", "_verifyUpdateCodeSignature"])("what a function assigned to %s resolves", name => {
