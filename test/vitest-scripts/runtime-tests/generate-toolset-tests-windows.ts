@@ -41,6 +41,13 @@ function newestVersion<T>(versions: ReadonlyArray<T>): T[] {
   return latest == null ? [] : [latest]
 }
 
+// Per-test timeout of the suites whose tests build full installers with the NSIS / WiX / Squirrel toolsets (EXTENDED_TIMEOUT, as the
+// blackbox e2e suites use) instead of the default 15 min. Such a test takes 2-6 min alone, but these suites are not heavy, so on a CI
+// shard they run beside heavy tests that saturate the runner's 4 cores (concurrentBuilds' "win concurrent - all targets", the blackbox
+// installs), and then took over 15 min: msiWrapped and squirrel-windows msi tests ran 3-4x their usual time. portable: its makensis
+// compression is what takes longest there (see MAKENSIS_TIMEOUT_MS in NsisTarget.ts).
+const INSTALLER_BUILD_TEST_TIMEOUT_MS = 20 * 60 * 1000
+
 // NSIS update suites of one test each, so each generated file holds a single long test (the CI sharder packs whole files). They are
 // skipped at runtime where they cannot run, like blackboxWin (so a local TEST_FILES run reports them as skipped). Built with the newest
 // winCodeSign only, and the newest NSIS unless `nsisVersions` says otherwise: the signing toolset doesn't take part in the update.
@@ -82,6 +89,7 @@ const SUITES: WindowsSuiteConfig[] = [
     registerFn: namedFn("registerPortableTests" satisfies keyof typeof _PortableSuite),
     importPath: "windows/portableTestSuite",
     describeConfig: { name: "portable", chain: ["ifWindows"] },
+    describeOptions: { timeout: INSTALLER_BUILD_TEST_TIMEOUT_MS },
     nsisVersions: NSIS_VERSIONS,
   },
   {
@@ -113,7 +121,7 @@ const SUITES: WindowsSuiteConfig[] = [
     registerFn: namedFn("registerMsiWrappedTests" satisfies keyof typeof _MsiWrappedSuite),
     importPath: "windows/msiWrappedTestSuite",
     describeConfig: { name: "msiWrapped", chain: ["ifWindows"] },
-    describeOptions: { concurrent: false },
+    describeOptions: { concurrent: false, timeout: INSTALLER_BUILD_TEST_TIMEOUT_MS },
     nsisVersions: NSIS_VERSIONS,
     wineVersions: WINE_VERSIONS,
   },
@@ -125,7 +133,7 @@ const SUITES: WindowsSuiteConfig[] = [
     registerFn: namedFn("registerMsiWrappedTests" satisfies keyof typeof _MsiWrappedSuite),
     importPath: "windows/msiWrappedTestSuite",
     describeConfig: { name: "msiWrapped", chain: ["ifWindows"] },
-    describeOptions: { concurrent: false },
+    describeOptions: { concurrent: false, timeout: INSTALLER_BUILD_TEST_TIMEOUT_MS },
     winCodeSignVersions: newestVersion(WIN_CODE_SIGN_VERSIONS),
     nsisVersions: newestVersion(NSIS_VERSIONS),
     wineVersions: WINE_VERSIONS,
@@ -137,7 +145,7 @@ const SUITES: WindowsSuiteConfig[] = [
     registerFn: namedFn("registerSquirrelWindowsTests" satisfies keyof typeof _SquirrelWindowsSuite),
     importPath: "windows/squirrelWindowsTestSuite",
     describeConfig: { name: "squirrel-windows", chain: ["ifWindows"] },
-    describeOptions: { concurrent: false },
+    describeOptions: { concurrent: false, timeout: INSTALLER_BUILD_TEST_TIMEOUT_MS },
   },
   {
     name: "appx",

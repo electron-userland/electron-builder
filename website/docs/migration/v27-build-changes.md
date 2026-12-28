@@ -51,6 +51,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
 | [The macOS `.pkg` installer is signed with `pkg.identity`](#pkg-installer-identity) | Warns | Only if `mac.sign.identity` names the identity and `pkg.identity` is unset: set `pkg.identity` to the same name |
 | [Base64 certificate values must be standard base64](#csc-link-standard-base64) | Fails build | Remove surrounding quotes and re-encode the certificate on one line |
+| [Azure Trusted Signing requires `allowedCredentials`](#azure-trusted-signing-allowed-credentials) | Fails build (with `type: "azure"`) | List the credential types to sign with in `win.sign.allowedCredentials`, e.g. `["EnvironmentCredential"]` for the `AZURE_*` variables |
 | [Signed update manifests are required](#signed-update-manifests-are-required) | Fails when publishing (or with `forceCodeSigning`) | Generate a key with `electron-builder create-update-key` and set `ELECTRON_BUILDER_UPDATE_SIGN_KEY` to the base64-encoded PEM file, or set `updateManifest: false` to keep publishing unsigned manifests |
 | [Signing key must be in `updateManifest.publicKey`](#signing-key-must-be-in-updatemanifestpublickey) | Fails when publishing (or with `forceCodeSigning`) | Only if you set `updateManifest.publicKey`: list a key the build signs with, or set `updateManifest.allowSigningKeyOutsideTrustList: true` for a deliberate cutover release |
 | [`app-update.yml` feed follows the update-writing targets](#app-updateyml-feed-follows-the-update-writing-targets) | Warns (conflicts fail when publishing) | Only with target-level `publish` (e.g. `nsis.publish`), targets of one app with different feeds, or a first provider with `publishAutoUpdate: false`: check which feed installs will poll |
@@ -572,6 +573,28 @@ A value of `CSC_LINK`, `WIN_CSC_LINK`, `CSC_INSTALLER_LINK` or `SNAP_CSC_LINK`, 
 The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC_NAME` names, else the installer identity electron-builder finds (with `CSC_LINK`, in the temporary keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`, else in the keychain `CSC_KEYCHAIN` names, if set). The identity of `mac.sign` is not used for it. electron-builder 26 used `mac.identity` when `pkg.identity` was not set, so a configuration that named its signing identity only at the `mac` level had the `.pkg` signed with the installer certificate of that name.
 
 **Action is required only if** your configuration names the signing identity only at the `mac` level, and the keychain can hold more than one installer identity or `CSC_NAME` names another identity: set `pkg.identity` to the same name, without a `Developer ID Installer:` prefix (a prefix fails the build).
+
+### Azure Trusted Signing requires `allowedCredentials` {#azure-trusted-signing-allowed-credentials}
+
+**How you'll find out:** **Fails the build** when `win.sign.allowedCredentials` is not set and `win.sign.additionalMetadata.ExcludeCredentials` is not set either. An empty or unknown `allowedCredentials` list, or `allowedCredentials` combined with `ExcludeCredentials`, also fails the build. `ExcludeCredentials` set without `allowedCredentials` **warns** once per build. The errors and the warning link here.
+
+Azure Trusted Signing (`win.sign: { type: "azure" }`) authenticates only with the `DefaultAzureCredential` types listed in `win.sign.allowedCredentials`. Every other type, such as a managed identity of the build machine or an Azure CLI, Azure PowerShell or developer tool login on it, is excluded.
+
+**Action:** list every credential type to sign with, for example `EnvironmentCredential` for the `AZURE_*` variables:
+
+```jsonc
+"win": {
+  "sign": {
+    "type": "azure",
+    // ...
+    "allowedCredentials": ["EnvironmentCredential"]
+  }
+}
+```
+
+Add `WorkloadIdentityCredential` for workload identity federation, or `ManagedIdentityCredential`, `AzureCliCredential` and the other types for a managed identity or a login on the build machine.
+
+An `ExcludeCredentials` entry in `win.sign.additionalMetadata` is passed to the DLib unchanged and leaves every type it does not exclude enabled; replace it with `allowedCredentials`. A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the `allowedCredentials` list of an earlier one. See [Azure credentials](../features/code-signing/code-signing-win.md#azure-credentials) for the credential types.
 
 ---
 

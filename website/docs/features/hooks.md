@@ -197,11 +197,11 @@ electronDist: async (context) => {
 
 ### `msiProjectCreated`
 
-Runs after the WiX project has been created on disk but before it is compiled into an MSI. Receives the path to the WiX project directory.
+Runs after the WiX project has been created on disk but before it is compiled into an MSI. Receives the path to the WiX project file (`.wxs`); edit it in place.
 
 ```js
-msiProjectCreated: async (wixProjectPath) => {
-  // Modify WiX XML files at wixProjectPath
+msiProjectCreated: async (projectFile) => {
+  // Modify the WiX XML file at projectFile
 }
 ```
 
