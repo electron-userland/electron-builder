@@ -19,7 +19,7 @@ const FILE_URL = "https://feed.example.com/updates/app-1.1.0.exe"
 const PRE_SIGNED_URL = "https://bucket.example.net/app-1.1.0.exe?X-Amz-Signature=abc"
 const SAME_ORIGIN_URL = "https://feed.example.com/files/app-1.1.0.exe"
 const FTP_URL = "ftp://files.example.net/app-1.1.0.exe"
-// without the fix, a redirect that cannot be followed leaves the download pending forever: fail fast instead
+// the longest a test waits for a download to settle
 const GUARD_TIMEOUT = 10_000
 
 // a changed block, an unchanged middle and a changed block, so the plan is: download the first block, copy the middle from the old file,

@@ -2,7 +2,8 @@ import type { ClientModule } from "@docusaurus/types"
 
 // The v27 breaking-changes page was split into a hub and four category pages. Build messages of
 // released versions and external links still point at "v27-breaking-changes#<anchor>", so a
-// section that moved is forwarded to its new page. Frozen: new links go to the category pages.
+// section that moved is forwarded to its new page. MOVED_SECTIONS is frozen: new links go to the
+// category pages, or to the hub's "Upgrading from a v27 prerelease" section for prerelease-only changes.
 // A Map, so only these anchors match — never an inherited Object.prototype member such as #constructor.
 const MOVED_SECTIONS: ReadonlyMap<string, string> = new Map(
   Object.entries({
