@@ -16,7 +16,8 @@ interface RemovedEnvVar {
  *
  * Deliberately excluded: internal/test-only variables that end users never set (`JEST_WORKER_ID`,
  * `TEST_SET_BABEL_PRESET`), and `npm_lifecycle_event` (npm sets it for every script, so presence is
- * not a signal — the removed `"release"` auto-publish behavior is covered in the migration docs).
+ * not a signal — a build run as an npm script named `release` without a publish policy is reported by
+ * warnIfImplicitPublishExpected in PublishManager).
  */
 export const REMOVED_ENV_VARS: ReadonlyArray<RemovedEnvVar> = [
   // Toolset path/dir overrides — the `resolveEnvToolsetPath` mechanism was removed; supply a ToolsetCustom object instead.

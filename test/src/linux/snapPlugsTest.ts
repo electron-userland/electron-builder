@@ -6,11 +6,11 @@ import {
   core24ContentPlugs,
   findAllowSandboxPlugs,
   isBrowserSandboxAllowed,
+  logCore24NoSandboxDefault,
   resolveCore24Plugs,
   SnapPlugsConfig,
   warnAboutAllowSandboxPlugs,
   warnAboutCore24DefaultPlugsExpansion,
-  warnAboutCore24NoSandboxDefault,
 } from "app-builder-lib/src/targets/linux/snap/snapPlugs"
 import { afterEach, beforeEach, describe, vi } from "vitest"
 
@@ -226,17 +226,19 @@ describe("core24 plug notices", { concurrent: false }, () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  test("announces the --no-sandbox default once per project", ({ expect }) => {
+  test("the --no-sandbox default is logged once per project, and not as a warning", ({ expect }) => {
     // a multi-arch build of one app resolves the descriptor once per arch
-    warnAboutCore24NoSandboxDefault(project)
-    warnAboutCore24NoSandboxDefault(project)
-    expect(warn).toHaveBeenCalledTimes(1)
-    const message = warn.mock.calls[0][1] as string
-    expect(message).toContain("--no-sandbox")
-    expect(message).toContain("https://www.electron.build/docs/migration/v27-runtime-changes#")
+    const notice = (scope: object) => log.once("snap-plugs:core24-no-sandbox-default", scope)
+    logCore24NoSandboxDefault(project)
+    expect(notice(project).isExhausted).toBe(true)
+    const otherProject = {}
+    expect(notice(otherProject).isExhausted).toBe(false)
+    logCore24NoSandboxDefault(otherProject)
+    expect(notice(otherProject).isExhausted).toBe(true)
+    expect(warn).not.toHaveBeenCalled()
   })
 
-  test('announces the plugs that the "default" expansion now adds', ({ expect }) => {
+  test('announces the plugs that the "default" expansion adds', ({ expect }) => {
     warnAboutCore24DefaultPlugsExpansion([], project)
     expect(warn).not.toHaveBeenCalled()
     warnAboutCore24DefaultPlugsExpansion(resolveCore24Plugs(["default", "camera"], "gnome-extension").addedByDefaultExpansion, project)
@@ -251,24 +253,23 @@ describe("core24 plug notices", { concurrent: false }, () => {
     const added = resolveCore24Plugs(["default", "camera"], "gnome-extension").addedByDefaultExpansion
     const notify = (scope: object) => {
       warnAboutAllowSandboxPlugs(root, "snapcraft.core24.plugs", scope)
-      warnAboutCore24NoSandboxDefault(scope)
       warnAboutCore24DefaultPlugsExpansion(added, scope)
     }
 
     notify(project)
     notify(project)
-    expect(warn).toHaveBeenCalledTimes(3)
+    expect(warn).toHaveBeenCalledTimes(2)
 
     const otherProject = {}
     notify(otherProject)
     notify(otherProject)
-    expect(warn).toHaveBeenCalledTimes(6)
-    // the second project gets the same three notices as the first
+    expect(warn).toHaveBeenCalledTimes(4)
+    // the second project gets the same two warnings as the first
     const messages = warn.mock.calls.map((call: unknown[]) => call[1])
-    expect(messages.slice(3)).toEqual(messages.slice(0, 3))
+    expect(messages.slice(2)).toEqual(messages.slice(0, 2))
 
     // and the first project stays deduplicated
     notify(project)
-    expect(warn).toHaveBeenCalledTimes(6)
+    expect(warn).toHaveBeenCalledTimes(4)
   })
 })

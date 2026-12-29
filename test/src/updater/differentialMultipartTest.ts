@@ -182,8 +182,8 @@ describe("differential multipart download", () => {
     }
   })
 
-  // A copy usually starts in the `end` listener of a response or of the previous copy, where a synchronous throw is an uncaught
-  // exception that also leaves the download pending: a range the old file cannot be read with rejects the copy.
+  // A copy usually starts in the `end` listener of a response or of the previous copy: a range the old file cannot be read with rejects
+  // the copy, and nothing is thrown.
   test("a copy of an empty range rejects without throwing", async ({ expect, tmpDir }) => {
     const oldFileFd = await openOldFile(tmpDir, oldFile)
     try {

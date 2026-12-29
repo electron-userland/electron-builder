@@ -39,7 +39,7 @@ fileOptions:
     - "!src/**"           # exclude source files
     - "!tests/**"         # exclude test directory
     - "!**/*.map"         # exclude source maps
-    - "dist/**"           # include dist directory
+    - "out/**"            # include out directory
 ```
 
 **Important behavior:**
@@ -63,7 +63,7 @@ fileOptions:
 ```yaml
 fileOptions:
   files:
-    - dist/**
+    - out/**
     - assets/**
     - node_modules/**     # production node_modules (already automatic)
     - package.json        # always included, but can be explicit
@@ -89,7 +89,7 @@ For advanced scenarios, use FileSet objects instead of (or alongside) glob strin
 ```yaml
 fileOptions:
   files:
-    - from: dist
+    - from: out
       to: .
       filter:
         - "**/*"
@@ -109,7 +109,7 @@ fileOptions:
 ```yaml
 fileOptions:
   files:
-    - from: dist/main.js
+    - from: out/main.js
       to: app.js
 ```
 
@@ -312,7 +312,7 @@ fileOptions:
       to: videos         # place outside ASAR, accessible via process.resourcesPath
 ```
 
-### Monorepo Setup (Two-Package Structure)
+### Two-Package Structure
 
 ```yaml
 directories:
@@ -324,7 +324,7 @@ fileOptions:
     - "!src/**"
 ```
 
-See [Two package.json Structure](tutorials/two-package-structure.md) for the full monorepo setup.
+See [Two package.json Structure](tutorials/two-package-structure.md) for the full setup. For workspaces of npm, pnpm, Yarn or bun, see [Package Managers and Monorepos](package-managers.md#monorepos).
 
 ## Including Default-Excluded Files
 

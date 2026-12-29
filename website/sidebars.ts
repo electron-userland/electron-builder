@@ -22,6 +22,7 @@ const sidebars: SidebarsConfig = {
             { type: "doc", id: "migration/v27-build-changes", label: "Build & Publish" },
             { type: "doc", id: "migration/v27-runtime-changes", label: "Runtime (Shipped App)" },
             { type: "doc", id: "migration/v27-developer-changes", label: "Developer-Only" },
+            { type: "link", label: "From a v27 Prerelease", href: "/docs/migration/v27-breaking-changes#upgrading-from-a-v27-prerelease" },
           ],
         },
         { type: "link", label: "Changelog", href: "/changelog" },
@@ -35,6 +36,7 @@ const sidebars: SidebarsConfig = {
       items: [
         { type: "doc", id: "contents", label: "App Contents" },
         { type: "doc", id: "file-patterns", label: "File Patterns" },
+        { type: "doc", id: "package-managers", label: "Package Managers & Monorepos" },
         { type: "doc", id: "architecture", label: "Build Architectures" },
         { type: "doc", id: "toolsets", label: "Toolsets" },
         { type: "doc", id: "publish", label: "Publish" },

@@ -207,7 +207,7 @@ describe("block map v3 format", () => {
   })
 
   // a map is downloaded whole when there is no cached one to range-fetch against: its header and tables are checked before any of its
-  // (possibly millions of) records is decoded
+  // records is decoded
   const blocks = makeBlocks(400, 21)
   const fileSize = blocks.reduce((s, b) => s + b.size, 0)
   const encoded = encodeBlockMapV3(blocks, { fileSize, defaultChunker: DEFAULT })

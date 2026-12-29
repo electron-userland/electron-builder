@@ -237,7 +237,7 @@ export function requestRange(
       return
     }
     // sent from stream and response callbacks too: a request that cannot be created (a URL the updater rejects, a protocol net.request
-    // does not support) would escape from them as an uncaught exception, and the download would never settle
+    // does not support) rejects the download
     let request: AbortableRequest & { end(): void }
     try {
       request = differentialDownloader.createRangeRequest(requestOptions, (response: IncomingMessage) => onResponse(response, request))
