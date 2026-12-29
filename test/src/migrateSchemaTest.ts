@@ -6,11 +6,14 @@ import { describe, expect, test } from "vitest"
 import {
   FEED_QUERY_ADVISORY,
   FORCE_CODE_SIGNING_ADVISORY,
+  GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY,
   INSECURE_FEED_ADVISORY,
   INCLUDE_PDB_CHANGES,
   includePdbManualStep,
+  legacyKeyMessage,
   LINUX_TOOLS_MAC_ADVISORY,
   MAC_ENTITLEMENTS_ADVISORY,
+  MAC_NOTARIZE_TRUE_ADVISORY,
   migrateConfig,
   NSIS_PER_MACHINE_UPDATE_ADVISORY,
   NSIS_WEB_ADVISORY,
@@ -547,12 +550,43 @@ describe("migrateConfig — snap → snapcraft", () => {
     expect(result.warnings[0]).toContain("unrecognized base")
   })
 
-  test("merges into an existing snapcraft block", () => {
+  // v26 built from snapcraft and ignored snap whenever snapcraft was set
+  test("a snap next to snapcraft is removed, not merged", () => {
     const result = migrateConfig({ snap: { summary: "My App", base: "core22" }, snapcraft: { base: "core22", core22: { confinement: "strict" } } })
-    expect(result.migrated.snapcraft).toEqual({
-      base: "core22",
-      core22: { confinement: "strict", summary: "My App" },
-    })
+    expect(result.migrated).toEqual({ snapcraft: { base: "core22", core22: { confinement: "strict" } } })
+    expect(result.changes).toEqual([{ key: "snap", description: "removed snap (snapcraft is set: v26 used snapcraft and ignored snap)" }])
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain("[summary, base]")
+    expect(result.warnings[0]).toContain("v27-config-changes#snap-snapcraft")
+  })
+
+  test("a snap next to a snapcraft with another base does not switch the base", () => {
+    const snapcraft = { base: "core22", core22: { grade: "stable" } }
+    const result = migrateConfig({ snap: { confinement: "classic" }, snapcraft })
+    expect(result.migrated).toEqual({ snapcraft })
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain("[confinement]")
+  })
+
+  test("an empty or null snap next to snapcraft is removed without a warning", () => {
+    for (const snap of [{}, null]) {
+      const result = migrateConfig({ snap, snapcraft: { base: "core22" } })
+      expect(result.migrated).toEqual({ snapcraft: { base: "core22" } })
+      expect(result.warnings).toEqual([])
+      expect(result.modified).toBe(true)
+    }
+  })
+
+  test("a snap next to snapcraft: null is moved, as v26 built from snap then", () => {
+    const result = migrateConfig({ snap: { base: "core22", grade: "devel" }, snapcraft: null })
+    expect(result.migrated).toEqual({ snapcraft: { base: "core22", core22: { grade: "devel" } } })
+    expect(result.warnings).toHaveLength(0)
+  })
+
+  test("artifactName and publish stay on snapcraft, where the snap target reads them", () => {
+    const result = migrateConfig({ snap: { base: "core22", artifactName: "app.snap", publish: { provider: "github" }, grade: "stable" } })
+    expect(result.migrated.snapcraft).toEqual({ base: "core22", artifactName: "app.snap", publish: { provider: "github" }, core22: { grade: "stable" } })
+    expect(result.changes.find(c => c.key === "snap")?.description).toBe("moved snap → snapcraft.core22; artifactName → snapcraft.artifactName, publish → snapcraft.publish")
   })
 })
 
@@ -688,6 +722,31 @@ describe("migrateConfig — win.sign unification", () => {
     expect("ExcludeCredentials" in result.migrated.win.sign).toBe(false)
   })
 
+  // v26 typed the extra keys as string | null and validated with ajv coerceTypes: true and other numbers became their string, false and 0
+  // became null, and null was left out of the signing command
+  test("extra azure keys that are booleans or numbers move into additionalMetadata as v26 passed them, and null / false / 0 are removed", () => {
+    const azureSignOptions = { endpoint: "https://e/", certificateProfileName: "p", codeSigningAccountName: "a", publisherName: "CN=A" }
+    const result = migrateConfig({
+      win: { azureSignOptions: { ...azureSignOptions, ExcludeEnvironmentCredential: null, ExcludeManagedIdentityCredential: true, Timeout: 300, Verbose: false, Retries: 0 } },
+    })
+    expect(result.migrated.win.sign).toEqual({ ...azureSignOptions, type: "azure", additionalMetadata: { ExcludeManagedIdentityCredential: "true", Timeout: "300" } })
+    expect(result.changes.map(c => c.description)).toEqual([
+      "removed win.azureSignOptions.ExcludeEnvironmentCredential: null (v26 left it out of the signing command)",
+      "removed win.azureSignOptions.Verbose: false (v26 left it out of the signing command)",
+      "removed win.azureSignOptions.Retries: 0 (v26 left it out of the signing command)",
+      "moved extra keys [ExcludeManagedIdentityCredential, Timeout] into win.sign.additionalMetadata",
+      'moved win.azureSignOptions → win.sign: { type: "azure", … }',
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
+  test("an extra azure key that is an object or a list is named in a warning, without its value", () => {
+    const result = migrateConfig({ win: { azureSignOptions: { endpoint: "https://e/", Tags: ["s3cr3t"] } } })
+    expect(result.warnings).toEqual([
+      "win.azureSignOptions.Tags is not a string; win.sign.additionalMetadata takes string values, so set it there by hand. See https://www.electron.build/docs/migration/v27-config-changes#windows-signing-winsign",
+    ])
+  })
+
   test("moves win.signtoolOptions into win.sign: { type: 'signtool' }", () => {
     const result = migrateConfig({
       win: {
@@ -750,6 +809,29 @@ describe("migrateConfig — win.sign unification", () => {
   test("no-op when win.sign is already set and azureSignOptions is absent", () => {
     const result = migrateConfig({ win: { sign: { type: "azure", endpoint: "https://e", codeSigningAccountName: "a", certificateProfileName: "p", publisherName: "CN=Me" } } })
     expect(result.modified).toBe(false)
+  })
+
+  // v26 accepted null for both keys ("not configured"); the v27 schema has neither
+  test("removes win.signtoolOptions: null and win.azureSignOptions: null", () => {
+    const result = migrateConfig({ win: { signtoolOptions: null, azureSignOptions: null } })
+    expect(result.migrated).toEqual({ win: {} })
+    expect(result.changes.map(c => c.description)).toEqual([
+      "removed win.signtoolOptions: null (the key was removed in v27)",
+      "removed win.azureSignOptions: null (the key was removed in v27)",
+    ])
+    expect(result.modified).toBe(true)
+  })
+
+  test("a null azureSignOptions under disabled signing is removed without the 'had no effect' warning", () => {
+    const result = migrateConfig({ win: { signExecutable: false, azureSignOptions: null } })
+    expect(result.migrated).toEqual({ win: { sign: false } })
+    expect(result.warnings).toEqual([])
+  })
+
+  test("a null azureSignOptions next to signtoolOptions leaves the signtool options to migrate", () => {
+    const result = migrateConfig({ win: { azureSignOptions: null, signtoolOptions: { certificateFile: "c.pfx" } } })
+    expect(result.migrated).toEqual({ win: { sign: { certificateFile: "c.pfx", type: "signtool" } } })
+    expect(result.warnings).toEqual([])
   })
 })
 
@@ -889,7 +971,16 @@ describe("migrateConfig — mac signing consolidation", () => {
     const result = migrateConfig({ mac: { sign: "./customSign.js", identity: "X" } })
     expect(result.migrated.mac.sign).toBe("./customSign.js")
     expect("identity" in result.migrated.mac).toBe(true) // left for manual resolution
-    expect(result.warnings.some(w => w.includes("custom signing"))).toBe(true)
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signing function/path, which cannot hold options. Move [identity] into an ElectronSignOptions object manually, or keep the custom signer and drop them. " +
+        "See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+  })
+
+  // the warnings for a custom signer next to signing options, of its own section or of a mas / masDev section that inherits it, link this section
+  test("the config page has the macOS signing section that the custom signer warnings link", () => {
+    const doc = readFileSync(path.join(import.meta.dirname, "../../website/docs/migration/v27-config-changes.md"), "utf8")
+    expect(doc).toContain("{#macos-signing-macsign}")
   })
 
   test("drops a bare sign: null so it does not flip to skip-signing", () => {
@@ -902,6 +993,193 @@ describe("migrateConfig — mac signing consolidation", () => {
     const result = migrateConfig({ mac: { sign: { identity: "X", hardenedRuntime: true } } })
     expect(result.migrated.mac.sign).toEqual({ identity: "X", hardenedRuntime: true })
     expect(result.changes.filter(c => c.key.startsWith("mac.")).length).toBe(0)
+  })
+})
+
+// mas inherits mac.sign, and masDev mas.sign, then mac.sign, when it sets none: a sign object of its own replaces an inherited custom signer
+describe("migrateConfig — mas / masDev signing options next to a custom signer they inherit", () => {
+  test("are kept with a warning, without marking the config modified", () => {
+    const input = {
+      mac: { sign: "./sign.js" },
+      mas: { identity: "Apple Distribution: Acme (TEAM)", provisioningProfile: "build/mas.provisionprofile" },
+      masDev: { signIgnore: ["x"] },
+    }
+    const result = migrateConfig(structuredClone(input))
+    expect(result.migrated).toEqual(input)
+    expect(result.changes).toEqual([])
+    expect(result.modified).toBe(false)
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signer and mas sets [identity, provisioningProfile]: a mas.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+      "mac.sign is a custom signer and masDev sets [signIgnore]: a masDev.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a masDev.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+  })
+
+  test("masDev names the custom signer of mas, which it inherits before the one of mac", () => {
+    const result = migrateConfig({
+      mac: { sign: { identity: "Developer ID Application: Acme (TEAM)" } },
+      mas: { sign: "./mas-sign.js" },
+      masDev: { identity: "Apple Development: Acme (TEAM)" },
+    })
+    expect(result.migrated.masDev).toEqual({ identity: "Apple Development: Acme (TEAM)" })
+    expect(result.warnings).toEqual([
+      "mas.sign is a custom signer and masDev sets [identity]: a masDev.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a masDev.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+  })
+
+  test("move into sign as usual next to a sign of their own (also null, which replaced the custom signer), or an inherited sign object", () => {
+    expect(migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: { hardenedRuntime: false }, identity: "X" } }).migrated.mas).toEqual({
+      sign: { hardenedRuntime: false, identity: "X" },
+    })
+    expect(migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: null, identity: "X" } }).migrated.mas).toEqual({ sign: { identity: "X" } })
+    const result = migrateConfig({ mac: { sign: { identity: "M" } }, mas: { identity: "X" } })
+    expect(result.migrated.mas).toEqual({ sign: { identity: "X" } })
+    expect(result.warnings).toEqual([])
+  })
+
+  // identity: null skips signing whichever signer is set (v26 returned before calling the signer), so the sign object it moves into replaces no
+  // signer that runs; a null that means "unset" is removed
+  test("a section that sets only identity: null or a null that means unset is migrated like any other: identity: null moves into sign, the null is removed", () => {
+    const skipped = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null } })
+    expect(skipped.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(skipped.changes.map(c => c.description)).toEqual(["moved mas.identity → mas.sign.identity"])
+    expect(skipped.warnings).toEqual([])
+
+    const unset = migrateConfig({ mac: { sign: "./sign.js" }, mas: { provisioningProfile: null } })
+    expect(unset.migrated.mas).toEqual({})
+    expect(unset.changes.map(c => c.description)).toEqual(['removed mas.provisioningProfile: null (null meant "unset" in v26; the v27 option does not accept null)'])
+    expect(unset.warnings).toEqual([])
+  })
+
+  test("next to a field set to a value, a null that means unset is removed and the other fields are kept with the warning", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { entitlements: "build/mas.plist", provisioningProfile: null } })
+    expect(result.migrated.mas).toEqual({ entitlements: "build/mas.plist" })
+    expect(result.changes.map(c => c.key)).toEqual(["mas.provisioningProfile"])
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signer and mas sets [entitlements]: a mas.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+  })
+
+  // v26 called no signer for a section with identity: null, so a sign object with all of its fields replaces no signer that runs
+  test.each([
+    ["a null option", { identity: null, hardenedRuntime: null }, { identity: null, hardenedRuntime: null }],
+    ["an option set to a value", { identity: null, entitlements: "e.plist" }, { identity: null, entitlements: "e.plist" }],
+    ["an option set to a value and a null that means unset", { identity: null, entitlements: "e.plist", provisioningProfile: null }, { identity: null, entitlements: "e.plist" }],
+  ])("a section that sets identity: null with %s moves them into its sign, without the warning", (_name, mas, sign) => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas })
+    expect(result.migrated.mas).toEqual({ sign })
+    expect(result.warnings).toEqual([])
+    const masDev = migrateConfig({ mas: { sign: "./mas-sign.js" }, masDev: mas })
+    expect(masDev.migrated.masDev).toEqual({ sign })
+    expect(masDev.warnings).toEqual([])
+  })
+
+  // In v26 masDev's identity replaced the identity: null of mas, so masDev was signed with the custom signer of mac; a mas.sign object would
+  // replace that signer for masDev
+  test("a mas identity: null is kept with the warning when masDev sets an identity and inherits the custom signer through mas", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: "Dev ID" } })
+    expect(result.migrated.mas).toEqual({ identity: null })
+    expect(result.migrated.masDev).toEqual({ identity: "Dev ID" })
+    expect(result.changes).toEqual([])
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signer and mas sets [identity]: a mas.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+      "mac.sign is a custom signer and masDev sets [identity]: a masDev.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a masDev.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+
+    const withOptions = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null, entitlements: "e.plist", type: null }, masDev: { identity: "Dev ID" } })
+    expect(withOptions.migrated.mas).toEqual({ identity: null, entitlements: "e.plist" })
+    expect(withOptions.warnings[0]).toMatch(/^mac\.sign is a custom signer and mas sets \[identity, entitlements\]: /)
+  })
+
+  // In v26 masDev was not signed with the custom signer of mac when it set sign: null, which replaced that signer with the standard one, or
+  // identity: null, which skipped signing, so a mas.sign object replaces no signer that runs for masDev
+  test("a mas identity: null moves into its sign when masDev sets a sign of its own or identity: null", () => {
+    const ownSign = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { sign: null, identity: "Dev ID" } })
+    expect(ownSign.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(ownSign.migrated.masDev).toEqual({ sign: { identity: "Dev ID" } })
+    expect(ownSign.warnings).toEqual([])
+
+    const skipped = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { identity: null } })
+    expect(skipped.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(skipped.migrated.masDev).toEqual({ sign: { identity: null } })
+    expect(skipped.warnings).toEqual([])
+  })
+
+  // without an identity of its own, masDev took the identity: null of mas in v26 and was not signed, as with the sign objects of mas and masDev
+  test("masDev inherits the sign object a mas identity: null moves into, so its fields move into its sign", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { identity: null }, masDev: { entitlements: "dev.plist", hardenedRuntime: null } })
+    expect(result.migrated.mas).toEqual({ sign: { identity: null } })
+    expect(result.migrated.masDev).toEqual({ sign: { entitlements: "dev.plist", hardenedRuntime: null } })
+    expect(result.warnings).toEqual([])
+  })
+
+  // the v27 sign object takes entitlements: null, so moving it would replace the custom signer
+  test("another null field is kept with the warning", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { entitlements: null } })
+    expect(result.migrated.mas).toEqual({ entitlements: null })
+    expect(result.warnings).toEqual([
+      "mac.sign is a custom signer and mas sets [entitlements]: a mas.sign object replaces the custom signer for MAS builds. " +
+        "Keep the custom signer and drop the fields, or move them into a mas.sign object. See https://www.electron.build/docs/migration/v27-config-changes#macos-signing-macsign",
+    ])
+  })
+
+  // in v26 a bare mas.sign: null kept the custom signer of mac away from mas and masDev (deepAssign assigns null), as the empty mas.sign does
+  test("masDev next to a mas.sign: null does not inherit the custom signer of mac, so its fields move into its sign", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: null }, masDev: { provisioningProfile: "build/dev.provisionprofile" } })
+    expect(result.migrated.mas).toEqual({ sign: {} })
+    expect(result.migrated.masDev).toEqual({ sign: { provisioningProfile: "build/dev.provisionprofile" } })
+    expect(result.warnings).toEqual([])
+  })
+})
+
+// In v26 sign: null meant "no custom signer": a mas / masDev build with it used the standard signer, as with an empty v27 sign object
+describe("migrateConfig — a bare mas / masDev sign: null next to a custom signer they inherit", () => {
+  test("is replaced with an empty sign object", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: null } })
+    expect(result.migrated.mas).toEqual({ sign: {} })
+    expect(result.changes).toEqual([
+      {
+        key: "mas.sign",
+        description:
+          "replaced mas.sign: null with mas.sign: {} (in v26, sign: null replaced the custom signer of mac.sign with the standard signer, " +
+          "as an empty sign object does in v27; sign: null skips signing)",
+        validInV27: true,
+      },
+    ])
+    expect(result.warnings).toEqual([])
+  })
+
+  test("of masDev, which inherits the custom signer of mas, or the one of mac through a mas without a sign, is replaced with an empty sign object", () => {
+    const fromMas = migrateConfig({ mas: { sign: "./mas-sign.js" }, masDev: { sign: null } })
+    expect(fromMas.migrated.masDev).toEqual({ sign: {} })
+    expect(fromMas.changes.map(c => c.description)).toEqual([expect.stringMatching(/^replaced masDev\.sign: null with masDev\.sign: \{\} \(.* custom signer of mas\.sign /)])
+
+    const throughMas = migrateConfig({ mac: { sign: "./sign.js" }, mas: { target: "mas" }, masDev: { sign: null } })
+    expect(throughMas.migrated).toEqual({ mac: { sign: "./sign.js" }, mas: { target: "mas" }, masDev: { sign: {} } })
+    expect(throughMas.changes.map(c => c.description)).toEqual([expect.stringMatching(/^replaced masDev\.sign: null with masDev\.sign: \{\} \(.* custom signer of mac\.sign /)])
+  })
+
+  test("next to nulls that mean unset is replaced with an empty sign object, and the nulls are removed", () => {
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: null, type: null } })
+    expect(result.migrated.mas).toEqual({ sign: {} })
+    expect(result.changes.map(c => c.key)).toEqual(["mas.type", "mas.sign"])
+  })
+
+  // the mas.sign: {} that replaces the null of mas keeps the custom signer of mac away from masDev, as its null did in v26
+  test("is removed when the section inherits no custom signer", () => {
+    expect(migrateConfig({ mac: { sign: { identity: "X" } }, mas: { sign: null } }).migrated.mas).toEqual({})
+    expect(migrateConfig({ mas: { sign: null, type: null } }).migrated.mas).toEqual({})
+    const result = migrateConfig({ mac: { sign: "./sign.js" }, mas: { sign: null }, masDev: { sign: null } })
+    expect(result.migrated).toEqual({ mac: { sign: "./sign.js" }, mas: { sign: {} }, masDev: {} })
+    expect(result.changes.map(c => c.description)).toEqual([
+      expect.stringMatching(/^replaced mas\.sign: null with mas\.sign: \{\} /),
+      "removed masDev.sign: null (sign: null skips signing; without it the app is signed as configured)",
+    ])
   })
 })
 
@@ -925,9 +1203,26 @@ describe("migrateConfig — electronDownload → electronGet", () => {
     expect(result.migrated.electronGet).toEqual({ unsafelyDisableChecksums: true })
   })
 
-  test("warns about dropped fields with no v5 equivalent", () => {
-    const result = migrateConfig({ electronDownload: { cache: "/c", customDir: "v1", strictSSL: false } })
-    expect(result.warnings.some(w => w.includes("cache") && w.includes("customDir"))).toBe(true)
+  test("warns about the dropped fields electronGet has no key for, naming what replaces them", () => {
+    const result = migrateConfig({ electronDownload: { cache: "/c", customDir: "{{ version }}", strictSSL: false } })
+    expect(result.migrated).toEqual({ electronGet: {} })
+    expect(result.warnings).toHaveLength(1)
+    const [warning] = result.warnings
+    expect(warning).toMatch(/^electronGet \(formerly electronDownload\) dropped \[cache, customDir, strictSSL\]: electronGet has no key for them\. /)
+    // @electron/get reads the mirror layout from the environment, and caches Electron downloads in its own cache directory
+    expect(warning).toContain(
+      "For customDir / customFilename (the directory and the file name of the download URL, by default v<version> and electron-v<version>-<platform>-<arch>.zip), " +
+        "set the ELECTRON_CUSTOM_DIR / ELECTRON_CUSTOM_FILENAME environment variables, which @electron/get reads, or stage Electron with electronDist. "
+    )
+    expect(warning).toContain("Electron downloads are cached in @electron/get's cache directory (cache has no equivalent); ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force)")
+    expect(warning).not.toContain("ELECTRON_BUILDER_CACHE")
+    expect(warning.endsWith(" See https://www.electron.build/docs/migration/v27-config-changes#electrondownload-electronget")).toBe(true)
+  })
+
+  test("a single dropped field is named with a singular pronoun", () => {
+    const result = migrateConfig({ electronDownload: { strictSSL: false } })
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toMatch(/^electronGet \(formerly electronDownload\) dropped \[strictSSL\]: electronGet has no key for it\. /)
   })
 })
 
@@ -1000,10 +1295,29 @@ describe("migrateConfig — updater advisories", () => {
     ["WIN_PUBLISHER_NAME_DN_ADVISORY", WIN_PUBLISHER_NAME_DN_ADVISORY, "v27-build-changes", "windows-publishername-must-be-a-distinguished-name"],
     ["WIN_MISSING_PUBLISHER_NAME_ADVISORY", WIN_MISSING_PUBLISHER_NAME_ADVISORY, "v27-build-changes", "missing-publishername-fails-update-verification"],
     ["FORCE_CODE_SIGNING_ADVISORY", FORCE_CODE_SIGNING_ADVISORY, "v27-build-changes", "forcecodesigning-covers-notarization-and-update-manifests"],
+    ["MAC_NOTARIZE_TRUE_ADVISORY", MAC_NOTARIZE_TRUE_ADVISORY, "v27-build-changes", "mac-notarize-true-requires-credentials"],
+    ["MAC_ENTITLEMENTS_ADVISORY", MAC_ENTITLEMENTS_ADVISORY, "v27-runtime-changes", "macos-default-entitlements-tightened"],
   ])("%s links its v27 breaking-changes section", (_name, advisory, page, anchor) => {
     expect(advisory.endsWith(` See https://www.electron.build/docs/migration/${page}#${anchor}`)).toBe(true)
     const doc = readFileSync(path.join(import.meta.dirname, `../../website/docs/migration/${page}.md`), "utf8")
     expect(doc.includes(`(#${anchor})`) || doc.includes(`{#${anchor}}`)).toBe(true)
+  })
+
+  // an app can keep electron-updater 6 (electronUpdaterCompatibility), so an advisory states the rule without a release
+  test.each<[string, string]>([
+    ["NSIS_WEB_ADVISORY", NSIS_WEB_ADVISORY],
+    ["NSIS_PER_MACHINE_UPDATE_ADVISORY", NSIS_PER_MACHINE_UPDATE_ADVISORY],
+    ["WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY", WIN_SIGN_HOOK_PUBLISHER_NAME_ADVISORY],
+    ["WIN_PUBLISHER_NAME_DN_ADVISORY", WIN_PUBLISHER_NAME_DN_ADVISORY],
+    ["WIN_MISSING_PUBLISHER_NAME_ADVISORY", WIN_MISSING_PUBLISHER_NAME_ADVISORY],
+    ["MAC_ENTITLEMENTS_ADVISORY", MAC_ENTITLEMENTS_ADVISORY],
+    ["FORCE_CODE_SIGNING_ADVISORY", FORCE_CODE_SIGNING_ADVISORY],
+    ["MAC_NOTARIZE_TRUE_ADVISORY", MAC_NOTARIZE_TRUE_ADVISORY],
+    ["LINUX_TOOLS_MAC_ADVISORY", LINUX_TOOLS_MAC_ADVISORY],
+  ])("%s states the current behaviour, without version labels", (_name, advisory) => {
+    expect(advisory.replace(/ See https:\/\/\S+$/, "")).not.toMatch(
+      /electron-(updater|builder) \d|\bv\d\d\+?(?!\w)|\b(now|no longer|still|instead of|rather than|anymore|previously)\b/i
+    )
   })
 
   test("configs that trigger none of them return no advisories", () => {
@@ -1037,6 +1351,9 @@ describe("migrateConfig — updater advisories", () => {
       ["root forceCodeSigning", { forceCodeSigning: true }],
       ["win.forceCodeSigning", { win: { forceCodeSigning: true } }],
       ["mac.forceCodeSigning", { mac: { forceCodeSigning: true } }],
+      // the mas and mas-dev targets read the forceCodeSigning of their own section
+      ["mas.forceCodeSigning", { mas: { forceCodeSigning: true } }],
+      ["masDev.forceCodeSigning", { masDev: { forceCodeSigning: true } }],
     ])("%s: true emits the advisory without changing the config", (_name, input) => {
       const result = migrateConfig(input)
       // a mac section also gets the default-entitlements advisory
@@ -1047,6 +1364,41 @@ describe("migrateConfig — updater advisories", () => {
 
     test("forceCodeSigning: false emits nothing", () => {
       expect(advisoriesOf({ forceCodeSigning: false, linux: { forceCodeSigning: false } })).toEqual([])
+    })
+
+    test("names the -c override of a platform block, whose value wins over the root one", () => {
+      expect(FORCE_CODE_SIGNING_ADVISORY).toContain(
+        "-c.forceCodeSigning=false, or -c.<platform>.forceCodeSigning=false (e.g. -c.mac.forceCodeSigning=false, -c.mas.forceCodeSigning=false) where a platform block sets it"
+      )
+    })
+  })
+
+  // a build that notarizes fails at build start without notarization credentials
+  describe("mac.notarize: true", () => {
+    test("emits the advisory without changing the config", () => {
+      const input = { mac: { notarize: true, sign: { entitlements: "build/app.plist" } } }
+      const result = migrateConfig(structuredClone(input))
+      expect(result.advisories).toEqual([MAC_NOTARIZE_TRUE_ADVISORY])
+      expect(result.modified).toBe(false)
+      expect(result.migrated).toEqual(input)
+    })
+
+    test("is emitted after the forceCodeSigning advisory", () => {
+      expect(advisoriesOf({ forceCodeSigning: true, mac: { notarize: true, sign: { identity: null } } })).toEqual([FORCE_CODE_SIGNING_ADVISORY, MAC_NOTARIZE_TRUE_ADVISORY])
+    })
+
+    // the build reads notarize of the mac section only: MAS builds are not notarized
+    test("notarize false or unset, and a mas notarize, emit nothing", () => {
+      expect(advisoriesOf({ mac: { notarize: false, sign: { identity: null } } })).toEqual([])
+      expect(advisoriesOf({ mac: { sign: { identity: null } } })).toEqual([])
+      expect(advisoriesOf({ mas: { notarize: true, sign: { identity: null } } })).toEqual([])
+    })
+
+    test("names every credential set and the default that notarizes only when they are set", () => {
+      expect(MAC_NOTARIZE_TRUE_ADVISORY).toContain(
+        "APPLE_API_KEY, APPLE_API_KEY_ID and APPLE_API_ISSUER, or APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID, or APPLE_KEYCHAIN_PROFILE (and, optionally, APPLE_KEYCHAIN)"
+      )
+      expect(MAC_NOTARIZE_TRUE_ADVISORY).toContain("Leave notarize unset to notarize only when the credentials are set.")
     })
   })
 
@@ -1137,7 +1489,7 @@ describe("migrateConfig — updater advisories", () => {
     ])("%s emits the advisory, naming the opt-out and the migration guide", (_name, config) => {
       expect(advisoriesOf(config)).toEqual([WIN_MISSING_PUBLISHER_NAME_ADVISORY])
       expect(WIN_MISSING_PUBLISHER_NAME_ADVISORY).toContain("win.verifyUpdateCodeSignature: false")
-      expect(WIN_MISSING_PUBLISHER_NAME_ADVISORY).toContain("publisherName: null no longer opts out")
+      expect(WIN_MISSING_PUBLISHER_NAME_ADVISORY).toContain("publisherName: null is not an opt-out")
       expect(WIN_MISSING_PUBLISHER_NAME_ADVISORY.endsWith("v27-build-changes#missing-publishername-fails-update-verification")).toBe(true)
     })
 
@@ -1194,9 +1546,11 @@ describe("migrateConfig — updater advisories", () => {
       ])
     })
 
-    test("names electron-builder v27, the requirement and the migration guide", () => {
-      expect(WIN_PUBLISHER_NAME_DN_ADVISORY).toContain("In v27")
+    test("names the requirement, and the signing routes that cannot derive the publisher name from a certificate", () => {
       expect(WIN_PUBLISHER_NAME_DN_ADVISORY).toContain('must be in distinguished name (DN) format, e.g. "CN=My Company, O=My Company, C=US"')
+      expect(WIN_PUBLISHER_NAME_DN_ADVISORY).toContain(
+        'or remove it to derive CN=<common name> from the signing certificate; a custom win.sign.sign hook, Azure Trusted Signing (type: "azure") and PKCS#11 without certificateFile need publisherName.'
+      )
     })
   })
 
@@ -1362,9 +1716,21 @@ describe("migrateConfig — platform-level asarUnpack", () => {
 
 describe("migrateConfig — toolsets", () => {
   test("removes null toolset values (rejected by the v27 schema)", () => {
-    const result = migrateConfig({ toolsets: { wine: null, nsis: "1.2.1" } })
+    const result = migrateConfig({ toolsets: { wine: null, nsis: "1.2.1", winCodeSign: null, fpm: null } })
     expect(result.migrated.toolsets).toEqual({ nsis: "1.2.1" })
-    expect(result.changes.some(c => c.key === "toolsets.wine" && c.description.includes('"0.0.0"'))).toBe(true)
+    // "latest" is the host Wine for wine, and only appimage, nsis, winCodeSign, wine and wix have a "0.0.0" legacy bundle
+    expect(result.changes).toEqual([
+      {
+        key: "toolsets.wine",
+        description:
+          'removed toolsets.wine: null (null is rejected; unset resolves to "latest": the host Wine ("system"), which a macOS build of a Windows target needs installed — pin "0.0.0" to keep the legacy bundle)',
+      },
+      {
+        key: "toolsets.winCodeSign",
+        description: 'removed toolsets.winCodeSign: null (null is rejected; unset resolves to "latest": the newest bundle — pin "0.0.0" to keep the legacy bundle)',
+      },
+      { key: "toolsets.fpm", description: 'removed toolsets.fpm: null (null is rejected; unset resolves to "latest": the newest bundle)' },
+    ])
   })
 
   test('remaps the retired appimage "1.0.2" pin to "1.0.3"', () => {
@@ -1433,7 +1799,7 @@ describe("migrateConfig — toolsets", () => {
     })
 
     test("the advisory names toolsets.archive and ends with the config-changes section the build error links", () => {
-      expect(LINUX_TOOLS_MAC_ADVISORY).toMatch(/^toolsets\.linuxToolsMac detected\. In v27, toolsets\.archive replaces the linux-tools-mac bundle/)
+      expect(LINUX_TOOLS_MAC_ADVISORY).toMatch(/^toolsets\.linuxToolsMac detected\. toolsets\.archive replaces the linux-tools-mac bundle/)
       expect(LINUX_TOOLS_MAC_ADVISORY.endsWith(" See https://www.electron.build/docs/migration/v27-config-changes#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive")).toBe(true)
       const doc = readFileSync(path.join(import.meta.dirname, "../../website/docs/migration/v27-config-changes.md"), "utf8")
       expect(doc).toContain("{#toolsetslinuxtoolsmac-replaced-by-toolsetsarchive}")
@@ -1446,7 +1812,7 @@ describe("migrateConfig — toolsets", () => {
 })
 
 describe("migrateConfig — nativeRebuilder: legacy", () => {
-  test("drops the removed legacy rebuilder instead of emitting an invalid rebuildMode", () => {
+  test("drops the removed legacy rebuilder and emits no rebuildMode", () => {
     const result = migrateConfig({ nativeRebuilder: "legacy", npmRebuild: false })
     expect(result.migrated).toEqual({ nativeModules: { npmRebuild: false } })
     expect(result.warnings.some(w => w.includes("legacy") && w.includes("@electron/rebuild"))).toBe(true)
@@ -1476,10 +1842,37 @@ describe("migrateConfig — GitHub tag prefix semantics", () => {
     expect(result.migrated.publish).toEqual({ provider: "github", tagNamePrefix: "release-" })
   })
 
-  test('an empty tagNamePrefix was ignored by v26 (tags stayed "v…"), so it is rewritten to "v" with a warning', () => {
-    const result = migrateConfig({ publish: [{ provider: "github", tagNamePrefix: "" }] })
-    expect(result.migrated.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
-    expect(result.warnings.some(w => w.includes("tagNamePrefix"))).toBe(true)
+  // v26 ignored an empty tagNamePrefix and tagged "v…", but migrate-schema cannot tell such a value from one set for v27
+  test("an empty tagNamePrefix is left as it is, with an advisory", () => {
+    const input = { publish: { provider: "github", tagNamePrefix: "" } }
+    const result = migrateConfig(structuredClone(input))
+    expect(result.migrated).toEqual(input)
+    expect(result.changes).toEqual([])
+    expect(result.warnings).toEqual([])
+    expect(result.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
+    expect(result.modified).toBe(false)
+  })
+
+  test("the advisory for an empty tagNamePrefix is given once", () => {
+    const result = migrateConfig({ publish: [{ provider: "github", tagNamePrefix: "" }], nsis: { publish: { provider: "github", tagNamePrefix: "" } } })
+    expect(result.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
+  })
+
+  test("a second run keeps the empty prefix that vPrefixedTagName: false migrates to, in every section", () => {
+    const entry = () => ({ provider: "github", vPrefixedTagName: false })
+    const first = migrateConfig({ publish: entry(), win: { publish: [entry()] }, snapcraft: { base: "core22", core22: { publish: entry() } } })
+    const expected = {
+      publish: { provider: "github", tagNamePrefix: "" },
+      win: { publish: [{ provider: "github", tagNamePrefix: "" }] },
+      snapcraft: { base: "core22", core22: { publish: { provider: "github", tagNamePrefix: "" } } },
+    }
+    expect(first.migrated).toEqual(expected)
+    expect(first.advisories).toEqual([])
+    const second = migrateConfig(first.migrated)
+    expect(second.migrated).toEqual(expected)
+    expect(second.changes).toEqual([])
+    expect(second.modified).toBe(false)
+    expect(second.advisories).toEqual([GITHUB_EMPTY_TAG_NAME_PREFIX_ADVISORY])
   })
 
   test("an empty tagNamePrefix with vPrefixedTagName: false keeps no prefix", () => {
@@ -1494,7 +1887,24 @@ describe("migrateConfig — GitHub tag prefix semantics", () => {
       snap: { base: "core22", publish: [{ provider: "github", vPrefixedTagName: true }] },
     })
     expect(result.migrated.nsis.publish).toEqual({ provider: "github", tagNamePrefix: "" })
-    expect(result.migrated.snapcraft.core22.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
+    expect(result.migrated.snapcraft.publish).toEqual([{ provider: "github", tagNamePrefix: "v" }])
+  })
+
+  test("migrates publish entries under snapcraft.<base>, which the v26 and v27 schemas accept", () => {
+    const result = migrateConfig({
+      snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } }, core24: { publish: [{ provider: "github", vPrefixedTagName: true }] } },
+    })
+    expect(result.migrated.snapcraft).toEqual({
+      base: "core22",
+      core22: { publish: { provider: "github", tagNamePrefix: "" } },
+      core24: { publish: [{ provider: "github", tagNamePrefix: "v" }] },
+    })
+  })
+
+  test("a snap publish with vPrefixedTagName: false keeps its empty prefix when it moves to snapcraft", () => {
+    const result = migrateConfig({ snap: { base: "core22", publish: { provider: "github", vPrefixedTagName: false } } })
+    expect(result.migrated.snapcraft).toEqual({ base: "core22", publish: { provider: "github", tagNamePrefix: "" }, core22: {} })
+    expect(result.warnings).toEqual([])
   })
 
   test("GitLab entries are untouched", () => {
@@ -1512,11 +1922,31 @@ describe("migrateConfig — squirrelWindows.customSquirrelVendorDir", () => {
   })
 })
 
+// A key left in place is reported, but the file is not re-serialized for it: that would drop YAML / JSON5 comments on every run.
+describe("migrateConfig — a key left in place does not mark the config modified", () => {
+  test.each<[string, Record<string, any>, string]>([
+    ["squirrelWindows.customSquirrelVendorDir", { squirrelWindows: { customSquirrelVendorDir: "./vendor" } }, "squirrelWindows.customSquirrelVendorDir was removed in v27"],
+    [
+      "win.azureSignOptions next to win.sign",
+      { win: { sign: { type: "signtool" }, azureSignOptions: { endpoint: "https://e" } } },
+      "win.sign is already set alongside win.azureSignOptions",
+    ],
+    ["a signing option next to a custom mac.sign signer", { mac: { sign: "./sign.js", hardenedRuntime: true } }, "mac.sign is a custom signing function/path"],
+  ])("%s", (_name, input, warning) => {
+    const result = migrateConfig(structuredClone(input))
+    expect(result.modified).toBe(false)
+    expect(result.changes).toEqual([])
+    expect(result.migrated).toEqual(input)
+    expect(result.warnings).toHaveLength(1)
+    expect(result.warnings[0]).toContain(warning)
+  })
+})
+
 describe("migrateConfig — electronGet leftovers", () => {
-  test("drops electronDownload.force (no @electron/get v5 equivalent)", () => {
+  test("drops electronDownload.force, which ELECTRON_DOWNLOAD_CACHE_MODE=2 replaces", () => {
     const result = migrateConfig({ electronDownload: { force: true, mirrorOptions: { mirror: "https://m/" } } })
     expect(result.migrated.electronGet).toEqual({ mirrorOptions: { mirror: "https://m/" } })
-    expect(result.warnings.some(w => w.includes("force"))).toBe(true)
+    expect(result.warnings.some(w => w.includes("dropped [force]") && w.includes("ELECTRON_DOWNLOAD_CACHE_MODE=2 downloads again (force)"))).toBe(true)
   })
 
   test("reshapes a hand-renamed electronGet that still has the v26 shape", () => {
@@ -1592,7 +2022,11 @@ describe("migrateConfig — mac default entitlements advisory", () => {
   test("a mac config without its own entitlements file gets the advisory, without being rewritten", () => {
     const result = migrateConfig({ mac: { target: "dmg" } })
     expect(result.modified).toBe(false)
-    expect(result.advisories.some(a => a.includes("allow-jit") && a.includes("entitlements.mac.plist"))).toBe(true)
+    expect(result.advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
+    // the app's entitlements, and those of the helper processes that load native code
+    expect(MAC_ENTITLEMENTS_ADVISORY).toContain(
+      "grant those entitlements in build/entitlements.mac.plist, and in build/entitlements.mac.inherit.plist (or sign.entitlementsInherit)"
+    )
   })
 
   test("no advisory when entitlements are named (v26 location, migrated) or there is no mac config", () => {
@@ -1601,9 +2035,17 @@ describe("migrateConfig — mac default entitlements advisory", () => {
     expect(migrateConfig({ win: { target: "nsis" } }).advisories).toHaveLength(0)
   })
 
-  test("no advisory when electron-builder's default signing is bypassed (custom signer, identity: null)", () => {
-    expect(migrateConfig({ mac: { sign: "./customSign.js" } }).advisories).toHaveLength(0)
+  // the build passes a custom signer the default entitlements in optionsForFile
+  test("a custom signer gets the advisory", () => {
+    const result = migrateConfig({ mac: { sign: "./customSign.js" } })
+    expect(result.advisories).toEqual([MAC_ENTITLEMENTS_ADVISORY])
+    expect(result.modified).toBe(false)
+    expect(MAC_ENTITLEMENTS_ADVISORY).toContain("A custom mac.sign signer receives the same defaults in optionsForFile.")
+  })
+
+  test("no advisory when signing is skipped (identity: null)", () => {
     expect(migrateConfig({ mac: { identity: null } }).advisories).toHaveLength(0)
+    expect(migrateConfig({ masDev: { sign: { identity: null } } }).advisories).toHaveLength(0)
   })
 })
 
@@ -1633,8 +2075,29 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
       },
     ],
     ["win signExecutable", { win: { signExecutable: false } }],
+    [
+      "win azure extras that are not strings",
+      {
+        win: {
+          azureSignOptions: {
+            endpoint: "https://e/",
+            certificateProfileName: "p",
+            codeSigningAccountName: "a",
+            publisherName: "CN=A",
+            ExcludeEnvironmentCredential: null,
+            ExcludeManagedIdentityCredential: true,
+            Timeout: 300,
+            Verbose: false,
+          },
+        },
+      },
+    ],
+    ["win signing options null", { win: { signtoolOptions: null, azureSignOptions: null } }],
+    ["win azure null next to signtool", { win: { azureSignOptions: null, signtoolOptions: { certificateFile: "c.pfx", publisherName: "CN=A" } } }],
     ["electronDownload", { electronDownload: { mirror: "https://my-mirror/", isVerifyChecksum: false } }],
     ["snap", { snap: { confinement: "strict", stagePackages: ["libfoo"], base: "core22" } }],
+    ["snap next to snapcraft", { snap: { confinement: "classic" }, snapcraft: { base: "core22", core22: { grade: "stable" } } }],
+    ["snap artifactName and publish", { snap: { base: "core20", artifactName: "app.snap", publish: { provider: "github" }, grade: "stable" } }],
     ["squirrelWindows", { squirrelWindows: { noMsi: true } }],
     ["helper-bundle-id", { "helper-bundle-id": "com.example.helper" }],
     ["removed root keys", { electronCompile: true, framework: "electron", nodeVersion: "current", launchUiVersion: "0.1.0" }],
@@ -1651,8 +2114,17 @@ describe("migrateConfig — round-trip: migrator output passes v27 schema valida
     ["toolsets.linuxToolsMac (27.0.0-alpha.0 to alpha.14)", { toolsets: { appimage: "1.2.0", linuxToolsMac: "1.1.1" } }],
     ["nativeRebuilder legacy", { nativeRebuilder: "legacy", npmRebuild: false }],
     ["mac null fields", { mac: { type: null, provisioningProfile: null, binaries: null, signIgnore: null, singleArchFiles: null, x64ArchFiles: null, identity: null } }],
+    [
+      "mas identity: null next to a custom mac signer",
+      { mac: { sign: "./sign.js" }, mas: { identity: null, hardenedRuntime: null, entitlements: "e.plist", provisioningProfile: null } },
+    ],
+    [
+      "mas sign: null next to a custom mac signer",
+      { mac: { sign: "./sign.js" }, mas: { sign: null, type: null }, masDev: { identity: null, entitlements: "dev.plist", hardenedRuntime: null } },
+    ],
     ["electronDownload force", { electronDownload: { force: true, mirrorOptions: { mirror: "https://m/" } } }],
     ["publish in a target section", { nsis: { publish: { provider: "github", vPrefixedTagName: false } }, dmg: { publish: [{ provider: "github", tagNamePrefix: "" }] } }],
+    ["publish under snapcraft.<base>", { snapcraft: { base: "core22", core22: { publish: { provider: "github", vPrefixedTagName: false } } } }],
     ["snap core24", { snap: { base: "core24", allowNativeWayland: true, useTemplateApp: false, grade: "stable" } }],
     ["file options", { files: ["dist/**"], extraResources: [{ from: "a", to: "b" }], mac: { extraFiles: "x", files: ["!m/**"] }, masDev: { extraResources: null } }],
     ["file options next to fileOptions", { files: ["flat/**"], fileOptions: { files: ["nested/**"], extraFiles: ["e"] }, win: { extraResources: ["r"], fileOptions: null } }],
@@ -1840,5 +2312,31 @@ describe("migrateConfig — files / extraResources / extraFiles → fileOptions"
     const result = migrateConfig(structuredClone(input))
     expect(result.modified).toBe(false)
     expect(result.migrated).toEqual(input)
+  })
+})
+
+// The message of the build-time check for v26 options, which migrate-schema reuses for the keys it leaves in place
+describe("legacyKeyMessage — options that electron-builder 26 rejected as well", () => {
+  test.each<[string, string]>([
+    ["npmSkipBuildFromSource", "`npmSkipBuildFromSource` was replaced by `nativeModules.buildDependenciesFromSource`."],
+    ["asar-unpack", "`asar-unpack` was replaced by `asar.unpack`."],
+    ["asar-unpack-dir", "`asar-unpack-dir` was replaced by `asar.unpack`."],
+    ["asar.unpackDir", "`asar.unpackDir` was replaced by `asar.unpack`."],
+    ["helper-bundle-id", "`helper-bundle-id` was replaced by `mac.helperBundleId`."],
+    ["squirrelWindows.noMsi", "`squirrelWindows.noMsi` was replaced by `squirrelWindows.msi`."],
+  ])("%s names its replacement without a release", (fullPath, expected) => {
+    expect(legacyKeyMessage(fullPath).split("\n")[0]).toBe(expected)
+  })
+
+  test.each<[string, string]>([
+    ["appImage.systemIntegration", "`appImage.systemIntegration` was removed."],
+    ["devMetadata", "`devMetadata` was removed."],
+  ])("%s is named removed without a release", (fullPath, expected) => {
+    expect(legacyKeyMessage(fullPath).split("\n")[0]).toBe(expected)
+  })
+
+  test("an option of electron-builder 26 names the release that replaced or removed it", () => {
+    expect(legacyKeyMessage("nativeRebuilder").split("\n")[0]).toBe("`nativeRebuilder` was replaced by `nativeModules.rebuildMode` in electron-builder v27.")
+    expect(legacyKeyMessage("electronCompile").split("\n")[0]).toBe("`electronCompile` was removed in electron-builder v27.")
   })
 })

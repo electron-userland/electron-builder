@@ -2,7 +2,7 @@ import { log } from "builder-util"
 import { promises as fs } from "fs"
 import * as path from "path"
 import { vi } from "vitest"
-import { migrateSchema } from "../../packages/electron-builder/src/cli/migrate-schema"
+import { migrateSchema, parentConfigWarnings, quoteShellArgument } from "../../packages/electron-builder/src/cli/migrate-schema"
 
 // The returned-object tests in migrateProgrammaticSchemaTest cannot see what the CLI prints; a warning dropped on
 // the "no-op" path left the user with "already up to date" and a build that then failed on the kept key.
@@ -123,4 +123,179 @@ test("static config with only a kept key: warns, is not rewritten, and is not 'a
   } finally {
     vi.restoreAllMocks()
   }
+})
+
+// Rewriting the file would drop its comments, on every run.
+test("electron-builder.yml whose only v26 options are ones migrate-schema leaves in place is not rewritten", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+  const configPath = path.join(projectDir, "electron-builder.yml")
+  const source = [
+    "# kept keys",
+    "squirrelWindows:",
+    "  customSquirrelVendorDir: ./vendor # vendored Squirrel",
+    "win:",
+    "  sign:",
+    "    type: signtool",
+    "  azureSignOptions:",
+    "    endpoint: https://e",
+    "mac:",
+    "  sign: ./sign.js",
+    "  hardenedRuntime: true",
+    "",
+  ].join("\n")
+  await fs.writeFile(configPath, source)
+  await migrateSchema({ "project-dir": projectDir })
+  expect(await fs.readFile(configPath, "utf8")).toBe(source)
+})
+
+// The build reads electron-builder.json with json5, so comments and trailing commas are valid there.
+test("electron-builder.json with comments and a trailing comma is migrated and written back as plain JSON", async ({ expect, tmpDir }) => {
+  const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+  const configPath = path.join(projectDir, "electron-builder.json")
+  await fs.writeFile(configPath, '{\n  // app\n  "appId": "x",\n  "files": ["dist/**"],\n}\n')
+  await migrateSchema({ "project-dir": projectDir })
+  expect(JSON.parse(await fs.readFile(configPath, "utf8"))).toEqual({ appId: "x", fileOptions: { files: ["dist/**"] } })
+})
+
+// The build checks the config merged with the files it extends, while migrate-schema rewrites only the config it loads.
+describe("parentConfigWarnings", () => {
+  const link = "See https://www.electron.build/docs/migration/v26-to-v27#step-1-run-the-automated-migrator"
+
+  test("names a parent config that uses v26 options, with the command that migrates it", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "electron-builder.base.yml"), "mac:\n  identity: Dev\n")
+    // the temp directory has no space on CI, but may have one elsewhere
+    const command = `electron-builder migrate-schema --config ./electron-builder.base.yml --project-dir ${quoteShellArgument(projectDir)}`
+    const expected = `electron-builder.yml extends ./electron-builder.base.yml, which uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", "./electron-builder.base.yml", new Set())).toEqual([expected])
+    // a file: entry is the same file
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["file:./electron-builder.base.yml"], new Set())).toEqual([expected])
+  })
+
+  test("quotes a file and a project directory with a space in the command", async ({ expect, tmpDir }) => {
+    const projectDir = path.join(await tmpDir.createTempDir({ prefix: "migrate-schema-cli" }), "my project")
+    await fs.mkdir(projectDir)
+    await fs.writeFile(path.join(projectDir, "my base.yml"), "npmRebuild: false\n")
+    const quote = (arg: string) => (process.platform === "win32" ? `"${arg}"` : `'${arg}'`)
+    const command = `electron-builder migrate-schema --config ${quote("./my base.yml")} --project-dir ${quote(projectDir)}`
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", "./my base.yml", new Set())).toEqual([
+      `electron-builder.yml extends ./my base.yml, which uses v26 options: migrate-schema rewrites only electron-builder.yml. Run \`${command}\` as well. ${link}`,
+    ])
+  })
+
+  test("leaves out --project-dir when the project is the current directory", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "base.json"), JSON.stringify({ asarUnpack: ["*.node"] }))
+    vi.spyOn(process, "cwd").mockReturnValue(projectDir)
+    try {
+      const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", "./base.json", new Set())
+      expect(warnings).toHaveLength(1)
+      expect(warnings[0]).toContain("Run `electron-builder migrate-schema --config ./base.json` as well.")
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  test("an up-to-date parent, the react-cra preset, a package path and a file that does not exist give no warning", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "current.yml"), "mac:\n  sign:\n    identity: Dev\n")
+    // the build reads react-cra as its preset, never as a file
+    await fs.writeFile(path.join(projectDir, "react-cra"), "module.exports = { mac: { identity: 'Dev' } }\n")
+    const extendsValue = ["./current.yml", "react-cra", "some-preset/electron-builder.yml", "./missing.yml", 42]
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", extendsValue, new Set())).toEqual([])
+  })
+
+  test("follows the extends of a parent, naming the file that extends the one with v26 options, and reads each file once", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    const child = path.join(projectDir, "electron-builder.yml")
+    await fs.writeFile(path.join(projectDir, "a.yml"), "extends: ./b.yml\nappId: x\n")
+    await fs.writeFile(path.join(projectDir, "b.yml"), "extends:\n  - ./a.yml\n  - ./electron-builder.yml\nnpmRebuild: false\n")
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", "./a.yml", new Set([child]))
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toMatch(/^\.\/a\.yml extends \.\/b\.yml, which uses v26 options: migrate-schema rewrites only \.\/a\.yml\./)
+  })
+
+  test("a JS/TS parent is checked with the codemod", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "base.cjs"), `module.exports = { mac: { hardenedRuntime: true } }\n`)
+    await fs.writeFile(path.join(projectDir, "current.cjs"), `module.exports = { mac: { sign: { hardenedRuntime: true } } }\n`)
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", ["./base.cjs", "./current.cjs"], new Set())
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain("electron-builder.yml extends ./base.cjs, which uses v26 options")
+  })
+
+  // migrate-schema leaves the value as it is, so following the advice would change nothing
+  test("a valid v27 parent with an empty GitHub tagNamePrefix is not named", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "release.json"), JSON.stringify({ publish: { provider: "github", owner: "a", repo: "b", tagNamePrefix: "" } }))
+    await fs.writeFile(path.join(projectDir, "release.cjs"), `module.exports = { publish: { provider: "github", owner: "a", repo: "b", tagNamePrefix: "" } }\n`)
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./release.json", "./release.cjs"], new Set())).toEqual([])
+  })
+
+  // running migrate-schema on such a parent changes nothing; the build names the files a configuration extends when it rejects one of these keys
+  test("a parent whose only v26 options are ones migrate-schema leaves in place and reports is not named", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "nsis.json"), JSON.stringify({ nsis: { customNsisBinary: { url: "https://example.com/nsis.7z" } } }))
+    await fs.writeFile(path.join(projectDir, "squirrel.json"), JSON.stringify({ squirrelWindows: { customSquirrelVendorDir: "./vendor" } }))
+    await fs.writeFile(path.join(projectDir, "squirrel.cjs"), `module.exports = { squirrelWindows: { customSquirrelVendorDir: "./vendor" } }\n`)
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./nsis.json", "./squirrel.json", "./squirrel.cjs"], new Set())).toEqual([])
+  })
+
+  // migrate-schema drops the redundant asar: true, which means the same in v26 and v27
+  test("a valid v27 parent with asar: true is not named, unless it has a v26 option too", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "asar.json"), JSON.stringify({ asar: true, nativeModules: { npmRebuild: false } }))
+    await fs.writeFile(path.join(projectDir, "asar.cjs"), `module.exports = { asar: true, nativeModules: { npmRebuild: false } }\n`)
+    await fs.writeFile(path.join(projectDir, "asar-v26.json"), JSON.stringify({ asar: true, npmRebuild: false }))
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", ["./asar.json", "./asar.cjs", "./asar-v26.json"], new Set())
+    expect(warnings.map(it => it.split(",")[0])).toEqual(["electron-builder.yml extends ./asar-v26.json"])
+  })
+
+  // In v27, a bare sign: null means "do not sign": following the advice on a v27 parent would turn signing on. A v26 parent's sign: null
+  // ("no custom signer") is not named either; the build warns when a sign: null skips signing.
+  test("a parent with a bare mac.sign: null is not named", async ({ expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, "unsigned.json"), JSON.stringify({ mac: { sign: null }, mas: { sign: null } }))
+    await fs.writeFile(path.join(projectDir, "unsigned.cjs"), `module.exports = { mac: { sign: null }, masDev: { sign: null } }\n`)
+    expect(await parentConfigWarnings(projectDir, "electron-builder.yml", ["./unsigned.json", "./unsigned.cjs"], new Set())).toEqual([])
+  })
+
+  test.for([
+    ["a file that does not parse", "bad.yml", "mac: [unclosed\n"],
+    ["a file that is not an object", "scalar.yml", "just a string\n"],
+    ["a JS/TS config the codemod cannot read", "dynamic.cjs", "module.exports = makeConfig()\n"],
+  ])("%s is named as unreadable", async ([_name, file, content], { expect, tmpDir }) => {
+    const projectDir = await tmpDir.createTempDir({ prefix: "migrate-schema-cli" })
+    await fs.writeFile(path.join(projectDir, file), content)
+    const warnings = await parentConfigWarnings(projectDir, "electron-builder.yml", `./${file}`, new Set())
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain(`electron-builder.yml extends ./${file}, which migrate-schema cannot read: run \`electron-builder migrate-schema --config ./${file}`)
+  })
+})
+
+// The command parentConfigWarnings prints is for the user's shell: cmd.exe and PowerShell on Windows, a POSIX shell elsewhere.
+describe("quoteShellArgument", () => {
+  test.for([
+    ["./electron-builder.base.yml", "./electron-builder.base.yml"],
+    ["/home/me/app_1/config@2,x=y:z+%.yml", "/home/me/app_1/config@2,x=y:z+%.yml"],
+    ["/home/me/my app", "'/home/me/my app'"],
+    ["./$HOME/`id`.yml", "'./$HOME/`id`.yml'"],
+    ["./a;b&c|d.yml", "'./a;b&c|d.yml'"],
+    ["~/base.yml", "'~/base.yml'"],
+    ["./it's.yml", "'./it'\\''s.yml'"],
+    ["", "''"],
+  ])("%j on Linux and macOS", ([arg, expected], { expect }) => {
+    expect(quoteShellArgument(arg, "linux")).toBe(expected)
+    expect(quoteShellArgument(arg, "darwin")).toBe(expected)
+  })
+
+  test.for([
+    ["C:\\Users\\me\\app", "C:\\Users\\me\\app"],
+    ["C:\\Users\\RUNNER~1\\app", "C:\\Users\\RUNNER~1\\app"],
+    ["C:\\Users\\John Doe\\app", '"C:\\Users\\John Doe\\app"'],
+    [".\\a&b.yml", '".\\a&b.yml"'],
+    ["", '""'],
+  ])("%j on Windows", ([arg, expected], { expect }) => {
+    expect(quoteShellArgument(arg, "win32")).toBe(expected)
+  })
 })
