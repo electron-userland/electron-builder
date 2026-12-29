@@ -154,7 +154,9 @@ The hook runs on **every** path that can lead to an install, so a rejected file 
 
 Only a fresh download can be quarantined under a temporary name. For cached and pending updates, the hook rechecks a file already on disk under its real name. `cancellationToken` is set only when the verification belongs to a download.
 
-The hook receives a copy of the update metadata in `updateInfo`. Use `updateInfo.version` for the expected version advertised by the feed. On next launch, the updater fetches the latest manifest and matches the pending installer against it before calling the hook. The metadata can therefore differ from what the feed returned at download time.
+Use `updateInfo.version` for the expected version advertised by the feed. Treat `updateInfo` and its nested fields as read-only because the updater continues to use them after verification.
+
+On next launch, the updater fetches the latest manifest and matches the pending installer against it before calling the hook. The metadata can therefore differ from what the feed returned at download time.
 
 For NSIS web installers, `packageFilePath` is also provided and points to the downloaded companion `.7z` package. It is omitted when no such package was downloaded.
 

@@ -651,8 +651,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * - before an install-on-next-launch spawns the cached installer (see {@link BaseUpdater}).
    *
    * The custom logic gets `updateFilePath` (the file to verify), `originalUpdateFileName` (its real filename),
-   * and `updateInfo` (a copy of the update metadata, including the expected version). It also receives
-   * `packageFilePath` for an NSIS web installer package and `cancellationToken` when verifying a download.
+   * and `updateInfo` (the update metadata, including the expected version).
+   * The hook also receives `packageFilePath` for an NSIS web installer package and `cancellationToken` when verifying a download.
    *
    * Assigning `null` restores the default stub.
    */
@@ -1585,7 +1585,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         await this.verifyUpdateFile({
           updateFilePath: fileToVerify,
           originalUpdateFileName: updateFileName,
-          updateInfo: structuredClone(updateInfo),
+          updateInfo,
           // only offered when the companion package was actually written: `packageFile` is derived from the update
           // metadata, so it is non-null for any channel file carrying a `packages` block even on targets that never
           // download one

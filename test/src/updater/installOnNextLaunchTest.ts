@@ -542,19 +542,17 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(errors.some(it => it.message.includes("unknown error"))).toBe(true)
     })
 
-    test("installs when verifyUpdateFile accepts the pending installer", async () => {
+    test("installs when verifyUpdateFile accepts the pending installer with non-cloneable provider metadata", async () => {
       const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
-      const { updater, doInstall } = createUpdater(seeded.updateInfo)
+      const latestInfo = { ...seeded.updateInfo, getReleaseUrl: () => "https://example.com/releases/1.0.1" }
+      const { updater, doInstall } = createUpdater(latestInfo)
       helper.markInstallOnNextLaunchSync(log)
-      const verifyUpdateFile = vi.fn<VerifyUpdateFile>(async ({ updateInfo }) => {
-        updateInfo.files.length = 0
-        return { response: "success" as const }
-      })
+      const verifyUpdateFile = vi.fn<VerifyUpdateFile>(async () => ({ response: "success" as const }))
       updater.verifyUpdateFile = verifyUpdateFile
 
       await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(true)
       expect(verifyUpdateFile).toHaveBeenCalledTimes(1)
-      expect(seeded.updateInfo.files).toHaveLength(1)
+      expect(verifyUpdateFile.mock.calls[0][0].updateInfo).toBe(latestInfo)
       expect(doInstall).toHaveBeenCalledTimes(1)
     })
 

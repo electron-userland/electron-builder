@@ -184,7 +184,7 @@ export type VerifyUpdateFile = (params: {
    */
   originalUpdateFileName: string
   /**
-   * A copy of the update metadata used to select this file. `updateInfo.version` is the expected version.
+   * The update metadata used to select this file. `updateInfo.version` is the expected version.
    * On next launch this comes from the latest manifest matched against the pending installer.
    */
   updateInfo: UpdateInfo

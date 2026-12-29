@@ -167,10 +167,8 @@ test("file url generic aborts when verifyUpdateFile rejects the downloaded temp 
       expectedErrorMessageSubstring: "custom verification failed",
     })
     expect(observation.originalUpdateFileName).toBe(installerName(UPDATE_VERSION))
-    const { updateInfo } = observation
-    expect(updateInfo).toEqual(updateCheckResult?.updateInfo)
-    expect(updateInfo.version).toBe(UPDATE_VERSION)
-    expect(updateInfo.files[0]).not.toBe(updateCheckResult?.updateInfo.files[0])
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
+    expect(observation.updateInfo.version).toBe(UPDATE_VERSION)
     expect(actualEvents).toEqual(["checking-for-update", "update-available", "error"])
   } finally {
     await close()
