@@ -169,7 +169,7 @@ export type VerifyUpdateFileResult = { response: "success" } | { response: "fail
  *
  * It is invoked on every path that can lead to an install:
  * - right after a fresh download, while the file still sits under a temporary name (see `updateFilePath`);
- * - when an update downloaded by an earlier session is reused from the updater cache;
+ * - when an update is reused from the cache in the same or a later session;
  * - before an install-on-next-launch spawns the cached installer.
  */
 export type VerifyUpdateFile = (params: {

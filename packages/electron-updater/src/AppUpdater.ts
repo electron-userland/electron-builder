@@ -647,7 +647,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * It runs on every path that can lead to an install:
    * - right after a fresh download, while the file still sits under a temporary name and before it is renamed into the
    *   updater cache under its real filename, so an unverified file can never be executed under its real name;
-   * - when an update downloaded by an earlier session is reused from the updater cache;
+   * - when an update is reused from the cache in the same or a later session;
    * - before an install-on-next-launch spawns the cached installer (see {@link BaseUpdater}).
    *
    * The custom logic gets `updateFilePath` (the file to verify), `originalUpdateFileName` (its real filename),
