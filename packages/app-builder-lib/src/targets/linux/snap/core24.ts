@@ -15,10 +15,10 @@ import {
   Core24PlugFlavor,
   CORE24_DEFAULT_APP_PLUGS,
   isBrowserSandboxAllowed,
+  logCore24NoSandboxDefault,
   resolveCore24Plugs,
   warnAboutAllowSandboxPlugs,
   warnAboutCore24DefaultPlugsExpansion,
-  warnAboutCore24NoSandboxDefault,
 } from "./snapPlugs.js"
 const { chmod, copy, mkdir, readdir, remove, writeFile } = _fsExtra
 
@@ -123,7 +123,7 @@ export class SnapCore24 extends SnapCore<SnapOptions24> {
     // Write the launcher script the command always points at (see SNAP_COMMAND_LAUNCHER).
     // It lands at the snap root ($SNAP/command.sh) — it is intentionally not added to `organize`.
     const launcherPath = path.join(appDir, SNAP_COMMAND_LAUNCHER)
-    // the app files were just copied there: replace, never follow, a symlink at the name
+    // replace, never follow, a symlink at the name
     await prepareFixedNameWrite(stageDir, launcherPath, "snap command launcher")
     await writeFile(launcherPath, buildSnapCommandLauncherScript({ execName: this.packager.executableName, args: this.commandArgs }), { mode: 0o755 })
     await chmod(launcherPath, 0o755)
@@ -251,9 +251,9 @@ export class SnapCore24 extends SnapCore<SnapOptions24> {
     if (noSandbox && !extraArgs.includes("--no-sandbox")) {
       extraArgs.push("--no-sandbox")
     }
-    // electron-builder <= 26 generated browser-support with allow-sandbox, which kept Chromium's sandbox.
+    // The generated plugs request plain browser-support: log once that the app runs with --no-sandbox under snap confinement.
     if (noSandbox && plugResolution.source === "generated" && plugFlavor !== "classic") {
-      warnAboutCore24NoSandboxDefault(this.packager)
+      logCore24NoSandboxDefault(this.packager)
     }
     // With --no-sandbox the setuid chrome-sandbox helper is unused; strip it from the snap.
     this.removeChromeSandbox = noSandbox

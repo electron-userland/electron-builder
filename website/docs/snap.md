@@ -76,8 +76,9 @@ VM-based isolation. The default choice for local development on macOS and Window
 
 Builds directly on the host without any VM or container (`snapcraft --destructive-mode`).
 
-!!! warning
-    **Not recommended for production builds.** Destructive mode pollutes the host environment — any library present on the host at build time can end up in the snap, making builds difficult to reproduce. Prefer `useLXD` or `useMultipass` for clean builds.
+:::warning
+**Not recommended for production builds.** Destructive mode pollutes the host environment — any library present on the host at build time can end up in the snap, making builds difficult to reproduce. Prefer `useLXD` or `useMultipass` for clean builds.
+:::
 
 Valid reason(s) to use this mode:
 
@@ -116,8 +117,9 @@ Builds on [Canonical's Launchpad](https://launchpad.net/) infrastructure. Works 
 }
 ```
 
-!!! note
-    Unless `privateProject` is set, your source code is uploaded to a **public** Launchpad repository. Set `acceptPublicUpload: true` to suppress the interactive consent prompt in CI.
+:::note
+Unless `privateProject` is set, your source code is uploaded to a **public** Launchpad repository. Set `acceptPublicUpload: true` to suppress the interactive consent prompt in CI.
+:::
 
 ##### Authentication
 
@@ -127,6 +129,8 @@ Remote builds require Snapcraft Store credentials. electron-builder resolves the
 2. `SNAP_CSC_LINK` — environment variable, same format (CI-recommended).
 3. `SNAPCRAFT_STORE_CREDENTIALS` — plain-text macaroon, read directly by snapcraft.
 4. An active interactive `snapcraft login` session.
+
+`snapcraft remote-build` itself also needs a login to Launchpad with your Launchpad account; see Snapcraft's [Build a snap remotely](https://documentation.ubuntu.com/snapcraft/stable/how-to/crafting/build-snap-remotely/).
 
 Credentials are injected **only into the spawned `snapcraft` subprocess** environment and are never exposed through `process.env`.
 
@@ -346,10 +350,10 @@ The `yaml` path is resolved relative to the build resources directory (`build/` 
 ## Migrating from `snap` to `snapcraft`
 
 :::tip[Automated]
-`electron-builder migrate-schema` performs this restructuring for you. If the old config has no `base`, it assumes `core20` and warns so you can confirm. See [v27 Breaking Changes → snap → snapcraft](./migration/v27-config-changes.md#snap-snapcraft).
+`electron-builder migrate-schema` performs this restructuring for you. If the old config has no `base`, it assumes `core20` and warns so you can confirm. When `snapcraft` is also set, it removes `snap` without merging it, because v26 built from `snapcraft` and ignored `snap`. See [v27 Breaking Changes → snap → snapcraft](./migration/v27-config-changes.md#snap-snapcraft).
 :::
 
-The removed `snap` key is equivalent to using `snapcraft` with a per-core options object. The `base` field moves to the top level of `snapcraft`, and all other fields move inside the corresponding core key.
+The removed `snap` key is equivalent to using `snapcraft` with a per-core options object. The `base` field moves to the top level of `snapcraft`, and so do `artifactName` and `publish`; all other fields move inside the corresponding core key.
 
 ```jsonc
 // Before — deprecated snap key
@@ -375,7 +379,7 @@ The removed `snap` key is equivalent to using `snapcraft` with a per-core option
 }
 ```
 
-For `core22` and older, place the per-core options inside the base-named sub-key (e.g. `core22`). Omit `base` from the inner object — it lives at `snapcraft.base` now.
+For `core22` and older, place the per-core options inside the base-named sub-key (e.g. `core22`). Omit `base` from the inner object: it is set at `snapcraft.base`. Put `artifactName` and `publish` on `snapcraft` itself as well: the snap target does not read them under the base key.
 
 The `appPartStage` option controls which files are included from the main app part:
 
@@ -402,6 +406,8 @@ publish:
 ```
 
 3. Build and publish: `electron-builder --linux snap --publish always`
+
+`snapcraft upload` authenticates with the Snap Store credentials of [Authentication](#authentication): `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`. When none of them is set, snapcraft uses the `snapcraft login` session of the build machine. To create the credentials, see [CI Setup](#ci-setup).
 
 ### Channel Strategy
 

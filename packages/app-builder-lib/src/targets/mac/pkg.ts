@@ -1,4 +1,4 @@
-import { Arch, debug, escapeForXml, exec, Executables, statOrNull, use } from "builder-util"
+import { Arch, debug, escapeForXml, exec, Executables, isEmptyOrSpaces, log, statOrNull, use } from "builder-util"
 import { deepAssign, Nullish } from "builder-util-runtime"
 import { readdirSync } from "fs"
 import { readFile, unlink, writeFile } from "fs/promises"
@@ -9,6 +9,7 @@ import type { Identity } from "../../codeSign/mac/macCodeSign.js"
 import { Target } from "../../core.js"
 import { MacPackager } from "../../macPackager.js"
 import { PkgOptions } from "../../options/pkgOptions.js"
+import { MacTargetHelper } from "./MacTargetHelper.js"
 import { savePlistFile, parsePlistFile, PlistObject } from "../../util/mac/plist.js"
 import { getNotLocalizedLicenseFile } from "../../util/license.js"
 
@@ -82,6 +83,27 @@ export class PkgTarget extends Target {
 
     const innerPackageFile = path.join(appOutDir, `${filterCFBundleIdentifier(appInfo.id)}.pkg`)
     const componentPropertyListFile = path.join(appOutDir, `${filterCFBundleIdentifier(appInfo.id)}.plist`)
+    // the installer identity comes from pkg.identity, CSC_NAME or the lookup of findIdentity, never from mac.sign; in the temporary keychain of
+    // CSC_LINK the lookup finds only the identities imported from CSC_LINK and CSC_INSTALLER_LINK (a CSC_KEYCHAIN can hold more), and the ad hoc
+    // identity "-" names no installer identity
+    const macSign = packager.platformOptions.sign
+    const macSignIdentity = macSign != null && typeof macSign === "object" ? macSign.identity : null
+    if (
+      isEmptyOrSpaces(options.identity) &&
+      !isEmptyOrSpaces(macSignIdentity) &&
+      macSignIdentity.trim() !== "-" &&
+      macSignIdentity.trim() !== process.env.CSC_NAME?.trim() &&
+      (keychainFile == null || keychainFile === process.env.CSC_KEYCHAIN)
+    ) {
+      log
+        .once("pkg-installer-identity")
+        .warn(
+          null,
+          "electron-builder v27 signs the .pkg installer with pkg.identity, CSC_NAME or the installer identity it finds, not with the identity of mac.sign " +
+            "(electron-builder 26 used mac.identity for it). Set pkg.identity to sign the .pkg with that identity. " +
+            "See https://www.electron.build/docs/migration/v27-build-changes#pkg-installer-identity"
+        )
+    }
     const identity = (
       await Promise.all([
         findIdentity(certType, options.identity, keychainFile),
@@ -105,6 +127,20 @@ export class PkgTarget extends Target {
       cwd: appOutDir,
     })
     await Promise.all([unlink(innerPackageFile), unlink(distInfoFile)])
+
+    // notarytool rejects an unsigned package, and its error does not point back at the missing identity.
+    // Checked after the intermediate files are removed: getNotarizeOptions throws on partially set credentials.
+    if (identity == null && packager.platformOptions.notarize !== false && MacTargetHelper.getNotarizeOptions(artifactPath) != null) {
+      log
+        .once("pkg-unsigned-notarize", packager)
+        .warn(
+          { certificateType: certType, artifact: log.filePath(artifactPath) },
+          `no "${certType}" identity was found, so the pkg is built unsigned and notarization, which is configured, will be rejected. ` +
+            "Set pkg.identity or CSC_NAME, or import the certificate with mac.cscInstallerLink / CSC_INSTALLER_LINK (and CSC_INSTALLER_KEY_PASSWORD), " +
+            "or set mac.notarize: false to skip notarization. See https://www.electron.build/docs/features/code-signing"
+        )
+    }
+
     // under forceCodeSigning, identity is never null here (see above)
     await packager.helper.verifyInstallerPackage(artifactPath)
     await packager.helper.notarizeIfProvided(artifactPath)
@@ -276,14 +312,7 @@ export class PkgTarget extends Target {
 
     const scriptsDir = resolveScriptsDir(this.packager.buildResourcesDir, options.scripts)
     if (scriptsDir && (await statOrNull(scriptsDir))?.isDirectory()) {
-      const dirContents = readdirSync(scriptsDir)
-      dirContents.forEach(name => {
-        if (name.includes("preinstall")) {
-          packageInfo.BundlePreInstallScriptPath = name
-        } else if (name.includes("postinstall")) {
-          packageInfo.BundlePostInstallScriptPath = name
-        }
-      })
+      this.registerBundleScripts(packageInfo, readdirSync(scriptsDir))
       args.push("--scripts", scriptsDir)
     }
     if (plistInfo.length > 0) {
@@ -294,7 +323,66 @@ export class PkgTarget extends Target {
 
     await exec(Executables.resolve("pkgbuild"), args)
   }
+
+  /**
+   * `pkgbuild --scripts` runs files named exactly `preinstall` / `postinstall` as the package scripts. A bundle script
+   * (`BundlePreInstallScriptPath` / `BundlePostInstallScriptPath` in the component plist) runs in addition to them, so
+   * registering the same file there would run it twice. Only `preinstall.<ext>` / `postinstall.<ext>` are registered as
+   * bundle scripts; every other file in the scripts directory is copied for the scripts to call.
+   */
+  private registerBundleScripts(packageInfo: any, names: Array<string>) {
+    // sorted so that the registered file does not depend on the directory listing order
+    const sorted = [...names].sort()
+    const packageScripts: Array<string> = []
+    const unregistered: Array<string> = []
+    for (const phase of ["preinstall", "postinstall"] as const) {
+      const bundleScriptName = new RegExp(`^${phase}\\.[^.]+$`)
+      const bundleScripts = sorted.filter(name => bundleScriptName.test(name))
+      // the last one, as v26 registered the last matching name
+      const registered = bundleScripts.length > 0 ? bundleScripts[bundleScripts.length - 1] : undefined
+      if (registered != null) {
+        packageInfo[phase === "preinstall" ? "BundlePreInstallScriptPath" : "BundlePostInstallScriptPath"] = registered
+      }
+      if (bundleScripts.length > 1) {
+        log.warn(
+          { phase, files: bundleScripts, registered },
+          `the pkg scripts directory has more than one ${phase} bundle script; only the last in sorted order is registered, keep one`
+        )
+      }
+
+      // v26 registered the last name containing the word (a name containing both words counted as preinstall)
+      const v26Matches = sorted.filter(name => name.includes(phase) && (phase === "preinstall" || !name.includes("preinstall")))
+      const v26Registered = v26Matches.length > 0 ? v26Matches[v26Matches.length - 1] : undefined
+      if (v26Registered != null && v26Registered !== registered) {
+        if (v26Registered === phase) {
+          packageScripts.push(v26Registered)
+        } else {
+          unregistered.push(v26Registered)
+        }
+      }
+    }
+    if ((packageScripts.length > 0 || unregistered.length > 0) && !warnedPkgScriptsChange) {
+      warnedPkgScriptsChange = true
+      const parts: Array<string> = []
+      if (packageScripts.length > 0) {
+        parts.push(
+          `scripts named exactly preinstall or postinstall (${packageScripts.join(", ")}) now run once, as the package scripts pkgbuild runs, and are no longer also registered as the app bundle's scripts; no action is needed unless a script relied on running twice.`
+        )
+      }
+      if (unregistered.length > 0) {
+        parts.push(
+          `these files are no longer registered as the app bundle's preinstall/postinstall script (${unregistered.join(", ")}), because only preinstall.<ext> or postinstall.<ext> (for example postinstall.sh) is; rename the file to that, or call it from your preinstall/postinstall script.`
+        )
+      }
+      log.warn(null, `electron-builder v27: pkg scripts: ${parts.join(" ")} See ${PKG_SCRIPTS_MIGRATION_URL}`)
+    }
+  }
 }
+
+const PKG_SCRIPTS_MIGRATION_URL = "https://www.electron.build/docs/migration/v27-build-changes#pkg-bundle-scripts"
+
+/** Emitted once per process; a build can build several pkg targets. */
+let warnedPkgScriptsChange = false
 
 export function prepareProductBuildArgs(identity: Identity | null, keychain: string | Nullish): Array<string> {
   const args: Array<string> = []

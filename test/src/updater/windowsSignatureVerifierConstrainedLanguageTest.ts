@@ -13,6 +13,7 @@ import type { Logger } from "electron-updater/src/types"
 import { verifySignature } from "electron-updater/src/windowsExecutableCodeSignatureVerifier"
 import * as fs from "fs/promises"
 import * as path from "path"
+import { withWindowsMachineRootLock } from "../helpers/crossProcessLock"
 import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFixture } from "../helpers/windowsSignedFixture"
 
 // PowerShell runs in Constrained Language Mode under AppLocker / WDAC script enforcement, where e.g. assigning
@@ -22,7 +23,7 @@ import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFi
 // machine-wide __PSLockdownPolicy (the only other way without a real policy) would affect every PowerShell on the runner.
 // Not reproduced: file trust (the in-box modules imported by the script are trusted under a real policy anyway).
 const CLM = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'; "
-// 😀 is a surrogate pair, ’ is a PowerShell quote character
+// 😀 is a surrogate pair, ’ is U+2019
 const NON_ASCII = "İlker Pálfi 你好 😀 D’Andre"
 // non-ASCII only by a character that case-folds to ASCII ("İ" to "i"): a case-insensitive -match would print it unescaped
 const FOLDABLE_ONLY = "İlker"
@@ -108,8 +109,10 @@ describe.ifWindows("Windows update signature verifier in PowerShell Constrained 
     const dir = path.join(await context.tmpDir.createTempDir(), NON_ASCII)
     await fs.mkdir(dir, { recursive: true })
     const exe = await createSignedExecutable(fixture, dir)
-    expect(await verifySignature([fixture.subject], exe, logger)).toEqual({ response: "success" })
-    // the build-time check reads the signer with the same script
-    expect(await readAuthenticodeSignerWithPowerShell(exe)).toMatchObject({ type: "signed", subject: fixture.subject })
+    await withWindowsMachineRootLock(async () => {
+      expect(await verifySignature([fixture.subject], exe, logger)).toEqual({ response: "success" })
+      // the build-time check reads the signer with the same script
+      expect(await readAuthenticodeSignerWithPowerShell(exe)).toMatchObject({ type: "signed", subject: fixture.subject })
+    })
   })
 })

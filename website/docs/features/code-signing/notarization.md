@@ -84,12 +84,11 @@ electron-builder writes a base64 value to a new temporary file (mode `0600`) for
 
 ### Authentication — Option C: Keychain Profile
 
-If credentials are stored in a named keychain profile on the build machine:
+If you have previously stored notarization credentials via `xcrun notarytool store-credentials`, reference them by profile name:
 
 ```bash
-APPLE_KEYCHAIN=login.keychain
 APPLE_KEYCHAIN_PROFILE=my-notarization-profile
-APPLE_TEAM_ID=ABCDE12345
+APPLE_KEYCHAIN=/path/to/keychain.keychain-db  # optional
 ```
 
 This method is mainly useful for local development. **Option B (API Key) is recommended for CI** — it doesn't expire and avoids two-factor authentication prompts.
@@ -143,7 +142,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
 
       - name: Install dependencies
         run: npm ci
@@ -203,7 +202,7 @@ codesign --verify --deep --strict --verbose=2 dist/mac/MyApp.app
 : `APPLE_API_KEY` names a file that does not exist — a relative path resolves against the directory electron-builder runs in. To provide the key's contents instead of a path, base64-encode the `.p8` file (see Option B above).
 
 **"The software certificate used to sign this application is not trusted on this machine"**
-: Your Developer ID certificate is not in the system keychain or hasn't been trusted. On CI, ensure the keychain setup step completed correctly and that you ran `security set-key-partition-list`.
+: Your Developer ID certificate is not in the keychain or is not trusted. Verify that `CSC_LINK` points to a valid Developer ID Application certificate — electron-builder imports and configures the certificate automatically.
 
 **Notarization hangs indefinitely**
 : Apple's notarization service may be slow. electron-builder polls for completion. If it consistently times out, check your network connection and Apple's [developer system status](https://developer.apple.com/system-status/).

@@ -131,9 +131,9 @@ export interface AsarOptions {
  * Files that keep their offset ignore `asar.ordering`; it still orders the files that are placed afresh.
  *
  * Measured with the v3 block map on a synthetic 25 MB asar with 1,962 files (`test/src/asarLayoutBenchTest.ts`): adding
- * 4 files cost 544 KB of differential download with the default layout and 27 KB with a stable layout plus
+ * 4 files cost 550 KB of differential download with the default layout and 36 KB with a stable layout plus
  * `contentAlignment: 512`; over 10 releases that each grow, add, remove and edit a few files the mean update went
- * from 567 KB to 84 KB, for 2.3 % more asar size (almost all of it the alignment).
+ * from 572 KB to 90 KB, for 2.3 % more asar size (almost all of it the alignment).
  */
 export interface AsarStableLayoutOptions {
   /**
@@ -289,9 +289,7 @@ You can use [file macros](https://www.electron.build/file-patterns#file-macros) 
    *   one kept by an `asar: false` copy, and any symlink leaving the app in a target that stores what symlinks point to (Windows `zip` / `7z`,
    *   the NSIS app package, AppX/MSIX, Squirrel.Windows).
    *
-   * Without these checks, a symlink planted in a dependency or a copied directory could package files from elsewhere on the build machine (SSH keys,
-   * credentials) into the artifact, which is why this is off by default.
-   *
+   * Other values:
    * - `true` allows any such symlink.
    * - A list of paths, relative to the project directory or absolute, allows a symlink only when the real path of what it points to is
    *   inside the real path of one of them (e.g. `["../shared-lib"]`). A listed path that does not exist fails the build.
@@ -394,7 +392,7 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
   /**
    * The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the
    * electron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the
-   * `.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.
+   * `.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.
    * @default >=7
    */
   readonly electronUpdaterCompatibility?: string | null

@@ -36,7 +36,7 @@ test("a manifest whose YAML aliases expand past the budget is rejected with the 
   for (let i = 0; i < 3; i++) {
     await expect(updater.checkForUpdates()).rejects.toMatchObject({
       code: "ERR_UPDATER_INVALID_UPDATE_INFO",
-      message: expect.stringMatching(new RegExp(String.raw`electron-updater 7 \(electron-builder v27\) rejects such a manifest: .* ${DOCS}$`)),
+      message: expect.stringMatching(new RegExp(String.raw`Such a manifest is rejected: .* ${DOCS}$`)),
     })
   }
 })
