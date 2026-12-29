@@ -9,8 +9,9 @@ Note that when using a generic server, you have to upload the built application 
 Travis and AppVeyor support publishing artifacts. But it requires additional configuration for each CI and you need to configure what to publish.
 `electron-builder` makes publishing dead simple.
 
-!!! important "Publishing Must Be Explicitly Requested"
-    Publishing is not performed automatically. You must explicitly request publishing using the `--publish` CLI flag (e.g., `--publish always`, `--publish onTag`, `--publish onTagOrDraft`) or by setting the `publish` option in your configuration.
+:::info[Publishing is explicit]
+electron-builder publishes only when the build is given a publish policy other than `never`: the `--publish` CLI flag (`--publish always`, `--publish onTag`, `--publish onTagOrDraft`) or the `publish` option of the programmatic [`build()`](./programmatic-usage.md#publishing) call. The `publish` key of the configuration, described on this page, only selects the providers. A CI tag, a git tag or an npm script name does not start publishing. See [Implicit `--publish` removed](./migration/v27-build-changes.md#implicit-publish-removed).
+:::
 
 If `GH_TOKEN` or `GITHUB_TOKEN` is defined — defaults to `[{provider: "github"}]`.
 
@@ -26,14 +27,8 @@ If `GITHUB_RELEASE_TOKEN` is defined, it will be used instead of (`GH_TOKEN` or 
 `github.host`, `gitlab.host` and `keygen.host` must be an ASCII host name (punycode for an internationalized name), optionally with a port. `gitlab.host` may also have a path, for a GitLab instance under a relative URL root (e.g. `example.com/gitlab`). A value with user info, a query, a fragment, a backslash, `%` or an empty path segment, or a path in `github.host` / `keygen.host`, fails at publish with an `InvalidConfigurationError`. See [the breaking-change note](./migration/v27-build-changes.md#publish-host-must-be-a-host-name).
 :::
 
-:::warning[Implicit publishing was removed in v27]
-In v26 and earlier, electron-builder auto-detected when to publish based on CI environment conditions (npm lifecycle event, a git tag in CI, etc.). **As of v27 this implicit behavior is removed** — publishing never happens unless you request it. This closes a hole where unfinished work or secrets could be published unintentionally.
-
-Explicitly specify your publish intent with the `--publish` CLI flag (e.g. `--publish always`, `--publish onTag`, `--publish onTagOrDraft`, `--publish never`) or set the `publish` option in your configuration. See [v27 Breaking Changes → implicit `--publish` removed](./migration/v27-build-changes.md#implicit-publish-removed).
-:::
-
 :::info[Snap store]
-`snap` target by default publishes to the Snap Store (the app store for Linux). To force publishing to another provider, explicitly specify publish configuration for `snap`.
+The `snap` target publishes to the Snap Store by default, also when the top-level or `linux` `publish` names another provider. To publish the snap elsewhere, set `snapcraft.publish`.
 :::
 
 You can publish to multiple providers. For example, to publish Windows artifacts to both GitHub and Bitbucket (order is important — first item will be used as a default auto-update server, so in this example the app will use GitHub as the auto-update provider):
@@ -78,7 +73,7 @@ nsis:
 
 installed NSIS apps poll the S3 bucket and embed the update-manifest trust key. Before this rule, the target-level setting was not read for `app-update.yml`: such a build shipped no `app-update.yml` at all (no feed and no trusted key), or — with a GitHub `repository` — a GitHub feed while the manifests went to S3.
 
-You can also configure publishing using CLI arguments, for example, to force publishing snap not to Snap Store, but to GitHub: `-c.snap.publish=github`
+You can also configure publishing using CLI arguments, for example, to publish the snap to GitHub rather than the Snap Store: `-c.snapcraft.publish=github`. `snapcraft` requires `base`: if your configuration has no `snapcraft` section, also pass `-c.snapcraft.base=core20` (the base the snap target uses when `snapcraft` is not set).
 
 A [custom](#custom-publisher) publish provider can be used if needed.
 
@@ -104,23 +99,15 @@ CLI `--publish` option values:
 | `always`       | always publish
 | `never`        | never publish
 
-But please consider using automatic rules instead of explicitly specifying `publish`:
+electron-builder publishes only when the build is given a publish policy: one of the values above, as `--publish` or as the `publish` option of the programmatic `build()` call. `onTag` publishes only a build of a git tag, which electron-builder reads from the CI's tag variable (`GITHUB_REF_TYPE`/`GITHUB_REF_NAME` on GitHub Actions, `CI_COMMIT_TAG` on GitLab, `TRAVIS_TAG`, `APPVEYOR_REPO_TAG_NAME`, `CIRCLE_TAG`, `BITRISE_GIT_TAG`, `BITBUCKET_TAG`). `onTagOrDraft` also publishes a build without a tag, to a GitHub draft release that already exists for the version and to Bitbucket. The name of an npm script does not start publishing, so put the policy into the script:
 
-* If CI server detected, — `onTagOrDraft`.
+```json
+"release": "electron-builder --publish always"
+```
 
-* If CI server reports that a tag was pushed, — `onTag`.
+With the GitHub provider, `npm run release` then creates a draft release (unless one exists for the version) and uploads the artifacts to it. A build that publishes auto-update metadata needs the update signing key (`ELECTRON_BUILDER_UPDATE_SIGN_KEY`), see [Signed Update Manifests](./features/signed-update-manifests.md#ci-secrets).
 
-  A release will be drafted (if one doesn't already exist) and artifacts published only if a tag was pushed.
-
-* If [npm script](https://docs.npmjs.com/misc/scripts) named `release`, — `always`.
-
- Add to `scripts` in the development `package.json`:
-
- ```json
- "release": "electron-builder"
- ```
-
- and if you run `yarn release`, a release will be drafted (if doesn't already exist) and artifacts published.
+A build that has a publish provider but no publish policy uploads nothing, and warns when it runs for a CI tag, as an npm script named `release`, or on CI with a GitHub or Bitbucket provider. Pass `--publish never` to build without publishing.
 
 ### Recommended GitHub Releases Workflow
 
@@ -128,7 +115,7 @@ But please consider using automatic rules instead of explicitly specifying `publ
 
     For example, if your application `package.json` version is `1.0`, your draft's "Tag version" would be `v1.0`.
 
-2. Push some commits. Every CI build will update the artifacts attached to this draft.
+2. Push some commits. Every CI build that runs `electron-builder --publish onTagOrDraft` updates the artifacts attached to this draft.
 3. Once you are done, publish the release. GitHub will tag the latest commit for you.
 
 The benefit of this workflow is that it allows you to always have the latest artifacts, and the release can be published once it is ready.
@@ -137,7 +124,7 @@ The benefit of this workflow is that it allows you to always have the latest art
 
 This example workflow is modeled on how releases are handled in Maven (it is an example of one of many possible workflows, you are not forced to follow it).
 
-1. Setup your CI to publish on each commit. E.g. `"dist": "electron-builder --publish always"` in your `package.json`.
+1. Setup your CI to publish on each commit. E.g. `"dist": "electron-builder --publish always"` in your `package.json`. Provide the update signing key to that step (`ELECTRON_BUILDER_UPDATE_SIGN_KEY`, see [Signed Update Manifests](./features/signed-update-manifests.md#ci-secrets)).
 2. Set your version in your application `package.json` to `1.9.0-snapshot` (or `1.9.0-master` or whatever you want your development channel to be named). This will publish a file named `snapshot.yml` and a build named `something-snapshot.exe` (and corresponding for mac) to S3.
 3. When you are ready to deploy, simply change your package version to `1.9.0` and push. This will then produce a `latest.yml` and `something.exe` on s3. Usually you'll git-tag this version as well (just to keep track of it).
 4. Change the version back to a snapshot version right after, i.e. `1.10.0-snapshot`, and commit it.

@@ -139,6 +139,10 @@ build({
   .catch((error) => console.error(error))
 ```
 
+## Publishing {#publishing}
+
+`build()` publishes only when it is given a publish policy, like the `--publish` CLI flag: pass `publish: "always"` (or `"onTag"`, `"onTagOrDraft"`, `"never"`) next to `targets` and `config`, e.g. `await build({ targets: Platform.MAC.createTarget(), config: options, publish: "always" })`. The `publish` key inside `config` only selects the providers (see [Publish](./publish.md)).
+
 ## Upgrading from electron-builder 26
 
 If the `config` you pass to `build()` was written for electron-builder 26, run `electron-builder migrate-schema --config <path to this script>` (`--dry-run` to preview). It rewrites the object passed as `config`, written inline or in a variable declared in the script, as it rewrites a config file, and reports what it cannot read with the changes to make by hand. A build that finds removed or moved options fails with one message that names each of them and links its section of [v27 Config Changes](./migration/v27-config-changes.md), with two exceptions: flat `files` / `extraResources` / `extraFiles` keys are applied as their `fileOptions` counterparts with a warning, and a bare `sign: null` in `mac`, `mas` or `masDev` (electron-builder 26: "no custom signer") skips signing with a warning. See [Step 1 of the migration walkthrough](./migration/v26-to-v27.md#step-1-run-the-automated-migrator).
