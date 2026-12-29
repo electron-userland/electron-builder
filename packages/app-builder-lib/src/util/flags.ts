@@ -7,8 +7,12 @@ export function isAutoDiscoveryCodeSignIdentity() {
   return process.env.CSC_IDENTITY_AUTO_DISCOVERY !== "false"
 }
 
+/**
+ * Only `true` (surrounding whitespace ignored) signs and notarizes the macOS app of a pull-request build; any other value, an empty one
+ * included, leaves it unsigned.
+ */
 export function isCscForPullRequest() {
-  return isEnvTrue(process.env.CSC_FOR_PULL_REQUEST)
+  return process.env.CSC_FOR_PULL_REQUEST?.trim() === "true"
 }
 
 // ─── Build behaviour ──────────────────────────────────────────────────────────
