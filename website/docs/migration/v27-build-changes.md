@@ -42,11 +42,13 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
 | [The macOS `.app` bundle name is not NFD-normalized](#macos-productname-and-executablename-are-validated-not-sanitized) | Warns | Update tooling that matches the normalized on-disk bundle filename |
 | [NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM](#nsis-arm64-per-machine-program-files) | Warns | Only for an `arm64` installer without `x64` that can install per machine: a new per-machine installation on Windows on ARM goes to `Program Files` instead of `Program Files (x86)`, existing ones keep their folder. Update anything that expects the old folder, or pass `/D=<folder>` to the installer |
+| [pkg: bundle scripts are registered by exact name](#pkg-bundle-scripts) | Warns | Only for a `pkg` scripts directory where v26 registered a file other than `preinstall.<ext>`/`postinstall.<ext>` as the bundle script: a file named exactly `preinstall`/`postinstall` now runs once, as the package script (no action needed); rename a helper to `postinstall.<ext>` or call it from your script |
 | [Windows `publisherName` validated against the certificate](#windows-publishername-is-validated-against-the-signing-certificate) | Fails build | Update `publisherName` after a certificate rotation, or drop it. Custom `win.sign.sign` hooks (even with a certificate configured) and certificates without a CN now **require** it when `app-update.yml` is written (or set `win.verifyUpdateCodeSignature: false` if your updates are not Authenticode-signed) |
 | [Windows `publisherName` must be a distinguished name](#windows-publishername-must-be-a-distinguished-name) | Fails build, advisory | Set every `win.sign.publisherName` entry to a distinguished name (e.g. `"CN=My Company, O=My Company, C=US"`) — a bare name now **fails the build**, and electron-updater 7 never matches it. Without `publisherName`, the build now writes `CN=<common name>` of the certificate (a DN) instead of the bare Common Name |
 | [Quotes in a Windows `publisherName` value](#windows-publishername-value-syntax) | Fails build | Only if a pinned value holds a quote: write it as the certificate subject shows it (`CN="Acme ""Corp"""`; `CN=Acme Corp` does not match), or remove `publisherName` to let the build derive it |
 | [A missing Windows `publisherName` fails update verification](#missing-publishername-fails-update-verification) | Fails build, advisory | A Windows build that writes `app-update.yml` without a `publisherName` (`win.sign: false` / `null`, no certificate, `publisherName: null`) now **fails the build**, and electron-updater 7 rejects updates whose `app-update.yml` has none. Sign the build, set `win.sign.publisherName`, or set `win.verifyUpdateCodeSignature: false` (the only opt-out of the build failure; at runtime, `autoUpdater.publisherName` verifies such updates) |
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
+| [`CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true`](#csc-for-pull-request-true) | Warns; with `forceCodeSigning`, fails build | Only if a pipeline sets `CSC_FOR_PULL_REQUEST` to `1` or an empty value to sign pull-request builds: set it to `true` |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
 | [The macOS `.pkg` installer is signed with `pkg.identity`](#pkg-installer-identity) | Warns | Only if `mac.sign.identity` names the identity and `pkg.identity` is unset: set `pkg.identity` to the same name |
@@ -430,6 +432,23 @@ An existing per-machine installation keeps its folder: a per-machine update or r
 
 **Action is required only if** something expects a new per-machine installation of your arm64 app in `Program Files (x86)`, such as a deployment script: update it, or pass `/D=<folder>` to the installer.
 
+### pkg: bundle scripts are registered by exact name {#pkg-bundle-scripts}
+
+**How you'll find out:** **Warns during the build** of a `pkg` target, once, naming the files whose registration changed, with a link here.
+
+The `pkg` target passes the scripts directory (`pkg.scripts`, default `build/pkg-scripts`) to `pkgbuild --scripts`. `pkgbuild` runs the files named exactly `preinstall` and `postinstall` as the scripts of the package. A component package can also have bundle scripts, which the component property list names (`BundlePreInstallScriptPath` / `BundlePostInstallScriptPath`) and which run in addition to the package scripts.
+
+v26 registered every file whose name **contained** `preinstall` or `postinstall` as the bundle script, so:
+
+- a file named exactly `preinstall` or `postinstall` was registered both as the package script and as the bundle script, and could run twice per install;
+- a helper such as `my-postinstall-helper` ran as the bundle script, and when several names matched, whichever came last in the directory listing won.
+
+v27 registers only `preinstall.<ext>` and `postinstall.<ext>` (one extension, for example `postinstall.sh`) as bundle scripts. A file named exactly `preinstall` or `postinstall` runs once, as the package script. Every other file is copied into the package for your scripts to call. When there are two bundle scripts for one phase (`postinstall.py` and `postinstall.sh`), the last in sorted order is registered, as in v26, and the build warns.
+
+A setup whose registered bundle script is the same as in v26 (for example `postinstall` together with `postinstall.sh`) does not warn.
+
+**Action is required only if** the warning names a helper you meant to run as a script: rename it to `preinstall.<ext>` / `postinstall.<ext>`, or call it from your `preinstall` / `postinstall` script. For a file named exactly `preinstall` / `postinstall`, no action is needed unless it relied on running twice.
+
 ---
 
 ## Code signing {#code-signing}
@@ -520,6 +539,14 @@ electron-builder 26 skipped the timestamp server for signtool and osslsigncode s
 
 **Action:** unset `ELECTRON_BUILDER_OFFLINE` for release builds. Keep it only for builds that must sign without network access.
 
+### `CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true` {#csc-for-pull-request-true}
+
+**How you'll find out:** **Warns** once, with a link here, when a pull-request build that sets `CSC_FOR_PULL_REQUEST` to `1` or an empty value skips signing; with `forceCodeSigning`, the build fails with the same link.
+
+electron-builder signs and notarizes the macOS app of a pull-request build only when `CSC_FOR_PULL_REQUEST` is `true` (surrounding whitespace ignored). Any other value leaves the app unsigned: `1`, and an empty value, which a CI template that maps an unset variable into the environment exports. A pull-request build gets your signing credentials only when the pipeline asks for it by name.
+
+**Action:** set `CSC_FOR_PULL_REQUEST=true` where a pipeline sets it to `1` or an empty value to sign pull-request builds. Set it only if untrusted forks cannot open pull requests against the repository.
+
 ### `forceCodeSigning` covers notarization and update manifests, and verifies signatures {#forcecodesigning-covers-notarization-and-update-manifests}
 
 **How you'll find out:** **Fails the build** (only with `forceCodeSigning`), at build start where possible, with a link here. `migrate-schema` prints an advisory when `forceCodeSigning` is set.
@@ -552,7 +579,7 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 
 ### `mac.notarize: true` requires notarization credentials {#mac-notarize-true-requires-credentials}
 
-**How you'll find out:** **Fails the build** (only with `mac.notarize: true`), at build start on a macOS host, with a link here, and `migrate-schema` prints an advisory for it in a static config.
+**How you'll find out:** **Fails the build** (only with `mac.notarize: true`), at build start on a macOS host, with a link here, and `migrate-schema` prints an advisory for it.
 
 `mac.notarize: true` means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build or in one with `CSC_FOR_PULL_REQUEST=true`, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity or custom signer); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. electron-builder 26 treated `true` like leaving `notarize` unset, the default: it notarizes when the credentials are set and skips notarization with a warning otherwise.
 

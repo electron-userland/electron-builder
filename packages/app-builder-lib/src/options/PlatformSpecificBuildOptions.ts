@@ -289,9 +289,7 @@ You can use [file macros](https://www.electron.build/file-patterns#file-macros) 
    *   one kept by an `asar: false` copy, and any symlink leaving the app in a target that stores what symlinks point to (Windows `zip` / `7z`,
    *   the NSIS app package, AppX/MSIX, Squirrel.Windows).
    *
-   * Without these checks, a symlink planted in a dependency or a copied directory could package files from elsewhere on the build machine (SSH keys,
-   * credentials) into the artifact, which is why this is off by default.
-   *
+   * Other values:
    * - `true` allows any such symlink.
    * - A list of paths, relative to the project directory or absolute, allows a symlink only when the real path of what it points to is
    *   inside the real path of one of them (e.g. `["../shared-lib"]`). A listed path that does not exist fails the build.

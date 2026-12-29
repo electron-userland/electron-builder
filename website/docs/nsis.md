@@ -46,7 +46,7 @@ A mismatch, a `--package-file` package that does not exist or cannot be copied, 
 
 An update run (`--updated`, as electron-updater starts the installer) must pass `--package-file`: without it the installer aborts (exit code `2`), and neither looks for a package next to it nor downloads one. electron-updater passes it whenever `latest.yml` lists the web installer's `packages`, as the one electron-builder writes does, and rejects an update whose `packages` have none for the app's arch or `ia32` (`ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH`).
 
-For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). Don't set `updateManifest: false` for `nsis-web` apps: [signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size. Without them, the web installer of an older release can be served to an install that has `allowDowngrade` on (setting `autoUpdater.channel` turns it on), and it runs with whatever package the unsigned `latest.yml` lists for it (see [What a signed manifest does not cover](./features/signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
+For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). [Signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size, so don't set `updateManifest: false` for `nsis-web` apps.
 
 ## Application-running checks
 
@@ -69,7 +69,7 @@ An update runs the uninstaller embedded in the installed version, with the check
 Two options are available — [include](#include) and [script](#script). `script` allows you to provide completely different NSIS script. For most cases it is not required as you need only to customise some aspects, but still use well-tested and maintained default NSIS script. So, `include` is recommended.
 
 :::warning[Custom `script` disables built-in safeguards]
-When you provide a custom `script`, electron-builder no longer generates (and signs) the uninstaller for you and skips installer size verification. Prefer `include` unless you really need to replace the whole script.
+With a custom `script`, electron-builder does not generate (and sign) the uninstaller for you and skips installer size verification. Prefer `include` unless you really need to replace the whole script.
 :::
 
 For `nsis-web`, a custom `script` that copies installSection.nsh should insert `!insertmacro prepareWebPackage` before `uninstallOldVersion`; otherwise the package is prepared in `installApplicationFiles`, after the installed version is removed.
@@ -77,7 +77,7 @@ For `nsis-web`, a custom `script` that copies installSection.nsh should insert `
 Keep in mind — if you customize the NSIS script, you should always mention it in issue reports. And don't expect that your issue will be resolved.
 
 :::warning[v27: file-association ProgID format changed]
-NSIS installers now register each `fileAssociations` entry under a unique generated **ProgID** (`<program>.<component>`, derived from `productName` + the app GUID) instead of using the association `name`/extension verbatim, which could collide with unrelated apps. `fileAssociations` and its `name`/`ext`/`description` fields are unchanged and nothing needs migrating — **but** if your custom `include`/`script` (or external tooling) hard-codes the old ProgID (the association name or extension) to add shell verbs or registry keys, update it to the new generated value. See [v27 Breaking Changes → NSIS file-association ProgID](./migration/v27-runtime-changes.md#nsis-file-association-progid-format-changed).
+NSIS installers register each `fileAssociations` entry under a unique generated **ProgID** (`<program>.<component>`, derived from `productName` + the app GUID). `fileAssociations` and its `name`/`ext`/`description` fields need no migration — **but** a custom `include`/`script` (or external tooling) that adds shell verbs or registry keys for an association has to use that generated ProgID, not the association name or extension. See [v27 Breaking Changes → NSIS file-association ProgID](./migration/v27-runtime-changes.md#nsis-file-association-progid-format-changed).
 :::
 
 1. Add file `build/installer.nsh` (or set [include](#include) explicitly — a single path, or an array of paths that are all included in order, e.g. `"include": ["build/installer.nsh", "build/signing.nsh"]`; each path is resolved relative to the build resources directory first, then relative to the project directory).
@@ -132,8 +132,8 @@ NSIS installers now register each `fileAssociations` entry under a unique genera
 - `BUILD_RESOURCES_DIR` and `PROJECT_DIR` are defined.
 - `build` is added as `addincludedir` (i.e. you don't need to use `BUILD_RESOURCES_DIR` to `!include` sibling files from the build resources directory).
 - `build/x86-unicode` and `build/x86-ansi` are added as `addplugindir` (each one only when the directory exists, regardless of the `unicode` option).
-- File associations macro `registerFileAssociations` and `unregisterFileAssociations` are still defined.
-- All other electron-builder specific flags (e.g. `ONE_CLICK`) are still defined.
+- When `fileAssociations` is set, the file association macros are defined: `registerFileAssociations` in the installer script and `unregisterFileAssociations` in the uninstaller script. A custom `script` is compiled once, as the installer script, so it gets `registerFileAssociations` only.
+- All other electron-builder specific flags (e.g. `ONE_CLICK`) are defined.
 
 :::note[Uninstaller lifecycle — `customUnInstall` changes take effect one version later]
 The uninstaller that runs during an uninstall **or during an update** is the `Uninstall <app>.exe` that was written to disk by the **previously installed** version — not the one embedded in the installer that is currently running. So when you add or change `customUnInstall` (or anything else affecting the uninstaller), the change only becomes active after the _next_ install: version N ships the new uninstaller, and it is first executed when version N is uninstalled or updated to N+1. If your `customUnInstall` "does not fire", it is almost always because the machine still runs the old uninstaller from the previous version.
@@ -152,7 +152,7 @@ If you want to include additional resources for use during installation, such as
 !macroend
 ```
 
-Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above: Windows looks up a bare program name in the installer's directory and the current directory first.
+Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above.
 
 :::tip[Is there a way to call just when the app is installed (or uninstalled) manually and not on update?]
 Use `${isUpdated}`.
