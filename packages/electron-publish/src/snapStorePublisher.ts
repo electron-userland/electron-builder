@@ -1,4 +1,4 @@
-import { exec, Executables, loadCscLink, spawn, stripSensitiveEnvVars } from "builder-util"
+import { exec, Executables, InvalidConfigurationError, loadCscLink, spawn, stripSensitiveEnvVars } from "builder-util"
 import { SnapStoreOptions } from "builder-util-runtime"
 import * as path from "path"
 import { PublishContext, UploadTask } from "./index.js"
@@ -29,7 +29,7 @@ export class SnapStorePublisher extends Publisher {
     // snapcraft subprocess authenticates without an interactive login session.
     // Generate credentials with: snapcraft export-login -
     // https://documentation.ubuntu.com/snapcraft/stable/how-to/publishing/authenticate/
-    const credEnv = await resolveSnapCredentials(this.credentials.cscLink, this.credentials.resourcesDir)
+    const credEnv = await requireSnapStoreCredentials(this.credentials.cscLink, this.credentials.resourcesDir, "Publishing to the Snap Store")
 
     // Channel format: [<track>/]<risk>[/<branch>]  e.g. "stable", "edge", "lts/stable"
     // Multiple channels are comma-separated: "beta,edge"
@@ -91,6 +91,27 @@ export async function resolveSnapCredentials(cscLink: string | undefined, resour
     throw new Error("Resolved snap store credentials are empty")
   }
   return { SNAPCRAFT_STORE_CREDENTIALS: trimmed }
+}
+
+/**
+ * The Snap Store credentials of `snapcraft upload` and `snapcraft remote-build`: `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else
+ * `SNAPCRAFT_STORE_CREDENTIALS`. Throws `InvalidConfigurationError` naming the three when none is set, so snapcraft never falls back to
+ * the `snapcraft login` session of the machine. `action` starts the error message.
+ */
+export async function requireSnapStoreCredentials(cscLink: string | undefined, resourcesDir: string | undefined, action: string): Promise<{ SNAPCRAFT_STORE_CREDENTIALS: string }> {
+  const fromLink = (await resolveSnapCredentials(cscLink, resourcesDir)).SNAPCRAFT_STORE_CREDENTIALS
+  if (fromLink != null) {
+    return { SNAPCRAFT_STORE_CREDENTIALS: fromLink }
+  }
+  const direct = process.env.SNAPCRAFT_STORE_CREDENTIALS?.trim()
+  if (direct) {
+    return { SNAPCRAFT_STORE_CREDENTIALS: direct }
+  }
+  throw new InvalidConfigurationError(
+    `${action} requires Snap Store credentials: set snapcraft.cscLink or SNAP_CSC_LINK (the output of \`snapcraft export-login -\`, base64-encoded ` +
+      "or as a file path), or SNAPCRAFT_STORE_CREDENTIALS (that output as is). The snapcraft login session of the machine is not used. " +
+      "See https://www.electron.build/docs/migration/v27-build-changes#snap-store-credentials"
+  )
 }
 
 // Snapcraft 7 introduced SNAPCRAFT_STORE_CREDENTIALS as the standard

@@ -50,9 +50,11 @@ function setPlatform(platform: NodeJS.Platform) {
 
 beforeEach(() => {
   // CI runs pull-request builds and may carry signing or notarization credentials: start from neither
-  for (const name of [...PULL_REQUEST_ENV, ...NOTARIZATION_ENV]) {
+  for (const name of [...PULL_REQUEST_ENV, ...NOTARIZATION_ENV, "CSC_LINK", "CSC_KEYCHAIN", "CSC_NAME"]) {
     vi.stubEnv(name, undefined)
   }
+  // the app is signed unless a test turns signing off: the identity is looked up across the keychain search list
+  vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", "true")
   setPlatform("darwin")
   notarize.mockReset()
   vi.mocked(findIdentity).mockReset().mockResolvedValue(null)
@@ -201,6 +203,33 @@ describe("mac.notarize: true without forceCodeSigning", () => {
     expect(() => preflight(makeMacPackager({ notarize: true, sign: { identity: "Foo Inc (TEAM123456)" } }, false), "dmg")).toThrow("mac.notarize is true")
     expect(() => preflight(makeMacPackager({ notarize: true, sign: vi.fn() }, false), "dmg")).toThrow("mac.notarize is true")
     vi.stubEnv("CSC_NAME", "Foo Inc (TEAM123456)")
+    expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).toThrow("mac.notarize is true")
+  })
+
+  test("is not required at build start when the configuration selects no signing identity", ({ expect }) => {
+    for (const autoDiscovery of [undefined, ""]) {
+      vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", autoDiscovery)
+      // no identity, no keychain, no CSC_IDENTITY_AUTO_DISCOVERY=true: the app is not signed
+      expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).not.toThrow()
+      // a custom signer is still called
+      expect(() => preflight(makeMacPackager({ notarize: true, sign: vi.fn() }, false), "dmg")).toThrow("mac.notarize is true")
+      // the pkg installer is built, and notarized, whether the app is signed or not
+      expect(() => preflight(makeMacPackager({ notarize: true }, false), "pkg")).toThrow("mac.notarize is true")
+    }
+    vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", undefined)
+    // each source that selects an identity lookup
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: { identity: "Foo Inc (TEAM123456)" } }, false), "dmg")).toThrow("mac.notarize is true")
+    expect(() => preflight(makeMacPackager({ notarize: true, cscLink: "/certs/app.p12" }, false), "dmg")).toThrow("mac.notarize is true")
+    vi.stubEnv("CSC_NAME", "Foo Inc (TEAM123456)")
+    expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).toThrow("mac.notarize is true")
+    vi.stubEnv("CSC_NAME", undefined)
+    vi.stubEnv("CSC_LINK", "/certs/app.p12")
+    expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).toThrow("mac.notarize is true")
+    vi.stubEnv("CSC_LINK", undefined)
+    vi.stubEnv("CSC_KEYCHAIN", "/keychains/build.keychain")
+    expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).toThrow("mac.notarize is true")
+    vi.stubEnv("CSC_KEYCHAIN", undefined)
+    vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", "true")
     expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).toThrow("mac.notarize is true")
   })
 

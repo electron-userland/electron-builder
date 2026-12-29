@@ -8,7 +8,7 @@ import { Lazy } from "lazy-val"
 import { tmpdir } from "os"
 import * as path from "path"
 import { getTempName } from "temp-file"
-import { isAutoDiscoveryCodeSignIdentity, isCscForPullRequest, isTravis } from "../../util/flags.js"
+import { isCscForPullRequest, isTravis } from "../../util/flags.js"
 import { importCertificate } from "../codesign.js"
 import { forceCodeSigningError } from "../forceCodeSigning.js"
 import { cacheDirectoryOverrideAllowed } from "../../util/electronGet.js"
@@ -89,22 +89,56 @@ export function macSigningUnavailableError(subject: string, overrideHint: string
   return null
 }
 
+/**
+ * How {@link findIdentity} looks up the signing identity, from the configuration only:
+ * - `named`: the identity that the qualifier (`mac.sign.identity`, `pkg.identity`, …) or `CSC_NAME` names, in the keychain of `CSC_LINK` or
+ *   `CSC_KEYCHAIN` if set, else across the keychain search list
+ * - `keychain`: the first valid identity of the required type in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`
+ * - `searchList`: the first valid identity of the required type across the keychain search list, with `CSC_IDENTITY_AUTO_DISCOVERY=true`
+ * - `off`: no lookup, with `CSC_IDENTITY_AUTO_DISCOVERY=false`
+ * - `notConfigured`: no lookup, because the configuration names no identity or keychain and does not set `CSC_IDENTITY_AUTO_DISCOVERY=true`
+ */
+export type IdentityLookup = "named" | "keychain" | "searchList" | "off" | "notConfigured"
+
+export function resolveIdentityLookup(
+  identity: string | Nullish,
+  keychain: string | Nullish,
+  autoDiscovery: string | undefined = process.env.CSC_IDENTITY_AUTO_DISCOVERY
+): IdentityLookup {
+  if (!isEmptyOrSpaces(identity)) {
+    return "named"
+  }
+  const discovery = autoDiscovery?.trim()
+  if (discovery === "false") {
+    return "off"
+  }
+  if (!isEmptyOrSpaces(keychain)) {
+    return "keychain"
+  }
+  return discovery === "true" ? "searchList" : "notConfigured"
+}
+
+export const IDENTITY_NOT_CONFIGURED_REASON =
+  "no signing identity is configured: name one in mac.sign.identity or CSC_NAME, provide the certificate in CSC_LINK or a keychain in CSC_KEYCHAIN, " +
+  "or set CSC_IDENTITY_AUTO_DISCOVERY=true to sign with the first valid identity across your keychain search list. " +
+  "See https://www.electron.build/docs/migration/v27-build-changes#csc-identity-auto-discovery"
+
 export async function reportError(isMas: boolean, certificateTypes: CertType[], qualifier: string | Nullish, keychainFile: string | Nullish, isForceCodeSigning: boolean) {
   const logFields: Fields = {}
-  if (qualifier == null) {
-    logFields.reason = ""
-    if (isAutoDiscoveryCodeSignIdentity()) {
-      logFields.reason += `cannot find valid "${certificateTypes.join(", ")}" identity${
-        isMas ? "" : ` or custom non-Apple code signing certificate, it could cause some undefined behaviour, e.g. macOS localized description not visible`
-      }`
-    }
-    logFields.reason += ", see https://electron.build/docs/features/code-signing"
-    if (!isAutoDiscoveryCodeSignIdentity()) {
-      logFields.CSC_IDENTITY_AUTO_DISCOVERY = false
-    }
-  } else {
+  const identity = qualifier || process.env.CSC_NAME
+  const lookup = resolveIdentityLookup(identity, keychainFile)
+  if (lookup === "named") {
     logFields.reason = "Identity name is specified, but no valid identity with this name in the keychain"
-    logFields.identity = qualifier
+    logFields.identity = identity
+  } else if (lookup === "keychain" || lookup === "searchList") {
+    logFields.reason = `cannot find valid "${certificateTypes.join(", ")}" identity${
+      isMas ? "" : ` or custom non-Apple code signing certificate, it could cause some undefined behaviour, e.g. macOS localized description not visible`
+    }, see https://electron.build/docs/features/code-signing`
+  } else if (lookup === "off") {
+    logFields.reason = "no identity is named, see https://electron.build/docs/features/code-signing"
+    logFields.CSC_IDENTITY_AUTO_DISCOVERY = false
+  } else {
+    logFields.reason = IDENTITY_NOT_CONFIGURED_REASON
   }
 
   const args = ["find-identity"]
@@ -112,7 +146,8 @@ export async function reportError(isMas: boolean, certificateTypes: CertType[], 
     args.push(keychainFile)
   }
 
-  if (qualifier != null || isAutoDiscoveryCodeSignIdentity()) {
+  // only the keychains the configuration selects are listed
+  if (lookup === "named" || lookup === "keychain" || lookup === "searchList") {
     logFields.allIdentities = (await exec("/usr/bin/security", args))
       .trim()
       .split("\n")
@@ -123,6 +158,9 @@ export async function reportError(isMas: boolean, certificateTypes: CertType[], 
   const skipMessage = "skipped macOS application code signing"
   if (isMas || isForceCodeSigning) {
     throw new Error(Logger.createMessage(skipMessage, logFields, "error", it => it))
+  } else if (lookup === "notConfigured") {
+    // once per process: a build signs one app per arch and flavor
+    log.once("mac-identity-not-configured").warn(logFields, skipMessage)
   } else {
     log.warn(logFields, skipMessage)
   }
@@ -355,7 +393,8 @@ async function _findIdentity(type: CertType, qualifier?: string | null, keychain
         continue
       }
 
-      if (line.includes("Mac Developer:")) {
+      // a development identity (named "Apple Development" since Xcode 11) is never a Developer ID substitute, unless the configuration names it
+      if (line.includes("Mac Developer:") || (qualifier == null && line.includes("Apple Development:"))) {
         continue
       }
 
@@ -386,21 +425,24 @@ function parseIdentity(line: string): Identity {
   return new Identity(name, hash)
 }
 
+/**
+ * Finds the signing identity of `certType` the configuration selects (see {@link resolveIdentityLookup}), or `null` when it selects none:
+ * the keychain search list is searched only for a named identity or with `CSC_IDENTITY_AUTO_DISCOVERY=true`.
+ */
 export function findIdentity(certType: CertType, qualifier?: string | null, keychain?: string | null): Promise<Identity | null> {
-  let identity = qualifier || process.env.CSC_NAME
-  if (isEmptyOrSpaces(identity)) {
-    if (isAutoDiscoveryCodeSignIdentity()) {
-      return _findIdentity(certType, null, keychain)
-    } else {
-      return Promise.resolve(null)
-    }
-  } else {
-    identity = identity.trim()
+  const identity = qualifier || process.env.CSC_NAME
+  const lookup = resolveIdentityLookup(identity, keychain)
+  if (lookup === "named" && identity != null) {
+    const name = identity.trim()
     for (const prefix of appleCertificatePrefixes) {
-      checkPrefix(identity, prefix)
+      checkPrefix(name, prefix)
     }
-    return _findIdentity(certType, identity, keychain)
+    return _findIdentity(certType, name, keychain)
   }
+  if (lookup === "keychain" || lookup === "searchList") {
+    return _findIdentity(certType, null, keychain)
+  }
+  return Promise.resolve(null)
 }
 
 function checkPrefix(name: string, prefix: string) {

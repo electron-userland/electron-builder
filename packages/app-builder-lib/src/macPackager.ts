@@ -12,7 +12,6 @@ import {
   exists,
   getArchSuffix,
   InvalidConfigurationError,
-  isEmptyOrSpaces,
   log,
   orIfFileNotExist,
   sanitizeDirPath,
@@ -30,8 +29,17 @@ import { AppInfo } from "./appInfo.js"
 import { embedAsarIntegrityDigest, FIRST_ELECTRON_MAJOR_WITH_ASAR_INTEGRITY_DIGEST } from "./electron/mac/asarIntegrityDigest.js"
 import { assertSafeHelperName } from "./electron/mac/electronMacUtils.js"
 import { forceCodeSigningError, forceCodeSigningOverrideHint, VERIFICATION_FAILED_ERROR_CODE } from "./codeSign/forceCodeSigning.js"
-import { isAutoDiscoveryCodeSignIdentity } from "./util/flags.js"
-import { CodeSigningInfo, createKeychain, CreateKeychainOptions, Identity, isSignAllowed, macSigningUnavailableError, removeKeychain, sign } from "./codeSign/mac/macCodeSign.js"
+import {
+  CodeSigningInfo,
+  createKeychain,
+  CreateKeychainOptions,
+  Identity,
+  isSignAllowed,
+  macSigningUnavailableError,
+  removeKeychain,
+  resolveIdentityLookup,
+  sign,
+} from "./codeSign/mac/macCodeSign.js"
 import { validateStapledTicket, verifyMacCodeSignature } from "./codeSign/mac/macSignatureVerifier.js"
 import { normalizeFileNamesToNfd } from "./codeSign/mac/unicodeFileNames.js"
 import { combineSignResults, isSignResultSigned, SigningResult } from "./codeSign/signResult.js"
@@ -228,7 +236,9 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
 
   /**
    * Whether sign() skips the macOS app because of the configuration, before it would notarize it: `sign: null`, `sign.identity: null`,
-   * or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity (`sign.identity` or `CSC_NAME`) or a custom signer.
+   * or, without a custom signer, a configuration that selects no identity lookup (see resolveIdentityLookup): no identity (`sign.identity` or
+   * `CSC_NAME`), no keychain (`CSC_LINK` or `CSC_KEYCHAIN`) and no `CSC_IDENTITY_AUTO_DISCOVERY=true`, or `CSC_IDENTITY_AUTO_DISCOVERY=false`
+   * without an identity.
    */
   private isMacSigningSkippedByConfiguration(): boolean {
     const signConfig = this.platformSpecificBuildOptions.sign
@@ -243,7 +253,9 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     if (signOpts?.identity === null) {
       return true
     }
-    return isEmptyOrSpaces(signOpts?.identity ?? process.env.CSC_NAME) && !isAutoDiscoveryCodeSignIdentity()
+    // the keychain codeSigningInfo selects
+    const lookup = resolveIdentityLookup(signOpts?.identity ?? process.env.CSC_NAME, this.getCscLink() ?? (process.env.CSC_KEYCHAIN || null))
+    return lookup === "off" || lookup === "notConfigured"
   }
 
   /** Whether `pack` builds the non-MAS app: unless every target is a MAS one. No target at all is a dir build. */

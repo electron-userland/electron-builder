@@ -11,7 +11,7 @@ DEBUG=electron-builder electron-builder build
 ### macOS
 
 **"No identity found for code signing"**
-: No Developer ID certificate is installed. Run `security find-identity -v -p codesigning` to list available identities. On CI, verify `CSC_LINK` is set and contains a valid base64-encoded `.p12`.
+: No Developer ID certificate is installed, or the configuration selects none. Run `security find-identity -v -p codesigning` to list available identities. On a local machine, name the identity in `mac.sign.identity` or `CSC_NAME`, or set `CSC_IDENTITY_AUTO_DISCOVERY=true` to search your keychain search list (see [Code Signing for macOS](./features/code-signing/code-signing-mac.md)). On CI, verify `CSC_LINK` is set and contains a valid base64-encoded `.p12`.
 
 **"CSSMERR_TP_CERT_REVOKED"**
 : Your certificate was revoked by Apple. Renew it in the Apple Developer portal.

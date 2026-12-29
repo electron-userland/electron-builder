@@ -123,12 +123,13 @@ Unless `privateProject` is set, your source code is uploaded to a **public** Lau
 
 ##### Authentication
 
-Remote builds require Snapcraft Store credentials. electron-builder resolves them in this order:
+Remote builds and [Snap Store publishing](#publishing-to-the-snap-store) require Snapcraft Store credentials. electron-builder uses the first one set:
 
 1. `snapcraft.cscLink` — base64-encoded credentials or a file path in the build config.
 2. `SNAP_CSC_LINK` — environment variable, same format (CI-recommended).
-3. `SNAPCRAFT_STORE_CREDENTIALS` — plain-text macaroon, read directly by snapcraft.
-4. An active interactive `snapcraft login` session.
+3. `SNAPCRAFT_STORE_CREDENTIALS` — plain-text macaroon, passed to snapcraft as is.
+
+When none of them is set, the remote build or the upload fails with an `InvalidConfigurationError` naming the three; the `snapcraft login` session of the build machine is not used.
 
 `snapcraft remote-build` itself also needs a login to Launchpad with your Launchpad account; see Snapcraft's [Build a snap remotely](https://documentation.ubuntu.com/snapcraft/stable/how-to/crafting/build-snap-remotely/).
 
@@ -407,7 +408,7 @@ publish:
 
 3. Build and publish: `electron-builder --linux snap --publish always`
 
-`snapcraft upload` authenticates with the Snap Store credentials of [Authentication](#authentication): `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`. When none of them is set, snapcraft uses the `snapcraft login` session of the build machine. To create the credentials, see [CI Setup](#ci-setup).
+`snapcraft upload` authenticates with the Snap Store credentials of [Authentication](#authentication): `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`. When none of them is set, publishing fails with an `InvalidConfigurationError`. To create the credentials, see [CI Setup](#ci-setup).
 
 ### Channel Strategy
 

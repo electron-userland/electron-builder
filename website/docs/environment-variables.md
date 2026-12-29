@@ -146,9 +146,9 @@ Since v27, `AWS_PROFILE`, `AWS_SDK_LOAD_CONFIG`, `AWS_CONFIG_FILE` and `AWS_SHAR
 | Variable | Description |
 |---|---|
 | `SNAP_CSC_LINK` | Base64-encoded Snap Store credentials or a file path (the CI-friendly equivalent of `snapcraft.cscLink`). Used for Snap Store publishing and Launchpad remote builds. |
-| `SNAPCRAFT_STORE_CREDENTIALS` | Plain-text macaroon, read directly by `snapcraft`. |
+| `SNAPCRAFT_STORE_CREDENTIALS` | Plain-text macaroon, passed to `snapcraft` as is when neither `snapcraft.cscLink` nor `SNAP_CSC_LINK` is set. |
 
-See [Snap → Authentication](./snap.md#authentication) for the credential resolution order.
+Snap Store publishing and Launchpad remote builds require one of `snapcraft.cscLink`, `SNAP_CSC_LINK` or `SNAPCRAFT_STORE_CREDENTIALS`, and fail with an `InvalidConfigurationError` without them; the `snapcraft login` session of the build machine is not used. See [Snap → Authentication](./snap.md#authentication).
 
 ---
 
@@ -158,7 +158,7 @@ The programs electron-builder starts itself get the build's environment without 
 
 - signtool, osslsigncode and makensis get every variable except the publish credentials listed under [Publishing](#publishing).
 - Azure Trusted Signing also gets the `AZURE_*` variables.
-- `snapcraft` gets the Snap Store credentials of `snapcraft.cscLink` / `SNAP_CSC_LINK` as `SNAPCRAFT_STORE_CREDENTIALS`; without them, a remote build gets `SNAPCRAFT_STORE_CREDENTIALS` from the environment. `snapcraft upload` also gets `SNAPCRAFT_STORE_CREDENTIALS` and `SNAPCRAFT_STORE_AUTH` from the environment.
+- `snapcraft` gets the Snap Store credentials of `snapcraft.cscLink` / `SNAP_CSC_LINK` as `SNAPCRAFT_STORE_CREDENTIALS`; without them, a remote build and `snapcraft upload` get `SNAPCRAFT_STORE_CREDENTIALS` from the environment. `snapcraft upload` also gets `SNAPCRAFT_STORE_AUTH` from the environment.
 - A Yarn Berry dependency install also gets the variables that `npmAuthToken` / `npmAuthIdent` in `.yarnrc.yml` reference.
 - `dmgbuild`, and `flatpak-builder` for a manifest with `modules`, get the whole environment.
 

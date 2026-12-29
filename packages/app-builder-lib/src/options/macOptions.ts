@@ -47,7 +47,8 @@ export interface ElectronSignOptions extends Omit<OnlySignOptions, "optionsForFi
    * The signing identity (certificate name or SHA-1 hash). Applies to both app signing and DMG signing.
    * Prefer the environment variables `CSC_LINK` / `CSC_NAME` over hardcoding this value.
    *
-   * - **Not set** (default): electron-builder searches the keychain for a valid certificate.
+   * - **Not set** (default): the identity `CSC_NAME` names, else the first valid certificate in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`,
+   *   else, with `CSC_IDENTITY_AUTO_DISCOVERY=true`, across the keychain search list. With none of them set, signing is skipped.
    * - **`null`**: skip signing entirely.
    * - **`"-"`**: ad-hoc signing (requires disabling library validation — see `hardenedRuntime`).
    */
@@ -200,7 +201,8 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
    * Codesigning configuration. The signing certificate is selected via `sign.identity` (or the
    * `CSC_LINK` / `CSC_NAME` environment variables).
    *
-   * - **Not set** (default): electron-builder auto-discovers a valid certificate in the keychain. If none is found, signing is skipped.
+   * - **Not set** (default): electron-builder signs with the identity the configuration selects (`sign.identity`, `CSC_NAME`, the keychain of
+   *   `CSC_LINK` or `CSC_KEYCHAIN`, or the keychain search list with `CSC_IDENTITY_AUTO_DISCOVERY=true`). If none is found, signing is skipped.
    * - **`null`**: skip signing entirely.
    * - **`string`**: path or module ID of a file that exports a {@link CustomMacSign} function.
    * - **{@link CustomMacSign}**: inline custom signing function (JS/TS config only).

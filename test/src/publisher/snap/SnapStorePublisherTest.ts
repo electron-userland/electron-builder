@@ -1,4 +1,4 @@
-import { exec, Executables, spawn } from "builder-util"
+import { exec, Executables, InvalidConfigurationError, spawn } from "builder-util"
 import { CancellationToken } from "builder-util-runtime"
 import { SnapStoreOptions } from "builder-util-runtime/internal"
 import { PublishContext, UploadTask } from "electron-publish"
@@ -32,9 +32,13 @@ beforeEach(() => {
   // Default: snapcraft is installed at a valid version
   vi.mocked(exec).mockResolvedValue("snapcraft, version 8.4.0\n")
   vi.mocked(spawn).mockResolvedValue(undefined)
+  // publishing requires store credentials; tests about other behavior get them from SNAPCRAFT_STORE_CREDENTIALS
+  vi.stubEnv("SNAP_CSC_LINK", undefined)
+  vi.stubEnv("SNAPCRAFT_STORE_CREDENTIALS", "default-test-credentials")
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
@@ -219,15 +223,50 @@ describe("SnapStorePublisher", { concurrent: false }, () => {
     const CREDS = "snapcraft-login-token-content"
     const BASE64 = Buffer.from(CREDS).toString("base64")
 
-    test("no cscLink and no SNAP_CSC_LINK → no store credentials", async ({ expect }) => {
+    test("no cscLink, SNAP_CSC_LINK or SNAPCRAFT_STORE_CREDENTIALS → InvalidConfigurationError naming the three, snapcraft not started", async ({ expect }) => {
       vi.stubEnv("SNAPCRAFT_STORE_CREDENTIALS", undefined)
-      try {
-        await makePublisher().upload(makeTask())
-      } finally {
-        vi.unstubAllEnvs()
-      }
+      const error = await makePublisher()
+        .upload(makeTask())
+        .then(
+          () => null,
+          (e: unknown) => e
+        )
+      expect(error).toBeInstanceOf(InvalidConfigurationError)
+      const message = (error as Error).message
+      expect(message).toContain("snapcraft.cscLink")
+      expect(message).toContain("SNAP_CSC_LINK")
+      expect(message).toContain("SNAPCRAFT_STORE_CREDENTIALS")
+      expect(message).toContain("https://www.electron.build/docs/migration/v27-build-changes#snap-store-credentials")
+      expect(vi.mocked(spawn)).not.toHaveBeenCalled()
+    })
+
+    test("empty or whitespace-only credential sources count as not set", async ({ expect }) => {
+      vi.stubEnv("SNAP_CSC_LINK", "  ")
+      vi.stubEnv("SNAPCRAFT_STORE_CREDENTIALS", " \n ")
+      await expect(makePublisher(undefined, "").upload(makeTask())).rejects.toBeInstanceOf(InvalidConfigurationError)
+      expect(vi.mocked(spawn)).not.toHaveBeenCalled()
+    })
+
+    test("cscLink alone is enough", async ({ expect }) => {
+      vi.stubEnv("SNAPCRAFT_STORE_CREDENTIALS", undefined)
+      await makePublisher(undefined, BASE64).upload(makeTask())
       const spawnEnv = vi.mocked(spawn).mock.calls[0][2] as any
-      expect(spawnEnv.env).not.toHaveProperty("SNAPCRAFT_STORE_CREDENTIALS")
+      expect(spawnEnv.env.SNAPCRAFT_STORE_CREDENTIALS).toBe(CREDS)
+    })
+
+    test("SNAP_CSC_LINK alone is enough", async ({ expect }) => {
+      vi.stubEnv("SNAPCRAFT_STORE_CREDENTIALS", undefined)
+      vi.stubEnv("SNAP_CSC_LINK", BASE64)
+      await makePublisher().upload(makeTask())
+      const spawnEnv = vi.mocked(spawn).mock.calls[0][2] as any
+      expect(spawnEnv.env.SNAPCRAFT_STORE_CREDENTIALS).toBe(CREDS)
+    })
+
+    test("SNAPCRAFT_STORE_CREDENTIALS alone is enough, passed trimmed", async ({ expect }) => {
+      vi.stubEnv("SNAPCRAFT_STORE_CREDENTIALS", ` ${CREDS}\n`)
+      await makePublisher().upload(makeTask())
+      const spawnEnv = vi.mocked(spawn).mock.calls[0][2] as any
+      expect(spawnEnv.env.SNAPCRAFT_STORE_CREDENTIALS).toBe(CREDS)
     })
 
     test("snapcraft gets the store credentials but no other secret of the publish environment", async ({ expect }) => {

@@ -1,6 +1,6 @@
-import { Arch, exec, Executables, InvalidConfigurationError, isEmptyOrSpaces, log, spawn, stripSensitiveEnvVars } from "builder-util"
+import { Arch, exec, Executables, InvalidConfigurationError, log, spawn, stripSensitiveEnvVars } from "builder-util"
 import { randomUUID } from "crypto"
-import { resolveSnapCredentials } from "electron-publish"
+import { requireSnapStoreCredentials, resolveSnapCredentials } from "electron-publish"
 
 import * as path from "path"
 import { LinuxPackager } from "../../../linuxPackager.js"
@@ -256,16 +256,11 @@ export async function buildSnap(options: BuildSnapOptions): Promise<string[]> {
 
   await ensureSnapcraftInstalled(snapcraft)
 
-  // Inject credentials for all build modes from snapcraft.cscLink / SNAP_CSC_LINK.
-  const credEnv = await resolveSnapCredentials(cscLink, options.packager.buildResourcesDir)
+  // Inject credentials for all build modes from snapcraft.cscLink / SNAP_CSC_LINK. A remote build requires them
+  // (or SNAPCRAFT_STORE_CREDENTIALS) and throws without them, never using the snapcraft login session of the machine.
+  const resourcesDir = options.packager.buildResourcesDir
+  const credEnv = remoteBuild?.enabled ? await requireSnapStoreCredentials(cscLink, resourcesDir, "A snap remote-build") : await resolveSnapCredentials(cscLink, resourcesDir)
   deepAssign(isolatedEnv, credEnv)
-
-  if (remoteBuild?.enabled) {
-    // Remote-build auth does additional checks (interactive session, throws on missing creds)
-    // and overrides any credential already set above.
-    const authEnv = await ensureRemoteBuildAuthentication(snapcraft, cscLink, options.packager.buildResourcesDir)
-    deepAssign(isolatedEnv, authEnv)
-  }
 
   const projectAppDir = path.join(stageDir, "app")
   if (!(await pathExists(projectAppDir))) {
@@ -327,50 +322,6 @@ async function ensureSnapcraftInstalled(snapcraft: string): Promise<void> {
 
     throw new InvalidConfigurationError("snapcraft not found - please install snapcraft to continue")
   }
-}
-
-/**
- * Resolves Snapcraft Store authentication for remote builds and returns the credential
- * env entries to inject. Returns an empty map when snapcraft can authenticate itself
- * (interactive session). Throws when no credential source is found.
- */
-async function ensureRemoteBuildAuthentication(snapcraft: string, cscLink: string | undefined, resourcesDir: string | undefined): Promise<Record<string, string>> {
-  log.debug(null, "resolving remote build authentication...")
-
-  // 1. snapcraft.cscLink / SNAP_CSC_LINK — config-level or env credential (base64 or file path).
-  // resolveSnapCredentials already ran for all build modes; re-run here so remote-build
-  // gets the same result and the interactive-session fallback is only reached when neither is set.
-  const credEnv = await resolveSnapCredentials(cscLink, resourcesDir)
-  if (Object.keys(credEnv).length > 0) {
-    return credEnv
-  }
-
-  // 2. SNAPCRAFT_STORE_CREDENTIALS env var — directly provide the credentials string (not base64-encoded).
-  const SNAPCRAFT_STORE_CREDENTIALS = process.env.SNAPCRAFT_STORE_CREDENTIALS?.trim()
-  if (!isEmptyOrSpaces(SNAPCRAFT_STORE_CREDENTIALS)) {
-    log.debug(null, "using SNAPCRAFT_STORE_CREDENTIALS from environment, verbatim")
-    return { SNAPCRAFT_STORE_CREDENTIALS }
-  }
-
-  // 3. Interactive snapcraft session.
-  try {
-    const stdout = await exec(snapcraft, ["whoami"])
-    if (stdout.includes("email:")) {
-      log.debug({ account: stdout.trim() }, "already authenticated with snapcraft")
-      return {}
-    }
-  } catch {
-    // Not logged in, fall through to error.
-  }
-
-  throw new InvalidConfigurationError(
-    "Snapcraft authentication required for remote build.\n" +
-      "Authenticate with one of any:\n" +
-      "  1. Set SNAP_CSC_LINK\n" +
-      "  2. Set snapcraft.cscLink in your build config\n" +
-      "  3. Run: snapcraft login\n" +
-      "  4. Set SNAPCRAFT_STORE_CREDENTIALS environment variable directly"
-  )
 }
 
 interface ExecuteSnapcraftOptions {

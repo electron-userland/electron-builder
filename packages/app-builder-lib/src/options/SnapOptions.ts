@@ -247,12 +247,13 @@ export interface SnapOptionsLegacy extends CommonLinuxOptions, TargetSpecificOpt
  * Alternatively, the top-level `arch` option (e.g. `arch: ["x64", "arm64"]`) spawns a separate
  * remote-build job per architecture — do not combine that with a `buildFor` array (mutually exclusive).
  *
- * Authentication is resolved in this order:
+ * Authentication uses the first credential set, and fails with an `InvalidConfigurationError` when none is:
  * 1. `cscLink` config field — base64-encoded credentials or a file path
  * 2. `SNAP_CSC_LINK` environment variable — same format as `cscLink`
  *    (CI-recommended; follows the same pattern as `WIN_CSC_LINK` for Windows code signing)
- * 3. `SNAPCRAFT_STORE_CREDENTIALS` environment variable (read directly by snapcraft)
- * 4. An active interactive `snapcraft login` session
+ * 3. `SNAPCRAFT_STORE_CREDENTIALS` environment variable (passed to snapcraft as is)
+ *
+ * The `snapcraft login` session of the build machine is not used.
  *
  * **CI setup** (set once as a CI secret):
  * ```sh
