@@ -86,16 +86,16 @@ export class GitlabPublisher extends HttpPublisher {
   }
 
   private async getExistingRelease(): Promise<GitlabReleaseInfo | null> {
-    const url = this.buildProjectUrl("/releases")
-    const releases = await this.gitlabRequest<GitlabReleaseInfo[]>(url)
-
-    for (const release of releases) {
-      if (release.tag_name === this.tag) {
-        return release
+    // by tag name: the release list is paginated, so an older release is not on its first page
+    const url = this.buildProjectUrl(`/releases/${encodeURIComponent(this.tag)}`)
+    try {
+      return await this.gitlabRequest<GitlabReleaseInfo>(url)
+    } catch (e: any) {
+      if (e instanceof HttpError && e.statusCode === 404) {
+        return null
       }
+      throw e
     }
-
-    return null
   }
 
   private async getDefaultBranch(): Promise<string> {

@@ -1,4 +1,5 @@
-import { CancellationToken } from "builder-util-runtime"
+import { CancellationToken, HttpError } from "builder-util-runtime"
+import { httpExecutor } from "builder-util"
 import { GitlabPublisher, PublishContext } from "electron-publish"
 import { beforeEach, describe, test, vi } from "vitest"
 import { GitlabTestFixtures } from "./GitlabTestFixtures.js"
@@ -204,6 +205,51 @@ describe("GitLab Publisher - Unit Tests", () => {
       const publisher = new GitlabPublisher(publishContext, GitlabTestFixtures.createOptions(), GitlabTestFixtures.VERSIONS.valid)
 
       expect(publisher.providerName).toBe("gitlab")
+    })
+  })
+
+  describe("Existing Release Lookup", () => {
+    // `GET /releases` returns the 20 newest releases; `GET /releases/:tag_name` returns one, or 404
+    function serveReleases(tags: string[]) {
+      vi.mocked(httpExecutor.request).mockImplementation((options: any) => {
+        if (options.method === "POST") {
+          return Promise.reject(new Error("Release already exists"))
+        }
+        const [, resource, tag] = /\/projects\/[^/]+(\/releases(?:\/([^/]+))?)?$/.exec(options.path)!
+        if (resource == null) {
+          return Promise.resolve(JSON.stringify({ default_branch: "main" }))
+        }
+        if (tag == null) {
+          return Promise.resolve(JSON.stringify(tags.slice(0, 20).map(tag_name => ({ tag_name }))))
+        }
+        const found = tags.find(it => it === decodeURIComponent(tag))
+        return found == null ? Promise.reject(new HttpError(404)) : Promise.resolve(JSON.stringify({ tag_name: found }))
+      })
+    }
+
+    const newerTags = Array.from({ length: 30 }, (_, i) => `v2.0.${30 - i}`)
+    const createPublisher = (version: string) => new GitlabPublisher(publishContext, GitlabTestFixtures.createOptions({ token: "secret" }), version)
+    const requests = () => vi.mocked(httpExecutor.request).mock.calls.map(([options]: any[]) => options)
+
+    test("should reuse a release older than the 20 newest ones", async ({ expect }) => {
+      serveReleases([...newerTags, "v1.0.0+build.1"])
+
+      await expect(createPublisher("1.0.0+build.1")._release.value).resolves.toEqual({ tag_name: "v1.0.0+build.1" })
+      expect(requests().map(it => it.path)).toEqual([`/api/v4/projects/${GitlabTestFixtures.PROJECTS.valid}/releases/v1.0.0%2Bbuild.1`])
+    })
+
+    test("should create the release when the tag has none", async ({ expect }) => {
+      serveReleases(newerTags)
+
+      await expect(createPublisher("1.0.0")._release.value).rejects.toThrow("Release already exists")
+      expect(requests().filter(it => it.method === "POST")).toHaveLength(1)
+    })
+
+    test("should not create a release when the lookup fails", async ({ expect }) => {
+      vi.mocked(httpExecutor.request).mockRejectedValue(new HttpError(403))
+
+      await expect(createPublisher("1.0.0")._release.value).rejects.toThrow("Forbidden")
+      expect(requests().filter(it => it.method === "POST")).toHaveLength(0)
     })
   })
 })
