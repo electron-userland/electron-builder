@@ -83,7 +83,7 @@ export function parseXml(data: string): XElement {
 
   parser.onopentag = saxElement => {
     const element = new XElement(saxElement.name)
-    element.attributes = saxElement.attributes as Record<string, string>
+    element.attributes = saxElement.attributes
 
     if (rootElement === null) {
       rootElement = element
@@ -117,7 +117,10 @@ export function parseXml(data: string): XElement {
     throw err
   }
 
-  parser.write(data).close()
+  // Keep reporting our missing-root error for empty documents, which sax rejects on close.
+  if (data.trim() !== "") {
+    parser.write(data).close()
+  }
   if (rootElement == null) {
     throw newError("No root element", "ERR_XML_MISSED_ELEMENT")
   }
