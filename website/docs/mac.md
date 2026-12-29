@@ -79,7 +79,7 @@ While cross-compilation is possible, the most reliable approach is to build `arm
 macOS apps must be signed to avoid Gatekeeper warnings. See [Code Signing](features/code-signing/code-signing.md) for full setup.
 
 :::note[v27: signing options moved under mac.sign]
-In v27 every macOS signing option (`identity`, `entitlements`, `hardenedRuntime`, `type`, `provisioningProfile`, `binaries`, `requirements`, `timestamp`, …) lives inside a single `mac.sign` object (`sign.identity`, `sign.hardenedRuntime`, …); `signIgnore` is now `sign.ignore`. `electron-builder migrate-schema` rewrites the old flat keys automatically. The same structure applies to `mas` and `masDev`. See [v27 Breaking Changes → macOS signing](./migration/v27-config-changes.md#macos-signing-macsign).
+In v27 every macOS signing option (`identity`, `entitlements`, `hardenedRuntime`, `type`, `provisioningProfile`, `binaries`, `requirements`, `timestamp`, …) lives inside a single `mac.sign` object (`sign.identity`, `sign.hardenedRuntime`, …), and `signIgnore` becomes `sign.ignore`. `electron-builder migrate-schema` rewrites flat signing keys such as `mac.identity` automatically. The same structure applies to `mas` and `masDev`. See [v27 Breaking Changes → macOS signing](./migration/v27-config-changes.md#macos-signing-macsign).
 :::
 
 ### Certificate Identity
@@ -89,7 +89,7 @@ Use `mac.sign.identity` to specify the signing certificate by name:
 ```yaml
 mac:
   sign:
-    identity: "Developer ID Application: My Company (TEAM1234AB)"
+    identity: "My Company (TEAM1234AB)"
 ```
 
 Or use environment variables — the recommended approach for CI:
@@ -122,8 +122,8 @@ If you disable code signing, you should also disable Hardened Runtime (`mac.sign
 
 Nested binaries do **not** inherit the app's entitlements. They are handed to [`@electron/osx-sign`](https://github.com/electron/osx-sign), which picks a per-file default modelled on Chromium's own entitlements: the looser exceptions go only to the plugin helper that actually needs them, and every other nested file (frameworks, `.node` modules, executables in `app.asar.unpacked`) receives `default.darwin.plist` — `allow-jit` plus `com.apple.security.device.{audio-input,bluetooth,camera,print,usb}` and `com.apple.security.personal-information.{location,photos-library}`. Outside the plugin helper, none of these defaults grant `disable-library-validation` or `allow-unsigned-executable-memory`.
 
-:::warning[Changed in v27]
-Earlier versions applied a single entitlements file to the app **and** every nested binary, granting `com.apple.security.cs.allow-unsigned-executable-memory` and `com.apple.security.cs.disable-library-validation` to every process. Modern Electron does not need either in the main process, and both materially weaken the Hardened Runtime, so they are no longer granted by default. If your app depends on them, add them to your own `build/entitlements.mac.plist` (and `build/entitlements.mac.inherit.plist` for nested binaries) — see [Loading third-party or unsigned binaries](#loading-third-party-or-unsigned-binaries) below.
+:::note[Adding the looser entitlements]
+Outside the plugin helper and ad-hoc builds, the defaults grant neither `com.apple.security.cs.allow-unsigned-executable-memory` nor `com.apple.security.cs.disable-library-validation`; modern Electron needs neither in the main process. If your app depends on them, add them to your own `build/entitlements.mac.plist` (and `build/entitlements.mac.inherit.plist` for nested binaries) — see [Loading third-party or unsigned binaries](#loading-third-party-or-unsigned-binaries) below and [macOS default entitlements](./migration/v27-runtime-changes.md#macos-default-entitlements-tightened).
 :::
 
 ### Supplying your own entitlements

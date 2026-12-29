@@ -41,9 +41,9 @@ Tools like [flatpak-node-generator](https://github.com/flatpak/flatpak-builder-t
 
 ### Offline checksum validation: seed `SHASUMS256.txt-<version>`
 
-Historically, a fully seeded cache was **not** enough: @electron/get validates every artifact — even cache hits — against `SHASUMS256.txt`, and it always re-downloads that file (its internal fetch hardcodes `cacheMode: Bypass`). In an air-gapped environment the build died with a DNS/network error (e.g. `getaddrinfo EAI_AGAIN github.com`) despite a perfect cache.
+A fully seeded cache alone is **not** enough: @electron/get validates every artifact — even cache hits — against `SHASUMS256.txt`, and it always re-downloads that file (its internal fetch hardcodes `cacheMode: Bypass`). In an air-gapped environment that download fails with a DNS/network error (e.g. `getaddrinfo EAI_AGAIN github.com`) despite a perfect cache.
 
-electron-builder now looks for a locally seeded SHASUMS file **flat at the cache root** and, when found, passes its contents to @electron/get as inline checksums — so validation stays enabled but runs fully offline:
+electron-builder therefore looks for a locally seeded SHASUMS file **flat at the cache root** and, when found, passes its contents to @electron/get as inline checksums — so validation stays enabled but runs fully offline:
 
 ```
 <cacheRoot>/SHASUMS256.txt-<version>   # preferred; the layout flatpak-node-generator already produces
