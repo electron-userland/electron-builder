@@ -12,7 +12,7 @@ Hooks fire in this order during every build. Pick the hook that runs at the righ
 | `beforePack` | Before files are copied into the app bundle | Inject generated files, modify source before pack |
 | `afterExtract` | After Electron binary is extracted | Modify the Electron binary or its resources |
 | `afterPack` | After files are packaged, **before signing** | Modify app bundle structure, add unpacked files |
-| `afterSign` | After signing, **before distributable is created** | Custom post-sign steps, extra notarization workflows |
+| `afterSign` | After signing, **before distributable is created**, only when something was signed | Custom post-sign steps, extra notarization workflows |
 | `artifactBuildStarted` | When each installer/image starts building | Per-artifact logging or tracking |
 | `artifactBuildCompleted` | When each installer/image finishes | Checksum capture, per-artifact upload |
 | `afterAllArtifactBuild` | After **all** artifacts are done | Upload debug symbols, generate changelogs, return extra publish paths |
@@ -126,7 +126,7 @@ afterPack: async (context) => {
 
 ### `afterSign`
 
-Runs after the app is signed but before the distributable (DMG, NSIS installer, etc.) is created. Commonly used for macOS notarization in custom workflows.
+Runs after the app is signed but before the distributable (DMG, NSIS installer, etc.) is created, only when something was signed: a build that signs nothing skips it with a warning, so put steps that must also run in unsigned builds in `afterPack`. Commonly used for macOS notarization in custom workflows.
 
 ```js
 afterSign: async (context) => {

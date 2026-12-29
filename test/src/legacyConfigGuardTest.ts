@@ -86,14 +86,40 @@ describe("checkLegacyConfiguration — aggregation", () => {
       asarUnpack: ["**/*.node"],
       mac: { identity: "Developer ID Application: Acme (TEAM)", hardenedRuntime: true, mergeASARs: true },
     })
-    expect(message).toContain("6 options that were removed")
+    expect(message).toContain("6 options that electron-builder 27 does not accept")
     for (const key of ["electronCompile", "nativeRebuilder", "asarUnpack", "mac.identity", "mac.hardenedRuntime", "mac.mergeASARs"]) {
       expect(message).toContain(key)
     }
   })
 
   test("a single legacy key uses the singular header", () => {
-    expect(expectRejected({ electronCompile: true })).toContain("an option that was removed")
+    expect(expectRejected({ electronCompile: true })).toContain("an option that electron-builder 27 does not accept")
+  })
+
+  test("options electron-builder 26 rejected as well are listed under the same header, in lines that name no release", () => {
+    const message = expectRejected({ appImage: { systemIntegration: "ask" }, devMetadata: {} })
+    expect(message).toMatch(/^Your configuration uses 2 options that electron-builder 27 does not accept:\n/)
+    expect(message).toContain("• `appImage.systemIntegration` was removed.\n")
+    expect(message).toContain("• `devMetadata` was removed.\n")
+  })
+
+  // the documented v26 form is root-level, next to the platform-level ones
+  test("a root-level disableDefaultIgnoredFiles is reported with the other legacy keys and its section link", () => {
+    const message = expectRejected({ disableDefaultIgnoredFiles: true, electronCompile: true })
+    expect(message).toContain("2 options that electron-builder 27 does not accept")
+    expect(message).toContain("• `disableDefaultIgnoredFiles` was removed in electron-builder v27.")
+    expect(message).toContain("https://www.electron.build/docs/migration/v27-config-changes#disabledefaultignoredfiles")
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, { disableDefaultIgnoredFiles: true })).toThrow("disableDefaultIgnoredFiles")
+  })
+
+  // the guard checks the configuration merged with the files it extends, while migrate-schema rewrites one file
+  test("names the files the configuration extends, other than the react-cra preset, and migrate-schema's --config", () => {
+    const message = expectRejected({ extends: ["./base.yml", "react-cra", "./shared.json"], mac: { identity: "x" } })
+    expect(message).toContain(
+      "This configuration extends ./base.yml, ./shared.json: `electron-builder migrate-schema` rewrites one config file, so run it with `--config <file>` for each of these files that sets one of the options above."
+    )
+    expect(expectRejected({ extends: "react-cra", mac: { identity: "x" } })).not.toContain("This configuration extends")
   })
 })
 
@@ -144,6 +170,19 @@ describe("checkLegacyConfiguration — structural checks", () => {
     expect(message).toContain("snapcraft.core22")
   })
 
+  // snapcraft.custom (SnapOptionsCustom) takes only yaml, so a base: custom snap has no sub-key for these options
+  test("snapcraft with base: custom and flat v26 sub-keys says that snapcraft.custom takes only yaml", () => {
+    const config = { snapcraft: { base: "custom", confinement: "strict", stagePackages: ["libfoo"] } }
+    const message = expectRejected(config)
+    expect(message).toContain('`snapcraft` sets [confinement, stagePackages] directly, which a `base: "custom"` snap does not take.')
+    expect(message).toContain(
+      "`snapcraft.custom` takes only `yaml`: the path of a snapcraft.yaml, relative to the build resources directory, or the snapcraft.yaml content as an object"
+    )
+    expect(message).not.toContain("Move them under")
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).toThrow()
+  })
+
   test("github vPrefixedTagName is reported, gitlab is not", () => {
     const message = expectRejected({ publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } })
     expect(message).toContain('tagNamePrefix: ""')
@@ -160,6 +199,32 @@ describe("checkLegacyConfiguration — structural checks", () => {
       })
     ).toContain("tagNamePrefix")
     expect(expectRejected({ win: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } })).toContain("win.publish.vPrefixedTagName")
+  })
+
+  test("next to a non-empty tagNamePrefix, which wins over vPrefixedTagName, vPrefixedTagName is to be removed, not replaced", () => {
+    const message = expectRejected({ publish: { provider: "github", owner: "o", repo: "r", tagNamePrefix: "release-", vPrefixedTagName: false } })
+    expect(message).toContain('Remove it: the entry\'s `tagNamePrefix: "release-"` sets the tag prefix.')
+    expect(message).not.toContain('Use `tagNamePrefix: ""`')
+    // an empty tagNamePrefix does not win, so vPrefixedTagName: false still maps to ""
+    expect(expectRejected({ publish: { provider: "github", owner: "o", repo: "r", tagNamePrefix: "", vPrefixedTagName: false } })).toContain('Use `tagNamePrefix: ""` instead')
+  })
+
+  test.each([
+    ["nsis.publish", { nsis: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } }],
+    ["snapcraft.publish", { snapcraft: { base: "core22", publish: [{ provider: "github", owner: "o", repo: "r", vPrefixedTagName: true }] } }],
+    ["snapcraft.core22.publish", { snapcraft: { base: "core22", core22: { publish: { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false } } } }],
+  ])("vPrefixedTagName is found in %s, which scheme.json on its own rejects too", (label, config) => {
+    expect(expectRejected(config)).toContain(`\`${label}.vPrefixedTagName\` was removed from the GitHub publish options in v27.`)
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).toThrow()
+  })
+
+  test("a publish key that the schema accepts with any content (extraMetadata, a custom provider's entry) is not checked", () => {
+    const entry = { provider: "github", owner: "o", repo: "r", vPrefixedTagName: false }
+    const config = { extraMetadata: { publish: entry }, publish: { provider: "custom", publish: entry } }
+    expect(() => checkLegacyConfiguration(config as any)).not.toThrow()
+    const scheme = JSON.parse(readFileSync(path.join(import.meta.dirname, "../../packages/app-builder-lib/scheme.json"), "utf8"))
+    expect(() => validateSchema(scheme, config)).not.toThrow()
   })
 })
 
@@ -345,13 +410,13 @@ describe("checkLegacyConfiguration — extraMetadata.build / extraMetadata.direc
     const message = expectRejected({ extraMetadata: { build: {}, directories: {} } })
     expect(message).toContain("`extraMetadata.build`")
     expect(message).toContain("`extraMetadata.directories`")
-    expect(message).not.toContain("removed in electron-builder v27")
+    expect(message).not.toContain("Your configuration uses")
     expect(message).not.toContain("Full list of breaking changes")
   })
 
-  test("with a removed v27 option too, the extraMetadata key is reported after, and outside, the removed-in-v27 list", () => {
+  test("with an option electron-builder 27 does not accept too, the extraMetadata key is reported after, and outside, the list of those options", () => {
     const message = expectRejected({ nsis: { customNsisBinary: {} }, extraMetadata: { build: {} } })
-    expect(message).toMatch(/^Your configuration uses an option that was removed in electron-builder v27:\n/)
+    expect(message).toMatch(/^Your configuration uses an option that electron-builder 27 does not accept:\n/)
     const [removedList, extraMetadataEntry] = message.split(/\n\n(?=`extraMetadata\.build`)/)
     expect(removedList).toContain("customNsisBinary")
     expect(removedList).toContain("Full list of breaking changes")

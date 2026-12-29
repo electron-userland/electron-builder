@@ -1,6 +1,6 @@
 import type { SignOptions } from "@electron/osx-sign"
 import { sign as _sign } from "@electron/osx-sign"
-import { copyFile, exec, Executables, Fields, InvalidConfigurationError, isEmptyOrSpaces, isPullRequest, log, Logger, retry, TmpDir, unlinkIfExists } from "builder-util"
+import { copyFile, exec, Executables, Fields, InvalidConfigurationError, isEmptyOrSpaces, isEnvTrue, isPullRequest, log, Logger, retry, TmpDir, unlinkIfExists } from "builder-util"
 import { Nullish } from "builder-util-runtime"
 import { createHash, randomBytes } from "crypto"
 import { rename } from "fs/promises"
@@ -12,6 +12,7 @@ import { isAutoDiscoveryCodeSignIdentity, isCscForPullRequest, isTravis } from "
 import { importCertificate } from "../codesign.js"
 import { forceCodeSigningError } from "../forceCodeSigning.js"
 import { cacheDirectoryOverrideAllowed } from "../../util/electronGet.js"
+import { BUILD_CHANGES_URL } from "../../util/config/legacyOptions.js"
 
 export const appleCertificatePrefixes = ["Developer ID Application:", "Developer ID Installer:", "3rd Party Mac Developer Application:", "3rd Party Mac Developer Installer:"]
 
@@ -28,6 +29,8 @@ export interface CodeSigningInfo {
   keychainFile?: string | null
 }
 
+const cscForPullRequestRule = `Only CSC_FOR_PULL_REQUEST=true signs a pull-request build: any other value, an empty one included, does not (${BUILD_CHANGES_URL}#csc-for-pull-request-true).`
+
 export function isSignAllowed(isPrintWarn = true): boolean {
   if (process.platform !== "darwin") {
     if (isPrintWarn) {
@@ -38,18 +41,23 @@ export function isSignAllowed(isPrintWarn = true): boolean {
 
   if (isPullRequest()) {
     const buildForPrWarning =
-      "There are serious security concerns with CSC_FOR_PULL_REQUEST=true (see the  CircleCI documentation (https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests) for details)" +
-      "\nIf you have SSH keys, sensitive env vars or AWS credentials stored in your project settings and untrusted forks can make pull requests against your repo, then this option isn't for you."
+      "CSC_FOR_PULL_REQUEST=true gives pull-request builds your signing credentials: set it only if untrusted forks cannot open pull requests against the repository " +
+      "(https://circleci.com/docs/guides/integration/oss/#pass-secrets-to-builds-from-forked-pull-requests)"
 
     if (isCscForPullRequest()) {
       if (isPrintWarn) {
         log.warn(buildForPrWarning)
       }
     } else {
+      // a value isEnvTrue counts as on ("" or "1") is ignored here; "false" is a deliberate off and needs no notice.
+      // Also for silent callers (a prepackaged app's DMG is signed only through signDmg), and once per process: a build can sign more than one app
+      if (isEnvTrue(process.env.CSC_FOR_PULL_REQUEST)) {
+        log.once("ignored-csc-for-pull-request").warn(cscForPullRequestRule)
+      }
       if (isPrintWarn) {
         // https://github.com/electron-userland/electron-builder/issues/1524
         log.warn(
-          "Current build is a part of pull request, code signing will be skipped." + "\nSet env CSC_FOR_PULL_REQUEST to true to force code signing." + `\n${buildForPrWarning}`
+          "Current build is a part of pull request, code signing will be skipped." + "\nSet CSC_FOR_PULL_REQUEST=true to sign pull-request builds." + `\n${buildForPrWarning}`
         )
       }
       return false
@@ -75,7 +83,7 @@ export function macSigningUnavailableError(subject: string, overrideHint: string
     return forceCodeSigningError(
       `forceCodeSigning is enabled, but this is a pull-request build (GITHUB_BASE_REF, TRAVIS_PULL_REQUEST, CIRCLE_PULL_REQUEST, BITRISE_PULL_REQUEST or APPVEYOR_PULL_REQUEST_NUMBER is set), ` +
         `where electron-builder does not sign ${subject}. Set CSC_FOR_PULL_REQUEST=true to sign pull-request builds (only if untrusted forks cannot open pull requests, since the build gets your signing credentials), ` +
-        `or pass ${overrideHint} for pull-request builds.`
+        `or pass ${overrideHint} for pull-request builds. ${cscForPullRequestRule}`
     )
   }
   return null

@@ -96,7 +96,7 @@ describe("differential download on hosts with limited range support", { concurre
         if (behaviour === "multi-200") {
           sendFull()
         } else if (behaviour === "multi-long-content-type") {
-          // a long whitespace run without a boundary, within the 16 KB response-header limit of Node's client
+          // a long Content-Type that names no boundary, within the 16 KB response-header limit of Node's client
           res.writeHead(206, { "Content-Type": `multipart/x${" ".repeat(12_000)}x` })
           res.end()
         } else {
