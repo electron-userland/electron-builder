@@ -221,8 +221,8 @@ importers:
         specifier: ~7.8.6
         version: 7.8.6
       tar:
-        specifier: ^8.0.2
-        version: 8.0.2
+        specifier: ^8.1.9
+        version: 8.1.9
       temp-file:
         specifier: ^3.4.0
         version: 3.4.0
@@ -669,7 +669,7 @@ importers:
         version: 7.7.2
       tar:
         specifier: ^8.0.0
-        version: 8.0.2
+        version: 8.1.9
       temp-file:
         specifier: ^3.4.0
         version: 3.4.0
@@ -8479,8 +8479,8 @@ packages:
     resolution: {integrity: sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==}
     engines: {node: '>=18'}
 
-  tar@8.0.2:
-    resolution: {integrity: sha512-1keL/dBVXwzliTinVjILeV/qZ2K3NNVFpg4JM1h3REOUJFamSLZmzVbCJXS6mF91//NwSaCbQ0gqmNwzE+ExCA==}
+  tar@8.1.9:
+    resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
     engines: {node: '>=22'}
 
   temp-file@3.4.0:
@@ -18940,7 +18940,7 @@ snapshots:
       minizlib: 3.1.0
       yallist: 5.0.0
 
-  tar@8.0.2: {}
+  tar@8.1.9: {}
 
   temp-file@3.4.0:
     dependencies:
