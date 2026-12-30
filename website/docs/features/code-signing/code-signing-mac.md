@@ -8,9 +8,9 @@ electron-builder selects the signing identity from the configuration only:
 - **A keychain** (`CSC_LINK`, or `CSC_KEYCHAIN`) without a named identity: electron-builder signs with the first valid identity of the required type in that keychain.
 - **`CSC_IDENTITY_AUTO_DISCOVERY=true`** without either: electron-builder signs with the first valid identity of the required type across your keychain search list.
 
-Otherwise the app is built unsigned, and the build warns once with these options. `CSC_IDENTITY_AUTO_DISCOVERY=false` turns the keychain search off, also in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, so only a named identity is signed with.
+Otherwise the app, the DMG and the `pkg` installer are built unsigned (a custom `mac.sign` signer is called without an identity), and the build warns once with these options. `CSC_IDENTITY_AUTO_DISCOVERY=false` turns the keychain search off, also in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, so only a named identity is signed with.
 
-When no identity is named, a Developer ID build without a `Developer ID Application` identity falls back to the first other valid code-signing identity, such as a custom certificate, but never to an `Apple Development` or `Mac Developer` identity. Name the identity in `mac.sign.identity` (or `CSC_NAME`) to pin it.
+When no identity is named, a Developer ID build without a `Developer ID Application` identity falls back to the first other valid code-signing identity, such as a custom certificate, but never to an `Apple Development` or `Mac Developer` identity; skipping an `Apple Development` identity warns once. Name the identity in `mac.sign.identity` (or `CSC_NAME`) to pin it.
 
 If no valid certificate is found, or the configuration selects none, signing is skipped for all architectures — electron-builder does **not** apply an ad-hoc signature automatically. To opt in to ad-hoc signing explicitly, set `mac.sign.identity` to `"-"` (see [Signing options](#signing-options) below).
 

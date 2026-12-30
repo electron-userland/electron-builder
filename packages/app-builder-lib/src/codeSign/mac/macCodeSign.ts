@@ -123,6 +123,41 @@ export const IDENTITY_NOT_CONFIGURED_REASON =
   "or set CSC_IDENTITY_AUTO_DISCOVERY=true to sign with the first valid identity across your keychain search list. " +
   "See https://www.electron.build/docs/migration/v27-build-changes#csc-identity-auto-discovery"
 
+/** Key of the once-per-process warning that the configuration selects no signing identity (see {@link warnIdentityNotConfigured}). */
+export const IDENTITY_NOT_CONFIGURED_WARNING = "mac-identity-not-configured"
+
+/**
+ * Warns, once per process, that no signing identity is looked up because the configuration selects none. Called from every
+ * `notConfigured` lookup of {@link findIdentity}, so it fires for whichever caller gets there first: the app (also with a
+ * custom `mac.sign` signer, which is then called without an identity), the DMG, the `pkg` and MAS installers and prepackaged
+ * builds. Returns whether this call logged it.
+ */
+export function warnIdentityNotConfigured(): boolean {
+  return log
+    .once(IDENTITY_NOT_CONFIGURED_WARNING)
+    .warn({ reason: IDENTITY_NOT_CONFIGURED_REASON }, "skipped macOS code signing identity lookup: nothing is signed with a keychain identity")
+}
+
+/** Key of the once-per-process warning that an unnamed lookup skipped an `Apple Development` identity (see {@link findSkippedDevelopmentIdentity}). */
+export const APPLE_DEVELOPMENT_SKIPPED_WARNING = "mac-apple-development-identity-skipped"
+
+/** Why an unnamed lookup for a Developer ID build did not use the `Apple Development` identity `name`. */
+export function appleDevelopmentSkippedReason(name: string): string {
+  return (
+    `the "${name}" identity was skipped: a development identity signs a Developer ID build only when the configuration names it. ` +
+    `Name it in mac.sign.identity or CSC_NAME to sign with it. See ${BUILD_CHANGES_URL}#csc-identity-auto-discovery`
+  )
+}
+
+/**
+ * The name of the first `Apple Development` identity in `lines` (as {@link getValidIdentities} returns them) that an unnamed
+ * lookup for a Developer ID build skips, or `null`.
+ */
+export function findSkippedDevelopmentIdentity(lines: Array<string>): string | null {
+  const line = lines.find(it => it.includes("Apple Development:"))
+  return line == null ? null : parseIdentity(line).name
+}
+
 export async function reportError(isMas: boolean, certificateTypes: CertType[], qualifier: string | Nullish, keychainFile: string | Nullish, isForceCodeSigning: boolean) {
   const logFields: Fields = {}
   const identity = qualifier || process.env.CSC_NAME
@@ -157,10 +192,21 @@ export async function reportError(isMas: boolean, certificateTypes: CertType[], 
 
   const skipMessage = "skipped macOS application code signing"
   if (isMas || isForceCodeSigning) {
+    if (lookup === "notConfigured" || lookup === "off") {
+      // the configuration selects no identity
+      throw new InvalidConfigurationError(Logger.createMessage(skipMessage, logFields, "error", it => it))
+    }
+    // the Developer ID lookup of findIdentity skips an Apple Development identity it is not given by name
+    if (!isMas && (lookup === "keychain" || lookup === "searchList") && certificateTypes.includes("Developer ID Application")) {
+      const skipped = findSkippedDevelopmentIdentity(await getValidIdentities(keychainFile))
+      if (skipped != null) {
+        logFields.reason = `${logFields.reason}; ${appleDevelopmentSkippedReason(skipped)}`
+      }
+    }
     throw new Error(Logger.createMessage(skipMessage, logFields, "error", it => it))
   } else if (lookup === "notConfigured") {
-    // once per process: a build signs one app per arch and flavor
-    log.once("mac-identity-not-configured").warn(logFields, skipMessage)
+    // once per process, and not again if findIdentity already warned
+    warnIdentityNotConfigured()
   } else {
     log.warn(logFields, skipMessage)
   }
@@ -394,7 +440,12 @@ async function _findIdentity(type: CertType, qualifier?: string | null, keychain
       }
 
       // a development identity (named "Apple Development" since Xcode 11) is never a Developer ID substitute, unless the configuration names it
-      if (line.includes("Mac Developer:") || (qualifier == null && line.includes("Apple Development:"))) {
+      if (line.includes("Mac Developer:")) {
+        continue
+      }
+      if (qualifier == null && line.includes("Apple Development:")) {
+        const name = parseIdentity(line).name
+        log.once(APPLE_DEVELOPMENT_SKIPPED_WARNING).warn({ reason: appleDevelopmentSkippedReason(name) }, "skipped an Apple Development identity")
         continue
       }
 
@@ -441,6 +492,9 @@ export function findIdentity(certType: CertType, qualifier?: string | null, keyc
   }
   if (lookup === "keychain" || lookup === "searchList") {
     return _findIdentity(certType, null, keychain)
+  }
+  if (lookup === "notConfigured") {
+    warnIdentityNotConfigured()
   }
   return Promise.resolve(null)
 }

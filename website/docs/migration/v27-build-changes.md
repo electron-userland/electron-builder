@@ -605,7 +605,7 @@ The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC
 
 ### macOS signing searches a keychain only when the configuration selects one {#csc-identity-auto-discovery}
 
-**How you'll find out:** **Warns** once per build, with a link here, when the macOS app is built unsigned because the configuration selects no identity. A `mas` build or one with `forceCodeSigning` fails with the same message.
+**How you'll find out:** **Warns** once per build, with a link here, when the configuration selects no identity, so the app, the DMG and the `pkg` installer are built unsigned and a custom `mac.sign` signer is called without one. A `mas` build or one with `forceCodeSigning` fails with the same message. Skipping an `Apple Development` identity also warns once, and the `forceCodeSigning` error names it.
 
 electron-builder looks up the macOS signing identity only where the configuration says:
 
@@ -613,7 +613,7 @@ electron-builder looks up the macOS signing identity only where the configuratio
 - without a named identity, the first valid identity of the required type in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`;
 - without either, the first valid identity across the keychain search list only when `CSC_IDENTITY_AUTO_DISCOVERY` is `true`.
 
-Otherwise the app, the DMG and the `pkg` and MAS installers are built unsigned. `CSC_IDENTITY_AUTO_DISCOVERY=false` keeps turning the search off, in the keychain of `CSC_LINK` / `CSC_KEYCHAIN` too. Without a named identity, a Developer ID build does not fall back to an `Apple Development` identity.
+Otherwise the app, the DMG and the `pkg` and MAS installers are built unsigned. `CSC_IDENTITY_AUTO_DISCOVERY=false` keeps turning the search off, in the keychain of `CSC_LINK` / `CSC_KEYCHAIN` too. Without a named identity, a Developer ID build does not fall back to an `Apple Development` identity: name it in `mac.sign.identity` or `CSC_NAME` to sign with it.
 
 <details>
 <summary>What changed compared with v26</summary>
