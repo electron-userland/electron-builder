@@ -121,6 +121,8 @@ ClearErrors
 !insertmacro registryAddInstallInfo
 !insertmacro addStartMenuLink $keepShortcuts
 !insertmacro addDesktopLink $keepShortcuts
+!insertmacro restoreShortcutTarget "$newStartMenuLink"
+!insertmacro restoreShortcutTarget "$newDesktopLink"
 
 ${if} ${FileExists} "$newStartMenuLink"
   StrCpy $launchLink "$newStartMenuLink"
