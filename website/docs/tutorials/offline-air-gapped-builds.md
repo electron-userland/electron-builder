@@ -41,9 +41,9 @@ Tools like [flatpak-node-generator](https://github.com/flatpak/flatpak-builder-t
 
 ### Offline checksum validation: seed `SHASUMS256.txt-<version>`
 
-Historically, a fully seeded cache was **not** enough: @electron/get validates every artifact — even cache hits — against `SHASUMS256.txt`, and it always re-downloads that file (its internal fetch hardcodes `cacheMode: Bypass`). In an air-gapped environment the build died with a DNS/network error (e.g. `getaddrinfo EAI_AGAIN github.com`) despite a perfect cache.
+A fully seeded cache alone is **not** enough: @electron/get validates every artifact — even cache hits — against `SHASUMS256.txt`, and it always re-downloads that file (its internal fetch hardcodes `cacheMode: Bypass`). In an air-gapped environment that download fails with a DNS/network error (e.g. `getaddrinfo EAI_AGAIN github.com`) despite a perfect cache.
 
-electron-builder now looks for a locally seeded SHASUMS file **flat at the cache root** and, when found, passes its contents to @electron/get as inline checksums — so validation stays enabled but runs fully offline:
+electron-builder therefore looks for a locally seeded SHASUMS file **flat at the cache root** and, when found, passes its contents to @electron/get as inline checksums — so validation stays enabled but runs fully offline:
 
 ```
 <cacheRoot>/SHASUMS256.txt-<version>   # preferred; the layout flatpak-node-generator already produces
@@ -134,6 +134,6 @@ The `flatpak` target builds on three Flatpak refs that neither cache holds: the 
 | Variable | Effect |
 | --- | --- |
 | `ELECTRON_BUILDER_CACHE` | Overrides the toolset cache root (must be an absolute path). |
-| `ELECTRON_BUILDER_OFFLINE` | Skips the timestamp server when signing Windows files (signtool, osslsigncode, HSM and PKCS#11), so signing works without network access. Set it to `true` or `1`; unlike electron-builder's other boolean environment variables, an empty value does not count as set. It does not stop any download, so you still need to seed the caches described above. A signature without a timestamp stops validating once the signing certificate expires, so the build warns once when it signs without one. |
+| `ELECTRON_BUILDER_OFFLINE` | Skips the timestamp server when signing Windows files (signtool, osslsigncode, HSM and PKCS#11), so signing works without network access. Set it to `true` or `1`; unlike most of electron-builder's other boolean environment variables, an empty value does not count as set. It does not stop any download, so you still need to seed the caches described above. A signature without a timestamp stops validating once the signing certificate expires, so the build warns once when it signs without one. |
 | `ELECTRON_DOWNLOAD_CACHE_MODE` | Tunes @electron/get's cache behavior (`0` ReadWrite, `1` ReadOnly, `2` WriteOnly, `3` Bypass). It only controls artifact caching — it never gated the `SHASUMS256.txt` fetch, so it cannot make a build offline by itself. |
 | `ELECTRON_SKIP_BINARY_DOWNLOAD`, `ELECTRON_OFFLINE_BUILD` | **No effect on electron-builder.** These are install-time variables for the [`electron` npm package](https://github.com/electron/electron) itself; electron-builder never reads them. |

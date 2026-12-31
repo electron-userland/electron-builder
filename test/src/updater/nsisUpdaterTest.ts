@@ -167,6 +167,8 @@ test("file url generic aborts when verifyUpdateFile rejects the downloaded temp 
       expectedErrorMessageSubstring: "custom verification failed",
     })
     expect(observation.originalUpdateFileName).toBe(installerName(UPDATE_VERSION))
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
+    expect(observation.updateInfo.version).toBe(UPDATE_VERSION)
     expect(actualEvents).toEqual(["checking-for-update", "update-available", "error"])
   } finally {
     await close()
@@ -203,6 +205,7 @@ test("web installer passes packageFilePath to verifyUpdateFile", config, async (
     })
 
     expect(observation.originalUpdateFileName).toBe(installerName(UPDATE_VERSION))
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
     expect(path.basename(observation.packageFilePath!)).toBe(`package-${UPDATE_VERSION}.7z`)
     expect(packageFileExistedDuringVerification).toBe(true)
     await assertThat(expect, observation.packageFilePath!).doesNotExist()
@@ -240,6 +243,7 @@ test("verifyUpdateFile also gates a cached update reused after an app relaunch",
     })
 
     expect(rejecting.mock).toHaveBeenCalledTimes(1)
+    expect(rejecting.observations[0].updateInfo.version).toBe(UPDATE_VERSION)
     expect(rejecting.observations[0].updateFilePath).toBe(firstDownload!.updateFile)
     await assertThat(expect, firstDownload!.updateFile).doesNotExist()
   } finally {
@@ -376,6 +380,7 @@ test("verifyUpdateFile also gates an update reused from the cache in the same se
 
     expect(rejecting.mock).toHaveBeenCalledTimes(1)
     const [observation] = rejecting.observations
+    expect(observation.updateInfo.version).toBe(UPDATE_VERSION)
     // the cached file is re-verified at its real name — there is no temporary name to quarantine it under
     expect(observation.updateFilePath).toBe(firstDownload!.updateFile)
     expect(observation.updateFileExisted).toBe(true)
@@ -502,9 +507,9 @@ test.skip("test download progress", config, async ({ expect, tmpDir }) => {
   }
 })
 
-// Without PowerShell (any non-Windows host), the built-in Authenticode verifier cannot verify the update, so it fails closed:
-// before v27 it skipped the verification with a warning and accepted the update. Verifying a genuinely signed installer is
-// covered by the real-certificate e2e tests in windowsExecutableCodeSignatureVerifierTest.
+// Without PowerShell (any non-Windows host), the built-in Authenticode verifier cannot verify the update, so the update is rejected with
+// ERR_UPDATER_SIGNATURE_UNVERIFIABLE. Verifying a genuinely signed installer is covered by the real-certificate e2e tests in
+// windowsExecutableCodeSignatureVerifierTest.
 test.ifNotWindows("fails closed when the signature cannot be verified (no PowerShell)", config, async ({ expect, tmpDir }) => {
   const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
@@ -613,8 +618,8 @@ test("malformed custom signature verifier result fails closed", config, async ({
   }
 })
 
-// electron-updater 7 fails closed: an app-update.yml without publisherName rejects the downloaded update (even with a custom verifier,
-// which is not called), unless it opts out with verifyUpdateCodeSignature: false
+// an app-update.yml without publisherName rejects the downloaded update (a custom verifier is not called), unless it opts out with
+// verifyUpdateCodeSignature: false
 test("missing publisherName rejects the downloaded update", config, async ({ expect, tmpDir }) => {
   const { url, close } = await serveDefaultUpdate(tmpDir)
   try {
@@ -1693,8 +1698,7 @@ describe("NsisUpdater — installer start failure and elevate.exe", () => {
         expectElevated(expect, await install(tmpDir, { isAdminRightsRequired, startError, deniedCode: "EROFS" }))
       })
 
-      // the folder that would hold it is not writable either, so nobody but an administrator can put one there: the spawn of the missing
-      // elevate.exe fails with its own error
+      // elevate.exe is missing from a folder the current user cannot write: it is run like a present one, and its spawn fails with its own error
       test("runs a missing elevate.exe in a folder the current user cannot write", config, async ({ expect, tmpDir }) => {
         expectElevated(expect, await install(tmpDir, { isAdminRightsRequired, startError, elevateExe: false }))
       })
@@ -1723,7 +1727,6 @@ describe("NsisUpdater — installer start failure and elevate.exe", () => {
         )
       }
 
-      // a missing elevate.exe could be put there
       test("is refused when elevate.exe is missing from a folder the current user can write", config, async ({ expect, tmpDir }) => {
         const installed = await install(tmpDir, { isAdminRightsRequired, startError, elevateExe: false, writable: ["resources"] })
         expectRefused(expect, installed, `the current user can create files in ${installed.resourcesPath}`)
@@ -1734,7 +1737,7 @@ describe("NsisUpdater — installer start failure and elevate.exe", () => {
         expectRefused(expect, installed, `cannot tell whether the current user can modify ${installed.elevatePath} (EBUSY: `)
       })
 
-      // a user who may create files in a folder but not delete them still can put an elevate.exe there
+      // a folder in which the probe file can be created but not removed counts as one the current user can write
       test("is refused when the file created to find out cannot be removed", config, async ({ expect, tmpDir }) => {
         vi.spyOn(fs, "unlinkSync").mockImplementation(() => {
           throw Object.assign(new Error("EACCES: permission denied, unlink"), { code: "EACCES" })

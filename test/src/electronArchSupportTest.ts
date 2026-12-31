@@ -1,6 +1,11 @@
 import { Platform } from "app-builder-lib"
 import { assertElectronArchSupported } from "app-builder-lib/src/electron/electronArchSupport"
 import { Arch, InvalidConfigurationError } from "builder-util"
+import { afterEach, vi } from "vitest"
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 const check =
   (platform: Platform, arch: Arch, electronVersion: string, config: any = {}) =>
@@ -23,6 +28,9 @@ describe("assertElectronArchSupported", () => {
       test("Electron 44.0.0 throws InvalidConfigurationError", ({ expect }) => {
         expect(check(platform, arch, "44.0.0")).toThrow(InvalidConfigurationError)
         expect(check(platform, arch, "44.0.0")).toThrow(/electronVersion <= 43\.x/)
+        expect(check(platform, arch, "44.0.0")).toThrow(
+          "See https://www.electron.build/docs/migration/v27-build-changes#arch-all-now-expands-to-x64-and-arm64-32-bit-fails-fast-on-electron-44"
+        )
       })
 
       test("Electron 44 prereleases throw too (whole 44 line is unsupported, including alphas 1-3 that still shipped artifacts)", ({ expect }) => {
@@ -52,12 +60,8 @@ describe("assertElectronArchSupported", () => {
       })
 
       test("downgraded to a warning when the ELECTRON_MIRROR env var is set", ({ expect }) => {
-        process.env.ELECTRON_MIRROR = "https://mirror.example.com/electron/"
-        try {
-          expect(check(platform, arch, "44.0.0")).not.toThrow()
-        } finally {
-          delete process.env.ELECTRON_MIRROR
-        }
+        vi.stubEnv("ELECTRON_MIRROR", "https://mirror.example.com/electron/")
+        expect(check(platform, arch, "44.0.0")).not.toThrow()
       })
     })
   }

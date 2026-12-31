@@ -39,7 +39,7 @@ fileOptions:
     - "!src/**"           # exclude source files
     - "!tests/**"         # exclude test directory
     - "!**/*.map"         # exclude source maps
-    - "dist/**"           # include dist directory
+    - "out/**"            # include out directory
 ```
 
 **Important behavior:**
@@ -63,7 +63,7 @@ fileOptions:
 ```yaml
 fileOptions:
   files:
-    - dist/**
+    - out/**
     - assets/**
     - node_modules/**     # production node_modules (already automatic)
     - package.json        # always included, but can be explicit
@@ -89,7 +89,7 @@ For advanced scenarios, use FileSet objects instead of (or alongside) glob strin
 ```yaml
 fileOptions:
   files:
-    - from: dist
+    - from: out
       to: .
       filter:
         - "**/*"
@@ -109,7 +109,7 @@ fileOptions:
 ```yaml
 fileOptions:
   files:
-    - from: dist/main.js
+    - from: out/main.js
       to: app.js
 ```
 
@@ -167,7 +167,7 @@ Use `extraResources` for native binaries, CLI tools, or data files that need to 
 
 ## Symbolic Links {#symbolic-links}
 
-Only the build configuration is trusted. The files electron-builder copies (the app directory, `node_modules`, and the `extraResources` / `extraFiles` / `extraDistFiles` sources) and the symlinks among them are not: a symlink planted in a dependency or a copied directory could otherwise make the build package files from elsewhere on the build machine (SSH keys, credentials), or write outside the output directory. electron-builder therefore checks packaged files, copied symlinks and write destinations by their real path.
+Only the build configuration is trusted. The files electron-builder copies (the app directory, `node_modules`, and the `extraResources` / `extraFiles` / `extraDistFiles` sources) and the symlinks among them are checked by their real path: a packaged file has to resolve inside the workspace or the package-manager store, a copied symlink has to stay inside the app (with the exceptions below), and every destination electron-builder writes has to stay inside the output directory.
 
 ### Linked files must resolve inside the workspace {#linked-files-must-resolve-inside-the-workspace}
 
@@ -312,7 +312,7 @@ fileOptions:
       to: videos         # place outside ASAR, accessible via process.resourcesPath
 ```
 
-### Monorepo Setup (Two-Package Structure)
+### Two-Package Structure
 
 ```yaml
 directories:
@@ -324,7 +324,7 @@ fileOptions:
     - "!src/**"
 ```
 
-See [Two package.json Structure](tutorials/two-package-structure.md) for the full monorepo setup.
+See [Two package.json Structure](tutorials/two-package-structure.md) for the full setup. For workspaces of npm, pnpm, Yarn or bun, see [Package Managers and Monorepos](package-managers.md#monorepos).
 
 ## Including Default-Excluded Files
 
@@ -355,14 +355,9 @@ A pattern that names an excluded extension includes only the files it matches: `
 
 ## Troubleshooting
 
-**File is missing from packaged app:** Check if the file is being excluded by a pattern. Run `DEBUG=electron-builder electron-builder build` to see detailed file collection output.
+**File is missing from packaged app:** List the archive and read the resolved patterns, see ["ENOENT: no such file or directory" at runtime](./troubleshooting.md#asar-and-file-packaging).
 
-**Native module crashes at runtime:** The module likely needs to be outside the ASAR archive. Add it to `asar.unpack`:
-```yaml
-asar:
-  unpack:
-    - "node_modules/better-sqlite3/**"
-```
+**Native module crashes at runtime:** [Smart unpack](#smart-unpack) already unpacks it, so check first that it was built for the packaged Electron version, platform and architecture. See [Troubleshooting](./troubleshooting.md#asar-and-file-packaging).
 
 **App directory is too large:** Profile what's included by examining the app bundle after building. Common culprits: source maps (`*.map`), TypeScript source files (`*.ts`), and large test fixtures.
 

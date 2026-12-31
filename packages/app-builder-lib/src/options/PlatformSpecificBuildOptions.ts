@@ -289,9 +289,7 @@ You can use [file macros](https://www.electron.build/file-patterns#file-macros) 
    *   one kept by an `asar: false` copy, and any symlink leaving the app in a target that stores what symlinks point to (Windows `zip` / `7z`,
    *   the NSIS app package, AppX/MSIX, Squirrel.Windows).
    *
-   * Without these checks, a symlink planted in a dependency or a copied directory could package files from elsewhere on the build machine (SSH keys,
-   * credentials) into the artifact, which is why this is off by default.
-   *
+   * Other values:
    * - `true` allows any such symlink.
    * - A list of paths, relative to the project directory or absolute, allows a symlink only when the real path of what it points to is
    *   inside the real path of one of them (e.g. `["../shared-lib"]`). A listed path that does not exist fails the build.
@@ -370,11 +368,11 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
   readonly icon?: string | null
 
   /**
-   * The file associations.
+   * The file associations. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links).
    */
   readonly fileAssociations?: Array<FileAssociation> | FileAssociation
   /**
-   * The URL protocol schemes.
+   * The URL protocol schemes. NSIS, MSI and Squirrel.Windows do not register them. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links).
    */
   readonly protocols?: Array<Protocol> | Protocol
 
@@ -394,7 +392,7 @@ export interface PlatformSpecificBuildOptions extends TargetSpecificOptions {
   /**
    * The [electron-updater compatibility](https://www.electron.build/docs/features/auto-update#compatibility) semver range: the
    * electron-updater versions the installed apps ship, which have to read the update files this build writes. It selects the
-   * `.blockmap` format (see `blockmap`), and the build fails when the app's electron-updater does not satisfy it.
+   * `.blockmap` format (see `blockmap`) and the `app-update.yml` feed of an `r2` publish configuration, and the build fails when the app's electron-updater does not satisfy it.
    * @default >=7
    */
   readonly electronUpdaterCompatibility?: string | null
@@ -544,9 +542,7 @@ export interface ReleaseInfo {
 }
 
 /**
- * URL Protocol Schemes. Protocols to associate the app with. macOS only.
- *
- * Please note — on macOS [you need to register an `open-url` event handler](http://electron.atom.io/docs/api/app/#event-open-url-macos).
+ * URL protocol schemes to associate the app with. See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links) for the targets that register them and what the app has to do.
  */
 export interface Protocol {
   /**

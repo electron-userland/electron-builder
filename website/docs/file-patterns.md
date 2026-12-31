@@ -43,7 +43,7 @@ Solution — use macro `${/*}`, e.g. `!doNotCopyMe${/*}`.
 
 ## Default Ignored Files
 
-electron-builder excludes a set of files from the packaged app by default (development files, and certain extensions/names such as Wavefront `.obj` 3D models). In **v27** the `disableDefaultIgnoredFiles` option was removed. To keep a file that is excluded by default, add an explicit `fileOptions.files` glob that **names it concretely** — an explicit include now overrides the matching default exclusion:
+electron-builder excludes a set of files from the packaged app by default (development files, and certain extensions/names such as Wavefront `.obj` 3D models). To keep a file that is excluded by default, add an explicit `fileOptions.files` glob that **names it concretely** — an explicit include overrides the matching default exclusion:
 
 ```json5
 {
@@ -58,7 +58,7 @@ electron-builder excludes a set of files from the packaged app by default (devel
 }
 ```
 
-Broad patterns such as `**/*` still honor the defaults. A pattern that names an excluded extension includes only the files it matches: `**/*.obj` includes every `.obj` file outside `node_modules` and the build resources and output directories, `models/teapot.obj` only that file. The same goes for `.pdb` files, which v26 excluded whatever `files` said unless `includePdb` was `true`: a pattern such as `native/*.pdb` or `**/*.{node,pdb}` now includes the `.pdb` files it matches, also in a configuration that extends this one (`migrate-schema` reports such patterns). To keep them out, remove the pattern or add a negation such as `!native/*.pdb` after it. A directory whose name ends with an excluded extension (e.g. `data.obj/`) stays excluded with everything in it, even when a `files` pattern names a file inside it. A pattern with a default-excluded name as a path segment (e.g. `**/.github/**`) opts that name back in. See [v27 Breaking Changes → `disableDefaultIgnoredFiles`](./migration/v27-config-changes.md#disabledefaultignoredfiles).
+Broad patterns such as `**/*` honor the defaults. A pattern that names an excluded extension includes only the files it matches: `**/*.obj` includes every `.obj` file outside `node_modules` and the build resources and output directories, `models/teapot.obj` only that file. The same goes for `.pdb` files: a pattern such as `native/*.pdb` or `**/*.{node,pdb}` includes the `.pdb` files it matches, also in a configuration that extends this one (`migrate-schema` reports such patterns; see [`includePdb` → `fileOptions.excludedExts`](./migration/v27-config-changes.md#includepdb-fileoptionsexcludedexts)). To keep them out, remove the pattern or add a negation such as `!native/*.pdb` after it. A directory whose name ends with an excluded extension (e.g. `data.obj/`) stays excluded with everything in it, even when a `files` pattern names a file inside it. A pattern with a default-excluded name as a path segment (e.g. `**/.github/**`) opts that name back in. See [v27 Breaking Changes → `disableDefaultIgnoredFiles`](./migration/v27-config-changes.md#disabledefaultignoredfiles).
 
 The excluded **extensions** are set with `fileOptions.excludedExts`, which applies to the app files and the copied `node_modules`. `"default"` stands for the built-in list (which includes `obj` and `pdb`), any other entry adds an extension, and an entry starting with `!` removes one: `["default", "!pdb"]` is every default except `pdb`. A list without `"default"` replaces the defaults, so a list of removals only, such as `["!pdb"]`, would exclude no extension at all and is rejected. `[]` excludes no extension. A later list replaces an earlier one: a platform's list (e.g. `win.fileOptions.excludedExts`) replaces the root one, `mas` / `masDev` replace `mac`'s, and an `extends` child's replaces its parent's:
 
@@ -84,12 +84,38 @@ See [v27 Breaking Changes → `includePdb` → `fileOptions.excludedExts`](./mig
 
 You can use macros in the file patterns, artifact file name patterns and publish configuration url:
 
-* `${arch}` — expanded to `ia32`, `x64`. If no `arch`, macro will be removed from your pattern with leading space, `-` and `_` (so, you don't need to worry and can reuse pattern).
+* `${arch}` — expanded to `x64`, `arm64`, `armv7l`, `ia32` or `universal`. In artifact names, some Linux formats use [other names](#arch-in-artifact-names). If no `arch`, macro will be removed from your pattern with leading space, `-` and `_` (so, you don't need to worry and can reuse pattern).
 * `${os}` — expanded to `mac`, `linux` or `win` according to target platform.
-* `${platform}` — expanded to `darwin`, `linux` or `win32` according to Node.js `process.platform` property.
+* `${platform}` — expanded to `darwin`, `linux` or `win32`, the platform of the machine that **runs the build** (Node.js `process.platform`), not of the target.
 * `${name}` – `package.json` `name`.
 * `${productName}` — [Sanitized](https://www.npmjs.com/package/sanitize-filename) product name.
 * `${version}`
+* `${author}` — the author's name from `package.json`.
 * `${channel}` — detected prerelease component from version (e.g. `beta`).
 * `${env.ENV_NAME}` — any environment variable.
 * Any property of [AppInfo](./api/index.md) (e.g. `buildVersion`, `buildNumber`).
+
+To pack only the prebuilt binaries of the target, exclude `prebuilds` and add the target's directory back in the platform section, by name instead of with `${platform}`:
+
+```yaml
+fileOptions:
+  files:
+    - "!prebuilds"
+win:
+  fileOptions:
+    files:
+      - from: prebuilds/win32-${arch}
+        to: prebuilds/win32-${arch}
+```
+
+### `${arch}` in Artifact Names {#arch-in-artifact-names}
+
+| Format | `x64` | `arm64` | `armv7l` |
+|---|---|---|---|
+| AppImage | `x86_64` | `arm64` | `armv7l` |
+| deb | `amd64` | `arm64` | `armv7l` |
+| rpm | `x86_64` | `aarch64` | `armv7l` |
+| pacman | `x64` | `aarch64` | `armv7l` |
+| snap | `amd64` | `arm64` | `armhf` |
+| flatpak | `x86_64` | `aarch64` | `arm` |
+| All others | `x64` | `arm64` | `armv7l` |

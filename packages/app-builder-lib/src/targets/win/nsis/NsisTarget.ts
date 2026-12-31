@@ -57,6 +57,11 @@ const { readFile, stat, unlink } = _fsExtra
 
 const debug = _debug("electron-builder:nsis")
 
+// How long makensis may run before the build fails. It compresses the app archive again for a portable executable, which is CPU-bound:
+// on a build machine busy with other builds (CI runners building several installers at once) that took over the 4 minutes other piped
+// commands get.
+const MAKENSIS_TIMEOUT_MS = 15 * 60 * 1000
+
 /** The member `differentialPackage: "store-asar"` keeps uncompressed in the app package, relative to the unpacked app dir. */
 export const STORED_ASAR_PATH = "resources/app.asar"
 
@@ -453,7 +458,7 @@ export class NsisTarget extends Target {
       defines.REQUEST_EXECUTION_LEVEL = requestExecutionLevel || "user"
 
       // https://github.com/electron-userland/electron-builder/issues/5764
-      if (typeof unpackDirName === "string" || !unpackDirName) {
+      if (typeof unpackDirName !== "boolean") {
         defines.UNPACK_DIR_NAME = unpackDirName || generateKsuid()
       }
 
@@ -897,10 +902,16 @@ export class NsisTarget extends Target {
     }
 
     const makensis = await getMakeNsisPath(this.packager.config.toolsets?.nsis, this.packager.buildResourcesDir, this.nsisToolsetOptions)
-    const { stdout, stderr } = await spawnAndWriteWithOutput(makensis.path, args, script, {
-      env: envWithoutPublishCredentials(makensis.env),
-      cwd: nsisTemplatesDir,
-    })
+    const { stdout, stderr } = await spawnAndWriteWithOutput(
+      makensis.path,
+      args,
+      script,
+      {
+        env: envWithoutPublishCredentials(makensis.env),
+        cwd: nsisTemplatesDir,
+      },
+      MAKENSIS_TIMEOUT_MS
+    )
 
     checkMakensisOutput(stdout, stderr)
 

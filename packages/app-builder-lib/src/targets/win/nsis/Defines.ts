@@ -1,7 +1,7 @@
 import { PortableOptions } from "./nsisOptions.js"
 /**
  * Parameters declared as environment variables in NSIS scripts.
- * The documentation vaguely explains "All other electron-builder specific flags (e.g. ONE_CLICK) are still defined."
+ * The documentation vaguely explains "All other electron-builder specific flags (e.g. ONE_CLICK) are defined."
  * Parameters with null values in TypeScript can be treated as Boolean values using "!Ifdef" in NSIS Script.
  */
 export type Defines = {
