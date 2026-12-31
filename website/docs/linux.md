@@ -77,6 +77,8 @@ linux:
 
 Standard freedesktop.org category values include: `AudioVideo`, `Audio`, `Video`, `Development`, `Education`, `Game`, `Graphics`, `Network`, `Office`, `Science`, `Settings`, `System`, `Utility`.
 
+`protocols` and `fileAssociations` add the MIME types of links and files: see [Deep Links and File Associations](features/deep-links.md).
+
 ### Desktop entry validation {#desktop-entry-validation}
 
 Keys and values are written to the file as given, so escape sequences such as `\;` in a list value are kept. Every Linux target that writes a desktop entry checks them first, and fails the build with an `InvalidConfigurationError` that names the group and the key (or the action) when:

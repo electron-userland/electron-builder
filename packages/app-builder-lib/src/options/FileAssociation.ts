@@ -1,9 +1,9 @@
 /**
- * File associations.
+ * File associations: the files that open in the app.
  *
- * macOS (corresponds to [CFBundleDocumentTypes](https://developer.apple.com/library/content/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/20001431-101685)), NSIS, and MSI only.
+ * Supported by macOS (as [CFBundleDocumentTypes](https://developer.apple.com/library/content/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/20001431-101685)), NSIS, MSI, AppX, MSIX and, for entries with a `mimeType`, the Linux packages. An NSIS installer registers them for the current user, or for all users when it installs per machine. AppX and MSIX use only `ext`.
  *
- * On Windows (NSIS) works only if [nsis.perMachine](https://www.electron.build/nsis) is set to `true`.
+ * See [Deep Links and File Associations](https://www.electron.build/docs/features/deep-links).
  */
 export interface FileAssociation {
   /**
@@ -17,19 +17,19 @@ export interface FileAssociation {
   readonly name?: string | null
 
   /**
-   * The description. On Windows, the file type description. On Linux, the `<comment>` of the MIME type declared for `mimeType`: deb, rpm and pacman write it only when set, while AppImage and Flatpak fall back to `<productName> document`.
+   * The description. With NSIS and MSI, the file type description. On Linux, the `<comment>` of the MIME type declared for `mimeType`: deb, rpm and pacman write it only when set, while AppImage and Flatpak fall back to `<productName> document`.
    */
   readonly description?: string | null
 
   /**
-   * *linux-only.* The mime-type.
+   * *linux-only.* The mime-type. Linux packages skip an entry without it.
    */
   readonly mimeType?: string | null
 
   /**
    * The path to icon (`.icns` for MacOS and `.ico` for Windows), relative to `build` (build resources directory). Defaults to `${firstExt}.icns`/`${firstExt}.ico` (if several extensions specified, first is used) or to application icon.
    *
-   * Not supported on Linux, file issue if need (default icon will be `x-office-document`). Not supported on MSI.
+   * Not supported on Linux, file issue if need (default icon will be `x-office-document`). Not supported on MSI, AppX and MSIX.
    */
   readonly icon?: string | null
 
