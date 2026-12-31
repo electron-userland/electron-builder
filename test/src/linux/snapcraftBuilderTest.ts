@@ -53,7 +53,8 @@ describe("buildSnap remote-build credentials", { concurrent: false }, () => {
       snapcraftConfig: { name: "test-app", base: "core24", confinement: "strict", parts: { app: { plugin: "nil" } } } as any,
       stageDir,
       remoteBuild: remote ? { enabled: true } : undefined,
-      useDestructiveMode: !remote,
+      // multipass: a local build mode of every host (destructive mode is Linux-only)
+      useMultipass: !remote,
       artifactPath: `${stageDir}/test-app.snap`,
       packager: { buildResourcesDir: stageDir } as unknown as LinuxPackager,
       cscLink,
