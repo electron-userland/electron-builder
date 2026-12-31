@@ -153,11 +153,12 @@ export class DmgTarget extends Target {
       return
     }
 
-    const keychainFile = (await packager.codeSigningInfo.value).keychainFile
+    // the keychain and the identity sources of mac.sign.allowedCredentials
+    const { keychainFile, allowedCredentials } = await packager.getSigningSources("mac", qualifier, forceCodeSigning ? "forceCodeSigning is set" : null)
     const certificateType = "Developer ID Application"
-    let identity = await findIdentity(certificateType, qualifier, keychainFile)
+    let identity = await findIdentity(certificateType, qualifier, keychainFile, allowedCredentials)
     if (identity == null) {
-      identity = await findIdentity("Mac Developer", qualifier, keychainFile)
+      identity = await findIdentity("Mac Developer", qualifier, keychainFile, allowedCredentials)
       if (identity == null) {
         if (forceCodeSigning) {
           throw cannotSign(`no "${certificateType}" or "Mac Developer" identity was found`)
