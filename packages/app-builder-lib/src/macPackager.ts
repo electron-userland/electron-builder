@@ -84,6 +84,9 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
   let sign: MasConfiguration["sign"]
   // allowedCredentials (the list beside a custom signer) too: a later layer replaces the list, which deepAssign would merge
   let allowedCredentials: MasConfiguration["allowedCredentials"]
+  // where the last layer that sets an identity source list (also to null) sets it: only that layer's lists are kept, so a list of mac.sign and one
+  // of mas (or the other way round) do not collide
+  const lastList: { value: { inSign: boolean; inBlock: boolean } | null } = { value: null }
   const options = layers.map(it => {
     if (it == null) {
       return it
@@ -91,6 +94,10 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
     const { sign: layerSign, allowedCredentials: layerAllowedCredentials, ...rest } = clonePlainObjects(it)
     if (layerAllowedCredentials !== undefined) {
       allowedCredentials = layerAllowedCredentials
+    }
+    const inSign = isPlainObject(layerSign) && layerSign.allowedCredentials !== undefined
+    if (inSign || layerAllowedCredentials !== undefined) {
+      lastList.value = { inSign, inBlock: layerAllowedCredentials !== undefined }
     }
     if (layerSign !== undefined) {
       // a custom signer (a function or a module path) and a sign object replace each other: warn, as their options are not merged
@@ -114,7 +121,13 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
     }
     return rest
   })
-  const config: MasConfiguration = deepAssign({}, ...options, { sign }, allowedCredentials === undefined ? {} : { allowedCredentials })
+  const last = lastList.value
+  if (last != null && !last.inSign && isElectronSignOptions(sign) && sign.allowedCredentials !== undefined) {
+    const { allowedCredentials: _inherited, ...signWithoutList } = sign
+    sign = signWithoutList
+  }
+  const blockList = last == null || last.inBlock ? allowedCredentials : undefined
+  const config: MasConfiguration = deepAssign({}, ...options, { sign }, blockList === undefined ? {} : { allowedCredentials: blockList })
   replaceMergedExcludedExts(config, layers)
   return config
 }
@@ -304,7 +317,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
   /**
    * The identity source list of `platformType` (mac → mas → masDev) and the field that holds it: `sign.allowedCredentials` of a `sign` object, else
    * `allowedCredentials` of the flavor's block, which is where a custom signer (a function or a module path in `sign`) lists them. Throws
-   * `InvalidConfigurationError` when both are set.
+   * `InvalidConfigurationError` when both are set (a `null` list is not set).
    */
   allowedSigningCredentials(platformType: PlatformType): {
     allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish
@@ -312,19 +325,19 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
   } {
     const config = this.getPlatformConfig(platformType).config
     const signList = isElectronSignOptions(config.sign) ? config.sign.allowedCredentials : undefined
-    if (signList !== undefined && config.allowedCredentials !== undefined) {
+    if (signList != null && config.allowedCredentials != null) {
       throw new InvalidConfigurationError(
         "mac.sign.allowedCredentials and mac.allowedCredentials both list the macOS identity sources: set only one, mac.allowedCredentials only beside a custom " +
           `mac.sign signer. See ${BUILD_CHANGES_URL}#csc-identity-auto-discovery`
       )
     }
-    if (signList !== undefined) {
+    if (signList != null) {
       return { allowedCredentials: signList, field: "mac.sign.allowedCredentials" }
     }
     const hasCustomSign = config.sign != null && !isElectronSignOptions(config.sign)
     return {
       allowedCredentials: config.allowedCredentials,
-      field: hasCustomSign || config.allowedCredentials !== undefined ? "mac.allowedCredentials" : "mac.sign.allowedCredentials",
+      field: hasCustomSign || config.allowedCredentials != null ? "mac.allowedCredentials" : "mac.sign.allowedCredentials",
     }
   }
 

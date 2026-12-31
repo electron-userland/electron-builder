@@ -388,6 +388,33 @@ describe("MacPackager.getSigningSources", { concurrent: false }, () => {
     expect(await forced.getSigningSources("mac", " - ", forced.signingRequiredBy("mac"))).toEqual({ keychainFile: null, allowedCredentials: null })
   })
 
+  test("a mas.sign list replaces mac.allowedCredentials of a custom mac signer, and mas.allowedCredentials replaces a mac.sign list", async ({ expect }) => {
+    vi.stubEnv("CSC_KEYCHAIN", KEYCHAIN)
+    const customMac = makeMacPackager(
+      { sign: "./sign.js", allowedCredentials: ["CSC_KEYCHAIN", "keychainSearchList"] },
+      { config: { mas: { sign: { allowedCredentials: ["CSC_KEYCHAIN"] } } } }
+    )
+    expect(customMac.allowedSigningCredentials("mas")).toEqual({ allowedCredentials: ["CSC_KEYCHAIN"], field: "mac.sign.allowedCredentials" })
+    expect((await customMac.getSigningSources("mas", undefined, customMac.signingRequiredBy("mas"))).allowedCredentials).toEqual(["CSC_KEYCHAIN"])
+    expect(customMac.allowedSigningCredentials("mac")).toEqual({ allowedCredentials: ["CSC_KEYCHAIN", "keychainSearchList"], field: "mac.allowedCredentials" })
+
+    const customMas = makeMacPackager({ sign: { allowedCredentials: SEARCH_LIST } }, { config: { mas: { sign: "./sign.js", allowedCredentials: ["CSC_KEYCHAIN"] } } })
+    expect(customMas.allowedSigningCredentials("mas")).toEqual({ allowedCredentials: ["CSC_KEYCHAIN"], field: "mac.allowedCredentials" })
+    // a mas.sign object that inherits the mac.sign list, next to mas.allowedCredentials
+    const objectMas = makeMacPackager({ sign: { allowedCredentials: SEARCH_LIST } }, { config: { mas: { sign: { identity: "Foo" }, allowedCredentials: ["CSC_KEYCHAIN"] } } })
+    expect(objectMas.allowedSigningCredentials("mas")).toEqual({ allowedCredentials: ["CSC_KEYCHAIN"], field: "mac.allowedCredentials" })
+  })
+
+  test("a null list is not set: it clears an inherited list without colliding with the other field", async ({ expect }) => {
+    const cleared = makeMacPackager({ sign: { allowedCredentials: null }, allowedCredentials: SEARCH_LIST })
+    expect(cleared.allowedSigningCredentials("mac")).toEqual({ allowedCredentials: SEARCH_LIST, field: "mac.allowedCredentials" })
+    const clearedBlock = makeMacPackager({ sign: { allowedCredentials: SEARCH_LIST }, allowedCredentials: null })
+    expect(clearedBlock.allowedSigningCredentials("mac")).toEqual({ allowedCredentials: SEARCH_LIST, field: "mac.sign.allowedCredentials" })
+    // mas.allowedCredentials: null clears the list of a custom mac signer
+    const masCleared = makeMacPackager({ sign: "./sign.js", allowedCredentials: SEARCH_LIST }, { config: { mas: { allowedCredentials: null } } })
+    expect(masCleared.allowedSigningCredentials("mas").allowedCredentials).toBeNull()
+  })
+
   test("mas.allowedCredentials replaces mac.allowedCredentials", async ({ expect }) => {
     vi.stubEnv("CSC_KEYCHAIN", KEYCHAIN)
     const packager = makeMacPackager({ sign: vi.fn(), allowedCredentials: ["CSC_KEYCHAIN", "keychainSearchList"] }, { config: { mas: { allowedCredentials: ["CSC_KEYCHAIN"] } } })
