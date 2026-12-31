@@ -7,7 +7,7 @@ Auto updates are enabled by the `electron-updater` package. Ideally, auto update
 Auto updates work as follows:
 
 - You configure the package to build release metadata (`latest.yml`)
-- Electron builder uploads the actual release targets and metadata files to the configured target (except for generic server, where you have to upload manually)
+- With a publish policy (`--publish`), electron-builder uploads the release targets and metadata files to the configured provider (except for a generic server, where you upload them yourself)
 - You configure the Electron application to use auto-updates, which queries the publish server for possible new releases
 
 Read the remainder of this guide to configure everything.
@@ -36,7 +36,7 @@ The `electron-updater` package offers a different functionality compared to Elec
 
 * Linux is supported (not only macOS and Windows).
 * Code signature validation not only on macOS, but also on Windows.
-* All required metadata files and artifacts are produced and published automatically.
+* All required metadata files are produced by the build and uploaded with the artifacts when it publishes.
 * Download progress and [staged rollouts](#staged-rollouts) supported on all platforms.
 * Different providers supported out of the box: ([GitHub Releases](https://help.github.com/articles/about-releases/), [Amazon S3](https://aws.amazon.com/s3/), [DigitalOcean Spaces](https://www.digitalocean.com/community/tutorials/an-introduction-to-digitalocean-spaces), [Cloudflare R2](https://developers.cloudflare.com/r2/), [Keygen](https://keygen.sh/docs/api/#auto-updates-electron) and generic HTTP(s) server).
 * You need only 2 lines of code to make it work.
@@ -47,7 +47,7 @@ The `electron-updater` package offers a different functionality compared to Elec
 
 2. Configure the [`publish`](../publish.md) options depending on where you want to host your release files.
 
-3. Build your application and check that the build directory contains the metadata `.yml` files next to the built application. For most publish targets, the building step will also upload the files, except for the generic server option, where you have to upload your built releases and metadata manually.
+3. Create the update signing key once with `npx electron-builder create-update-key --out "$HOME/my-app-update-key.pem"` (a path outside the project: with the default `files` patterns, a key file left in the app directory is packaged into the app) and keep the private key secret. Give it to every build that publishes: base64-encoded on one line in `ELECTRON_BUILDER_UPDATE_SIGN_KEY`, for example as a CI secret, or as the path of the PEM file in `ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE` (see [Signed Update Manifests](./signed-update-manifests.md#quick-setup)). Then build with a publish policy, e.g. `electron-builder --publish always`: the build writes the metadata `.yml` files next to the built application and uploads them with the artifacts. With the generic server option, upload the releases and metadata yourself.
 
 4. Use `autoUpdater` from `electron-updater` instead of `electron`:
 
@@ -61,13 +61,10 @@ The `electron-updater` package offers a different functionality compared to Elec
     ```
     TypeScript
     ```typescript
-    import electronUpdater, { type AppUpdater } from 'electron-updater';
+    import { autoUpdater, type AppUpdater } from "electron-updater"
 
     export function getAutoUpdater(): AppUpdater {
-       // Using destructuring to access autoUpdater due to the CommonJS module of 'electron-updater'.
-       // It is a workaround for ESM compatibility issues, see https://github.com/electron-userland/electron-builder/issues/7976.
-       const { autoUpdater } = electronUpdater;
-       return autoUpdater;
+      return autoUpdater
     }
     ```
 
@@ -127,7 +124,7 @@ export default class AppUpdater {
 ```
 
 :::note[Credentials are only sent to the update feed's origin]
-The headers in `requestHeaders` / `addAuthHeader` other than the ones [`autoUpdater.crossOriginHeaders`](#crossoriginheaders) keeps for a request (the same rule as on a cross-origin redirect) and the query string of the feed `url` are only sent to the feed's origin (scheme, host and port; as on redirects, an `http` → `https` upgrade of the feed host on the default ports keeps the headers and the feed query). With the generic, s3, spaces, r2, keygen, bitbucket, github and gitlab providers, an update file whose URL in `latest*.yml` is on another origin, and the blockmaps and differential range requests derived from it, are downloaded without them; such a URL keeps its own query string. A channel file on another origin (a GitLab release link to another host, or a `channel` that is a URL) is requested without them too. A blockmap is downloaded from `${url}.blockmap` with the file URL's query string, so a pre-signed installer URL's signature does not fit it: set `files[].blockMapUrl` in `latest*.yml` to the blockmap's own (pre-signed) URL. A relative value resolves like `url` (against the feed URL); an absolute URL is used as-is, with its own host and query string. Either follows the same origin rule. With a `blockMapUrl`, the old version's blockmap comes from the local cache or from `previousBlockmapBaseUrlOverride`; when neither has it, that one update is downloaded in full, which fills the cache for the next one (the private GitHub and GitLab providers, which resolve files from the release assets, ignore `blockMapUrl`). An optional `files[].blockMapSha512` (the base64 SHA-512 of the published `.blockmap`; unlike `sha512`, a hex value is not accepted) makes electron-updater check the new blockmap against it, whether downloaded whole or assembled from range requests, before using or caching it; on a mismatch the update is downloaded in full. electron-builder does not write it. With every provider, including custom ones, a URL that electron-updater resolves against the feed URL (such as `files[].url` or a blockmap) gets the feed query only on the feed's origin. Serve the update files from the feed origin (relative `files[].url`, the default) or use pre-signed URLs. [Signed update manifests](./signed-update-manifests.md) cover `files[].url` and `packages.<arch>.path`, so a pre-signed URL has to be in `latest*.yml` before it is signed (see [Key storage](./key-rotation.md#key-storage)). A custom provider (one that does not extend a built-in provider such as `GenericProvider`) returns its feed URL from `Provider.feedBaseUrl`, which is required: that origin gets every header, and every other origin only the headers `crossOriginHeaders` keeps, with the feed URL as the hop's `from`. The same rule applies to the provider's own `httpRequest` calls (for example an API request in `getLatestVersion`), the headers passed in `httpRequest`'s `headers` argument included; their `Accept` is sent whatever `crossOriginHeaders` returns. A provider whose `feedBaseUrl` is not a URL (for example one written in plain JavaScript that leaves it out, or one that returns `null`) fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request:
+The headers in `requestHeaders` / `addAuthHeader` other than the ones [`autoUpdater.crossOriginHeaders`](#crossoriginheaders) keeps for a request (the same rule as on a cross-origin redirect) and the query string of the feed `url` are only sent to the feed's origin (scheme, host and port; as on redirects, an `http` → `https` upgrade of the feed host on the default ports keeps the headers and the feed query). With the generic, s3, spaces, r2, keygen, bitbucket, github and gitlab providers, an update file whose URL in `latest*.yml` is on another origin, and the blockmaps and differential range requests derived from it, are downloaded without them; such a URL keeps its own query string. A channel file on another origin (a GitLab release link to another host, or a `channel` that is a URL) is requested without them too. A blockmap is downloaded from `${url}.blockmap` with the file URL's query string, so a pre-signed installer URL's signature does not fit it: set `files[].blockMapUrl` in `latest*.yml` to the blockmap's own (pre-signed) URL. A relative value resolves like `url` (against the feed URL); an absolute URL is used as-is, with its own host and query string. Either follows the same origin rule. With a `blockMapUrl`, the old version's blockmap comes from the local cache or from `previousBlockmapBaseUrlOverride`; when neither has it, that one update is downloaded in full, which fills the cache for the next one (the private GitHub and GitLab providers, which resolve files from the release assets, ignore `blockMapUrl`). An optional `files[].blockMapSha512` (the base64 SHA-512 of the published `.blockmap`; unlike `sha512`, a hex value is not accepted) makes electron-updater check the new blockmap against it, whether downloaded whole or assembled from range requests, before using or caching it; on a mismatch the update is downloaded in full. electron-builder does not write it. With every provider, including custom ones, a URL that electron-updater resolves against the feed URL (such as `files[].url` or a blockmap) gets the feed query only on the feed's origin. Serve the update files from the feed origin (relative `files[].url`, the default) or use pre-signed URLs. [Signed update manifests](./signed-update-manifests.md) cover `files[].url` and `packages.<arch>.path`, so a pre-signed URL has to be in `latest*.yml` before it is signed (see [Key storage](./key-rotation.md#key-storage)). A custom provider (one that does not extend an exported built-in provider such as `GitHubProvider`) returns its feed URL from `Provider.feedBaseUrl`, which is required: that origin gets every header, and every other origin only the headers `crossOriginHeaders` keeps, with the feed URL as the hop's `from`. The same rule applies to the provider's own `httpRequest` calls (for example an API request in `getLatestVersion`), the headers passed in `httpRequest`'s `headers` argument included; their `Accept` is sent whatever `crossOriginHeaders` returns. A provider whose `feedBaseUrl` is not a URL (for example one written in plain JavaScript that leaves it out, or one that returns `null`) fails the update check with `ERR_UPDATER_FEED_BASE_URL_NOT_DECLARED` before any request:
 
 ```typescript
 class MyProvider extends Provider<UpdateInfo> {
@@ -149,10 +146,14 @@ The hook runs on **every** path that can lead to an install, so a rejected file 
 | When | `updateFilePath` points to |
 | --- | --- |
 | Right after a fresh download | the file under a **temporary** name — it is renamed to `originalUpdateFileName` only after your verification succeeds, so an unverified file is never executable under its real name |
-| An update downloaded by an earlier session and reused from the cache | the cached file, under its real name |
+| An update reused from the cache in the same or a later session | the cached file, under its real name |
 | Before an install-on-next-launch spawns the cached installer | the pending installer, under its real name |
 
-Only the first case can quarantine the file under a temporary name; in the other two the bytes are already on disk under their real name from a previous session, and the hook is a re-verification of a file at rest. `cancellationToken` is set only when the verification belongs to a download.
+Only a fresh download can be quarantined under a temporary name. For cached and pending updates, the hook rechecks a file already on disk under its real name. `cancellationToken` is set only when the verification belongs to a download.
+
+Use `updateInfo.version` for the expected version advertised by the feed. Treat `updateInfo` and its nested fields as read-only because the updater continues to use them after verification.
+
+On next launch, the updater fetches the latest manifest and matches the pending installer against it before calling the hook. The metadata can therefore differ from what the feed returned at download time.
 
 For NSIS web installers, `packageFilePath` is also provided and points to the downloaded companion `.7z` package. It is omitted when no such package was downloaded.
 
@@ -163,12 +164,12 @@ import { NsisUpdater } from "electron-updater"
 
 const updater = new NsisUpdater()
 
-updater.verifyUpdateFile = async ({ updateFilePath, originalUpdateFileName, packageFilePath, cancellationToken }) => {
+updater.verifyUpdateFile = async ({ updateFilePath, originalUpdateFileName, updateInfo, packageFilePath, cancellationToken }) => {
   try {
     // Example for your custom code, which can inspect the update file at `updateFilePath`,
     // can use the expected filename `originalUpdateFileName`, and for NSIS web installers can also inspect
     // the downloaded companion package at `packageFilePath`.
-    const signatureFile = getCorrespondingSignatureFile(originalUpdateFileName)
+    const signatureFile = getCorrespondingSignatureFile(originalUpdateFileName, updateInfo.version)
     checkSignature(updateFilePath, signatureFile)
     return { response: "success" }
   }
@@ -231,14 +232,14 @@ The *automatic* install at startup only runs for targets that can install the pe
 
 electron-builder sets `isAdminRightsRequired` in the update info of every per-machine `nsis` and `nsis-web` build (`perMachine: true`), including assisted installers (`oneClick: false`) and builds with `differentialPackage: false`, so their updates are started with `elevate.exe` and skipped by the automatic install at launch.
 
-A pending update is checked against the update info fetched on that launch: electron-updater picks the installer from it as a download would, installs the cached file only if it has that installer's checksum, and starts it with the `isAdminRightsRequired` of that update info. The pending cache, which the user can write to, can only make the automatic install at launch skip an update that it marks as per-machine, without fetching the update info; `installPendingUpdateIfAvailable()` still installs it with the flag of the latest update info. An update check that reuses a downloaded update from the cache also takes `isAdminRightsRequired` from the update info it fetched. See [the migration notes](../migration/v27-runtime-changes.md#downloaded-updates-are-checked-again-before-they-are-installed).
+A pending update is checked against the update info fetched on that launch: electron-updater picks the installer from it as a download would, installs the cached file only if it has that installer's checksum, and starts it with the `isAdminRightsRequired` of that update info. The pending cache can only make the automatic install at launch skip an update that it marks as per-machine, without fetching the update info; `installPendingUpdateIfAvailable()` installs it with the flag of the latest update info. An update check that reuses a downloaded update from the cache also takes `isAdminRightsRequired` from the update info it fetched. See [the migration notes](../migration/v27-runtime-changes.md#downloaded-updates-are-checked-again-before-they-are-installed).
 
 When Windows refuses to start an NSIS update installer with `EACCES` (the installer asks for administrator rights) or `UNKNOWN` (a Windows error without a Node.js name, such as an AppLocker or WDAC rule that lets only administrators run the installer), electron-updater retries it through `elevate.exe` under the rule below; where that rule refuses `elevate.exe`, the install emits an `error` with the code `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED`. An `ENOENT` start error (a missing installer) makes the install emit an `error` with the code `ERR_UPDATER_INSTALLER_START_FAILED`: a missing installer is neither started elevated nor opened with the shell. Any other start error is emitted unchanged. `quitAndInstall()` and the install on launch wait for the installer to start and quit only once it started, so the app keeps running when the start fails.
 
 electron-updater runs `elevate.exe` (for `isAdminRightsRequired` and for the `EACCES` and `UNKNOWN` retry) only when the current user cannot modify it, its `resources` folder or the install folder of the app; it finds out by opening `elevate.exe` for writing without changing it and by creating and removing a file in each folder. Otherwise an update with `isAdminRightsRequired` is started directly and gets the rights of the app, never more. An app that runs with administrator rights (started with **Run as administrator**, an administrator's app on a machine with UAC turned off, or an app of the built-in Administrator account without Admin Approval Mode) installs it that way, without a UAC prompt. In an app that does not, Windows refuses to start the per-machine installer and the install fails with `ERR_UPDATER_INSTALLER_ELEVATION_REFUSED`. So an update cannot switch an app installed per user to a per-machine installation unless the app runs with administrator rights: users install a per-machine build with its installer. Install per-machine apps into a folder only administrators can write, e.g. under Program Files with `nsis.perMachine: true`. See [the migration notes](../migration/v27-runtime-changes.md#nsis-update-installer-start-and-elevate-exe).
 
-:::note[Planned default change in v28]
-`autoInstallEvent` defaults to `"onQuit"`; `"onNextLaunch"` is planned to become the **default** in v28 to resolve this class of session-end corruption once and for all. macOS is unaffected: Squirrel.Mac natively stages downloaded updates and applies them on relaunch, without a killable installer process (there `"onQuit"` and `"onNextLaunch"` behave identically).
+:::note[Planned default change in electron-updater 8]
+`autoInstallEvent` defaults to `"onQuit"`; `"onNextLaunch"` is planned to become the **default** in electron-updater 8 to resolve this class of session-end corruption once and for all. macOS is unaffected: Squirrel.Mac natively stages downloaded updates and applies them on relaunch, without a killable installer process (there `"onQuit"` and `"onNextLaunch"` behave identically).
 :::
 
 :::caution[Launching during an OS shutdown is a residual, best-effort-only race]
@@ -335,9 +336,10 @@ The generated `latest*.yml` uses the `files[]` metadata format. The legacy top-l
 The `electronUpdaterCompatibility` option sets the electron-updater compatibility semver range: the electron-updater versions your installed apps ship, which have to read the update files a build publishes (e.g. `>=7`, `>=6`, `>=1.0.0`). Can be specified per platform (e.g. `win.electronUpdaterCompatibility`). Defaults to `>=7`. The range decides:
 
 * the [`.blockmap` format](#differential-updates-blockmap): the binary map for a range that includes only electron-updater 7 and later, the JSON map (with a build warning) for a range that includes earlier versions;
+* the feed of an `r2` publish configuration in `app-update.yml`: `provider: r2` for a range that includes only electron-updater 7 and later, a `generic` feed on its `publicUrl` for a range that includes earlier versions, which read no `r2` feed (and for an app whose own electron-updater is 7.0.0-alpha.0 to 7.0.0-alpha.4, which read none either);
 * the legacy fields emitted in addition to `files[]`: the top-level `path`/`sha512` and the Windows `sha2` checksum for ranges intersecting `<2.16.0`, and the old `latest-mac.json` for ranges intersecting `<2.0.0`.
 
-The build fails when the app's own electron-updater is outside the range of a platform it builds (for example electron-updater 6 with the default `>=7`): upgrade it, or declare a range that includes it. The app's electron-updater is the one in `dependencies`, else in `devDependencies` (bundled by webpack, vite and the like), else, with two package.json files, in the development package.json. Where the build writes binary `.blockmap` files (an NSIS installer, a macOS zip), electron-updater 7.0.0-alpha.0 to 7.0.0-alpha.12, which cannot read it, fail the build as well: upgrade to 7.0.0-alpha.13 or later, or set `blockmap` to `"v2"`.
+The build fails when the app's own electron-updater is outside the range of a platform it builds (for example electron-updater 6 with the default `>=7`): upgrade it, or declare a range that includes it. The app's electron-updater is the one in `dependencies`, else in `devDependencies` (bundled by webpack, vite and the like), else, with two package.json files, in the development package.json.
 
 Metadata format history:
 
@@ -346,8 +348,19 @@ Metadata format history:
 * `2.16.0` files
 
 :::warning[sha2-only metadata is deprecated]
-Update metadata validated only by the legacy SHA-256 `sha2` checksum is deprecated: a build that writes it and an update validated with it log a warning, and **v28 is planned to reject it (fail-closed)**. Avoid pinning `electronUpdaterCompatibility` to a legacy range unless you actually ship 1.x–2.15 clients.
+Update metadata validated only by the legacy SHA-256 `sha2` checksum is deprecated: a build that writes it and an update validated with it log a warning, and **electron-updater 8 is planned to reject it (fail-closed)**. Avoid pinning `electronUpdaterCompatibility` to a legacy range unless you actually ship 1.x–2.15 clients.
 :::
+
+### electron-updater 7 needs an app built with electron-builder 27 {#electron-updater-7-needs-electron-builder-27}
+
+Ship electron-updater 7 only in a release built with electron-builder 27. electron-builder 27 also builds apps that keep electron-updater 6 (`"electronUpdaterCompatibility": ">=6"`, see above), so upgrade electron-builder first, or both in the same release, never electron-updater alone.
+
+On Windows, an app built with electron-builder 26 that ships electron-updater 7 rejects every NSIS and `nsis-web` update (`ERR_UPDATER_INVALID_SIGNATURE`) in two cases:
+
+- A signed build without a `publisherName` setting: its `app-update.yml` holds the bare common name of the certificate. electron-updater 7 matches only a distinguished name, and takes the `publisherName` of `app-update.yml` over `autoUpdater.publisherName`.
+- An unsigned build: its `app-update.yml` has no `publisherName`, and electron-builder 26 never writes `verifyUpdateCodeSignature: false`.
+
+Installed copies of such a release cannot receive the release that would fix it: their users install it by hand. electron-builder 26.18.2 and later fail such a build when the app's package.json lists electron-updater in `dependencies`.
 
 ## Update security options
 
@@ -355,7 +368,7 @@ The `AppUpdater` settings below protect the update path. See the [Security & Har
 
 The update manifest (`latest*.yml`) itself **is** cryptographically signed and verified before any download. Publishing a build that emits update metadata fails unless an Ed25519 signing key resolves; `updateManifest: false` is the only opt-out — see [Signed Update Manifests](./signed-update-manifests.md).
 
-A channel file (`latest*.yml`) larger than 10 MiB fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`: it is read into memory and parsed before the manifest signature is verified. Release feeds and provider API responses (such as the GitHub releases feed or a list of releases) are not limited, since their size grows with the release history. To allow larger channel files, set `maxUpdateInfoSize` (in bytes) in the `publish` configuration, which electron-builder writes into `app-update.yml` so installed apps use it, or `autoUpdater.maxUpdateInfoSize` in the app, which overrides it. Both take a positive integer, or `0` for no limit.
+A channel file (`latest*.yml`) larger than 10 MiB fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (such as the GitHub releases feed or a list of releases) are not limited, since their size grows with the release history. To allow larger channel files, set `maxUpdateInfoSize` (in bytes) in the `publish` configuration, which electron-builder writes into `app-update.yml` so installed apps use it, or `autoUpdater.maxUpdateInfoSize` in the app, which overrides it. Both take a positive integer, or `0` for no limit.
 
 On Windows, an update whose manifest signature is not verified against an `updateManifestPublicKey` is installed only when the ProductVersion of its NSIS installer equals the `version` of `latest.yml` (electron-builder writes both from the app version); otherwise it fails with `ERR_UPDATER_INSTALLER_VERSION_MISMATCH`. The comparison is an exact string match: a hand-written `version: v1.2.3` does not match the ProductVersion `1.2.3`. This applies when the installer's signature is verified against a `publisherName` (of `app-update.yml`, else `autoUpdater.publisherName`), also to an update marked for install on next launch before it is installed — see [the v27 migration guide](../migration/v27-runtime-changes.md#nsis-update-installers-must-carry-the-updates-version).
 
@@ -363,13 +376,13 @@ A full download of an update file (installer, zip, Linux package or web package)
 
 Changing a signing key or certificate that installs in the field already trust requires a transition release — see [Key Rotation](./key-rotation.md).
 
-The downloaded update waits in the updater's `pending` cache directory, which the user can write to, until it is installed. Right before the installer or package is started (on quit, by `quitAndInstall()`, `install()` / `installAsync()`, or the install on next launch), NSIS, AppImage, deb, rpm and pacman updaters hash it again and compare it with the SHA-512 of the update info it was verified against, which is kept in memory and never read back from that directory. For an NSIS web installer, the web package is checked as well. NSIS also verifies the installer's signature again before `quitAndInstall()`, `installAsync()` or the install on next launch start it. The install on quit and the synchronous `install()` cannot wait for that check, so they rely on the hash, which ties the installer to the file whose signature was verified in this session. An installer cached by an earlier launch therefore has its signature, and then its ProductVersion, verified again before it is reused. If a check fails, the update is not installed. The updater removes it, so the next update check downloads it again, and emits an `error`: `ERR_UPDATER_UPDATE_FILE_CHANGED` when the file changed, `ERR_UPDATER_INVALID_SIGNATURE` when the signature is rejected. An update file whose update info has no `sha512` (or legacy `sha2`) checksum is not downloaded (`ERR_UPDATER_NO_CHECKSUM`). See [the migration notes](../migration/v27-runtime-changes.md#downloaded-updates-are-checked-again-before-they-are-installed).
+The downloaded update waits in the updater's `pending` cache directory until it is installed. Right before the installer or package is started (on quit, by `quitAndInstall()`, `install()` / `installAsync()`, or the install on next launch), NSIS, AppImage, deb, rpm and pacman updaters hash it again and compare it with the SHA-512 of the update info it was verified against, which is kept in memory and never read back from that directory. For an NSIS web installer, the web package is checked as well. NSIS also verifies the installer's signature again before `quitAndInstall()`, `installAsync()` or the install on next launch start it. The install on quit and the synchronous `install()` cannot wait for that check, so they rely on the hash, which ties the installer to the file whose signature was verified in this session. An installer cached by an earlier launch therefore has its signature, and then its ProductVersion, verified again before it is reused. If a check fails, the update is not installed. The updater removes it, so the next update check downloads it again, and emits an `error`: `ERR_UPDATER_UPDATE_FILE_CHANGED` when the file changed, `ERR_UPDATER_INVALID_SIGNATURE` when the signature is rejected. An update file whose update info has no `sha512` (or legacy `sha2`) checksum is not downloaded (`ERR_UPDATER_NO_CHECKSUM`). See [the migration notes](../migration/v27-runtime-changes.md#downloaded-updates-are-checked-again-before-they-are-installed).
 
-The manifest is parsed before its signature is checked, so electron-updater rejects a `latest*.yml` whose YAML aliases (`&name` / `*name`) expand to more than 100000 values plus key and string characters (or more than the file's length, if that is larger) with `ERR_UPDATER_INVALID_UPDATE_INFO`, with every built-in provider. A manifest without aliases is never rejected for its size. Aliases are counted while the manifest is loaded, including aliases inside a non-scalar mapping key (`? [*a, *a]`), which is expanded into a string as it is parsed. An alias counts at least as many characters as it adds to that string (an aliased timestamp, for example, about 60), so such a manifest is rejected before the string is built. See [the v27 migration notes](../migration/v27-runtime-changes.md#update-manifest-yaml-aliases-are-limited) for manifests that a tool of your own writes or rewrites.
+With every built-in provider, electron-updater counts the values, mapping keys and string characters a `latest*.yml` reaches, a value shared through a YAML alias (`&name` / `*name`) each time it is referenced, and rejects the manifest with `ERR_UPDATER_INVALID_UPDATE_INFO` once the total exceeds 100000 (or the file's length, if that is larger). A manifest as electron-builder writes it (no aliases, only string keys) stays within the limit. See [the v27 migration notes](../migration/v27-runtime-changes.md#update-manifest-yaml-aliases-are-limited) for manifests that a tool of your own writes or rewrites.
 
 ### `disableWebInstaller` (defaults to `true`) {#disablewebinstaller}
 
-NSIS **web** installers download their full payload at install time from a manifest-supplied URL, which may not undergo signature verification. `AppUpdater.disableWebInstaller` defaults to **`true`**, so a web-installer update is not loaded unless you opt in.
+NSIS **web** installers download the app package at install time. `AppUpdater.disableWebInstaller` defaults to **`true`**, so a web-installer update is loaded only when the app opts in.
 
 Unless the flag is `false`, a web-installer update is rejected with `ERR_UPDATER_WEB_INSTALLER_DISABLED` — at download time (including an update already cached by a previous launch), before an [install on next launch](#install-on-next-launch-windowslinux), and at install time.
 
@@ -387,7 +400,7 @@ A web update cached by a previous launch, or pending an install on next launch, 
 
 ### `allowInsecureFeed` (defaults to `false`) {#allowinsecurefeed}
 
-Every request electron-updater sends — the update feed (`app-update.yml` or `setFeedURL`), the update files, blockmaps, differential range requests and every redirect they follow — must use `https`. A request over plain `http`, including an `https` request redirected to `http`, fails with `ERR_UPDATER_INSECURE_FEED` before anything is sent to that URL. Requests to a loopback host (`localhost`, `127.0.0.0/8`, `::1`) are allowed over `http`, so a local test server can serve updates over `http`. A redirect to a loopback host, over `http` or `https`, from a URL that is not on one fails with `ERR_UPDATER_LOOPBACK_REDIRECT`, whatever `allowInsecureFeed` is: a remote server cannot point the updater at the user's machine. The same goes for the unspecified address (`0.0.0.0`, `[::]`), IPv4-mapped loopback (`[::ffff:127.0.0.1]`), `localhost.` and `*.localhost` names; another host name that resolves to a loopback address is not detected. electron-builder warns during the build when the feed written to `app-update.yml` (a `generic` or `custom` publish `url`, a `github` `protocol: "http"` or an `s3` `endpoint`) uses `http` to a host that is not loopback.
+Every request electron-updater sends — the update feed (`app-update.yml` or `setFeedURL`), the update files, blockmaps, differential range requests and every redirect they follow — must use `https`. A request over plain `http`, including an `https` request redirected to `http`, fails with `ERR_UPDATER_INSECURE_FEED` before anything is sent to that URL. Requests to a loopback host (`localhost`, `127.0.0.0/8`, `::1`) are allowed over `http`, so a local test server can serve updates over `http`. A redirect to a loopback host, over `http` or `https`, from a URL that is not on one fails with `ERR_UPDATER_LOOPBACK_REDIRECT`, whatever `allowInsecureFeed` is: a loopback URL is followed only when every URL before it is on a loopback host. The same goes for the unspecified address (`0.0.0.0`, `[::]`), IPv4-mapped loopback (`[::ffff:127.0.0.1]`), `localhost.` and `*.localhost` names; another host name that resolves to a loopback address is not detected. electron-builder warns during the build when the feed written to `app-update.yml` (a `generic` or `custom` publish `url`, a `github` `protocol: "http"` or an `s3` `endpoint`) uses `http` to a host that is not loopback.
 
 Serve your updates over `https`. `allowInsecureFeed` is meant for development, such as a [local test server](#local-update-server) on another machine: tie it to `app.isPackaged` so it cannot ship enabled.
 
@@ -397,7 +410,7 @@ import { autoUpdater } from "electron-updater"
 autoUpdater.allowInsecureFeed = !app.isPackaged // plain http in dev runs only
 ```
 
-A packaged app with `allowInsecureFeed` set logs a warning once, the first time it loads update info (an update check, or the validation of an update pending install at launch), linking [Update requests require https](../migration/v27-runtime-changes.md#update-requests-require-https). Over `http`, anyone on the network path can tamper with the update information and files: only a [signed update manifest](./signed-update-manifests.md) and the code signature of the update protect them. Set it to `true` in a packaged app only for a feed that cannot be served over `https`.
+A packaged app with `allowInsecureFeed` set logs a warning once, the first time it loads update info (an update check, or the validation of an update pending install at launch), linking [Update requests require https](../migration/v27-runtime-changes.md#update-requests-require-https). Over `http`, the update information and files are checked only by a [signed update manifest](./signed-update-manifests.md) and the code signature of the update. Set it to `true` in a packaged app only for a feed that cannot be served over `https`.
 
 With `allowInsecureFeed`, a server's authentication challenge on a request that is neither `https` nor to a loopback host is cancelled without emitting [`login`](#event-login), as its authenticity cannot be determined, and electron-updater logs a warning the first time. A proxy's challenge, and a server's on a loopback request, reach `login` as on `https`. For your `login` handler to answer a server, serve the feed and the update files over `https`.
 
@@ -416,7 +429,7 @@ electron-builder does not sign rpm packages, so with `false` sign them yourself 
 
 ### Linux update authenticity
 
-electron-updater installs what `latest-linux.yml` describes once the download matches its `sha512`, and checks the package against it again right before the install; with `pkexec` or `sudo`, root checks the copy of the package it installs once more, after the authentication prompt, and an app that runs as root checks its copy the same way ([details](../migration/v27-runtime-changes.md#linux-update-checked-copy)). When the app embeds an update manifest public key (`updateManifestPublicKey` in `app-update.yml`, or set at runtime), that key is the trust anchor: a manifest it does not verify is rejected. Without a key (an app built with `updateManifest: false`, or by a build that needed no signing key and had none, such as one without a publish policy or one whose publish providers all set `publishAutoUpdate: false`; see [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover)), verification is skipped with a warning and the feed — the first provider in `app-update.yml`, or the URL passed to `setFeedURL` — is the trust anchor; the `sha512` comes from the same feed, so whoever can change the files on the feed can serve an update with a matching checksum. Signed update manifests are required by default at build time, and electron-updater enforces them whenever the app embeds a key. What makes a Linux update authentic is a [signed update manifest](./signed-update-manifests.md), not a package-manager flag:
+electron-updater installs what `latest-linux.yml` describes once the download matches its `sha512`, and checks the package against it again right before the install; with `pkexec` or `sudo`, root checks the copy of the package it installs once more, after the authentication prompt, and an app that runs as root checks its copy the same way ([details](../migration/v27-runtime-changes.md#linux-update-checked-copy)). When the app embeds an update manifest public key (`updateManifestPublicKey` in `app-update.yml`, or set at runtime), that key is the trust anchor: a manifest it does not verify is rejected. Without a key (an app built with `updateManifest: false`, or by a build that needed no signing key and had none, such as one without a publish policy or one whose publish providers all set `publishAutoUpdate: false`; see [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover)), verification is skipped with a warning and the feed — the first provider in `app-update.yml`, or the URL passed to `setFeedURL` — is the trust anchor: the `sha512` an update is checked against comes from that feed. Signed update manifests are required by default at build time, and electron-updater enforces them whenever the app embeds a key. What makes a Linux update authentic is a [signed update manifest](./signed-update-manifests.md), not a package-manager flag:
 
 - **AppImage** has no package signature check at all.
 - **deb** gets no package-level signature check, whatever `allowUnverifiedLinuxPackages` is set to (see above).
@@ -491,7 +504,7 @@ deb, rpm and pacman updates are installed as root by the system's package manage
 | [`pkexec`](#linux-elevation-pkexec) (polkit) | `pkexec` is installed in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin` | polkit's authentication dialog, for each command of the install | a polkit authentication agent running in the user's session |
 | [`sudo`](#linux-elevation-sudo) (classic sudo or sudo-rs) | `pkexec` is not installed there, and `sudo` is | sudo's password prompt where sudoers requires a password, for each command of the install: on the terminal the app was started from, or through an askpass helper (classic sudo only) | a sudoers rule that lets the user run any command as root, as an administrator's does, and a terminal or an askpass helper |
 
-No other helper is used. `gksudo`, `kdesudo` and `beesu` take the install command as a single string and are not used (see [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-are-not-used)), and helpers such as `doas` or `run0` are not looked for. The helper and the package manager are run by their absolute path in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`, never a copy found elsewhere in the user's `PATH` (such as `/usr/local/bin`, `/opt` or `~/.local/bin`; see [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation)). With `pkexec` and `sudo`, and in an app that runs as root, root installs a copy of the package that it checks first ([details](../migration/v27-runtime-changes.md#linux-update-checked-copy)). `pkexec` and `sudo` run the package manager without the app's environment (`pkexec` sets a minimal one, and sudo's default `env_reset` keeps only a few variables), so set a proxy that the package manager needs in its own configuration, such as `Acquire::http::Proxy` in `/etc/apt/apt.conf.d/` or `proxy=` in `/etc/dnf/dnf.conf`.
+No other helper is used. `gksudo`, `kdesudo` and `beesu` take the install command as a single string and are not used (see [the migration note](../migration/v27-runtime-changes.md#linux-gksudo-kdesudo-and-beesu-are-not-used)), and helpers such as `doas` or `run0` are not looked for. The helper and the package manager are run by their absolute path in `/usr/sbin`, `/usr/bin`, `/sbin` or `/bin`; a copy in another directory, such as `/usr/local/bin` or `/opt`, is not used (see [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation)). With `pkexec` and `sudo`, and in an app that runs as root, root installs a copy of the package that it checks first ([details](../migration/v27-runtime-changes.md#linux-update-checked-copy)). `pkexec` and `sudo` run the package manager without the app's environment (`pkexec` sets a minimal one, and sudo's default `env_reset` keeps only a few variables), so set a proxy that the package manager needs in its own configuration, such as `Acquire::http::Proxy` in `/etc/apt/apt.conf.d/` or `proxy=` in `/etc/dnf/dnf.conf`.
 
 #### pkexec (polkit) {#linux-elevation-pkexec}
 
@@ -556,7 +569,7 @@ Where electron-builder cannot run, the script in [Re-signing without electron-bu
 
 Then upload the signed `latest.yml`. While the build output is still at hand, [`electron-builder verify`](../cli.md#verify) checks it against the key the packaged app embeds, and the files it lists against the artifacts.
 
-Pausing a rollout this way does not withdraw the earlier signed `latest.yml`: it has no expiry and cannot be revoked, so whoever can change the files on the feed can serve it again, with its earlier percentage, to every install still below that version (see [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
+Pausing a rollout this way does not withdraw the earlier signed `latest.yml`: it has no expiry and cannot be revoked, so every install still below that version accepts it again, with its earlier percentage, when the feed serves it (see [What a signed manifest does not cover](./signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
 
 If you want to pull a staged release because it hasn't gone well, you **must** increment the version number higher than your broken release.
 Because some of your users will be on the broken 1.0.1, releasing a new 1.0.1 would result in them staying on a broken version. A higher version supersedes the broken release but does not revoke its signed `latest.yml`, which installs still below 1.0.1 accept if it is served again.
@@ -571,7 +584,7 @@ For targets that support differential (delta) updates (NSIS on Windows and the m
 
 One `<artifact>.blockmap` is published per artifact. Its format follows [`electronUpdaterCompatibility`](#compatibility), since the map is read by the updater already installed in your users' apps:
 
-* `"v3"` (the default when `electronUpdaterCompatibility` includes only electron-updater 7 and later, as the default `>=7` does): an uncompressed binary map that electron-updater fetches in parts with `Range` requests. It carries the blocks in a three-level layout (a small table of *super-groups*, a table of *groups* of blocks, then one 10-byte record per block), so the updater reads the super-group table, compares it with its cached previous map, fetches only the group entries of the super-groups that changed, compares those, and finally fetches only the records of the groups that changed. The map cost of an update therefore grows with the change, not with the installer size, which is what makes 512 B blocks inside `app.asar` affordable.
+* `"v3"` (the default when `electronUpdaterCompatibility` includes only electron-updater 7 and later, as the default `>=7` does): an uncompressed binary map that electron-updater fetches in parts with `Range` requests. It carries the blocks in a three-level layout (a small table of *super-groups*, a table of *groups* of blocks, then one 10-byte record per block), so the updater reads the super-group table, compares it with its cached previous map, fetches only the group entries of the super-groups that changed, compares those, and finally fetches only the records of the groups that changed. The map cost of an update therefore grows with the change, not with the installer size, which is what makes 512 B blocks inside `app.asar` affordable. The one part that grows with the installer is the first request: to save a round trip it also fetches the group table (16 bytes per group) while the two tables fit in 32 KiB, a map of up to about 2,000 groups.
 * `"v2"` (the default when the range includes electron-updater 6 or earlier): the gzipped JSON map (~16 KiB blocks) every electron-updater release reads. It is downloaded in full on every update, a fixed cost of roughly 20 bytes per block of the installer. The build warns that it writes this format and why.
 
 ![Block map file layout: header, super-group and group tables and 10-byte block records, with content-defined groups](/img/blockmap-v3-format.svg)
@@ -580,7 +593,7 @@ The `blockmap` option overrides the choice: `"v2"` always writes the JSON map, `
 
 Compatibility: electron-updater tells the two formats apart by the file's first bytes, so `latest.yml` is the same for both. electron-updater before 7.0 cannot read `"v3"`: an app still on electron-updater 6 that receives a release with a binary map falls back to a full download once ("Cannot download differentially, fallback to full download"), and the update it installs brings an updater that can. From electron-updater 6.8.10 the next update is differential again when the artifact name includes `${version}`, as the default names do; 6.8.9 and earlier leave the old block map in their cache, which can make the next update a full download too. With an artifact name without the version (e.g. `"${productName} Setup.${ext}"`) the transition costs two full downloads: electron-updater 6 caches no map for the release it could not read, and the URL electron-updater 7 derives for the installed version's map (the new map's URL with the version replaced) is then the new map's own, so the next update is downloaded in full as well and caches its map ("…because the artifact name has no version: downloading the full update"); the update after it is differential. Block maps embedded in an artifact (AppImage, the NSIS web installer's app package) are always `"v2"`.
 
-Switching formats between two releases (for example raising `electronUpdaterCompatibility` to `>=7` in an app that wrote `"v2"` maps, or going back to `"blockmap": "v2"`) does not cost a full download with electron-updater 7.0.0-alpha.14 and later. Both formats come from the same content-defined chunker and the same blake2b block digest: a `"v2"` map stores the whole digest and a `"v3"` map its first 8 bytes, so electron-updater compares a cached map of one format with the new map of the other by those 8 bytes, without reading or re-hashing the installed file ("Block map format changed (old: v2, new: v3): comparing the blocks by the v3 block hashes both maps carry", at `info`). The new map is downloaded whole that once, and the next update fetches it in parts. Blocks are cut the same way in both formats except inside a stored member: with `nsis.differentialPackage: "store-asar"`, `"v3"` cuts the stored `app.asar` into 512 B to 2 KiB blocks where `"v2"` used 4 to 16 KiB ones, so that first update downloads the stored asar whole and copies everything else. A `"v2"` map whose checksums are not the digests electron-builder writes is not compared, and that update is downloaded in full ("…cannot be compared with a v3 map…: downloading this update in full"). Earlier electron-updater 7 prereleases download the first update after a format change in full. A future format under `"latest"` may cost one full download as well.
+Switching formats between two releases (for example raising `electronUpdaterCompatibility` to `>=7` in an app that wrote `"v2"` maps, or going back to `"blockmap": "v2"`) does not cost a full download with electron-updater 7. Both formats come from the same content-defined chunker and the same blake2b block digest: a `"v2"` map stores the whole digest and a `"v3"` map its first 8 bytes, so electron-updater compares a cached map of one format with the new map of the other by those 8 bytes, without reading or re-hashing the installed file ("Block map format changed (old: v2, new: v3): comparing the blocks by the v3 block hashes both maps carry", at `info`). The new map is downloaded whole that once, and the next update fetches it in parts. Blocks are cut the same way in both formats except inside a stored member: with `nsis.differentialPackage: "store-asar"`, `"v3"` cuts the stored `app.asar` into 512 B to 2 KiB blocks where `"v2"` used 4 to 16 KiB ones, so that first update downloads the stored asar whole and copies everything else. A `"v2"` map whose checksums are not the digests electron-builder writes is not compared, and that update is downloaded in full ("…cannot be compared with a v3 map…: downloading this update in full"). A future format under `"latest"` may cost one full download as well.
 
 Compressed artifacts: a differential NSIS package (7z, non-solid, 1 MB dictionary) and a macOS zip (each file deflated on its own) are cut into the same 8/16/32 KiB blocks in both formats; only stored bytes get finer `"v3"` blocks. Compressed bytes change from the edit to the end of the compressed stream they belong to (one file of a zip, one 4 MB LZMA2 block of the package, or the whole deflated `app.asar` of a macOS zip), whatever the block size, so `"v3"` downloads the same data for them as `"v2"`. What it changes is the map: about 10 bytes per block instead of about 22 for incompressible content, and only its changed parts are fetched. That is why `"latest"` and the default write `"v3"` for compressed artifacts too. To make app-code updates small, store the asar (below) rather than changing the block map format.
 
@@ -600,7 +613,7 @@ The `"v3"` format pays off most for app-code changes when the asar is stored unc
 }
 ```
 
-`nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about ten kilobytes on the wire.
+`nsis.differentialPackage: "store-asar"` stores `resources/app.asar` uncompressed in the differential package (so a one-line change maps to a few changed blocks instead of a re-compressed archive), and `asar.contentAlignment` pads file contents inside the asar so that a file growing by a few bytes does not move the offsets of every later file. The `"v3"` format additionally starts a new block at every packed file of the stored asar, so an edit inside one file never touches a block of its neighbour, and in a build that writes it the 7z header of every differential package is stored as is and chunked on its own, so the CRCs that change with each build cost a few hundred bytes instead of the package's last block (a `"v2"` build packages exactly as electron-builder 26 did). With all of that, the `"v3"` rows of the repository benchmark (`test/src/differentialOneLineBenchTest.ts`) bring a one-line change in a 32 MB asar down to about twenty kilobytes on the wire, most of it the first request of the map.
 
 ![What electron-updater fetches for a "v3" block map: header and super-group table, the entries and records of what changed, then the changed data ranges; any failure falls back to a full download](/img/blockmap-v3-update-flow.svg)
 
@@ -611,6 +624,82 @@ How this compares with per-version delta packages (Squirrel, Velopack): those fr
 electron-updater also downloads through small gaps between changed ranges (copy gaps below 8 KiB are fetched rather than copied, saving one request per gap on hosts such as GitHub or S3 that serve a single range per request) and never puts more than 200 ranges into one `multipart/byteranges` request (Apache's default `MaxRanges`).
 
 A block map may be at most 1/16 of the update's size, no less than 8 MiB and no more than 64 MiB (64 MiB when the update's size is not known); a `"v2"` map, or one embedded in an artifact, is measured unzipped, and a block map's download stops as soon as it passes the limit. With a larger map, or a `"v3"` map that describes a file of another size than the update, the update is downloaded in full.
+
+#### Which electron-updater updates differentially from which format {#blockmap-compatibility}
+
+The rows are the electron-updater of the installed app, the one that downloads the update. The columns are the format of the installed release's `.blockmap` and of the update's. *Differential* means only the changed blocks are downloaded; *full download* means the differential attempt is abandoned and the whole update file is downloaded and installed. No combination fails the update. The numbers refer to the notes below the table.
+
+| Installed electron-updater | `"v2"` → `"v2"` | `"v3"` → `"v3"` | `"v2"` → `"v3"` | `"v3"` → `"v2"` |
+| --- | --- | --- | --- | --- |
+| 6.x and earlier, and 7.0.0-alpha.0 to 7.0.0-alpha.12 | Differential (5) | Not built (1) | Full download, once (2) | Not built (1) |
+| 7.0.0-alpha.13 | Differential | Differential, the map fetched in parts | Full download, once (3) | Full download, once (3) |
+| 7.0.0-alpha.14 and later | Differential | Differential, the map fetched in parts | Differential (4) | Differential (4) |
+
+1. These versions read only the JSON map, and a build that writes binary `.blockmap` files fails when the app's own electron-updater is older than 7.0.0-alpha.13 (see [Compatibility](#compatibility)), so a release with a `"v3"` map does not ship one of them. The build does not check an electron-updater it cannot find: one that neither the app's package.json nor the development package.json declares (a dependency of a workspace or wrapper package), or one declared as `catalog:` or `workspace:` that cannot be resolved from the project directory (not installed, or its `exports` map hides its package.json). Such an app would download every update in full.
+2. The binary map is not gzipped JSON, so reading it fails and the update is downloaded in full ("Cannot download differentially, fallback to full download"). The release it installs ships an electron-updater that reads the binary map; the paragraph on compatibility above says when the update after it is differential.
+3. 7.0.0-alpha.13 reads both formats but compares only maps of one format: `ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED`, logged once at `info`, then a full download. The new map is cached, so the next update is differential.
+4. The blocks are compared by the 8-byte hash both formats carry, and the new map is downloaded whole that once. A `"v2"` map whose checksums are not the blake2b digests electron-builder writes cannot be compared: that update is downloaded in full (`ERR_UPDATER_BLOCKMAP_FORMAT_CHANGED`, at `info`), and the next one is differential. With `nsis.differentialPackage: "store-asar"` the two formats cut the stored asar into different blocks, so that one update downloads the stored asar whole and copies the rest (see above).
+5. On macOS, electron-updater before 6.3.0 (6.2.0 excepted) has no differential download for the update zip and downloads it in full, whatever the format.
+
+The table is about the format only. A *differential* cell still needs what every differential update needs: the previous installer or zip in the updater's cache, a server that answers `Range` requests, and a block map within the size limit above. Two format-specific cases:
+
+* With a cached `"v3"` map, a failed `Range` fetch of the new map (a host or CDN that mishandles `Range`) makes electron-updater download the new map whole, and the update stays differential.
+* Without a cached map (for example the first update after an NSIS install, or the second one on macOS, whose first update is downloaded in full because no `update.zip` is cached yet), both maps are downloaded whole, the new one first, whatever their formats.
+
+The formats above are those of the separate `.blockmap` file of an NSIS installer and of a macOS update zip. A block map embedded in an artifact (AppImage, the NSIS web installer's app package) is always `"v2"`, which every version in the table reads.
+
+Where the boundaries come from: 7.0.0-alpha.13 is `BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE` in `packages/app-builder-lib/src/util/electronUpdaterCompatibility.ts`, the release the build check and `test/src/packageMetadataTest.ts` hold the app's electron-updater to; the cross-format comparison is in the 7.0.0-alpha.14 entry of the electron-updater changelog. The cells of the electron-updater 7 rows are the cases of `test/src/updater/blockmapFormatTest.ts` (run against the current electron-updater; the 7.0.0-alpha.13 behavior is read from that release's source). The first row is read from the sources of electron-updater 4.6.5, 5.3.0, 6.0.0, 6.6.5, 6.8.12 and 7.0.0-alpha.12, which parse every block map as gzipped JSON; it was not run against those releases. Before 6.2.0 only the NSIS updater reads block maps; the macOS boundary of note 5 is read from `MacUpdater.ts` in 6.1.9, 6.2.0, 6.2.1 and 6.3.0.
+
+#### Measured download sizes {#blockmap-measurements}
+
+What a client downloads for one small change in `app.asar`, per `blockmap` format, package layout and asar layout. Bytes are the changed data ranges plus the block map bytes the updater fetches (the whole map for `"v2"`, the changed parts for `"v3"`), without HTTP headers.
+
+| `blockmap` | `nsis.differentialPackage` | asar layout | One line edited, same length | One line, +7 bytes | One line, +600 bytes | New 2 KB file |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `"v2"` | `true` (compressed) | default | 1,106,667 | 2,866,631 | 2,952,059 | 6,706,425 |
+| `"v3"` | `true` (compressed) | default | 1,099,559 | 2,860,801 | 2,946,273 | 6,701,595 |
+| `"v2"` | `"store-asar"` | default | 100,563 | 413,961 | 450,074 | 444,549 |
+| `"v3"` | `"store-asar"` | default | 21,273 | 342,137 | 342,686 | 367,355 |
+| `"v2"` | `"store-asar"` | `contentAlignment: 512` | 101,304 | 138,585 | 452,450 | 447,004 |
+| `"v3"` | `"store-asar"` | `contentAlignment: 512` | 19,911 | 20,835 | 344,309 | 367,367 |
+| `"v2"` | `"store-asar"` | `stableLayout` + `contentAlignment: 512` | 101,304 | 138,585 | 170,888 | 108,452 |
+| `"v3"` | `"store-asar"` | `stableLayout` + `contentAlignment: 512` | 19,911 | 20,835 | 38,547 | 25,140 |
+
+The block map itself, for the same packages:
+
+| `nsis.differentialPackage` | Package (full download) | `"v2"` map: blocks, file size | `"v3"` map: blocks, file size | `"v3"` map bytes fetched, over the four edits |
+| --- | ---: | ---: | ---: | ---: |
+| `true` (compressed) | 8,328,153 | 395, 9,141 | 396, 4,242 | 3,188 to 4,246 |
+| `"store-asar"` | 36,103,374 | 3,367, 74,103 | 28,148, 294,078 | 18,108 to 19,924 |
+| `"store-asar"`, `contentAlignment: 512` | 36,874,225 | 3,410, 74,714 | 28,363, 296,196 | 17,556 to 20,668 |
+
+The package and the map sizes are those of the first edit's release (one line edited, same length); the last column is the span over all four edits, each fetched from the map of its own release, so its upper end is not a share of the file size shown. Of the bytes fetched from the stored package's `"v3"` map, about 16 KB are the first request: the header, the 41 super-groups and the table of its 740 groups.
+
+Reading the numbers:
+
+* Storing the asar is what makes an app-code update small; the format then decides how small. Compressed, a one-line edit re-downloads 1.1 to 3.0 MB of this 8.3 MB package in either format (6.7 MB when a 2 KB file is added), and the binary format saves 5 to 7 KB.
+* A `"v2"` map is downloaded whole on every update, so the 74 KB map of the stored package is most of the 100 KB a same-length edit costs. The `"v3"` map of the same package is four times larger as a file (294 KB, for 512 B to 2 KiB blocks in the asar), but an update fetches 18 to 21 KB of it.
+* Without `contentAlignment` or `stableLayout`, an edit that changes a file's length moves every later file, and more than 320 KB of the 789 KB asar header is downloaded again in both formats. `contentAlignment: 512` absorbs growth inside a file's padding (+7 bytes); `stableLayout` also keeps the other files in place when a file outgrows its slot or a file is added.
+* The price of `"store-asar"` is the full download: 36.1 MB instead of 8.3 MB here, paid by a new install and by every update that falls back to a full download. `contentAlignment: 512` adds 2.2 % to this asar.
+* An update without a cached map downloads the old and the new map whole: 2 × 294 KB for the stored package with `"v3"`, 2 × 74 KB with `"v2"`.
+
+A second benchmark changes several files at once and measures the stored asar alone with the `"v3"` map (a 25 MB asar with 1,962 files; ten consecutive releases that each grow 5 files, add 4, remove 2 and edit 3, every release laid out against the previous one). Bytes include 120 B per `Range` request:
+
+| asar layout | Mean download per update | Largest update | asar size after 10 releases |
+| --- | ---: | ---: | ---: |
+| default | 572.1 KB | 577.1 KB | +0.09 % |
+| `contentAlignment: 512` | 559.3 KB | 580.4 KB | +2.03 % |
+| `stableLayout` | 98.9 KB | 110.9 KB | +0.87 % |
+| `stableLayout` + `contentAlignment: 512` | 90.2 KB | 99.8 KB | +2.32 % |
+
+Method and input, so the numbers are not read as more than they are:
+
+* Measured on Linux with Node.js 22 at commit `c173e170b` of the repository: electron-updater 7.0.0-alpha.16 plus the change that makes the first `"v3"` request also fetch the group table. An electron-updater up to 7.0.0-alpha.16 fetches about 13 KB less of the stored package's `"v3"` map per update, in more requests (2 to 7 map ranges where this one takes 2 to 4). The benchmarks are deterministic (seeded input), so a rerun gives the same bytes.
+* The input is synthetic: 3,001 generated JavaScript-like text files packed with `@electron/asar` into a 34,433,411 B asar (789,216 B of it the header), plus about 2 MB of other files (a 1.5 MB incompressible stand-in for the executable, a 400 KB and a 64 KB text file). A real installer also carries Electron itself, which this input leaves out: its block map is larger in proportion, which adds to every `"v2"` update; with `"v3"` it adds only to the group table the first request fetches (up to 32 KiB; with a larger group table the first request leaves it out), and its full download is larger.
+* The four edits are made to one mid-sized file in the middle of the asar (`node_modules/ui-kit/entryCallback1255.js`, file 1,781 of 3,001); the new file is added next to it. The benchmark packs the directory with `@electron/asar`, whereas a build packs the dependencies first and the app's own files last, so the default-layout rows describe a length-changing edit to a dependency: the same edit to the app's own code moves fewer files. Nothing else changes between the two releases: a real build also changes the executable's version resource and whatever else the release touches.
+* What is measured is the 7z app package as the NSIS target builds it for a differential installer, which the installer embeds as is, not a finished installer. The package sizes are those of the `"v3"` build; the `"v2"` one is about 150 B smaller. A `"v2"` build compresses the 7z header and cuts the stored asar into 4/8/16 KiB blocks; a `"v3"` build stores the header and cuts the stored asar into 512 B/1 KiB/2 KiB blocks with a boundary at every packed file.
+* Nothing is sent over a network. The download plan is electron-updater's own (`computeOperations` and its gap coalescing), and the `"v3"` map bytes are what its fetcher plans to request (`planSuperStage`, `planRecordStage`) against the cached map of the previous release. The data ranges are planned for a host that answers multi-range requests (the `generic` provider, unless `useMultipleRangeRequest` is `false` or the URL is one known not to support them): gaps under 256 B between changed ranges are downloaded through. With the GitHub, GitLab, Bitbucket and Keygen providers and with S3, Spaces and R2, electron-updater sends every range as its own request and downloads through gaps up to 8 KiB, so there it downloads more, in more requests. The benchmark prints that plan as well: of the first table only the `+7 bytes` and `+600 bytes` cells of the two `"v3"` rows with `contentAlignment: 512` change, to 26,391 and 349,865 without `stableLayout` and to 26,391 and 49,748 with it, and a `"v3"` `"store-asar"` update takes 7 to 9 requests there (a `"v2"` one 5 or 6). Request and response headers are not counted in the first two tables; on a multi-range host the edits take 2 to 7 data ranges and, for `"v3"`, 2 to 4 map ranges.
+* Every row of the first two tables is printed by `BENCH=1 TEST_FILES=differentialOneLineBenchTest pnpm ci:test` (`test/src/differentialOneLineBenchTest.ts`, the test "measures every block map format, package and asar layout a build can produce"; `BENCH_OUT=<dir>` also writes them to `matrix.md`, with the table for a host that serves one range per request). The last table is the release chain of `BENCH=1 TEST_FILES=asarLayoutBenchTest pnpm ci:test` (`test/src/asarLayoutBenchTest.ts`). The other test of the first file sweeps block sizes for the stored asar: it adds 120 B per range and stores the 7z header for both formats, so its `"v2"` rows differ from the `"v2"` rows here, as do the `"v2"` values in the figure above, which also take the best of several block sizes for each edit. The `"v3"` values of the two figures with measured bytes were taken before the first request fetched the group table (a first request of 2,048 B, where this map now takes 16,246 B), so they are about 14 KB below what this benchmark prints now.
 
 ## Private GitHub Update Repo
 
@@ -674,14 +763,14 @@ Emitted when checking if an update has started.
 
 #### Event: `update-available`
 
-* `info` [UpdateInfo](#updateinfo) (for generic and github providers)
+* `info` [UpdateInfo](#updateinfo)
 Emitted when there is an available update. The update is downloaded automatically if `autoDownload` is `true`.
 
 #### Event: `update-not-available`
 
 Emitted when there is no available update.
 
-* `info` [UpdateInfo](#updateinfo) (for generic and github providers)
+* `info` [UpdateInfo](#updateinfo)
 #### Event: `download-progress`
 * `progress` ProgressInfo
   * `bytesPerSecond`
@@ -693,7 +782,7 @@ Emitted on progress.
 
 #### Event: `update-downloaded`
 
-* `info` [UpdateInfo](#updateinfo) — for generic and github providers.
+* `event` UpdateDownloadedEvent — the [UpdateInfo](#updateinfo) of the update, plus `downloadedFile` (the path of the downloaded update file) and, for an NSIS web installer, `packageFile`.
 
 #### Event: `update-cancelled`
 

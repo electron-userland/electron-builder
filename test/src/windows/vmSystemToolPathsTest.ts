@@ -235,6 +235,9 @@ describe("getWindowsVm", () => {
       const result = getWindowsVm(new DebugLogger(false))
       await expect(result).rejects.toBeInstanceOf(InvalidConfigurationError)
       await expect(result).rejects.toThrow("toolsets.executables.pwsh and toolsets.executables.wine")
+      await expect(result).rejects.toThrow(
+        "See https://www.electron.build/docs/toolsets#executables and https://www.electron.build/docs/migration/v27-build-changes#host-programs-absolute-paths"
+      )
       expect(vi.mocked(exec)).not.toHaveBeenCalled()
     }
   )

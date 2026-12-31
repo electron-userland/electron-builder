@@ -6,6 +6,8 @@ The top-level [nsis](./configuration.md#nsis) key contains a set of options inst
 
 These options are also applicable for the [Web installer](#web-installer), use top-level `nsisWeb` key.
 
+The installer registers `fileAssociations`, but not `protocols`: see [Deep Links and File Associations](features/deep-links.md#windows-links).
+
 ---
 
 Unicode enabled by default. Large strings are supported (maximum string length of 8192 bytes instead of the default of 1024 bytes).
@@ -46,7 +48,7 @@ A mismatch, a `--package-file` package that does not exist or cannot be copied, 
 
 An update run (`--updated`, as electron-updater starts the installer) must pass `--package-file`: without it the installer aborts (exit code `2`), and neither looks for a package next to it nor downloads one. electron-updater passes it whenever `latest.yml` lists the web installer's `packages`, as the one electron-builder writes does, and rejects an update whose `packages` have none for the app's arch or `ia32` (`ERR_UPDATER_NO_WEB_PACKAGE_FOR_ARCH`).
 
-For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). Don't set `updateManifest: false` for `nsis-web` apps: [signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size. Without them, the web installer of an older release can be served to an install that has `allowDowngrade` on (setting `autoUpdater.channel` turns it on), and it runs with whatever package the unsigned `latest.yml` lists for it (see [What a signed manifest does not cover](./features/signed-update-manifests.md#what-a-signed-manifest-does-not-cover)).
+For auto-update, electron-updater installs web-installer updates only when `disableWebInstaller` is `false`; installs made by an `nsis-web` installer (which carries a `resources/package-type` marker) default to `false` automatically — see [Auto Update](./features/auto-update.md#disablewebinstaller). [Signed update manifests](./features/signed-update-manifests.md) cover the web package's path, SHA-512 and size, so don't set `updateManifest: false` for `nsis-web` apps.
 
 ## Application-running checks
 
@@ -69,7 +71,7 @@ An update runs the uninstaller embedded in the installed version, with the check
 Two options are available — [include](#include) and [script](#script). `script` allows you to provide completely different NSIS script. For most cases it is not required as you need only to customise some aspects, but still use well-tested and maintained default NSIS script. So, `include` is recommended.
 
 :::warning[Custom `script` disables built-in safeguards]
-When you provide a custom `script`, electron-builder no longer generates (and signs) the uninstaller for you and skips installer size verification. Prefer `include` unless you really need to replace the whole script.
+With a custom `script`, electron-builder does not generate (and sign) the uninstaller for you and skips installer size verification. Prefer `include` unless you really need to replace the whole script.
 :::
 
 For `nsis-web`, a custom `script` that copies installSection.nsh should insert `!insertmacro prepareWebPackage` before `uninstallOldVersion`; otherwise the package is prepared in `installApplicationFiles`, after the installed version is removed.
@@ -77,7 +79,7 @@ For `nsis-web`, a custom `script` that copies installSection.nsh should insert `
 Keep in mind — if you customize the NSIS script, you should always mention it in issue reports. And don't expect that your issue will be resolved.
 
 :::warning[v27: file-association ProgID format changed]
-NSIS installers now register each `fileAssociations` entry under a unique generated **ProgID** (`<program>.<component>`, derived from `productName` + the app GUID) instead of using the association `name`/extension verbatim, which could collide with unrelated apps. `fileAssociations` and its `name`/`ext`/`description` fields are unchanged and nothing needs migrating — **but** if your custom `include`/`script` (or external tooling) hard-codes the old ProgID (the association name or extension) to add shell verbs or registry keys, update it to the new generated value. See [v27 Breaking Changes → NSIS file-association ProgID](./migration/v27-runtime-changes.md#nsis-file-association-progid-format-changed).
+NSIS installers register each `fileAssociations` entry under a unique generated **ProgID** (`<program>.<component>`, derived from `productName` + the app GUID). `fileAssociations` and its `name`/`ext`/`description` fields need no migration — **but** a custom `include`/`script` (or external tooling) that adds shell verbs or registry keys for an association has to use that generated ProgID, not the association name or extension. See [v27 Breaking Changes → NSIS file-association ProgID](./migration/v27-runtime-changes.md#nsis-file-association-progid-format-changed).
 :::
 
 1. Add file `build/installer.nsh` (or set [include](#include) explicitly — a single path, or an array of paths that are all included in order, e.g. `"include": ["build/installer.nsh", "build/signing.nsh"]`; each path is resolved relative to the build resources directory first, then relative to the project directory).
@@ -132,8 +134,8 @@ NSIS installers now register each `fileAssociations` entry under a unique genera
 - `BUILD_RESOURCES_DIR` and `PROJECT_DIR` are defined.
 - `build` is added as `addincludedir` (i.e. you don't need to use `BUILD_RESOURCES_DIR` to `!include` sibling files from the build resources directory).
 - `build/x86-unicode` and `build/x86-ansi` are added as `addplugindir` (each one only when the directory exists, regardless of the `unicode` option).
-- File associations macro `registerFileAssociations` and `unregisterFileAssociations` are still defined.
-- All other electron-builder specific flags (e.g. `ONE_CLICK`) are still defined.
+- When `fileAssociations` is set, the file association macros are defined: `registerFileAssociations` in the installer script and `unregisterFileAssociations` in the uninstaller script. A custom `script` is compiled once, as the installer script, so it gets `registerFileAssociations` only.
+- All other electron-builder specific flags (e.g. `ONE_CLICK`) are defined.
 
 :::note[Uninstaller lifecycle — `customUnInstall` changes take effect one version later]
 The uninstaller that runs during an uninstall **or during an update** is the `Uninstall <app>.exe` that was written to disk by the **previously installed** version — not the one embedded in the installer that is currently running. So when you add or change `customUnInstall` (or anything else affecting the uninstaller), the change only becomes active after the _next_ install: version N ships the new uninstaller, and it is first executed when version N is uninstalled or updated to N+1. If your `customUnInstall` "does not fire", it is almost always because the machine still runs the old uninstaller from the previous version.
@@ -152,7 +154,7 @@ If you want to include additional resources for use during installation, such as
 !macroend
 ```
 
-Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above: Windows looks up a bare program name in the installer's directory and the current directory first.
+Custom scripts start system programs by their absolute path, such as `$SYSDIR\msiexec.exe` above.
 
 :::tip[Is there a way to call just when the app is installed (or uninstalled) manually and not on update?]
 Use `${isUpdated}`.
@@ -177,6 +179,183 @@ It means that you **should not change appId** once your application in use (or n
 You can explicitly set guid using option [nsis.guid](#guid), but it is not recommended — consider using [appId](./configuration.md#appid).
 
 It is also important to set the Application User Model ID (AUMID) to the [appId](./configuration.md#appid) of the application, in order for notifications on Windows 8/8.1 to function and for Window 10 notifications to display the app icon within the notifications by default. The AUMID should be set within the Main process and before any BrowserWindows have been opened, it is normally the first piece of code executed: `app.setAppUserModelId(appId)`
+
+## Silent Install and Managed Deployment {#silent-install}
+
+The `nsis` and `nsis-web` installers and their uninstaller can run unattended, so they can be deployed with Microsoft Intune, Configuration Manager (SCCM) or a Group Policy script. This section describes what the default NSIS script does. A custom [`include` or `script`](#custom-nsis-script) can change any of it.
+
+Which switches apply depends on how the installer was built:
+
+| Installer kind | Configuration | Installs |
+| --- | --- | --- |
+| One-click, per-user | the default (`oneClick: true`) | for the account that runs the installer |
+| Per-machine | `perMachine: true`, one-click or assisted | for all users |
+| Assisted | `oneClick: false`, `perMachine` not set | per-user or per-machine: chosen on the install mode page, or with a switch in a silent run |
+
+### Command-line switches
+
+Installer:
+
+| Switch | What it does | Honoured by |
+| --- | --- | --- |
+| `/S` | Runs without any UI. Stock NSIS switch, case-sensitive. | all kinds |
+| `/D=<dir>` | Installs into `<dir>` instead of the default directory or the directory of an installed version. Must be the last switch: the rest of the command line is the path, so do not quote it, even with spaces (`/S /D=C:\Program Files\My App`). | all kinds |
+| `/allusers` | Installs per-machine. | assisted only; a one-click or `perMachine` installer ignores it |
+| `/currentuser` | Installs per-user. | assisted only; a one-click or `perMachine` installer ignores it |
+| `--force-run` | Starts the app after a silent install. | all kinds |
+| `--no-desktop-shortcut` | Does not create the desktop shortcut. | all kinds |
+| `--delete-app-data` | When the installer replaces an installed version, the app data of the account that runs it is deleted too (see the uninstaller switch below). | all kinds |
+| `--updated` | Marks the run as an update started by electron-updater: the license and directory pages are skipped, a running app is closed without a prompt, and an app started by the installer gets `--updated` as its argument. A deployment does not need it. | all kinds |
+| `--package-file=<path>` | Installs the app package at `<path>` instead of downloading it. Only the `=` form is supported. See [Web Installer](#web-installer). | `nsis-web` |
+
+Uninstaller (`Uninstall <product file name>.exe` in the installation directory):
+
+| Switch | What it does | Honoured by |
+| --- | --- | --- |
+| `/S` | Runs without any UI. Without it, the one-click uninstaller asks for confirmation and then runs silently; the assisted one shows its pages. | all kinds |
+| `/allusers`, `/currentuser` | Selects the per-machine or the per-user installation. The registered `UninstallString` already carries the right one. | assisted only |
+| `--delete-app-data` | Deletes the app data directories under `%APPDATA%` of the account that runs the uninstaller. The build option `deleteAppDataOnUninstall` does the same on every uninstall that is not part of an update. | all kinds |
+| `--keep-shortcuts` | Leaves the desktop and Start Menu shortcuts in place. The installer can pass it when it replaces an installed version. | all kinds |
+| `--updated` | Marks the uninstall as part of an update: the files are moved aside first and restored if one of them is in use, and `deleteAppDataOnUninstall` is not applied. The installer passes it when it replaces an installed version, unless the installer got `--delete-app-data`, which it passes instead: the old version is then removed without moving its files aside first. | all kinds |
+
+Two more switches come from NSIS itself, not from electron-builder's script, see [Installer Usage](https://nsis.sourceforge.io/Docs/Chapter3.html#installerusage) in the NSIS documentation:
+
+- `/NCRC` skips the installer's CRC self-check. The script does not force the check, so the stock behaviour applies. There is no reason to pass it in a deployment.
+- `_?=<dir>` makes the uninstaller run in place instead of copying itself to the temporary directory and returning at once, so that the caller can wait for it. It must be the last switch and must not be quoted. See [Silent uninstall](#silent-uninstall).
+
+:::note[Quoting `/D=`]
+A caller that quotes the whole argument (`"/D=C:\Program Files\My App"`, as Node's `child_process.spawn` does for a value with a space) is handled as well. Do not quote only the path (`/D="C:\Program Files\My App"`).
+:::
+
+### What a silent install does
+
+- **Per-user or per-machine.** A one-click installer without `perMachine` always installs per-user, and a `perMachine` installer always per-machine. A silent assisted installer shows no install mode page: it installs per-machine with `/allusers` or when it finds only a per-machine installation, and per-user with `/currentuser` or when it finds only a per-user installation. With neither a switch nor an installation, or with both a per-user and a per-machine installation, it uses the default mode: per-user, or per-machine when built with `selectPerMachineByDefault: true`. Pass the switch explicitly in a deployment command.
+- **Per-user result.** The app is installed for the account that runs the installer: into that account's user program files directory (`%LOCALAPPDATA%\Programs\<name>` by default), with the registry entries in that account's `HKCU` and the shortcuts in its Start Menu and desktop. Run by a deployment agent as SYSTEM, that account is SYSTEM, not the logged-on user, so run a per-user installer in the user's context.
+- **Per-machine result.** The app is installed into Program Files (`<name>`, below the `menuCategory` directory if one is set), with the registry entries in `HKLM` and the shortcuts in the all-users Start Menu and the public desktop.
+- **Elevation.** A `perMachine` installer has `RequestExecutionLevel admin` in its manifest, so Windows asks a standard user for elevation before the installer starts, also with `/S`. A silent assisted installer that installs per-machine and does not have administrator rights restarts itself elevated, which shows a UAC prompt; the first process then quits with the exit code of the elevated one, which the UAC plugin passes on; when the UAC prompt is declined, nothing is installed and the exit code is not `0`. Neither happens when the installer is started with administrator rights already, as a deployment agent running as SYSTEM does. A per-user install never elevates.
+- **Installed version.** The installer first runs the uninstaller of the installed version, silently, so running the installer of a new version upgrades the app in place and keeps its directory. A per-machine install also removes a per-user installation of the account that runs the installer.
+- **Running app.** The installer looks for processes running from the installation directory (and from the directory of an installed version). In a silent run it ends them without asking: first with `Stop-Process`, then, if they are still running, with `Stop-Process -Force`. Neither asks the app to close, so unsaved work is lost. The match is by path, not by user, so it covers every process whose path the installer can read. Where the installer cannot run Windows PowerShell with `Get-CimInstance` (it is missing, the execution policy of its process scope is `Restricted`, or the installer was started from PowerShell 7 and inherited its `PSModulePath`), it matches by executable name instead and uses `taskkill`, first without `/F`, which asks the app to close, then with `/F`: a `perMachine` installer for all users, any other for the current user only. If the app is still running after the retries, a silent install quits with exit code `2`.
+- **Launch.** A silent install does not start the app, whatever `runAfterFinish` says. Pass `--force-run` to start it. The app is started through `StdUtils.ExecShellAsUser`, which asks the desktop shell (Explorer) to start it, so the app runs as the user signed in to that shell, not elevated. When no desktop shell can be reached (for example, an install as SYSTEM before anyone signs in), the plugin starts the app itself, as the account that runs the installer, such as SYSTEM. Do not pass `--force-run` in a deployment that runs as SYSTEM.
+- **One at a time.** A second installer of the same app started in the same Windows session quits with exit code `2` while the first one is still running. Installers in different sessions, such as one running as SYSTEM and one in the user's session, are not kept apart.
+
+:::warning[`selectPerMachineByDefault` and silent installs]
+With `selectPerMachineByDefault: true`, a silent assisted installer that gets no switch and finds no installation selects the per-machine mode, but does not elevate for it. Run without administrator rights, it cannot write to Program Files or `HKLM`: the app is not installed, and the exit code is still `0`. Pass `/allusers`, which makes the installer elevate when it needs to.
+:::
+
+### Exit codes
+
+The script sets these exit codes itself:
+
+| Exit code | When |
+| --- | --- |
+| `0` | The one-click installer and the one-click uninstaller finished. |
+| `2` | The app is running and cannot be closed, or the user pressed Cancel when asked to close it. |
+| `2` | The uninstaller of the installed version failed (after five attempts). |
+| `2` | `nsis-web`: the app package is missing, does not match or cannot be downloaded, see [Web Installer](#web-installer). |
+| `2` | An app package in zip format cannot be decompressed. |
+
+Everything else follows the [stock NSIS error levels](https://nsis.sourceforge.io/Docs/AppendixD.html#errorlevels): `0` for a normal end (also of the assisted installer and uninstaller), `1` when the user cancels the wizard, `2` when the script aborts. Treat any non-zero exit code as a failure.
+
+Exit code `0` means that the script ran to its end, not that every file and registry value was written: in a silent run, a file that cannot be written can be skipped, and a failed registry write or shortcut does not stop the script. Confirm the result with a [detection](#detection) rule, as Intune and Configuration Manager do.
+
+Start the installer so that the shell waits for it, then read the exit code:
+
+```bat
+start /wait "" "My App Setup 1.2.3.exe" /S /allusers
+echo %ERRORLEVEL%
+```
+
+```powershell
+$p = Start-Process -FilePath ".\My App Setup 1.2.3.exe" -ArgumentList "/S /allusers" -Wait -PassThru
+$p.ExitCode
+```
+
+Pass the arguments to `Start-Process` as one string when `/D=` has a path with spaces: `-ArgumentList "/S /allusers /D=C:\Program Files\My App"`.
+
+### Detection
+
+The installer writes two registry keys, in `HKLM` for a per-machine installation and in `HKCU` of the installing account for a per-user one:
+
+| Key | Values |
+| --- | --- |
+| `Software\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>` | `DisplayName`, `DisplayVersion`, `UninstallString`, `QuietUninstallString`, `DisplayIcon`, `EstimatedSize`, `NoModify`, `NoRepair`, `Comments` (the app description), `Publisher` when a company name is known, and `HelpLink`, `URLInfoAbout`, `URLUpdateInfo`, `Readme` when `homepage` or the matching `uninstallUrl*` option is set |
+| `Software\<GUID>` | `InstallLocation`, `ShortcutName`, `KeepShortcuts`, `MenuDirectory` when `menuCategory` is set, and `UnelevatedUpdate` with `allowUnelevatedPerMachineUpdate` |
+
+- `<GUID>` is the [application GUID](#guid-vs-application-name): a UUID v5 of the `appId`, written in lowercase without braces, or the value of [nsis.guid](#guid) if set. It stays the same across versions as long as the `appId` (or `guid`) does not change. To find it, install the app once on a test machine and look for the Uninstall key whose `UninstallString` points at the app.
+- `DisplayVersion` is the app version, with its prerelease tag if it has one (`1.2.3-beta.1`). Use it to detect a minimum version.
+- `DisplayName` is `uninstallDisplayName`, by default `${productName} ${version}`. It changes with every version, so do not match it exactly.
+- `UninstallString` is `"<installation directory>\Uninstall <product file name>.exe" /allusers` (or `/currentuser`). `QuietUninstallString` is the same with ` /S` appended.
+- `InstallLocation` is **not** in the Uninstall key. Read it from `Software\<GUID>`.
+- An installer that contains a 64-bit app (x64 or arm64) uses the 64-bit registry view on 64-bit Windows. An ia32-only installer uses the 32-bit view, which is `HKLM\SOFTWARE\WOW6432Node\...` there.
+- A per-user installation is registered in the `HKCU` of one account. A rule evaluated under another account, such as SYSTEM, does not see it.
+
+Example rule for a per-machine installation of version 1.2.3: the value `DisplayVersion` of `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>`, compared as a version, is greater than or equal to `1.2.3`. Do not test for equality: an app that updated itself to 1.3.0 would no longer be detected, and the deployment tool would install 1.2.3 over it.
+
+As a script, which also handles a version with a prerelease tag (`1.2.3-beta.1` counts as `1.2.3`) and does not detect the app when the value is missing:
+
+```powershell
+$key = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>"
+$version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).DisplayVersion
+# drop a prerelease tag or build metadata, which [version] cannot parse; $null when there is no value
+$installed = ("$version" -split "[-+]")[0] -as [version]
+if ($installed -and $installed -ge [version]"1.2.3") {
+  Write-Output "Detected $version"
+  exit 0
+}
+exit 1
+```
+
+Run the script in 64-bit PowerShell for a 64-bit app and in 32-bit PowerShell for an ia32-only one, so that it reads the registry view the installer wrote to. The registry rule and the detection script of an Intune [Win32 app](https://learn.microsoft.com/en-us/intune/app-management/deployment/add-win32#step-4-detection-rules) each have a setting for this, and use 64-bit by default.
+
+### Silent uninstall {#silent-uninstall}
+
+Run the registered `QuietUninstallString`:
+
+```bat
+"C:\Program Files\My App\Uninstall My App.exe" /allusers /S
+```
+
+Run without administrator rights, the uninstaller of a per-machine installation restarts itself elevated, which shows a UAC prompt. A silent uninstall closes a running app in the same way as the installer does.
+
+As every NSIS uninstaller does, this process copies itself to the temporary directory, starts the copy and returns at once, so the command ends before the app is removed and its exit code says nothing about the result. To wait for the uninstall, do what the installer does when it replaces an installed version: copy the uninstaller out of the installation directory and run the copy with `_?=<installation directory>` as the last switch. Do not quote the directory, also when it has spaces.
+
+For a per-machine installation:
+
+```powershell
+$ErrorActionPreference = "Stop"
+$guid = "<GUID>"
+
+# x64 and arm64 apps are registered in the 64-bit registry view, ia32 apps in the 32-bit one
+$dir = $null
+foreach ($view in "Registry64", "Registry32") {
+  $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey("LocalMachine", $view).OpenSubKey("SOFTWARE\$guid")
+  if ($key) { $dir = $key.GetValue("InstallLocation") }
+  if ($dir) { break }
+}
+if (-not $dir) {
+  Write-Output "My App is not installed for all users"
+  exit 1
+}
+
+$uninstaller = Join-Path $env:TEMP "uninstall-$([guid]::NewGuid()).exe"
+Copy-Item -LiteralPath (Join-Path $dir "Uninstall My App.exe") -Destination $uninstaller
+$p = Start-Process -FilePath $uninstaller -ArgumentList "/S /allusers _?=$dir" -Wait -PassThru
+Remove-Item -LiteralPath $uninstaller -ErrorAction SilentlyContinue
+exit $p.ExitCode
+```
+
+The script opens both registry views itself because 32-bit PowerShell does not see the 64-bit one under `HKLM:\SOFTWARE`, and Intune [starts 32-bit PowerShell](https://learn.microsoft.com/en-us/intune/app-management/deployment/add-win32#step-2-program) when an install or uninstall command calls `powershell.exe`.
+
+### Logging
+
+The installer has no switch that turns on a log. Logging is a build option: with [installerDebugLogging](#installerdebuglogging) set to `true`, the installer and the uninstaller write `install.log` into the installation directory. The installer logs from the point where it installs the files, after the installed version is uninstalled. The uninstaller logs from its start. The option needs a log-enabled NSIS, which the default `toolsets.nsis` version provides.
+
+### Updates in managed environments
+
+- An update of a per-machine installation needs elevation every time. For a `perMachine: true` build, electron-updater starts the update installer through `elevate.exe`, which shows a UAC prompt, and does not install such an update automatically at launch. An assisted build installed with `/allusers` elevates in the installer itself. A standard user who cannot answer the UAC prompt cannot install the update. See [Install on Next Launch → Per-target behavior](./features/auto-update.md#per-target-behavior) and `autoUpdater.autoInstallEvent` in [Install on Next Launch](./features/auto-update.md#install-on-next-launch-windowslinux) for when a downloaded update is installed.
+- [nsis.allowUnelevatedPerMachineUpdate](#allowunelevatedpermachineupdate) lets an assisted build update a per-machine installation without a UAC prompt on machines where an administrator granted users the rights that the update uses. Read the option's description before using it.
+- To ship a build that does not update itself and is updated by the deployment tool only, do not call electron-updater in the app, or build without an update feed. electron-updater reads the feed from `resources/app-update.yml`, which electron-builder writes from the [publish](./publish.md) configuration. That configuration can also be detected from the `repository` field of `package.json`, CI environment variables or `.git/config`, so set `publish: null` to be sure that none is used. Deploy a new version by running its installer with `/S`, as described above.
+- If the deployment channel accepts only MSI packages, build the [msi](./msi.md) target, or [msiWrapped](./msi-wrapped.md), which wraps the NSIS installer in an MSI. Build the `msi` in its own electron-builder run: an `msi` built in the same run as `nsis` is packaged from the same app directory and contains the NSIS target's `app-update.yml`. For `msi-wrapped`, pass the installer switches above in `msiWrapped.wrappedInstallerArgs` (at least `/S`; it has no default), and wrap a `perMachine: true` build, because the MSI runs the installer as SYSTEM unless `impersonate: true` is set.
 
 ## Portable
 

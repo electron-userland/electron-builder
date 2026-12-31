@@ -211,6 +211,8 @@ describe("makensis environment", { concurrent: false }, () => {
     await (NsisTarget.prototype as any).executeMakensis.call(target, { BUILD_UNINSTALLER: null }, { OutFile: '"/out/installer.exe"' }, "")
 
     expect(spawn).toHaveBeenCalledTimes(1)
+    // MAKENSIS_TIMEOUT_MS: a hung makensis fails the build after 15 minutes instead of blocking it
+    expect(spawn.mock.calls[0][4]).toBe(15 * 60 * 1000)
     const env = spawn.mock.calls[0][3]?.env ?? {}
     const names = Object.keys(env).map(it => it.toUpperCase())
     for (const name of ["GH_TOKEN", "GITHUB_TOKEN", "BITBUCKET_TOKEN", "CF_R2_SECRET_ACCESS_KEY", "SNAPCRAFT_STORE_CREDENTIALS", "KEYGEN_TOKEN"]) {

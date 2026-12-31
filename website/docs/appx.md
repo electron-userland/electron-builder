@@ -116,6 +116,10 @@ appx:
 
 When `true`, adds a startup task extension that runs the app on user login. Requires the `runFullTrust` capability.
 
+## Protocols and File Associations
+
+`protocols` and `fileAssociations` are declared in the manifest: see [Deep Links and File Associations](features/deep-links.md).
+
 ## Custom Manifest
 
 For advanced scenarios, provide a completely custom AppX manifest:

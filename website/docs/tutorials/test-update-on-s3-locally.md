@@ -8,10 +8,12 @@ Download and start Minio following the [Minio quickstart](https://min.io/docs/mi
 
 ## 2. Publish to local Minio
 
+Create a signing key once, outside the project (a key file in the app directory would be packaged into the app): `npx electron-builder create-update-key --out "$HOME/my-app-update-key.pem"`. Build the installed version and the update with this key: the installed app embeds the public key it was built with and rejects an update manifest signed with another key.
+
 Set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` to your Minio credentials, then publish with overridden S3 config:
 
 ```bash
-electron-builder --publish always \
+ELECTRON_BUILDER_UPDATE_SIGN_KEY_FILE="$HOME/my-app-update-key.pem" electron-builder --publish always \
   --config.publish.provider=s3 \
   --config.publish.endpoint=http://localhost:9000 \
   --config.publish.bucket=test-bucket \
@@ -29,8 +31,4 @@ Set [`autoUpdater.crossOriginHeaders`](../features/auto-update.md#crossoriginhea
 
 ## 3. Bump the version and test
 
-Update the `version` field in `package.json` to a higher number than the installed app, then install the previously built app and launch it. The updater should detect and apply the update from your local Minio bucket. Logs are written to:
-
-- **Windows:** `%AppData%\Roaming\<appname>\log.log`
-- **macOS:** `~/Library/Logs/<appname>/main.log`
-- **Linux:** `~/.config/<appname>/log.log`
+Update the `version` field in `package.json` to a higher number than the installed app, then install the previously built app and launch it. The updater should detect and apply the update from your local Minio bucket. electron-updater writes no log file by itself: to get one, set a logger as described in [Debugging](../features/auto-update.md#debugging).

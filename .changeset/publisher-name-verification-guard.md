@@ -1,11 +1,7 @@
 ---
-"electron-updater": minor
-"app-builder-lib": minor
+"app-builder-lib": major
 ---
 
-feat: warn on silently skipped update signature verification and validate `publisherName` against the signing certificate at build time
+feat(win)!: a configured `win.sign.publisherName` must match the certificate electron-builder signs with
 
-Two guards around Windows update signature verification:
-
-- **electron-updater**: when `app-update.yml` exists but contains no `publisherName`, the updater used to skip signature verification (including custom `verifyUpdateCodeSignature` hooks) completely silently. It now logs a warning explaining that verification was skipped, how to fix it (sign the build so `publisherName` is derived automatically, or set `win.publisherName` explicitly), and that this fail-open behavior is deprecated. Since v27 (electron-updater 7), a missing `publisherName` in an existing `app-update.yml` is a verification failure (fail-closed) instead, unless the file has `verifyUpdateCodeSignature: false`. The no-`app-update.yml` path (unpackaged/dev mode) stays silent.
-- **app-builder-lib**: when `publisherName` is explicitly configured and the subject of the local code signing certificate is known, the build now fails with a clear error if none of the configured names match the certificate (same DN-subset/CN matching semantics as the updater's verifier; any one of multiple configured names matching passes, so certificate-rotation setups keep working). This catches signing with the wrong certificate at build time instead of at update time. The check is skipped whenever the actual signing certificate's subject is not genuinely known (custom `sign` hooks, Azure Trusted Signing, PKCS#11 without an extractable certificate, x509 files without a CN), and `publisherName: null` remains a pure opt-out.
+When electron-builder knows the subject of the certificate it signs with, the build fails with an `InvalidConfigurationError` before anything is signed if no `win.sign.publisherName` entry matches that subject the way electron-updater matches the signer of an update: every attribute of a distinguished-name entry must equal the certificate's. One matching entry is enough, so a list that names the old and the new certificate of a rotation passes. The check does not run where the subject is not known (a custom `win.sign.sign` hook, Azure Trusted Signing, PKCS#11 without an extractable certificate, a certificate file without a CN) or for `publisherName: null`, which fails a build that writes `app-update.yml` unless the publish configuration has a `publisherName` or `win.verifyUpdateCodeSignature` is `false`. See https://www.electron.build/docs/migration/v27-build-changes#windows-publishername-is-validated-against-the-signing-certificate

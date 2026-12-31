@@ -22,6 +22,7 @@ const sidebars: SidebarsConfig = {
             { type: "doc", id: "migration/v27-build-changes", label: "Build & Publish" },
             { type: "doc", id: "migration/v27-runtime-changes", label: "Runtime (Shipped App)" },
             { type: "doc", id: "migration/v27-developer-changes", label: "Developer-Only" },
+            { type: "link", label: "From a v27 Prerelease", href: "/docs/migration/v27-breaking-changes#upgrading-from-a-v27-prerelease" },
           ],
         },
         { type: "link", label: "Changelog", href: "/changelog" },
@@ -35,6 +36,7 @@ const sidebars: SidebarsConfig = {
       items: [
         { type: "doc", id: "contents", label: "App Contents" },
         { type: "doc", id: "file-patterns", label: "File Patterns" },
+        { type: "doc", id: "package-managers", label: "Package Managers & Monorepos" },
         { type: "doc", id: "architecture", label: "Build Architectures" },
         { type: "doc", id: "toolsets", label: "Toolsets" },
         { type: "doc", id: "publish", label: "Publish" },
@@ -89,6 +91,7 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "features/build-lifecycle", label: "Build Lifecycle" },
         { type: "doc", id: "features/hooks", label: "Hooks" },
         { type: "doc", id: "features/icons-and-images", label: "Icons & Images" },
+        { type: "doc", id: "features/deep-links", label: "Deep Links & File Associations" },
         { type: "doc", id: "features/multi-platform-build", label: "Multi Platform Build" },
         { type: "doc", id: "features/github-actions", label: "GitHub Actions" },
         { type: "doc", id: "features/electron-forge", label: "Electron Forge" },
@@ -102,6 +105,7 @@ const sidebars: SidebarsConfig = {
       items: [
         { type: "doc", id: "features/signed-update-manifests", label: "Signed Update Manifests" },
         { type: "doc", id: "features/key-rotation", label: "Key Rotation" },
+        { type: "doc", id: "features/auto-update-errors", label: "Error Codes" },
       ],
     },
 
@@ -126,6 +130,7 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "tutorials/flatpak-in-ci-and-containers", label: "Flatpak in CI and Containers" },
         { type: "doc", id: "tutorials/loading-app-dependencies-manually", label: "Loading App Dependencies Manually" },
         { type: "doc", id: "tutorials/macos-kernel-extensions", label: "macOS Kernel Extensions" },
+        { type: "doc", id: "tutorials/managed-environments", label: "Managed Environments" },
         { type: "doc", id: "tutorials/offline-air-gapped-builds", label: "Offline / Air-Gapped Builds" },
         { type: "doc", id: "tutorials/release-using-channels", label: "Release Using Channels" },
         { type: "doc", id: "tutorials/test-update-on-s3-locally", label: "Test Update on S3 Locally" },

@@ -50,7 +50,7 @@ function setPlatform(platform: NodeJS.Platform) {
 
 beforeEach(() => {
   // CI runs pull-request builds and may carry signing or notarization credentials: start from neither
-  for (const name of [...PULL_REQUEST_ENV, ...NOTARIZATION_ENV]) {
+  for (const name of [...PULL_REQUEST_ENV, ...NOTARIZATION_ENV, "CSC_LINK", "CSC_KEYCHAIN", "CSC_NAME", "CSC_IDENTITY_AUTO_DISCOVERY"]) {
     vi.stubEnv(name, undefined)
   }
   setPlatform("darwin")
@@ -69,12 +69,16 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+// the app is signed unless a test turns signing off: the identity is looked up across the keychain search list
+const SEARCH_LIST_SIGN = { allowedCredentials: ["keychainSearchList"] }
+
 // just enough of a MacPackager for sign(), the build-start preflight and the prepackaged check; `forceCodeSigning`
-// undefined keeps the real getter, which reads the `mac` block and then the root configuration
+// undefined keeps the real getter, which reads the `mac` block and then the root configuration. Without `sign`, the mac block lists the keychain
+// search list in sign.allowedCredentials.
 function makeMacPackager(macConfig: any, forceCodeSigning: boolean | undefined = true, options: any = {}): any {
   const packager = Object.create(MacPackager.prototype)
   packager.platform = Platform.MAC
-  packager.platformSpecificBuildOptions = macConfig
+  packager.platformSpecificBuildOptions = "sign" in macConfig ? macConfig : { ...macConfig, sign: SEARCH_LIST_SIGN }
   packager.info = { config: {}, options, getWorkspaceRoot: () => Promise.resolve("/project") }
   packager.appInfo = { type: "module", productFilename: "My" }
   packager.helper = new MacTargetHelper(packager)
@@ -194,14 +198,36 @@ describe("mac.notarize: true without forceCodeSigning", () => {
       // the pkg installer is built, and notarized, whether the app is signed or not
       expect(() => preflight(packager, "pkg"), JSON.stringify(macConfig)).toThrow("mac.notarize is true, which requires notarization")
     }
-    // identity auto-discovery turned off, without CSC_NAME, a configured identity or a custom signer
-    vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", "false")
-    vi.stubEnv("CSC_NAME", undefined)
-    expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).not.toThrow()
-    expect(() => preflight(makeMacPackager({ notarize: true, sign: { identity: "Foo Inc (TEAM123456)" } }, false), "dmg")).toThrow("mac.notarize is true")
+    // no identity source listed, without CSC_NAME, a configured identity or a custom signer
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: {} }, false), "dmg")).not.toThrow()
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: { ...SEARCH_LIST_SIGN, identity: "Foo Inc (TEAM123456)" } }, false), "dmg")).toThrow("mac.notarize is true")
     expect(() => preflight(makeMacPackager({ notarize: true, sign: vi.fn() }, false), "dmg")).toThrow("mac.notarize is true")
     vi.stubEnv("CSC_NAME", "Foo Inc (TEAM123456)")
     expect(() => preflight(makeMacPackager({ notarize: true }, false), "dmg")).toThrow("mac.notarize is true")
+  })
+
+  test("is not required at build start when the configuration selects no signing identity", ({ expect }) => {
+    // no sign.allowedCredentials: the app is not signed, also with CSC_IDENTITY_AUTO_DISCOVERY set
+    for (const autoDiscovery of [undefined, "true", "false"]) {
+      vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", autoDiscovery)
+      expect(() => preflight(makeMacPackager({ notarize: true, sign: {} }, false), "dmg"), String(autoDiscovery)).not.toThrow()
+      // a custom signer is still called
+      expect(() => preflight(makeMacPackager({ notarize: true, sign: vi.fn() }, false), "dmg")).toThrow("mac.notarize is true")
+      // the pkg installer is built, and notarized, whether the app is signed or not
+      expect(() => preflight(makeMacPackager({ notarize: true, sign: {} }, false), "pkg")).toThrow("mac.notarize is true")
+    }
+    vi.stubEnv("CSC_IDENTITY_AUTO_DISCOVERY", undefined)
+    // a listed keychain that is not set: no source is available
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: { allowedCredentials: ["CSC_LINK", "CSC_KEYCHAIN"] } }, false), "dmg")).not.toThrow()
+    // each listed source that is available
+    const keychains = { allowedCredentials: ["CSC_LINK", "CSC_KEYCHAIN"] }
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: SEARCH_LIST_SIGN }, false), "dmg")).toThrow("mac.notarize is true")
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: keychains, cscLink: "/certs/app.p12" }, false), "dmg")).toThrow("mac.notarize is true")
+    vi.stubEnv("CSC_LINK", "/certs/app.p12")
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: keychains }, false), "dmg")).toThrow("mac.notarize is true")
+    vi.stubEnv("CSC_LINK", undefined)
+    vi.stubEnv("CSC_KEYCHAIN", "/keychains/build.keychain")
+    expect(() => preflight(makeMacPackager({ notarize: true, sign: keychains }, false), "dmg")).toThrow("mac.notarize is true")
   })
 
   test("an incomplete credential set fails the build start only where the credentials are required", ({ expect }) => {
@@ -503,20 +529,20 @@ describe("the MAS installer under forceCodeSigning", () => {
     const outDir = await tmpDir.createTempDir()
     const packager = makeInstallerPackager(true)
     vi.mocked(checkInstallerPackageSignature).mockResolvedValue("pkgutil --check-signature: no signature")
-    await expect(packager.helper.createMasInstaller("/out/mas/My.app", outDir, {}, null, "mas", Arch.x64)).rejects.toThrow(
+    await expect(packager.helper.createMasInstaller("/out/mas/My.app", outDir, {}, null, "mas", Arch.x64, undefined, ["keychainSearchList"])).rejects.toThrow(
       /the installer package .*My-1\.0\.0\.pkg is not validly signed \(pkgutil --check-signature: no signature\)/
     )
     expect(packager.emitArtifactBuildCompleted).not.toHaveBeenCalled()
 
     vi.mocked(checkInstallerPackageSignature).mockResolvedValue(null)
-    await packager.helper.createMasInstaller("/out/mas/My.app", outDir, {}, null, "mas", Arch.x64)
+    await packager.helper.createMasInstaller("/out/mas/My.app", outDir, {}, null, "mas", Arch.x64, undefined, ["keychainSearchList"])
     expect(packager.emitArtifactBuildCompleted).toHaveBeenCalledTimes(1)
   })
 
   test("is not checked without forceCodeSigning", async ({ expect, tmpDir }) => {
     vi.mocked(findIdentity).mockResolvedValue({ name: "3rd Party Mac Developer Installer: Foo (TEAM123456)", hash: "ABC" })
     const packager = makeInstallerPackager(false)
-    await packager.helper.createMasInstaller("/out/mas/My.app", await tmpDir.createTempDir(), {}, null, "mas", Arch.x64)
+    await packager.helper.createMasInstaller("/out/mas/My.app", await tmpDir.createTempDir(), {}, null, "mas", Arch.x64, undefined, ["keychainSearchList"])
     expect(checkInstallerPackageSignature).not.toHaveBeenCalled()
   })
 })
