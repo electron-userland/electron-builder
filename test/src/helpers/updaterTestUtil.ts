@@ -1,5 +1,5 @@
 import { NodeHttpExecutor, serializeToYaml, TmpDir } from "builder-util"
-import { AllPublishOptions, BlockMap, DownloadOptions } from "builder-util-runtime"
+import { AllPublishOptions, BlockMap, DownloadOptions, type UpdateInfo } from "builder-util-runtime"
 import { AppUpdater, NoOpLogger, NsisUpdater, type NonThrowableLogger, type VerifyUpdateFile, type VerifyUpdateFileResult } from "electron-updater"
 import { createCrossOriginHeaderPolicy, TestOnlyUpdaterOptions } from "electron-updater/src/AppUpdater"
 import { ElectronHttpExecutor, type ElectronHttpExecutorOptions } from "electron-updater/src/electronHttpExecutor"
@@ -105,6 +105,7 @@ export async function validateDownload(expect: ExpectStatic, updater: AppUpdater
 export type VerifyUpdateFileObservation = {
   updateFilePath: string
   originalUpdateFileName: string
+  updateInfo: UpdateInfo
   packageFilePath: string | undefined
   /** the file handed to the verifier was on disk when the verifier ran */
   updateFileExisted: boolean
@@ -124,6 +125,7 @@ export function createVerifyUpdateFileMock(onVerify: (params: Parameters<VerifyU
     observations.push({
       updateFilePath: params.updateFilePath,
       originalUpdateFileName: params.originalUpdateFileName,
+      updateInfo: params.updateInfo,
       packageFilePath: params.packageFilePath,
       updateFileExisted: await fsExtra.pathExists(params.updateFilePath),
       finalFilePath,
