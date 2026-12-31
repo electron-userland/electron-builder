@@ -59,11 +59,10 @@ electron-builder reads signing credentials from environment variables. **Never c
 
 | Variable | Description |
 |---|---|
-| `CSC_LINK` | HTTPS URL, `file://` path, local path, or base64-encoded `.p12`/`.pfx` file. User info in an HTTPS URL (`https://user:password@…`) is sent as HTTP Basic authentication |
+| `CSC_LINK` | HTTPS URL, `file://` path, local path, or base64-encoded `.p12`/`.pfx` file. User info in an HTTPS URL (`https://user:password@…`) is sent as HTTP Basic authentication. On macOS it is used only when `mac.sign.allowedCredentials` lists `CSC_LINK` ([identity sources](./code-signing-mac.md#identity-sources)) |
 | `CSC_KEY_PASSWORD` | Password to decrypt the certificate at `CSC_LINK` |
-| `CSC_NAME` | *macOS only.* Certificate identity name from keychain. Useful when multiple identities exist on a dev machine |
-| `CSC_IDENTITY_AUTO_DISCOVERY` | *macOS only.* `true` / `false`, unset by default. When no identity is named (`mac.sign.identity`, `CSC_NAME`), electron-builder signs with the first valid identity of the required type in the keychain of `CSC_LINK`, else of `CSC_KEYCHAIN`; with neither set, only `true` searches your keychain search list, and any other value builds unsigned. `false` also turns the search of the `CSC_LINK` / `CSC_KEYCHAIN` keychain off. See [Code Signing for macOS](./code-signing-mac.md) |
-| `CSC_KEYCHAIN` | Keychain to search for the signing identity when `CSC_LINK` is not set. Unset, a named identity is looked up across your keychain search list, and an unnamed one only with `CSC_IDENTITY_AUTO_DISCOVERY=true` |
+| `CSC_NAME` | *macOS only.* Certificate identity name, looked up in the [identity sources](./code-signing-mac.md#identity-sources) `mac.sign.allowedCredentials` lists. Useful when multiple identities exist on a dev machine |
+| `CSC_KEYCHAIN` | *macOS only.* Keychain to search for the signing identity when `CSC_LINK` is not set. Used only when `mac.sign.allowedCredentials` lists `CSC_KEYCHAIN`; set but not listed, it fails the build |
 
 ### macOS Installer (PKG) Variables
 

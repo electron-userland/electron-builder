@@ -230,7 +230,7 @@ Cache npm packages and Electron binaries to avoid redundant downloads:
 
 ## Linux Snapcraft Publishing
 
-To publish to the Snap Store, add a `SNAPCRAFT_STORE_CREDENTIALS` secret (obtained by running `snapcraft export-login -`):
+To publish to the Snap Store, add a `SNAPCRAFT_STORE_CREDENTIALS` secret (obtained by running `snapcraft export-login -`) and list it in your configuration with `snapcraft.allowedCredentials: ["SNAPCRAFT_STORE_CREDENTIALS"]` (see [Snap → Authentication](../snap.md#authentication)):
 
 ```yaml
       - name: Build and publish Snap

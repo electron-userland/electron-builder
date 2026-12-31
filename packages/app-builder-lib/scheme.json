@@ -1288,6 +1288,20 @@
           ],
           "description": "Extra arguments passed to each `codesign` invocation."
         },
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/MacSigningCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The sources electron-builder may look up the signing identity in, e.g. `[\"CSC_LINK\"]` for the certificate in `CSC_LINK`:\n- `CSC_LINK`: the temporary keychain electron-builder creates from the certificate of `cscLink` / `CSC_LINK` (and `cscInstallerLink` /\n  `CSC_INSTALLER_LINK`)\n- `CSC_KEYCHAIN`: the keychain the `CSC_KEYCHAIN` environment variable names\n- `keychainSearchList`: the keychain search list of the build machine (`security list-keychains`), searched when no listed keychain is set\n\nRequired when the build signs with a keychain identity: when `CSC_LINK`, `CSC_KEYCHAIN` or a named identity (`identity`, `CSC_NAME`,\n`pkg.identity`) is set, for a `mas` / `mas-dev` build, and with `forceCodeSigning`, the build fails without it, and a `CSC_LINK` or\n`CSC_KEYCHAIN` that is set but not listed fails the build too. Without it and without any of these inputs, the app, the DMG and the\n`pkg` installer are built unsigned with a warning. Without a named identity, a Developer ID build never signs with an `Apple Development`\nidentity. Applies to the app, the MAS and `pkg` installers and the DMG; `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and\na later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one. A custom signer\n(a function or a module path in `sign`) has no list.\n\nSee [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac)."
+        },
         "batchCodesignCalls": {
           "description": "Combine all files with identical CLI arguments in a single `codesign` call instead of running\n`codesign` once for each of those files. This minimizes the number of child processes that need\nto be spawned and reduces the time it takes to sign all files.",
           "type": "boolean"
@@ -1325,7 +1339,7 @@
           "type": "boolean"
         },
         "identity": {
-          "description": "The signing identity (certificate name or SHA-1 hash). Applies to both app signing and DMG signing.\nPrefer the environment variables `CSC_LINK` / `CSC_NAME` over hardcoding this value.\n\n- **Not set** (default): the identity `CSC_NAME` names, else the first valid certificate in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`,\n  else, with `CSC_IDENTITY_AUTO_DISCOVERY=true`, across the keychain search list. With none of them set, signing is skipped.\n- **`null`**: skip signing entirely.\n- **`\"-\"`**: ad-hoc signing (requires disabling library validation — see `hardenedRuntime`).",
+          "description": "The signing identity (certificate name or SHA-1 hash). Applies to both app signing and DMG signing.\nPrefer the environment variables `CSC_LINK` / `CSC_NAME` over hardcoding this value.\n\nA named identity (this field or `CSC_NAME`) is looked up only in the sources `allowedCredentials` lists, and requires that list.\n\n- **Not set** (default): the identity `CSC_NAME` names, else the first valid certificate in the sources `allowedCredentials` lists:\n  the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, else the keychain search list. Without `allowedCredentials` and any other signing\n  input, signing is skipped with a warning.\n- **`null`**: skip signing entirely.\n- **`\"-\"`**: ad-hoc signing (requires disabling library validation — see `hardenedRuntime`).",
           "type": [
             "null",
             "string"
@@ -3766,10 +3780,10 @@
         "sign": {
           "anyOf": [
             {
-              "$ref": "#/definitions/ElectronSignOptions"
+              "typeof": "function"
             },
             {
-              "typeof": "function"
+              "$ref": "#/definitions/ElectronSignOptions"
             },
             {
               "type": [
@@ -3778,7 +3792,7 @@
               ]
             }
           ],
-          "description": "Codesigning configuration. The signing certificate is selected via `sign.identity` (or the\n`CSC_LINK` / `CSC_NAME` environment variables).\n\n- **Not set** (default): electron-builder signs with the identity the configuration selects (`sign.identity`, `CSC_NAME`, the keychain of\n  `CSC_LINK` or `CSC_KEYCHAIN`, or the keychain search list with `CSC_IDENTITY_AUTO_DISCOVERY=true`). If none is found, signing is skipped.\n- **`null`**: skip signing entirely.\n- **`string`**: path or module ID of a file that exports a {@link CustomMacSign} function.\n- **{@link CustomMacSign}**: inline custom signing function (JS/TS config only).\n- **{@link ElectronSignOptions}**: options forwarded directly to `@electron/osx-sign`."
+          "description": "Codesigning configuration. The signing certificate is selected via `sign.identity` (or the\n`CSC_NAME` environment variable) in the identity sources `sign.allowedCredentials` lists.\n\n- **Not set** (default): no identity source is listed, so the app is built unsigned with a warning, and `CSC_LINK`, `CSC_KEYCHAIN`,\n  `CSC_NAME`, a `mas` build or `forceCodeSigning` fail the build. Set `sign` to an object with `allowedCredentials` (see\n  {@link ElectronSignOptions.allowedCredentials}) to sign with a keychain identity.\n- **`null`**: skip signing entirely.\n- **`string`**: path or module ID of a file that exports a {@link CustomMacSign} function.\n- **{@link CustomMacSign}**: inline custom signing function (JS/TS config only).\n- **{@link ElectronSignOptions}**: options forwarded directly to `@electron/osx-sign`."
         },
         "target": {
           "anyOf": [
@@ -3863,6 +3877,15 @@
         }
       },
       "type": "object"
+    },
+    "MacSigningCredentialType": {
+      "description": "A source of the macOS code signing identity, as `mac.sign.allowedCredentials` lists it.",
+      "enum": [
+        "CSC_KEYCHAIN",
+        "CSC_LINK",
+        "keychainSearchList"
+      ],
+      "type": "string"
     },
     "MasConfiguration": {
       "additionalProperties": false,
@@ -4197,10 +4220,10 @@
         "sign": {
           "anyOf": [
             {
-              "$ref": "#/definitions/ElectronSignOptions"
+              "typeof": "function"
             },
             {
-              "typeof": "function"
+              "$ref": "#/definitions/ElectronSignOptions"
             },
             {
               "type": [
@@ -4209,7 +4232,7 @@
               ]
             }
           ],
-          "description": "Codesigning configuration. The signing certificate is selected via `sign.identity` (or the\n`CSC_LINK` / `CSC_NAME` environment variables).\n\n- **Not set** (default): electron-builder signs with the identity the configuration selects (`sign.identity`, `CSC_NAME`, the keychain of\n  `CSC_LINK` or `CSC_KEYCHAIN`, or the keychain search list with `CSC_IDENTITY_AUTO_DISCOVERY=true`). If none is found, signing is skipped.\n- **`null`**: skip signing entirely.\n- **`string`**: path or module ID of a file that exports a {@link CustomMacSign} function.\n- **{@link CustomMacSign}**: inline custom signing function (JS/TS config only).\n- **{@link ElectronSignOptions}**: options forwarded directly to `@electron/osx-sign`."
+          "description": "Codesigning configuration. The signing certificate is selected via `sign.identity` (or the\n`CSC_NAME` environment variable) in the identity sources `sign.allowedCredentials` lists.\n\n- **Not set** (default): no identity source is listed, so the app is built unsigned with a warning, and `CSC_LINK`, `CSC_KEYCHAIN`,\n  `CSC_NAME`, a `mas` build or `forceCodeSigning` fail the build. Set `sign` to an object with `allowedCredentials` (see\n  {@link ElectronSignOptions.allowedCredentials}) to sign with a keychain identity.\n- **`null`**: skip signing entirely.\n- **`string`**: path or module ID of a file that exports a {@link CustomMacSign} function.\n- **{@link CustomMacSign}**: inline custom signing function (JS/TS config only).\n- **{@link ElectronSignOptions}**: options forwarded directly to `@electron/osx-sign`."
         },
         "target": {
           "anyOf": [
@@ -5630,7 +5653,7 @@
       },
       "type": "object"
     },
-    "Omit<MirrorOptions,\"customFilename\"|\"customDir\"|\"customVersion\">": {
+    "Omit<MirrorOptions,\"customDir\"|\"customFilename\"|\"customVersion\">": {
       "additionalProperties": false,
       "properties": {
         "mirror": {
@@ -6944,7 +6967,7 @@
     },
     "RemoteBuildOptions": {
       "additionalProperties": false,
-      "description": "Configuration for a remote snap build on [Launchpad](https://launchpad.net/).\nRemote builds run on Canonical's infrastructure without requiring native hardware or nested virtualisation.\n\nA single remote build can target one or more architectures. Set `buildFor` to a string for one\narch, or to an array (e.g. `[\"amd64\", \"arm64\"]`) to build several architectures in a single\n`snapcraft remote-build` job on Launchpad that emits a separate snap artifact per arch.\nAlternatively, the top-level `arch` option (e.g. `arch: [\"x64\", \"arm64\"]`) spawns a separate\nremote-build job per architecture — do not combine that with a `buildFor` array (mutually exclusive).\n\nAuthentication uses the first credential set, and fails with an `InvalidConfigurationError` when none is:\n1. `cscLink` config field — base64-encoded credentials or a file path\n2. `SNAP_CSC_LINK` environment variable — same format as `cscLink`\n   (CI-recommended; follows the same pattern as `WIN_CSC_LINK` for Windows code signing)\n3. `SNAPCRAFT_STORE_CREDENTIALS` environment variable (passed to snapcraft as is)\n\nThe `snapcraft login` session of the build machine is not used.\n\n**CI setup** (set once as a CI secret):\n```sh\nexport SNAP_CSC_LINK=$(snapcraft export-login - | base64 -w0)\n```\nThe resolved credentials are injected only into the spawned `snapcraft` subprocess\nenvironment and never exposed through `process.env`.",
+      "description": "Configuration for a remote snap build on [Launchpad](https://launchpad.net/).\nRemote builds run on Canonical's infrastructure without requiring native hardware or nested virtualisation.\n\nA single remote build can target one or more architectures. Set `buildFor` to a string for one\narch, or to an array (e.g. `[\"amd64\", \"arm64\"]`) to build several architectures in a single\n`snapcraft remote-build` job on Launchpad that emits a separate snap artifact per arch.\nAlternatively, the top-level `arch` option (e.g. `arch: [\"x64\", \"arm64\"]`) spawns a separate\nremote-build job per architecture — do not combine that with a `buildFor` array (mutually exclusive).\n\nAuthentication uses only the credential sources `snapcraft.allowedCredentials` lists (`cscLink`, `SNAP_CSC_LINK`,\n`SNAPCRAFT_STORE_CREDENTIALS`, `snapcraftLogin`): the first listed credential that is set, in this order, else the\n`snapcraft login` session when `snapcraftLogin` is listed:\n1. `cscLink` config field — base64-encoded credentials or a file path\n2. `SNAP_CSC_LINK` environment variable — same format as `cscLink`\n   (CI-recommended; follows the same pattern as `WIN_CSC_LINK` for Windows code signing)\n3. `SNAPCRAFT_STORE_CREDENTIALS` environment variable (passed to snapcraft as is)\n4. the `snapcraft login` session of the build machine, checked with `snapcraft whoami`\n\nWithout `snapcraft.allowedCredentials`, with a credential set whose source it does not list, or with no listed source\navailable, the build fails with an `InvalidConfigurationError`.\n\n**CI setup** (set once as a CI secret):\n```sh\nexport SNAP_CSC_LINK=$(snapcraft export-login - | base64 -w0)\n```\nand set `snapcraft.allowedCredentials: [\"SNAP_CSC_LINK\"]`.\nThe resolved credentials are injected only into the spawned `snapcraft` subprocess\nenvironment and never exposed through `process.env`.",
       "properties": {
         "acceptPublicUpload": {
           "description": "Suppress the Launchpad public-upload consent prompt by automatically accepting it.\nYour source code will be uploaded to a **public** Launchpad repository.\nSet to `true` in CI once you understand the implications.",
@@ -8260,6 +8283,16 @@
       },
       "type": "object"
     },
+    "SnapStoreCredentialType": {
+      "description": "A source of Snap Store credentials, as `snapcraft.allowedCredentials` lists it:\n- `cscLink`: the `snapcraft.cscLink` configuration field\n- `SNAP_CSC_LINK`: the `SNAP_CSC_LINK` environment variable\n- `SNAPCRAFT_STORE_CREDENTIALS`: the `SNAPCRAFT_STORE_CREDENTIALS` environment variable, passed to snapcraft as is\n- `snapcraftLogin`: the `snapcraft login` session of the build machine",
+      "enum": [
+        "SNAPCRAFT_STORE_CREDENTIALS",
+        "SNAP_CSC_LINK",
+        "cscLink",
+        "snapcraftLogin"
+      ],
+      "type": "string"
+    },
     "SnapStoreOptions": {
       "additionalProperties": false,
       "description": "[Snap Store](https://snapcraft.io/) options. To publish directly to Snapcraft, see <a href=\"https://snapcraft.io/docs/snapcraft-authentication\">Snapcraft authentication options</a> for local or CI/CD authentication options.",
@@ -8375,6 +8408,20 @@
       "additionalProperties": false,
       "description": "New-style snap configuration. Use this via the `snapcraft` key in your build config.\nSelects the snapcraft core version and its per-core options.",
       "properties": {
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/SnapStoreCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The Snap Store credential sources that publishing to the Snap Store (`snapcraft upload`) and a snap remote build\n(`snapcraft remote-build`) may authenticate with, e.g. `[\"SNAP_CSC_LINK\"]` for the `SNAP_CSC_LINK` environment variable:\n- `cscLink`: `snapcraft.cscLink`\n- `SNAP_CSC_LINK`: the `SNAP_CSC_LINK` environment variable\n- `SNAPCRAFT_STORE_CREDENTIALS`: the `SNAPCRAFT_STORE_CREDENTIALS` environment variable, passed to snapcraft as is\n- `snapcraftLogin`: the `snapcraft login` session of the build machine, used when no listed credential is set (a remote\n  build checks it with `snapcraft whoami`)\n\nRequired to publish to the Snap Store or to build remotely: when it is not set, or a credential is set whose source it does\nnot list, the build fails. The first listed credential that is set is used, in the order above. A local build needs no\ncredentials and gets only a listed `cscLink` or `SNAP_CSC_LINK`. A later configuration layer (`extends` child,\nprogrammatic or `-c` configuration) replaces the list of an earlier one.\n\nSee [Authentication](https://www.electron.build/docs/snap#authentication)."
+        },
         "artifactName": {
           "description": "The [artifact file name template](https://www.electron.build/configuration#artifact-file-name-template).",
           "type": [
@@ -8438,7 +8485,7 @@
           "description": "Options for building a core24 snap. Uses the snapcraft CLI directly.\nInherits desktop-entry fields from `CommonLinuxOptions` and publish config from `TargetSpecificOptions`."
         },
         "cscLink": {
-          "description": "Snapcraft Store credentials — base64-encoded credentials string or file path.\nAccepts the same formats as `WIN_CSC_LINK` / `CSC_LINK`: base64 data,\nabsolute/relative/`~/` file paths, and `file://` URIs.\nRelative paths are resolved against the build resources directory.\n\nInjected as `SNAPCRAFT_STORE_CREDENTIALS` into every snapcraft subprocess\n(core18/core20/core22/core24 builds and `snapcraft upload`).\nNot applied for `base: \"custom\"` — inject credentials manually via environment variables.\n\nThe `SNAP_CSC_LINK` environment variable is the CI-friendly alternative.\nGenerate with: `snapcraft export-login - | base64 -w0`",
+          "description": "Snapcraft Store credentials — base64-encoded credentials string or file path.\nAccepts the same formats as `WIN_CSC_LINK` / `CSC_LINK`: base64 data,\nabsolute/relative/`~/` file paths, and `file://` URIs.\nRelative paths are resolved against the build resources directory.\n\nUsed only when `allowedCredentials` lists `cscLink`. Injected as `SNAPCRAFT_STORE_CREDENTIALS` into the snapcraft\nsubprocess (core24 builds, remote builds and `snapcraft upload`).\nNot applied for `base: \"custom\"` — inject credentials manually via environment variables.\n\nThe `SNAP_CSC_LINK` environment variable is the CI-friendly alternative.\nGenerate with: `snapcraft export-login - | base64 -w0`",
           "type": "string"
         },
         "custom": {

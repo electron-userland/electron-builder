@@ -1,6 +1,7 @@
 import { Arch, exec, Executables, InvalidConfigurationError, log, spawn, stripSensitiveEnvVars } from "builder-util"
 import { randomUUID } from "crypto"
-import { requireSnapStoreCredentials, resolveSnapCredentials } from "electron-publish"
+import { resolveSnapCredentials, resolveSnapStoreAuthentication } from "electron-publish"
+import type { SnapStoreCredentialType } from "electron-publish"
 
 import * as path from "path"
 import { LinuxPackager } from "../../../linuxPackager.js"
@@ -32,6 +33,8 @@ interface BuildSnapOptions {
   packager: LinuxPackager
   /** Snap Store credentials from SnapcraftOptions root — base64 string or file path */
   cscLink?: string
+  /** The Snap Store credential sources `snapcraft.allowedCredentials` lists */
+  allowedCredentials?: ReadonlyArray<SnapStoreCredentialType> | null
 }
 
 /**
@@ -224,7 +227,7 @@ async function copySnapToArtifactPath(workDir: string, outputBasename: string, o
  */
 export async function buildSnap(options: BuildSnapOptions): Promise<string[]> {
   const { SNAPCRAFT_NO_NETWORK } = process.env
-  const { snapcraftConfig, artifactPath, remoteBuild, stageDir, useLXD = false, useMultipass = false, useDestructiveMode = false, cscLink } = options
+  const { snapcraftConfig, artifactPath, remoteBuild, stageDir, useLXD = false, useMultipass = false, useDestructiveMode = false, cscLink, allowedCredentials } = options
 
   const isolatedEnv: Record<string, string> = {
     ...(SNAPCRAFT_NO_NETWORK != null ? { SNAPCRAFT_NO_NETWORK } : {}),
@@ -256,11 +259,18 @@ export async function buildSnap(options: BuildSnapOptions): Promise<string[]> {
 
   await ensureSnapcraftInstalled(snapcraft)
 
-  // Inject credentials for all build modes from snapcraft.cscLink / SNAP_CSC_LINK. A remote build requires them
-  // (or SNAPCRAFT_STORE_CREDENTIALS) and throws without them, never using the snapcraft login session of the machine.
+  // A remote build authenticates with a source that snapcraft.allowedCredentials lists, and throws without one; a local build gets the listed
+  // snapcraft.cscLink / SNAP_CSC_LINK credentials, if any.
   const resourcesDir = options.packager.buildResourcesDir
-  const credEnv = remoteBuild?.enabled ? await requireSnapStoreCredentials(cscLink, resourcesDir, "A snap remote-build") : await resolveSnapCredentials(cscLink, resourcesDir)
-  deepAssign(isolatedEnv, credEnv)
+  if (remoteBuild?.enabled) {
+    const authentication = await resolveSnapStoreAuthentication({ cscLink, resourcesDir, allowedCredentials, action: "A snap remote-build" })
+    if (authentication.source === "snapcraftLogin") {
+      await ensureSnapcraftLogin(snapcraft)
+    }
+    deepAssign(isolatedEnv, authentication.env)
+  } else {
+    deepAssign(isolatedEnv, await resolveSnapCredentials(cscLink, resourcesDir, allowedCredentials))
+  }
 
   const projectAppDir = path.join(stageDir, "app")
   if (!(await pathExists(projectAppDir))) {
@@ -322,6 +332,26 @@ async function ensureSnapcraftInstalled(snapcraft: string): Promise<void> {
 
     throw new InvalidConfigurationError("snapcraft not found - please install snapcraft to continue")
   }
+}
+
+/**
+ * Checks, for a remote build that authenticates with the snapcraft login session (`snapcraftLogin` in snapcraft.allowedCredentials), that
+ * `snapcraft whoami` reports a login. Throws `InvalidConfigurationError` otherwise.
+ */
+async function ensureSnapcraftLogin(snapcraft: string): Promise<void> {
+  try {
+    const stdout = await exec(snapcraft, ["whoami"])
+    if (stdout.includes("email:")) {
+      log.debug(null, "authenticating with the snapcraft login session")
+      return
+    }
+  } catch {
+    // not logged in
+  }
+  throw new InvalidConfigurationError(
+    'A snap remote-build authenticates with the snapcraft login session ("snapcraftLogin" in snapcraft.allowedCredentials), but `snapcraft whoami` reports no login: ' +
+      "run `snapcraft login`, or set a credential source that snapcraft.allowedCredentials lists. See https://www.electron.build/docs/migration/v27-build-changes#snap-store-credentials"
+  )
 }
 
 interface ExecuteSnapcraftOptions {

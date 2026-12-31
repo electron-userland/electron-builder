@@ -1,14 +1,31 @@
 # Code Signing for macOS
 
-macOS code signing runs once the configuration selects a signing identity — by name, through the `CSC_*` environment variables, or by opting in to the keychain search. electron-builder signs the app along with its nested frameworks, helpers, and any installer it produces, so Gatekeeper will allow it to run.
+macOS code signing runs once the configuration lists where to look up the signing identity, in `mac.sign.allowedCredentials`. electron-builder signs the app along with its nested frameworks, helpers, and any installer it produces, so Gatekeeper will allow it to run.
 
-electron-builder selects the signing identity from the configuration only:
+## Identity Sources {#identity-sources}
 
-- **A named identity** (`mac.sign.identity`, or the `CSC_NAME` environment variable) is looked up in the keychain it creates from `CSC_LINK`, else in the keychain `CSC_KEYCHAIN` names, else across your keychain search list.
-- **A keychain** (`CSC_LINK`, or `CSC_KEYCHAIN`) without a named identity: electron-builder signs with the first valid identity of the required type in that keychain.
-- **`CSC_IDENTITY_AUTO_DISCOVERY=true`** without either: electron-builder signs with the first valid identity of the required type across your keychain search list.
+electron-builder looks up the signing identity only in the sources `mac.sign.allowedCredentials` lists:
 
-Otherwise the app, the DMG and the `pkg` installer are built unsigned (a custom `mac.sign` signer is called without an identity), and the build warns once with these options. `CSC_IDENTITY_AUTO_DISCOVERY=false` turns the keychain search off, also in the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, so only a named identity is signed with.
+| Source | Where the identity is looked up |
+|---|---|
+| `CSC_LINK` | The temporary keychain electron-builder creates from the certificate of `cscLink` / `CSC_LINK` (and `cscInstallerLink` / `CSC_INSTALLER_LINK`) |
+| `CSC_KEYCHAIN` | The keychain the `CSC_KEYCHAIN` environment variable names |
+| `keychainSearchList` | The keychain search list of the build machine (`security list-keychains`), when no listed keychain is set |
+
+```json
+{
+  "mac": {
+    "sign": {
+      "allowedCredentials": ["CSC_LINK"]
+    }
+  }
+}
+```
+
+- **A named identity** (`mac.sign.identity`, `pkg.identity` for the installer, or the `CSC_NAME` environment variable) is looked up in the listed keychain of `CSC_LINK` or `CSC_KEYCHAIN` that is set, else across the keychain search list when `keychainSearchList` is listed.
+- **Without a named identity**, electron-builder signs with the first valid identity of the required type in that keychain, else across the keychain search list when `keychainSearchList` is listed.
+
+`mac.sign.allowedCredentials` is required when the build signs with a keychain identity: a build that sets `CSC_LINK` (or `cscLink`), `CSC_KEYCHAIN` or a named identity, a `mas` or `mas-dev` build, and a build with `forceCodeSigning` fail with an `InvalidConfigurationError` without it, and a `CSC_LINK` or `CSC_KEYCHAIN` that is set but not listed fails the build too. These errors link to the [migration notes](../../migration/v27-build-changes.md#csc-identity-auto-discovery). Without the list and without any of these inputs, the app, the DMG and the `pkg` installer are built unsigned (a custom `mac.sign` signer is called without an identity), and the build warns once. `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and a later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one. A custom signer (a function or a module path in `mac.sign`) has no list, so it is called without a keychain identity, and a `CSC_LINK` or `CSC_KEYCHAIN` set for it fails the build. `CSC_IDENTITY_AUTO_DISCOVERY` is ignored, with a warning.
 
 When no identity is named, a Developer ID build without a `Developer ID Application` identity falls back to the first other valid code-signing identity, such as a custom certificate, but never to an `Apple Development` or `Mac Developer` identity; skipping an `Apple Development` identity warns once. Name the identity in `mac.sign.identity` (or `CSC_NAME`) to pin it.
 
@@ -39,12 +56,12 @@ The `mac.sign.identity` configuration controls how (or whether) the app is signe
 
 | Value | Behavior |
 |---|---|
-| Not set (default) | Uses the identity `CSC_NAME` names; without it, electron-builder searches the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, or with `CSC_IDENTITY_AUTO_DISCOVERY=true` your keychain search list, as described above. Signing is skipped if none is found or none of them is set |
+| Not set (default) | Uses the identity `CSC_NAME` names; without it, the first valid identity in the [identity sources](#identity-sources) `mac.sign.allowedCredentials` lists. Signing is skipped if none is found or none of the listed sources is set |
 | `null` | Signing is skipped entirely |
 | `"-"` | Ad-hoc signing — see caveats below |
-| Certificate name | Uses that specific certificate from the keychain |
+| Certificate name | Uses that specific certificate from the listed [identity sources](#identity-sources) |
 
-To skip signing, leave all `CSC_*` environment variables unset (or set `CSC_IDENTITY_AUTO_DISCOVERY=false` with no identity named), or set `mac.sign.identity` to `null` in your config (CLI: `-c.mac.sign.identity=null`).
+To skip signing, set `mac.sign.identity` to `null` in your config (CLI: `-c.mac.sign.identity=null`), or leave `mac.sign.allowedCredentials` and all `CSC_*` environment variables unset (the build then warns that nothing is signed).
 
 ## Ad-hoc Signing (`mac.sign.identity: "-"`)
 

@@ -38,7 +38,9 @@ import {
   macSigningUnavailableError,
   removeKeychain,
   resolveIdentityLookup,
+  resolveMacAllowedCredentials,
   sign,
+  validateMacAllowedCredentials,
 } from "./codeSign/mac/macCodeSign.js"
 import { validateStapledTicket, verifyMacCodeSignature } from "./codeSign/mac/macSignatureVerifier.js"
 import { normalizeFileNamesToNfd } from "./codeSign/mac/unicodeFileNames.js"
@@ -46,7 +48,7 @@ import { combineSignResults, isSignResultSigned, SigningResult } from "./codeSig
 import { DIR_TARGET, Platform, Target } from "./core.js"
 import { AfterPackContext, ElectronPlatformName } from "./index.js"
 import { MacTargetHelper, MasPlatformType, PlatformType } from "./targets/mac/MacTargetHelper.js"
-import { ElectronSignOptions, MacConfiguration, MasConfiguration } from "./options/macOptions.js"
+import { ElectronSignOptions, MacConfiguration, MacSigningCredentialType, MasConfiguration } from "./options/macOptions.js"
 import { AsarOptions } from "./options/PlatformSpecificBuildOptions.js"
 import { Packager } from "./packager.js"
 import type { PlannedTargets } from "./packagerApi.js"
@@ -99,6 +101,10 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
           )
       }
       sign = isPlainObject(sign) && isPlainObject(layerSign) ? deepAssign(sign, layerSign) : layerSign
+      // deepAssign merges two arrays, but the allowedCredentials of mas.sign / masDev.sign replaces the list before it
+      if (isPlainObject(sign) && isPlainObject(layerSign) && layerSign.allowedCredentials !== undefined) {
+        sign = { ...sign, allowedCredentials: layerSign.allowedCredentials }
+      }
     }
     return rest
   })
@@ -236,9 +242,8 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
 
   /**
    * Whether sign() skips the macOS app because of the configuration, before it would notarize it: `sign: null`, `sign.identity: null`,
-   * or, without a custom signer, a configuration that selects no identity lookup (see resolveIdentityLookup): no identity (`sign.identity` or
-   * `CSC_NAME`), no keychain (`CSC_LINK` or `CSC_KEYCHAIN`) and no `CSC_IDENTITY_AUTO_DISCOVERY=true`, or `CSC_IDENTITY_AUTO_DISCOVERY=false`
-   * without an identity.
+   * or, without a custom signer, a configuration that selects no identity lookup (see resolveIdentityLookup): no `sign.allowedCredentials`, or
+   * none of the sources it lists available.
    */
   private isMacSigningSkippedByConfiguration(): boolean {
     const signConfig = this.platformSpecificBuildOptions.sign
@@ -253,9 +258,44 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     if (signOpts?.identity === null) {
       return true
     }
-    // the keychain codeSigningInfo selects
-    const lookup = resolveIdentityLookup(signOpts?.identity ?? process.env.CSC_NAME, this.getCscLink() ?? (process.env.CSC_KEYCHAIN || null))
-    return lookup === "off" || lookup === "notConfigured"
+    // the keychain getSigningSources selects
+    const lookup = resolveIdentityLookup(
+      signOpts?.identity ?? process.env.CSC_NAME,
+      this.getCscLink() ?? (process.env.CSC_KEYCHAIN || null),
+      validateMacAllowedCredentials(signOpts?.allowedCredentials)
+    )
+    return lookup === "unavailable" || lookup === "notConfigured"
+  }
+
+  /**
+   * The identity sources of a signing identity lookup for `platformType`: `sign.allowedCredentials` of its configuration (mac → mas → masDev), and
+   * the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, created (codeSigningInfo) only after resolveMacAllowedCredentials checked that the list names it.
+   * `qualifier` is the identity the caller names (`sign.identity`, `pkg.identity`), `requiredBy` why the build must be signed (or `null`). Throws
+   * `InvalidConfigurationError` for a signing input without the list, or a keychain the list does not name. Every findIdentity caller gets its
+   * keychain and list here: the app, the MAS installer, the `pkg` installer and the DMG.
+   */
+  async getSigningSources(
+    platformType: PlatformType,
+    qualifier: string | Nullish,
+    requiredBy: string | null
+  ): Promise<{ keychainFile: string | null; allowedCredentials: ReadonlyArray<MacSigningCredentialType> | null }> {
+    const signConfig = this.getPlatformConfig(platformType).config.sign
+    const allowedCredentials = resolveMacAllowedCredentials(isElectronSignOptions(signConfig) ? signConfig.allowedCredentials : null, {
+      cscLink: this.getCscLink(),
+      cscKeychain: process.env.CSC_KEYCHAIN,
+      identity: qualifier || process.env.CSC_NAME,
+      requiredBy,
+    })
+    const keychainFile = (await this.codeSigningInfo.value).keychainFile
+    return { keychainFile: keychainFile || null, allowedCredentials }
+  }
+
+  /** Why a flavor must be signed, for getSigningSources: `forceCodeSigning`, or a MAS build. */
+  signingRequiredBy(platformType: PlatformType): string | null {
+    if (this.forceCodeSigningFor(platformType)) {
+      return "forceCodeSigning is set"
+    }
+    return MacTargetHelper.isMasTarget(platformType) ? `a ${platformType} build is signed` : null
   }
 
   /** Whether `pack` builds the non-MAS app: unless every target is a MAS one. No target at all is a dir build. */
@@ -723,8 +763,8 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     const config = this.getPlatformConfig(targetPlatform).config
     const signConfig = config.sign
     const signOpts = isElectronSignOptions(signConfig) ? signConfig : undefined
-    const keychainFile = (await this.codeSigningInfo.value).keychainFile
-    await this.helper.createMasInstaller(appPath, outDir, config, keychainFile, targetPlatform, arch, signOpts?.identity)
+    const { keychainFile, allowedCredentials } = await this.getSigningSources(targetPlatform, signOpts?.identity, this.signingRequiredBy(targetPlatform))
+    await this.helper.createMasInstaller(appPath, outDir, config, keychainFile, targetPlatform, arch, signOpts?.identity, allowedCredentials)
   }
 
   /**
@@ -760,12 +800,13 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       return this.helper.handleNullIdentity(targetPlatform)
     }
 
-    const keychainFile = (await this.codeSigningInfo.value).keychainFile
     // `config` is a custom fn/string module path when it's non-null and not an options object
     const hasCustomSign = config != null && !signOpts
+    // a custom signer, which has no allowedCredentials list, signs without a keychain identity too (see below)
+    const { keychainFile, allowedCredentials } = await this.getSigningSources(targetPlatform, qualifier, hasCustomSign ? null : this.signingRequiredBy(targetPlatform))
     const isMas = MacTargetHelper.isMasTarget(targetPlatform)
 
-    const identity = await this.helper.findSigningIdentity(targetPlatform, qualifier, keychainFile, hasCustomSign, signOpts)
+    const identity = await this.helper.findSigningIdentity(targetPlatform, qualifier, keychainFile, hasCustomSign, signOpts, allowedCredentials)
 
     // A custom signer is called without a keychain identity too (a remote or HSM signer needs none); under forceCodeSigning
     // its output is verified below. @electron/osx-sign needs one, and so does the installer of a MAS app (createMasInstaller), so
