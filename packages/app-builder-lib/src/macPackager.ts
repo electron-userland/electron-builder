@@ -38,6 +38,7 @@ import {
   macSigningUnavailableError,
   removeKeychain,
   resolveIdentityLookup,
+  MacAllowedCredentialsField,
   resolveMacAllowedCredentials,
   sign,
   validateMacAllowedCredentials,
@@ -81,11 +82,16 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
   // deepAssign merges into a function as into an object, so `sign` is merged on its own: a custom signing function replaces the `sign`
   // before it, and a `sign` after it replaces the function
   let sign: MasConfiguration["sign"]
+  // allowedCredentials (the list beside a custom signer) too: a later layer replaces the list, which deepAssign would merge
+  let allowedCredentials: MasConfiguration["allowedCredentials"]
   const options = layers.map(it => {
     if (it == null) {
       return it
     }
-    const { sign: layerSign, ...rest } = clonePlainObjects(it)
+    const { sign: layerSign, allowedCredentials: layerAllowedCredentials, ...rest } = clonePlainObjects(it)
+    if (layerAllowedCredentials !== undefined) {
+      allowedCredentials = layerAllowedCredentials
+    }
     if (layerSign !== undefined) {
       // a custom signer (a function or a module path) and a sign object replace each other: warn, as their options are not merged
       const isCustomSigner = typeof sign === "function" || typeof sign === "string"
@@ -108,7 +114,7 @@ function mergeMasConfig(...layers: Array<MacConfiguration | MasConfiguration | N
     }
     return rest
   })
-  const config: MasConfiguration = deepAssign({}, ...options, { sign })
+  const config: MasConfiguration = deepAssign({}, ...options, { sign }, allowedCredentials === undefined ? {} : { allowedCredentials })
   replaceMergedExcludedExts(config, layers)
   return config
 }
@@ -259,10 +265,11 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
       return true
     }
     // the keychain getSigningSources selects
+    const { allowedCredentials, field } = this.allowedSigningCredentials("mac")
     const lookup = resolveIdentityLookup(
       signOpts?.identity ?? process.env.CSC_NAME,
       this.getCscLink() ?? (process.env.CSC_KEYCHAIN || null),
-      validateMacAllowedCredentials(signOpts?.allowedCredentials)
+      validateMacAllowedCredentials(allowedCredentials, field)
     )
     return lookup === "unavailable" || lookup === "notConfigured"
   }
@@ -279,15 +286,46 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
     qualifier: string | Nullish,
     requiredBy: string | null
   ): Promise<{ keychainFile: string | null; allowedCredentials: ReadonlyArray<MacSigningCredentialType> | null }> {
-    const signConfig = this.getPlatformConfig(platformType).config.sign
-    const allowedCredentials = resolveMacAllowedCredentials(isElectronSignOptions(signConfig) ? signConfig.allowedCredentials : null, {
-      cscLink: this.getCscLink(),
-      cscKeychain: process.env.CSC_KEYCHAIN,
-      identity: qualifier || process.env.CSC_NAME,
-      requiredBy,
-    })
+    const { allowedCredentials: list, field } = this.allowedSigningCredentials(platformType)
+    const allowedCredentials = resolveMacAllowedCredentials(
+      list,
+      {
+        cscLink: this.getCscLink(),
+        cscKeychain: process.env.CSC_KEYCHAIN,
+        identity: qualifier || process.env.CSC_NAME,
+        requiredBy,
+      },
+      field
+    )
     const keychainFile = (await this.codeSigningInfo.value).keychainFile
     return { keychainFile: keychainFile || null, allowedCredentials }
+  }
+
+  /**
+   * The identity source list of `platformType` (mac → mas → masDev) and the field that holds it: `sign.allowedCredentials` of a `sign` object, else
+   * `allowedCredentials` of the flavor's block, which is where a custom signer (a function or a module path in `sign`) lists them. Throws
+   * `InvalidConfigurationError` when both are set.
+   */
+  allowedSigningCredentials(platformType: PlatformType): {
+    allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish
+    field: MacAllowedCredentialsField
+  } {
+    const config = this.getPlatformConfig(platformType).config
+    const signList = isElectronSignOptions(config.sign) ? config.sign.allowedCredentials : undefined
+    if (signList !== undefined && config.allowedCredentials !== undefined) {
+      throw new InvalidConfigurationError(
+        "mac.sign.allowedCredentials and mac.allowedCredentials both list the macOS identity sources: set only one, mac.allowedCredentials only beside a custom " +
+          `mac.sign signer. See ${BUILD_CHANGES_URL}#csc-identity-auto-discovery`
+      )
+    }
+    if (signList !== undefined) {
+      return { allowedCredentials: signList, field: "mac.sign.allowedCredentials" }
+    }
+    const hasCustomSign = config.sign != null && !isElectronSignOptions(config.sign)
+    return {
+      allowedCredentials: config.allowedCredentials,
+      field: hasCustomSign || config.allowedCredentials !== undefined ? "mac.allowedCredentials" : "mac.sign.allowedCredentials",
+    }
   }
 
   /** Why a flavor must be signed, for getSigningSources: `forceCodeSigning`, or a MAS build. */
@@ -802,7 +840,7 @@ export class MacPackager extends PlatformPackager<MacConfiguration | MasConfigur
 
     // `config` is a custom fn/string module path when it's non-null and not an options object
     const hasCustomSign = config != null && !signOpts
-    // a custom signer, which has no allowedCredentials list, signs without a keychain identity too (see below)
+    // a custom signer (its list is mac.allowedCredentials) signs without a keychain identity too (see below), so it does not require the list
     const { keychainFile, allowedCredentials } = await this.getSigningSources(targetPlatform, qualifier, hasCustomSign ? null : this.signingRequiredBy(targetPlatform))
     const isMas = MacTargetHelper.isMasTarget(targetPlatform)
 

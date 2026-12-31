@@ -242,11 +242,14 @@ const ALLOWED_CREDENTIALS_OWNERS: ReadonlyArray<readonly [string] | readonly [st
   ["mac", "sign"],
   ["mas", "sign"],
   ["masDev", "sign"],
+  ["mac"],
+  ["mas"],
+  ["masDev"],
   ["snapcraft"],
 ]
 
 /**
- * Sets the `allowedCredentials` of `win.sign`, `mac.sign`, `mas.sign`, `masDev.sign` and `snapcraft` of `merged` (the `deepAssign` of `layers`) to
+ * Sets the `allowedCredentials` of `win.sign`, `mac.sign`, `mas.sign`, `masDev.sign`, `mac`, `mas`, `masDev` and `snapcraft` of `merged` (the `deepAssign` of `layers`) to
  * the value of the last layer that sets it. `deepAssign` merges two arrays, but a later configuration (`extends` child, or the configuration passed
  * to `build()` / `-c`) must be able to narrow the credential sources a parent allows. The owning object is replaced by a copy, since `deepAssign`
  * may have left it shared with one of `layers`.

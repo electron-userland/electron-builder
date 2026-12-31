@@ -147,6 +147,22 @@ describe("mac.sign.allowedCredentials validation", { concurrent: false }, () => 
     expect(resolveMacAllowedCredentials(null, { ...none, identity: " - " })).toBeNull()
   })
 
+  test("the ad hoc identity needs no list for a mas-dev build or under forceCodeSigning, which use no identity source", ({ expect }) => {
+    expect(resolveMacAllowedCredentials(undefined, { ...none, identity: "-", requiredBy: "forceCodeSigning is set" })).toBeNull()
+    expect(resolveMacAllowedCredentials(undefined, { ...none, identity: " - ", requiredBy: "a mas-dev build is signed" })).toBeNull()
+    // a keychain set for it still needs the list
+    expect(() => resolveMacAllowedCredentials(undefined, { ...none, identity: "-", cscLink: "/certs/app.p12", requiredBy: "forceCodeSigning is set" })).toThrow(
+      InvalidConfigurationError
+    )
+  })
+
+  test("the list beside a custom signer is named in the errors", ({ expect }) => {
+    expect(() => resolveMacAllowedCredentials(undefined, { ...none, cscLink: "/certs/app.p12" }, "mac.allowedCredentials")).toThrow(
+      /^macOS code signing needs mac\.allowedCredentials/
+    )
+    expect(() => validateMacAllowedCredentials([], "mac.allowedCredentials")).toThrow(/^mac\.allowedCredentials must list one or more of/)
+  })
+
   test.for<[string, object, string]>([
     ["CSC_LINK", { cscLink: "/certs/app.p12" }, "CSC_LINK (cscLink) is set"],
     ["CSC_KEYCHAIN", { cscKeychain: KEYCHAIN }, "CSC_KEYCHAIN is set"],
@@ -365,6 +381,20 @@ describe("MacPackager.getSigningSources", { concurrent: false }, () => {
     expect((await packager.getSigningSources("mac", undefined, null)).allowedCredentials).toEqual(["CSC_KEYCHAIN", "keychainSearchList"])
   })
 
+  test("an ad hoc mas-dev build and an ad hoc build under forceCodeSigning need no list", async ({ expect }) => {
+    const packager = makeMacPackager({})
+    expect(await packager.getSigningSources("mas-dev", "-", packager.signingRequiredBy("mas-dev"))).toEqual({ keychainFile: null, allowedCredentials: null })
+    const forced = makeMacPackager({}, { forceCodeSigning: true })
+    expect(await forced.getSigningSources("mac", " - ", forced.signingRequiredBy("mac"))).toEqual({ keychainFile: null, allowedCredentials: null })
+  })
+
+  test("mas.allowedCredentials replaces mac.allowedCredentials", async ({ expect }) => {
+    vi.stubEnv("CSC_KEYCHAIN", KEYCHAIN)
+    const packager = makeMacPackager({ sign: vi.fn(), allowedCredentials: ["CSC_KEYCHAIN", "keychainSearchList"] }, { config: { mas: { allowedCredentials: ["CSC_KEYCHAIN"] } } })
+    expect((await packager.getSigningSources("mas", undefined, null)).allowedCredentials).toEqual(["CSC_KEYCHAIN"])
+    expect((await packager.getSigningSources("mac", undefined, null)).allowedCredentials).toEqual(["CSC_KEYCHAIN", "keychainSearchList"])
+  })
+
   test("a mas build and forceCodeSigning need the list", async ({ expect }) => {
     const packager = makeMacPackager({})
     expect(packager.signingRequiredBy("mac")).toBeNull()
@@ -396,6 +426,13 @@ describe("mac.sign.allowedCredentials configuration layers", () => {
     expect(allowedOf(merged.masDev?.sign)).toBeNull()
     expect(allowedOf(parent.mac?.sign)).toEqual(["CSC_LINK", "keychainSearchList"])
     expect(allowedOf(doMergeConfigs([parent, { mac: { sign: { identity: "Foo" } } }]).mac?.sign)).toEqual(["CSC_LINK", "keychainSearchList"])
+  })
+
+  test("an extends child narrows mac.allowedCredentials (the list beside a custom signer) of its parent", ({ expect }) => {
+    const parent: Configuration = { mac: { sign: "./sign.js", allowedCredentials: ["CSC_LINK", "keychainSearchList"] } }
+    expect(doMergeConfigs([parent, { mac: { allowedCredentials: ["CSC_LINK"] } }]).mac?.allowedCredentials).toEqual(["CSC_LINK"])
+    expect(parent.mac?.allowedCredentials).toEqual(["CSC_LINK", "keychainSearchList"])
+    expect(doMergeConfigs([parent, { mac: { category: "x" } }]).mac?.allowedCredentials).toEqual(["CSC_LINK", "keychainSearchList"])
   })
 })
 
@@ -445,12 +482,46 @@ describe("the warning that no identity is configured", { concurrent: false }, ()
       expect(warned(IDENTITY_NOT_CONFIGURED_WARNING)).toBe(true)
     })
 
-    test("a custom mac.sign signer with CSC_LINK set fails: it has no list", async ({ expect }) => {
+    test.for<[string, string]>([
+      ["CSC_LINK", "/certs/app.p12"],
+      ["CSC_KEYCHAIN", KEYCHAIN],
+      ["CSC_NAME", "Foo Inc (TEAM123456)"],
+    ])("a custom mac.sign signer with %s set and no mac.allowedCredentials fails, naming mac.allowedCredentials", async ([name, value], { expect }) => {
+      vi.stubEnv(name, value)
+      for (const sign of [vi.fn(), "./sign.js"]) {
+        const packager = prepareSign(makeMacPackager({ sign, notarize: false }))
+        const error = await errorOf(packager.sign("/out/mac/My.app", Arch.x64, "mac"))
+        expect(error).toBeInstanceOf(InvalidConfigurationError)
+        expect(error.message).toMatch(/^macOS code signing needs mac\.allowedCredentials listing/)
+        expect(packager.doSign).not.toHaveBeenCalled()
+        expect(packager.keychainCreated).toBe(false)
+      }
+    })
+
+    test("a custom mac.sign signer gets the identity of the sources mac.allowedCredentials lists", async ({ expect }) => {
+      mockIdentities([DEVELOPER_ID])
       vi.stubEnv("CSC_LINK", "/certs/app.p12")
-      const packager = prepareSign(makeMacPackager({ sign: vi.fn(), notarize: false }))
-      expect(await errorOf(packager.sign("/out/mac/My.app", Arch.x64, "mac"))).toBeInstanceOf(InvalidConfigurationError)
-      expect(packager.doSign).not.toHaveBeenCalled()
-      expect(packager.keychainCreated).toBe(false)
+      const customSign = vi.fn()
+      const packager = prepareSign(makeMacPackager({ sign: customSign, allowedCredentials: ["CSC_LINK"], notarize: false }, { keychainFile: KEYCHAIN }))
+      await expect(packager.sign("/out/mac/My.app", Arch.x64, "mac")).resolves.toBe("signed:custom")
+      expect(vi.mocked(packager.helper.buildSignOptions).mock.calls[0][1]?.name).toBe(DEVELOPER_ID)
+      expect(vi.mocked(packager.doSign).mock.calls[0][1]).toBe(customSign)
+    })
+
+    test("a custom mac.sign signer: a CSC_KEYCHAIN not in mac.allowedCredentials fails, naming mac.allowedCredentials", async ({ expect }) => {
+      vi.stubEnv("CSC_KEYCHAIN", KEYCHAIN)
+      const packager = prepareSign(makeMacPackager({ sign: vi.fn(), allowedCredentials: ["CSC_LINK"], notarize: false }))
+      expect((await errorOf(packager.sign("/out/mac/My.app", Arch.x64, "mac"))).message).toContain(
+        'CSC_KEYCHAIN is set, but mac.allowedCredentials (["CSC_LINK"]) does not list "CSC_KEYCHAIN"'
+      )
+    })
+
+    test("mac.allowedCredentials and mac.sign.allowedCredentials together fail", async ({ expect }) => {
+      const packager = prepareSign(makeMacPackager({ sign: { allowedCredentials: SEARCH_LIST }, allowedCredentials: SEARCH_LIST, notarize: false }))
+      const error = await errorOf(packager.sign("/out/mac/My.app", Arch.x64, "mac"))
+      expect(error).toBeInstanceOf(InvalidConfigurationError)
+      expect(error.message).toContain("mac.sign.allowedCredentials and mac.allowedCredentials both list the macOS identity sources: set only one")
+      expect(error.message).toContain(DOCS)
     })
 
     test("the app: an identity of the listed keychain is signed with, a named one without the list fails", async ({ expect }) => {
@@ -552,6 +623,23 @@ describe("the warning that no identity is configured", { concurrent: false }, ()
       expect(await errorOf(target.build("/out/mac/My.app", Arch.x64))).toBeInstanceOf(InvalidConfigurationError)
     })
 
+    test("the DMG and the pkg installer of a custom-signer build look up their identity in the sources mac.allowedCredentials lists", async ({ expect, tmpDir }) => {
+      mockIdentities([DEVELOPER_ID])
+      vi.stubEnv("CSC_KEYCHAIN", KEYCHAIN)
+      const signDmg = (packager: any) => (DmgTarget.prototype as any).signDmg.call({ packager }, "/out/My-1.0.0.dmg")
+      expect((await errorOf(signDmg(makeMacPackager({ sign: vi.fn() })))).message).toMatch(/^macOS code signing needs mac\.allowedCredentials/)
+      await signDmg(makeMacPackager({ sign: vi.fn(), allowedCredentials: ["CSC_KEYCHAIN"] }, { keychainFile: KEYCHAIN }))
+      expect(vi.mocked(exec).mock.calls.find(([file]) => file === "/usr/bin/codesign")?.[1]).toContain(KEYCHAIN)
+
+      vi.mocked(exec).mockClear()
+      mockIdentities(["Developer ID Installer: Foo Inc (TEAM123456)"])
+      const args = await buildPkg(
+        makeMacPackager({ sign: "./sign.js", allowedCredentials: ["CSC_KEYCHAIN"] }, { keychainFile: KEYCHAIN }),
+        await tmpDir.getTempDir({ prefix: "mac-identity-pkg-custom-signer" })
+      )
+      expect(args).toContain("--sign")
+    })
+
     test("the notarize preflight treats the app as unsigned without the list, or with no listed source set", ({ expect }) => {
       const skipped = (macConfig: any) => makeMacPackager(macConfig).isMacSigningSkippedByConfiguration()
       expect(skipped({})).toBe(true)
@@ -560,6 +648,11 @@ describe("the warning that no identity is configured", { concurrent: false }, ()
       vi.stubEnv("CSC_KEYCHAIN", KEYCHAIN)
       expect(skipped({ sign: { allowedCredentials: KEYCHAINS } })).toBe(false)
       expect(skipped({ sign: { allowedCredentials: KEYCHAINS, identity: null } })).toBe(true)
+      // the list beside a custom signer, which is called in any case
+      expect(skipped({ allowedCredentials: KEYCHAINS })).toBe(false)
+      vi.stubEnv("CSC_KEYCHAIN", undefined)
+      expect(skipped({ allowedCredentials: KEYCHAINS })).toBe(true)
+      expect(skipped({ sign: vi.fn(), allowedCredentials: KEYCHAINS })).toBe(false)
     })
   })
 })
@@ -582,7 +675,7 @@ describe("reportError", { concurrent: false }, () => {
       expect(error).toBeInstanceOf(InvalidConfigurationError)
       const message = error.message
       expect(message).toContain(IDENTITY_NOT_CONFIGURED_REASON)
-      expect(message).toContain("mac.sign.allowedCredentials (CSC_LINK, CSC_KEYCHAIN, keychainSearchList)")
+      expect(message).toContain("mac.sign.allowedCredentials, or mac.allowedCredentials with a custom signer (CSC_LINK, CSC_KEYCHAIN, keychainSearchList)")
       expect(message).toContain(DOCS)
       expect(message).not.toContain(DEVELOPER_ID)
     }

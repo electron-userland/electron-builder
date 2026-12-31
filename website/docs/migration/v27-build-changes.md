@@ -605,7 +605,7 @@ The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC
 
 ### macOS signing requires `mac.sign.allowedCredentials` {#csc-identity-auto-discovery}
 
-**How you'll find out:** **Fails the build** with an `InvalidConfigurationError` that links here when `CSC_LINK` (`cscLink`), `CSC_KEYCHAIN` or a named identity (`mac.sign.identity`, `pkg.identity`, `CSC_NAME`) is set, or a `mas` / `mas-dev` build or one with `forceCodeSigning` signs, and `mac.sign.allowedCredentials` is not set. An empty or unknown list, and a `CSC_LINK` or `CSC_KEYCHAIN` that is set but not listed, also fail the build. Without the list and without any of these inputs, the build **warns** once and the app, the DMG and the `pkg` installer are unsigned. `CSC_IDENTITY_AUTO_DISCOVERY` set to any value **warns** once that it is ignored. Skipping an `Apple Development` identity also warns once, and the `forceCodeSigning` error names it.
+**How you'll find out:** **Fails the build** with an `InvalidConfigurationError` that links here when `CSC_LINK` (`cscLink`), `CSC_KEYCHAIN` or a named identity (`mac.sign.identity`, `pkg.identity`, `CSC_NAME`) is set, or a `mas` / `mas-dev` build or one with `forceCodeSigning` signs with a keychain identity, and `mac.sign.allowedCredentials` (`mac.allowedCredentials` with a custom signer) is not set. Setting both lists also fails the build. An empty or unknown list, and a `CSC_LINK` or `CSC_KEYCHAIN` that is set but not listed, also fail the build. Without the list and without any of these inputs, the build **warns** once and the app, the DMG and the `pkg` installer are unsigned. `CSC_IDENTITY_AUTO_DISCOVERY` set to any value **warns** once that it is ignored. Skipping an `Apple Development` identity also warns once, and the `forceCodeSigning` error names it.
 
 electron-builder looks up the macOS signing identity only in the sources `mac.sign.allowedCredentials` lists, like [Azure Trusted Signing's `allowedCredentials`](#azure-trusted-signing-allowed-credentials):
 
@@ -613,7 +613,7 @@ electron-builder looks up the macOS signing identity only in the sources `mac.si
 - `CSC_KEYCHAIN`: the keychain `CSC_KEYCHAIN` names;
 - `keychainSearchList`: the keychain search list of the build machine, searched when no listed keychain is set.
 
-A named identity is looked up in these sources only. Without a named identity, a Developer ID build does not fall back to an `Apple Development` identity: name it in `mac.sign.identity` or `CSC_NAME` to sign with it. `mac.sign: null` and `mac.sign.identity: null` skip signing. A custom signer (a function or a module path in `mac.sign`) has no list: it is called without a keychain identity. See [Identity sources](../features/code-signing/code-signing-mac.md#identity-sources).
+A named identity is looked up in these sources only. Without a named identity, a Developer ID build does not fall back to an `Apple Development` identity: name it in `mac.sign.identity` or `CSC_NAME` to sign with it. `mac.sign: null` and `mac.sign.identity: null` skip signing. A custom signer (a function or a module path in `mac.sign`) lists its sources in `mac.allowedCredentials`, as it has no `sign` object; without that list, it is called without a keychain identity. Ad hoc signing (`mac.sign.identity: "-"`) needs no list. See [Identity sources](../features/code-signing/code-signing-mac.md#identity-sources).
 
 <details>
 <summary>What changed compared with v26</summary>
@@ -635,7 +635,7 @@ A named identity is looked up in these sources only. Without a named identity, a
 }
 ```
 
-List `CSC_KEYCHAIN` for a keychain that `CSC_KEYCHAIN` names, or `keychainSearchList` to sign with an identity of the build machine's keychains, for example on a local machine. Remove `CSC_IDENTITY_AUTO_DISCOVERY`: use `mac.sign.identity: null` to build unsigned. With a custom signer that needs `CSC_LINK`, read the certificate in the signer and unset `CSC_LINK` for the build. `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and a later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one.
+List `CSC_KEYCHAIN` for a keychain that `CSC_KEYCHAIN` names, or `keychainSearchList` to sign with an identity of the build machine's keychains, for example on a local machine. Remove `CSC_IDENTITY_AUTO_DISCOVERY`: use `mac.sign.identity: null` to build unsigned. With a custom signer (a function or a module path in `mac.sign`), list the sources in `mac.allowedCredentials` instead, e.g. `"mac": { "sign": "./sign.js", "allowedCredentials": ["CSC_LINK"] }`. `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and a later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one.
 
 ### Azure Trusted Signing requires `allowedCredentials` {#azure-trusted-signing-allowed-credentials}
 

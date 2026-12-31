@@ -101,25 +101,33 @@ function isNamedIdentity(identity: string | Nullish): identity is string {
 }
 
 /**
- * `allowedCredentials` (`mac.sign.allowedCredentials`), or `null` when it is not set. Throws `InvalidConfigurationError` when it is empty or
- * lists an unknown source.
+ * The configuration field that lists the macOS identity sources: `mac.sign.allowedCredentials` in a `sign` object, `mac.allowedCredentials`
+ * beside a custom signer (a function or a module path in `sign`), which has no object to hold the list.
  */
-export function validateMacAllowedCredentials(allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish): ReadonlyArray<MacSigningCredentialType> | null {
+export type MacAllowedCredentialsField = "mac.sign.allowedCredentials" | "mac.allowedCredentials"
+
+/**
+ * `allowedCredentials` (`field`), or `null` when it is not set. Throws `InvalidConfigurationError` when it is empty or lists an unknown source.
+ */
+export function validateMacAllowedCredentials(
+  allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish,
+  field: MacAllowedCredentialsField = "mac.sign.allowedCredentials"
+): ReadonlyArray<MacSigningCredentialType> | null {
   if (allowedCredentials == null) {
     return null
   }
   if (!Array.isArray(allowedCredentials) || allowedCredentials.length === 0 || allowedCredentials.some(it => !macSigningCredentialTypes.includes(it))) {
     throw new InvalidConfigurationError(
-      `mac.sign.allowedCredentials must list one or more of ${macSigningCredentialTypes.join(", ")}, got ${JSON.stringify(allowedCredentials)}. See ${macSigningCredentialsDocs}`
+      `${field} must list one or more of ${macSigningCredentialTypes.join(", ")}, got ${JSON.stringify(allowedCredentials)}. See ${macSigningCredentialsDocs}`
     )
   }
   return allowedCredentials
 }
 
-/** The error for a signing input (`reasons`, e.g. "CSC_LINK is set") without `mac.sign.allowedCredentials`. */
-function allowedCredentialsRequiredError(reasons: ReadonlyArray<string>): InvalidConfigurationError {
+/** The error for a signing input (`reasons`, e.g. "CSC_LINK is set") without the list (`field`). */
+function allowedCredentialsRequiredError(reasons: ReadonlyArray<string>, field: MacAllowedCredentialsField = "mac.sign.allowedCredentials"): InvalidConfigurationError {
   return new InvalidConfigurationError(
-    "macOS code signing needs mac.sign.allowedCredentials listing the sources to look up the signing identity in, e.g. " +
+    `macOS code signing needs ${field} listing the sources to look up the signing identity in, e.g. ` +
       `["CSC_LINK"] for the certificate in CSC_LINK, out of ${macSigningCredentialTypes.join(", ")}, because ${reasons.join(", ")}. See ${macSigningCredentialsDocs}`
   )
 }
@@ -144,10 +152,11 @@ export interface MacSigningInputs {
  */
 export function resolveMacAllowedCredentials(
   allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish,
-  inputs: MacSigningInputs
+  inputs: MacSigningInputs,
+  field: MacAllowedCredentialsField = "mac.sign.allowedCredentials"
 ): ReadonlyArray<MacSigningCredentialType> | null {
   warnAutoDiscoveryIgnored()
-  const allowed = validateMacAllowedCredentials(allowedCredentials)
+  const allowed = validateMacAllowedCredentials(allowedCredentials, field)
   const setKeychains: Array<MacSigningCredentialType> = []
   if (!isEmptyOrSpaces(inputs.cscLink)) {
     setKeychains.push("CSC_LINK")
@@ -160,18 +169,19 @@ export function resolveMacAllowedCredentials(
     if (isNamedIdentity(inputs.identity)) {
       reasons.push(`the configuration names the identity "${inputs.identity.trim()}"`)
     }
-    if (inputs.requiredBy != null) {
+    // ad hoc signing (identity "-") uses no identity source, also for a mas-dev build or under forceCodeSigning
+    if (inputs.requiredBy != null && inputs.identity?.trim() !== "-") {
       reasons.push(inputs.requiredBy)
     }
     if (reasons.length > 0) {
-      throw allowedCredentialsRequiredError(reasons)
+      throw allowedCredentialsRequiredError(reasons, field)
     }
     return null
   }
   const unlisted = setKeychains.filter(it => !allowed.includes(it))
   if (unlisted.length > 0) {
     throw new InvalidConfigurationError(
-      `${unlisted.join(" and ")} ${unlisted.length === 1 ? "is" : "are"} set, but mac.sign.allowedCredentials (${JSON.stringify(allowed)}) does not list ` +
+      `${unlisted.join(" and ")} ${unlisted.length === 1 ? "is" : "are"} set, but ${field} (${JSON.stringify(allowed)}) does not list ` +
         `${unlisted.map(it => JSON.stringify(it)).join(" and ")}: list the source to sign with an identity of it, or unset it. See ${macSigningCredentialsDocs}`
     )
   }
@@ -233,7 +243,8 @@ export function resolveIdentityLookup(
 }
 
 export const IDENTITY_NOT_CONFIGURED_REASON =
-  `no signing identity source is configured: list where to look up the signing identity in mac.sign.allowedCredentials (${macSigningCredentialTypes.join(", ")}). ` +
+  `no signing identity source is configured: list where to look up the signing identity in mac.sign.allowedCredentials, or mac.allowedCredentials with a custom signer ` +
+  `(${macSigningCredentialTypes.join(", ")}). ` +
   `See ${macSigningCredentialsDocs}`
 
 /** Key of the once-per-process warning that the configuration selects no signing identity (see {@link warnIdentityNotConfigured}). */

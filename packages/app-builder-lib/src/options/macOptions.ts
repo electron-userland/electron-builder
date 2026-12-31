@@ -69,7 +69,7 @@ export interface ElectronSignOptions extends Omit<OnlySignOptions, "optionsForFi
    * `pkg` installer are built unsigned with a warning. Without a named identity, a Developer ID build never signs with an `Apple Development`
    * identity. Applies to the app, the MAS and `pkg` installers and the DMG; `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and
    * a later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one. A custom signer
-   * (a function or a module path in `sign`) has no list.
+   * (a function or a module path in `sign`) lists its sources in {@link MacConfiguration.allowedCredentials}.
    *
    * See [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac).
    */
@@ -237,6 +237,16 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
    * @see https://www.electron.build/docs/features/code-signing
    */
   readonly sign?: CustomMacSign | ElectronSignOptions | string | null
+
+  /**
+   * The macOS identity sources for a custom signer (a function or a module path in `sign`), which has no object to hold
+   * {@link ElectronSignOptions.allowedCredentials}: `CSC_LINK`, `CSC_KEYCHAIN`, `keychainSearchList`, with the same meaning and rules.
+   * The identity found there is passed to the custom signer, and the `pkg` installer and the DMG look up theirs there too. Set it
+   * or `sign.allowedCredentials`, not both (the build fails); `mas.allowedCredentials` and `masDev.allowedCredentials` replace it.
+   *
+   * See [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac#identity-sources).
+   */
+  readonly allowedCredentials?: Array<MacSigningCredentialType> | null
 
   /**
    * Options forwarded to `@electron/universal` when building a universal (multi-arch) app.

@@ -1300,7 +1300,7 @@
               "type": "null"
             }
           ],
-          "description": "The sources electron-builder may look up the signing identity in, e.g. `[\"CSC_LINK\"]` for the certificate in `CSC_LINK`:\n- `CSC_LINK`: the temporary keychain electron-builder creates from the certificate of `cscLink` / `CSC_LINK` (and `cscInstallerLink` /\n  `CSC_INSTALLER_LINK`)\n- `CSC_KEYCHAIN`: the keychain the `CSC_KEYCHAIN` environment variable names\n- `keychainSearchList`: the keychain search list of the build machine (`security list-keychains`), searched when no listed keychain is set\n\nRequired when the build signs with a keychain identity: when `CSC_LINK`, `CSC_KEYCHAIN` or a named identity (`identity`, `CSC_NAME`,\n`pkg.identity`) is set, for a `mas` / `mas-dev` build, and with `forceCodeSigning`, the build fails without it, and a `CSC_LINK` or\n`CSC_KEYCHAIN` that is set but not listed fails the build too. Without it and without any of these inputs, the app, the DMG and the\n`pkg` installer are built unsigned with a warning. Without a named identity, a Developer ID build never signs with an `Apple Development`\nidentity. Applies to the app, the MAS and `pkg` installers and the DMG; `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and\na later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one. A custom signer\n(a function or a module path in `sign`) has no list.\n\nSee [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac)."
+          "description": "The sources electron-builder may look up the signing identity in, e.g. `[\"CSC_LINK\"]` for the certificate in `CSC_LINK`:\n- `CSC_LINK`: the temporary keychain electron-builder creates from the certificate of `cscLink` / `CSC_LINK` (and `cscInstallerLink` /\n  `CSC_INSTALLER_LINK`)\n- `CSC_KEYCHAIN`: the keychain the `CSC_KEYCHAIN` environment variable names\n- `keychainSearchList`: the keychain search list of the build machine (`security list-keychains`), searched when no listed keychain is set\n\nRequired when the build signs with a keychain identity: when `CSC_LINK`, `CSC_KEYCHAIN` or a named identity (`identity`, `CSC_NAME`,\n`pkg.identity`) is set, for a `mas` / `mas-dev` build, and with `forceCodeSigning`, the build fails without it, and a `CSC_LINK` or\n`CSC_KEYCHAIN` that is set but not listed fails the build too. Without it and without any of these inputs, the app, the DMG and the\n`pkg` installer are built unsigned with a warning. Without a named identity, a Developer ID build never signs with an `Apple Development`\nidentity. Applies to the app, the MAS and `pkg` installers and the DMG; `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and\na later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one. A custom signer\n(a function or a module path in `sign`) lists its sources in {@link MacConfiguration.allowedCredentials}.\n\nSee [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac)."
         },
         "batchCodesignCalls": {
           "description": "Combine all files with identical CLI arguments in a single `codesign` call instead of running\n`codesign` once for each of those files. This minimizes the number of child processes that need\nto be spawned and reduces the time it takes to sign all files.",
@@ -3450,6 +3450,20 @@
     "MacConfiguration": {
       "additionalProperties": false,
       "properties": {
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/MacSigningCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The macOS identity sources for a custom signer (a function or a module path in `sign`), which has no object to hold\n{@link ElectronSignOptions.allowedCredentials}: `CSC_LINK`, `CSC_KEYCHAIN`, `keychainSearchList`, with the same meaning and rules.\nThe identity found there is passed to the custom signer, and the `pkg` installer and the DMG look up theirs there too. Set it\nor `sign.allowedCredentials`, not both (the build fails); `mas.allowedCredentials` and `masDev.allowedCredentials` replace it.\n\nSee [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac#identity-sources)."
+        },
         "appId": {
           "default": "com.electron.${name}",
           "description": "The application id. Used as [CFBundleIdentifier](https://developer.apple.com/library/ios/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/20001431-102070) for MacOS and as\n[Application User Model ID](https://msdn.microsoft.com/en-us/library/windows/desktop/dd378459(v=vs.85).aspx) for Windows (NSIS target only, Squirrel.Windows not supported). It is strongly recommended that an explicit ID is set.",
@@ -3890,6 +3904,20 @@
     "MasConfiguration": {
       "additionalProperties": false,
       "properties": {
+        "allowedCredentials": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/definitions/MacSigningCredentialType"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The macOS identity sources for a custom signer (a function or a module path in `sign`), which has no object to hold\n{@link ElectronSignOptions.allowedCredentials}: `CSC_LINK`, `CSC_KEYCHAIN`, `keychainSearchList`, with the same meaning and rules.\nThe identity found there is passed to the custom signer, and the `pkg` installer and the DMG look up theirs there too. Set it\nor `sign.allowedCredentials`, not both (the build fails); `mas.allowedCredentials` and `masDev.allowedCredentials` replace it.\n\nSee [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac#identity-sources)."
+        },
         "appId": {
           "default": "com.electron.${name}",
           "description": "The application id. Used as [CFBundleIdentifier](https://developer.apple.com/library/ios/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html#//apple_ref/doc/uid/20001431-102070) for MacOS and as\n[Application User Model ID](https://msdn.microsoft.com/en-us/library/windows/desktop/dd378459(v=vs.85).aspx) for Windows (NSIS target only, Squirrel.Windows not supported). It is strongly recommended that an explicit ID is set.",
