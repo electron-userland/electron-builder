@@ -36,7 +36,7 @@ import type { ArtifactBuildStarted, ArtifactCreated } from "./packagerApi.js"
 import { AppInfo } from "./appInfo.js"
 import { isSignResultSigned, SigningResult } from "./codeSign/signResult.js"
 import { FORCE_CODE_SIGNING_DOCS, forceCodeSigningOverrideHint } from "./codeSign/forceCodeSigning.js"
-import { BUILD_CHANGES_URL } from "./util/config/legacyOptions.js"
+import { BUILD_CHANGES_URL, DEVELOPER_CHANGES_URL } from "./util/config/legacyOptions.js"
 import { checkFilesInArchive } from "./asar/asarFileChecker.js"
 import { AsarPackager } from "./asar/asarUtil.js"
 import { AsarIntegrity, computeData } from "./asar/integrity.js"
@@ -190,8 +190,7 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
 
   /**
    * Resolves the signing keys for a build step that will emit auto-update metadata, enforcing that manifests are
-   * signed: an unsigned `latest*.yml` lets anyone who can write to the update feed point every install at an
-   * arbitrary installer.
+   * signed: an install without a trusted key installs the file an unsigned `latest*.yml` names.
    *
    * `required` is the publish gate - a build with a publish policy fails - and `forceCodeSigning` enforces it for every
    * build, publishing or not (pull-request builds included). Any other build that merely writes a manifest (which
@@ -228,7 +227,7 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
           ? `updateManifest is set to false${this.forceCodeSigning ? " (forceCodeSigning does not cover update manifests while updateManifest is false)" : ""}`
           : "no Ed25519 signing key is configured",
       },
-      "auto-update manifests will be unsigned: anyone who can overwrite latest*.yml on your update server can point installs at an arbitrary payload. " +
+      "auto-update manifests will be unsigned: installs without a trusted key install the file that latest*.yml on your update server names once its download matches the sha512 listed there, and on Windows and macOS a code-signed app also checks the update's code signature. " +
         "Note that installs which already embed a public key reject unsigned manifests (ERR_UPDATER_MANIFEST_NOT_SIGNED). " +
         (optedOut
           ? "Remove `updateManifest: false` and provide a key with `electron-builder create-update-key` to enable signing. " +
@@ -272,6 +271,10 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
 
   get metadata(): Metadata {
     return this.info.metadata
+  }
+
+  get devMetadata(): Metadata | null {
+    return this.info.devMetadata
   }
 
   get originalMetadata(): Metadata {
@@ -739,7 +742,13 @@ export abstract class PlatformPackager<DC extends PlatformSpecificBuildOptions> 
     if (isSignResultSigned(signResult)) {
       await this.info.emitAfterSign(packContext)
     } else if (this.info.filterPackagerEventListeners("afterSign", "user").length) {
-      log.warn(null, `skipping "afterSign" hook as no signing occurred, perhaps you intended "afterPack"?`)
+      log
+        .once("after-sign-skipped")
+        .warn(
+          null,
+          `skipping "afterSign" hook as no signing occurred: since electron-builder v27, afterSign runs only after something was signed. ` +
+            `Move steps that must also run in unsigned builds to "afterPack". See ${DEVELOPER_CHANGES_URL}#aftersign-runs-only-when-signed`
+        )
     }
   }
 

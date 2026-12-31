@@ -210,7 +210,7 @@ When `true`, adds a `desktop:Extension Category="windows.startupTask"` so the ap
 
 ## Protocols and File Associations
 
-MSIX picks up the top-level [`protocols`](configuration.md) and [`fileAssociations`](configuration.md) configuration and emits the corresponding `uap:Extension` declarations — you do not configure these under `msix`:
+MSIX picks up the top-level [`protocols` and `fileAssociations`](features/deep-links.md) configuration and emits the corresponding `uap:Extension` declarations — you do not configure these under `msix`:
 
 ```yaml
 protocols:

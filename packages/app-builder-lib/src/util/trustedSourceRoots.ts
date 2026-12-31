@@ -1,4 +1,13 @@
-import { ALLOW_EXTERNAL_LINKS_OPTION, AllowExternalLinksValue, ExternalLinkPolicy, InvalidConfigurationError, isPathWithin, log, resolvePhysicalPath } from "builder-util"
+import {
+  ALLOW_EXTERNAL_LINKS_OPTION,
+  AllowExternalLinksValue,
+  ExternalLinkPolicy,
+  InvalidConfigurationError,
+  isPathWithin,
+  log,
+  resolvePhysicalPath,
+  SYMLINK_CONTAINMENT_MIGRATION_URL,
+} from "builder-util"
 import { Nullish } from "builder-util-runtime"
 import { readFile } from "fs/promises"
 import { load } from "js-yaml"
@@ -116,7 +125,7 @@ export async function assertSourceFileInTrustedRoots(file: string, trustedRoots:
     `Cannot copy file [${policy.displayPath(file)}] symlinked to file [${resolved}] outside the package: electron-builder only packages files whose real path ` +
       `is inside the workspace root (${trustedRoots[0] ?? "unknown"}) or the package-manager store. Add the linked package to the workspace (or install it from a tarball or ` +
       `the registry instead of linking it), or replace the symlink with a copy. ${await policy.hint([await outermostOutsideTrustedRoots(file, resolved, trustedRoots)])} ` +
-      `See ${LINKED_FILES_DOCS_URL}`,
+      `See ${LINKED_FILES_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`,
     "ERR_ELECTRON_BUILDER_FILE_OUTSIDE_WORKSPACE"
   )
 }

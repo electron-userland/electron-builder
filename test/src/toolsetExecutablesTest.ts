@@ -27,6 +27,9 @@ function startedFiles() {
   return vi.mocked(execFile).mock.calls.map(call => [call[0], call[1]])
 }
 
+const EXECUTABLES_DOCS = "https://www.electron.build/docs/toolsets#executables"
+const HOST_PROGRAMS_MIGRATION = "https://www.electron.build/docs/migration/v27-build-changes#host-programs-absolute-paths"
+
 const originalPlatform = process.platform
 function setPlatform(platform: NodeJS.Platform) {
   Object.defineProperty(process, "platform", { value: platform, configurable: true })
@@ -167,7 +170,8 @@ describe.skipIf(process.platform === "win32")("resolveExecutable with toolsets.e
     const error = configError(() => resolveExecutable("wine", { wine: uri(missing) }, "linux"))
     expect(error.message).toBe(
       `none of the locations in toolsets.executables.wine is an executable file on this machine (tried "${missing}"). ` +
-        `electron-builder starts wine only from an absolute path, never from PATH: set the file:// URI of its location, for example "toolsets": { "executables": { "wine": "file:///path/to/wine" } }`
+        `electron-builder starts wine only from an absolute path, never from PATH: set the file:// URI of its location, for example "toolsets": { "executables": { "wine": "file:///path/to/wine" } }. ` +
+        `See ${EXECUTABLES_DOCS} and ${HOST_PROGRAMS_MIGRATION}`
     )
     expect(error.message).not.toContain("/usr/bin/wine")
   })
@@ -281,7 +285,8 @@ describe("default locations", () => {
     for (const executables of [undefined, null, {}, { prlctl: null }]) {
       const error = configError(() => resolveExecutable("prlctl", executables, "linux"))
       expect(error.message).toBe(
-        `prlctl has no default install location on linux. electron-builder starts prlctl only from an absolute path, never from PATH: set the file:// URI of its location, for example "toolsets": { "executables": { "prlctl": "file:///path/to/prlctl" } }`
+        `prlctl has no default install location on linux. electron-builder starts prlctl only from an absolute path, never from PATH: set the file:// URI of its location, for example "toolsets": { "executables": { "prlctl": "file:///path/to/prlctl" } }. ` +
+          `See ${EXECUTABLES_DOCS} and ${HOST_PROGRAMS_MIGRATION}`
       )
     }
     // not where a Windows host (such as a CI runner) may have PowerShell 7
@@ -343,6 +348,7 @@ describe.skipIf(process.platform === "win32")("Executables.notarytool", { concur
     const result = Executables.run(null, () => Executables.notarytool())
     await expect(result).rejects.toBeInstanceOf(InvalidConfigurationError)
     await expect(result).rejects.toThrow("/usr/bin/xcrun --find notarytool failed")
+    await expect(result).rejects.toThrow(`See ${EXECUTABLES_DOCS} and ${HOST_PROGRAMS_MIGRATION}`)
     xcrun("notarytool\n")
     await expect(Executables.run(null, () => Executables.notarytool())).rejects.toThrow(`did not return the absolute path of an executable file (it returned "notarytool")`)
   })

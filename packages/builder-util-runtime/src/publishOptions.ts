@@ -45,10 +45,10 @@ export interface PublishConfiguration {
   readonly updaterCacheDirName?: string | null
 
   /**
-   * The largest channel file (`latest*.yml`) electron-updater reads, in bytes: it is read into memory and parsed before anything
-   * verifies it. A larger one fails the update check with `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses
-   * (release listings and lookups) are not limited. Written into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize`
-   * overrides it at runtime. A positive integer, or `0` for no limit.
+   * The largest channel file (`latest*.yml`) electron-updater reads, in bytes. A larger one fails the update check with
+   * `ERR_UPDATER_RESPONSE_TOO_LARGE`. Release feeds and provider API responses (release listings and lookups) are not limited. Written
+   * into `app-update.yml`, so installed apps use it; `autoUpdater.maxUpdateInfoSize` overrides it at runtime. A positive integer, or `0`
+   * for no limit.
    * @default 10485760
    */
   readonly maxUpdateInfoSize?: number | null
@@ -77,14 +77,16 @@ export interface PublishConfiguration {
   readonly publishAutoUpdate?: boolean
 
   /**
-   * Any custom request headers
+   * Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an
+   * updater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.
+   * Set `autoUpdater.requestHeaders` instead.
    */
   readonly requestHeaders?: OutgoingHttpHeaders
 
   /**
-   * Request timeout in milliseconds. (Default is 2 minutes; O is ignored)
+   * Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.
    *
-   * @default 120000
+   * @default 60000
    */
   readonly timeout?: number | null
 }

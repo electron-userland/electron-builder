@@ -60,7 +60,7 @@ updateManifest:
       -----END PUBLIC KEY-----
 ```
 
-Every install in the field then already trusts a successor. If the current key leaks, you can start signing with the next key immediately: no bridge release, no waiting for adoption. Rotation becomes "promote next to current, generate a new next", and the bridge release described below collapses into an ordinary release.
+Every install in the field then already trusts a successor. If you have to replace the current key, you can start signing with the next key immediately: no bridge release, no waiting for adoption. Rotation becomes "promote next to current, generate a new next", and the bridge release described below collapses into an ordinary release.
 
 ### Planned rotation, step by step
 
@@ -126,14 +126,14 @@ See [Re-signing a published manifest](./signed-update-manifests.md#re-signing-a-
 
 **6. Retire the old key.** Once no feed is signed with it, delete the old private key from CI. Keep the *public* key and its key id on file for auditing.
 
-### If the private key is compromised
+### Replacing a key at once {#replacing-a-key-at-once}
 
-An attacker holding a private key that installs still trust can produce a `latest*.yml` those installs will accept, provided they can also place it (and a payload) on your update server or intercept the connection. A trust list does **not** protect against the leaked key itself: as long as an install lists that key, a signature made with it verifies. The remedy is to get the leaked key out of the trust list on every install, and to stop signing with it, as fast as possible.
+A manifest signed with a key that an install lists verifies on that install, whoever signed it. When a private key is no longer under your control, take it out of the trust list on every install, and stop signing with it, as fast as possible:
 
-1. **Lock down the feed first.** Revoke the publish credentials (`GH_TOKEN`, S3/R2 keys, and so on) and audit the manifests currently served. The manifest signature protects the metadata, but only if the storage it is served from has not already been overwritten.
-2. **If installs already trust a successor key** (the recommended steady state above): switch signing to that key now, embed `[successor, new-next]`, and never sign with the leaked key again. Every install that trusts the successor is protected once it has taken that release, which does not list the leaked key (step 4).
-3. **If they do not:** ship a bridge release immediately. It must still be signed with the compromised key — that is the only key the installs trust — so sign with `[compromised, new]` and publish from a clean pipeline; you are racing the attacker. Follow with a release signed by the new key only as soon as adoption allows.
-4. **Remove the leaked key from the trust list** in the very next release (stop providing its private key; if you list keys explicitly, delete its entry). Until an install has taken that release it remains exposed to the leaked key; verification is otherwise fail-closed, so once it has, anything the attacker signs is rejected with `ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`, and unsigned manifests with `ERR_UPDATER_MANIFEST_NOT_SIGNED`.
+1. **Check the feed first.** Replace the publish credentials (`GH_TOKEN`, S3/R2 keys, and so on) and compare the manifests on the feed with the ones you published.
+2. **If installs already trust a successor key** (the recommended steady state above): switch signing to that key now, embed `[successor, new-next]`, and never sign with the old key again. An install that trusts the successor stops accepting the old key once it has taken that release, which does not list it (step 4).
+3. **If they do not:** ship a bridge release immediately. It must still be signed with the old key — that is the only key the installs trust — so sign with `[old, new]` and publish from a pipeline you have checked. Follow with a release signed by the new key only as soon as adoption allows.
+4. **Remove the old key from the trust list** in the very next release (stop providing its private key; if you list keys explicitly, delete its entry). Until an install has taken that release it accepts manifests signed with the old key; once it has, a manifest signed only with that key is rejected with `ERR_UPDATER_MANIFEST_SIGNATURE_INVALID`, and an unsigned one with `ERR_UPDATER_MANIFEST_NOT_SIGNED`.
 
 ### Key storage
 
@@ -141,14 +141,14 @@ An attacker holding a private key that installs still trust can produce a `lates
 - Prefer the `_FILE` variant where your CI can mount secrets as files; it keeps the keys out of process listings and environment dumps.
 - If a private key lives in an HSM or KMS that signs on your behalf, electron-builder cannot call it directly. Sign `latest*.yml` in a post-publish step of your own (append an entry to `signatures` with the matching `keyId`, or set `signature`, over the payload from `canonicalizeForSigning` in `builder-util-runtime`), and list the public key in `updateManifest.publicKey` so it is embedded. If electron-builder also signs with a key of its own, that key has to be in the `publicKey` list too: a publishing build signed only by keys outside an explicit list fails (a build without a publish policy warns), since such a release cannot verify its own manifests.
 
-  A `publicKey` alone does not satisfy the v27 signing requirement, so this workflow takes one of two routes:
+  A `publicKey` alone does not satisfy the signing requirement ([Signed update manifests are required](../migration/v27-build-changes.md#signed-update-manifests-are-required)), so this workflow takes one of two routes:
 
   - **Build without a publish policy.** The requirement only warns there, and electron-builder writes the unsigned `latest*.yml` locally; your step signs it and publishes the artifacts and the manifest.
   - **Keep publishing, with `publishAutoUpdate: false` on every publish provider.** electron-builder uploads the artifacts and embeds the `publicKey`, but writes no `latest*.yml` at all, so your step has to generate the manifest as well as sign and upload it.
 - **`allowCatalogSignature`** (written for `win.allowCatalogSignature: true`) is covered by the signature too: turning it on or off for a published release means signing `latest.yml` again (`electron-builder sign-update-manifest`) or republishing it.
 - **`stagingPercentage`** is covered by the signature as well: starting, changing or pausing a [staged rollout](./auto-update.md#staged-rollouts) means signing `latest*.yml` again (`electron-builder sign-update-manifest`), so whoever changes the percentage needs the private key(s) too.
 - **Pre-signed download URLs** (`files[].url`, `files[].blockMapUrl`, `packages.<arch>.path`) are covered by the signature, so a step that writes them into `latest*.yml` has to run before the manifest is signed — or sign it again afterwards with `electron-builder sign-update-manifest`, which needs the private key in that step. A server that mints them per request cannot serve a signed manifest.
-- Use one key per app (or per release channel if channels are operated by different teams). Sharing a key across unrelated apps means one compromise affects all of them.
+- Use one key per app (or per release channel if channels are operated by different teams). A key shared across unrelated apps has to be replaced in all of them at once.
 
 ## Windows: code-signing certificate rotation
 

@@ -13,7 +13,8 @@
       "types": "./dist/indexInternal.d.ts",
       "import": "./dist/indexInternal.js",
       "require": "./dist/indexInternal.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "author": "Vladimir Krivosheev",
   "license": "MIT",
@@ -37,11 +38,10 @@
   "dependencies": {
     "@noble/hashes": "^2.2.0",
     "debug": "^4.3.4",
-    "sax": "^1.2.4"
+    "sax": "^2.0.0"
   },
   "devDependencies": {
-    "@types/debug": "4.1.7",
-    "@types/sax": "1.2.3"
+    "@types/debug": "4.1.7"
   },
   "types": "./dist/index.d.ts"
 }

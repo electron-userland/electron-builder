@@ -2,8 +2,6 @@
 "app-builder-lib": major
 ---
 
-fix: disable implicit publishing by default
+fix: publish only when a publish policy is given
 
-BREAKING CHANGE: Publishing no longer happens automatically based on CI environment, git tags, or npm lifecycle events. You must now explicitly request publishing using the `--publish` CLI flag (e.g., `--publish always`, `--publish onTag`) or by setting the `publish` option in your configuration.
-
-This addresses security and usability concerns where unexpected auto-publishing could accidentally expose secrets or publish unfinished work.
+BREAKING CHANGE: electron-builder publishes only when the build is given a publish policy: the `--publish` CLI flag (`--publish always`, `--publish onTag`, `--publish onTagOrDraft`) or the `publish` option of the `build()` API. A CI environment, a git tag or an npm lifecycle event alone does not publish, and the `publish` key of the configuration only selects the providers. See https://www.electron.build/docs/migration/v27-build-changes#implicit-publish-removed

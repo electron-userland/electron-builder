@@ -9,7 +9,8 @@
       "types": "./main.d.ts",
       "import": "./main.js",
       "require": "./main.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "engines": {
     "node": ">=22.12.0"

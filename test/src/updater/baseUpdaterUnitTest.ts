@@ -10,7 +10,7 @@ import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHel
 import type { DownloadExecutorTask } from "electron-updater/src/AppUpdater"
 import { chmod, mkdir, outputFile, pathExists, readFile, stat } from "fs-extra"
 import { createVerifyUpdateFileMock, expectVerifyUpdateFileFailure, makeLogger } from "../helpers/updaterTestUtil.js"
-import { CancellationError, hashFile } from "builder-util-runtime"
+import { CancellationError, hashFile, type UpdateInfo } from "builder-util-runtime"
 
 const stubApp: AppAdapter = {
   name: "TestApp",
@@ -84,7 +84,58 @@ it("preserves fractional staged rollout percentages", async () => {
   await expect((updater as any).isStagingMatch({ stagingPercentage: 0.5 })).resolves.toBe(true)
 })
 
+describe("AppUpdater stagingPercentage of latest*.yml", () => {
+  // a user id's staging value is bytes 12..15 of the UUID / 0xffffffff: ≈0.0039, ≈0.05, ≈0.1225 and ≈0.879 for these
+  const USER_AT_0_39_PERCENT = "12a70172-80f8-5cc4-8131-28f501000000"
+  const USER_AT_5_PERCENT = "12a70172-80f8-5cc4-8131-28f50ccccccc"
+  const USER_AT_12_25_PERCENT = "12a70172-80f8-5cc4-8131-28f51f5c28f5"
+  const USER_AT_88_PERCENT = "12a70172-80f8-5cc4-8131-28f5e0edd2a1"
+
+  // latest*.yml is parsed without a schema, so stagingPercentage can hold a string or any other YAML value
+  function isStagingMatch(stagingUserId: string, stagingPercentage: unknown): Promise<boolean> {
+    const updater = new DebUpdater(null, stubApp)
+    Object.defineProperty(updater, "stagingUserIdPromise", { value: { value: Promise.resolve(stagingUserId) } })
+    return (updater as any).isStagingMatch({ stagingPercentage })
+  }
+
+  it('reads "10%" as 10', async () => {
+    expect(await isStagingMatch(USER_AT_5_PERCENT, 10)).toBe(true)
+    expect(await isStagingMatch(USER_AT_5_PERCENT, "10%")).toBe(true)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 10)).toBe(false)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "10%")).toBe(false)
+  })
+
+  it('reads 50 and "50" alike', async () => {
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 50)).toBe(true)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "50")).toBe(true)
+    expect(await isStagingMatch(USER_AT_88_PERCENT, 50)).toBe(false)
+    expect(await isStagingMatch(USER_AT_88_PERCENT, "50")).toBe(false)
+  })
+
+  it("honours a fractional percentage, as a number or a string", async () => {
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 12)).toBe(false)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, 12.5)).toBe(true)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "12.5")).toBe(true)
+  })
+
+  // through Number(): "" and " " are 0, true is 1 and "0x32" is 50, where parseFloat would read NaN, NaN and 0
+  it("reads a value that Number() converts with Number()", async () => {
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, "")).toBe(false)
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, " ")).toBe(false)
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, false)).toBe(false)
+    expect(await isStagingMatch(USER_AT_0_39_PERCENT, true)).toBe(true)
+    expect(await isStagingMatch(USER_AT_5_PERCENT, true)).toBe(false)
+    expect(await isStagingMatch(USER_AT_12_25_PERCENT, "0x32")).toBe(true)
+  })
+
+  // the last two, a YAML mapping whose toString key is not a function and a list that holds one, make Number() throw; isStagingMatch reads a mapping or a list as NaN without calling Number()
+  it.each(["abc", "Infinity", [5], { toString: 1 }, [{ toString: 1 }]])("applies no staging for a stagingPercentage of %j", async stagingPercentage => {
+    expect(await isStagingMatch(USER_AT_88_PERCENT, stagingPercentage)).toBe(true)
+  })
+})
+
 describe("AppUpdater channel validation", () => {
+  const CHANNEL_DOCS = "https://www.electron.build/docs/migration/v27-runtime-changes#autoupdater-channel-validated"
   let updater: DebUpdater
 
   beforeEach(() => {
@@ -93,10 +144,12 @@ describe("AppUpdater channel validation", () => {
 
   it("rejects an empty initial channel", () => {
     expect(() => (updater.channel = "")).toThrow(/Channel must be not an empty string/)
+    expect(() => (updater.channel = "")).toThrow(CHANNEL_DOCS)
   })
 
   it("rejects a non-string initial channel", () => {
     expect(() => (updater.channel = 1 as any)).toThrow(/Channel must be a string/)
+    expect(() => (updater.channel = 1 as any)).toThrow(CHANNEL_DOCS)
   })
 
   it("allows a configured channel to be reset", () => {
@@ -337,19 +390,20 @@ describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
 
 type SetupOptions = {
   cacheDir: string
-  verifyUpdateFile: VerifyUpdateFile
+  verifyUpdateFile?: VerifyUpdateFile
+  updateInfo?: UpdateInfo
   cancellationToken?: CancellationToken
   afterVerification?: (destinationFile: string) => Promise<void>
 }
 
 /**
- * Drives `executeDownload` on an AppImage updater with a caller-supplied verifier.
+ * Drives `executeDownload` on an AppImage updater with an optional custom verifier.
  *
  * `updateDownloaded` resolves with the `update-downloaded` payload if the download is ever announced as ready to
  * install — the public signal, rather than `taskOptions.done`, which `BaseUpdater.executeDownload` replaces with its
  * own closure (so a `done` mock passed in here would never be called on any path).
  */
-function setupAppImageDownload({ cacheDir, verifyUpdateFile, cancellationToken = new CancellationToken(), afterVerification }: SetupOptions) {
+function setupAppImageDownload({ cacheDir, verifyUpdateFile, updateInfo, cancellationToken = new CancellationToken(), afterVerification }: SetupOptions) {
   const helper = new DownloadedUpdateHelper(cacheDir, makeLogger())
   const updater = new AppImageUpdater(null, stubApp)
   updater.logger = null
@@ -368,7 +422,7 @@ function setupAppImageDownload({ cacheDir, verifyUpdateFile, cancellationToken =
     },
     downloadUpdateOptions: {
       updateInfoAndProvider: {
-        info: { version: "2.0.0", files: [], path: "", sha512: "", releaseDate: "" },
+        info: updateInfo ?? { version: "2.0.0", files: [], path: "", sha512: "", releaseDate: "" },
         // @ts-expect-error the provider only supplies the feed origin for the download headers: the download is on it, so a stub is enough
         provider: { feedBaseUrl: new URL("https://example.com/") },
       },
@@ -386,6 +440,22 @@ function setupAppImageDownload({ cacheDir, verifyUpdateFile, cancellationToken =
 }
 
 describe("BaseUpdater verifyUpdateFile integration", () => {
+  it.for(["default", "custom"])("accepts non-cloneable provider metadata with the %s verifier", async (verifier, context) => {
+    const updateInfo = { version: "2.0.0", files: [], releaseDate: "", getReleaseUrl: () => "https://example.com/releases/2.0.0" }
+    const { mock, observations } = createVerifyUpdateFileMock(() => ({ response: "success" }))
+    const { downloadPromise, updateDownloaded } = setupAppImageDownload({
+      cacheDir: await context.tmpDir.createTempDir(),
+      updateInfo,
+      verifyUpdateFile: verifier === "custom" ? mock : undefined,
+    })
+
+    await downloadPromise
+    expect(updateDownloaded).toHaveBeenCalledTimes(1)
+    if (verifier === "custom") {
+      expect(observations[0].updateInfo).toBe(updateInfo)
+    }
+  })
+
   it("removes the temp download and aborts before restoring original filename when verifyUpdateFile fails", async context => {
     const { mock, observations } = createVerifyUpdateFileMock(() => ({ response: "failure", message: "custom verification failed" }))
     const { updateDownloaded, downloadPromise } = setupAppImageDownload({ cacheDir: await context.tmpDir.createTempDir(), verifyUpdateFile: mock })
@@ -399,6 +469,7 @@ describe("BaseUpdater verifyUpdateFile integration", () => {
     })
 
     expect(observation.originalUpdateFileName).toBe("TestApp-2.0.0.AppImage")
+    expect(observation.updateInfo.version).toBe("2.0.0")
     expect(observation.packageFilePath).toBeUndefined()
     expect(updateDownloaded).not.toHaveBeenCalled()
   })

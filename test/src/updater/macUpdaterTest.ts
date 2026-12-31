@@ -228,6 +228,7 @@ test.ifMac("mac updates abort when verifyUpdateFile rejects the downloaded temp 
     })
 
     expect(observation.originalUpdateFileName).toBe(MAC_ZIP_NAME)
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
     expect(actualEvents).toEqual(["checking-for-update", "update-available", "error"])
   } finally {
     close()
@@ -367,6 +368,75 @@ test.ifMac("a second mac download closes the previous proxy server, so its crede
     expect((await rawGet(second.url, first.headers)).statusCode).toBe(401)
     expect((await rawGet(second.url, second.headers)).statusCode).toBe(200)
   } finally {
+    close()
+  }
+})
+
+test.ifMac.for([{ caller: "in the update-downloaded handler" }, { caller: "once downloaded" }])(
+  "quitAndInstall for a second download, called $caller, waits until Squirrel.Mac has staged it",
+  async ({ caller }, { expect, tmpDir }) => {
+    const mockNativeUpdater = new TestNativeUpdater()
+    mockForNodeRequire("electron", { autoUpdater: mockNativeUpdater })
+
+    const { port, close } = await serveMacUpdate(tmpDir, "mac-updater-restage-test")
+    const updater = new MacUpdater(undefined, await createTestAppAdapter())
+    try {
+      updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url: `http://127.0.0.1:${port}` })
+      tuneTestUpdater(updater)
+      updater._testOnlyOptions!.platform = process.platform as ProviderPlatform
+
+      const updateCheckResult = await updater.checkForUpdates()
+      await updateCheckResult?.downloadPromise
+      mockNativeUpdater.emit("update-downloaded")
+
+      if (caller === "in the update-downloaded handler") {
+        updater.once("update-downloaded", () => updater.quitAndInstall())
+        await updater.downloadUpdate()
+      } else {
+        await updater.downloadUpdate()
+        updater.quitAndInstall()
+      }
+      expect(mockNativeUpdater.quitAndInstallCalls).toBe(0)
+
+      mockNativeUpdater.emit("update-downloaded")
+      expect(mockNativeUpdater.quitAndInstallCalls).toBe(1)
+    } finally {
+      ;(updater as any).closeServerIfExists()
+      close()
+    }
+  }
+)
+
+test.ifMac('with autoInstallEvent "manual", quitAndInstall stages a second download instead of installing the first', async ({ expect, tmpDir }) => {
+  const stagedFeeds: string[] = []
+  const mockNativeUpdater = new TestNativeUpdater(async nativeUpdater => {
+    await squirrelDownload(nativeUpdater)
+    stagedFeeds.push(nativeUpdater.feedUrl)
+    nativeUpdater.emit("update-downloaded")
+  })
+  mockForNodeRequire("electron", { autoUpdater: mockNativeUpdater })
+
+  const { port, close } = await serveMacUpdate(tmpDir, "mac-updater-restage-manual-test")
+  const updater = new MacUpdater(undefined, await createTestAppAdapter())
+  try {
+    updater.updateConfigPath = await writeUpdateConfig<GenericServerOptions>({ provider: "generic", url: `http://127.0.0.1:${port}` })
+    tuneTestUpdater(updater)
+    updater._testOnlyOptions!.platform = process.platform as ProviderPlatform
+    updater.autoInstallEvent = "manual"
+
+    const updateCheckResult = await updater.checkForUpdates()
+    await updateCheckResult?.downloadPromise
+    updater.quitAndInstall()
+    await vi.waitFor(() => expect(mockNativeUpdater.quitAndInstallCalls).toBe(1))
+
+    // the app is still running, e.g. a window prevented the quit
+    await updater.downloadUpdate()
+    updater.quitAndInstall()
+    await vi.waitFor(() => expect(mockNativeUpdater.quitAndInstallCalls).toBe(2))
+    expect(stagedFeeds).toHaveLength(2)
+    expect(stagedFeeds[1]).toBe(mockNativeUpdater.feedUrl)
+  } finally {
+    ;(updater as any).closeServerIfExists()
     close()
   }
 })

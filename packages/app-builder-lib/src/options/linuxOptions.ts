@@ -302,7 +302,7 @@ export interface FlatpakOptions extends CommonLinuxOptions, TargetSpecificOption
    *
    * When `base` is the default `org.electronjs.Electron2.BaseApp` and `baseVersion` is older than `23.08`, the default list also has `"--talk-name=org.freedesktop.Notifications"`, for system notifications: those base apps ship a libnotify older than 0.8, which talks to the notification daemon instead of the notification portal.
    *
-   * Before v27 the default list had `--filesystem=home`, read/write access to the whole home directory, instead of `--filesystem=xdg-download`, and always had `--talk-name=org.freedesktop.Notifications`.
+   * To grant more, add the permissions the app needs; see [Narrowing Permissions](https://www.electron.build/docs/flatpak#narrowing-permissions).
    *
    * See [flatpak manifest documentation](https://docs.flatpak.org/en/latest/flatpak-builder-command-reference.html#flatpak-manifest).
    */
