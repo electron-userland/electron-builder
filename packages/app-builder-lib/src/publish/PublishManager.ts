@@ -1024,7 +1024,11 @@ export async function createPublisher(
       return new KeygenPublisher(context, publishConfig as KeygenOptions, version)
 
     case "snapStore":
-      return new SnapStorePublisher(context, publishConfig as SnapStoreOptions, { cscLink: packager.config.snapcraft?.cscLink, resourcesDir: packager.buildResourcesDir })
+      return new SnapStorePublisher(context, publishConfig as SnapStoreOptions, {
+        cscLink: packager.config.snapcraft?.cscLink,
+        resourcesDir: packager.buildResourcesDir,
+        allowedCredentials: packager.config.snapcraft?.allowedCredentials,
+      })
 
     case "generic":
       return null
