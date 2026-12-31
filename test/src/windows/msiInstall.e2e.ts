@@ -226,7 +226,7 @@ async function describeFileListDiff(diff: FileListDiff, expected: FileList, actu
     ...diff.changed.map(it => `wrong content: ${it} (${actual.get(it)}; the build has ${expected.get(it)})`),
     ...diff.unexpected.map(it => `not in the build: ${it} (${actual.get(it)})`),
   ]
-  if (installation != null && lines.length > 0) {
+  if (installation?.logFile != null && lines.length > 0) {
     const fileNames = [...diff.missing, ...diff.changed].map(it => path.posix.basename(it))
     lines.push(`msiexec exited with ${installation.code}. Its log about files it did not install or found in use:`, await readMsiLogFileLines(installation.logFile, fileNames))
   }
