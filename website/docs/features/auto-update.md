@@ -180,6 +180,14 @@ updater.verifyUpdateFile = null
 
 A `failure` must carry a `message`; it is what the emitted error reports as the reason.
 
+## Resuming a macOS ZIP download {#mac-zip-resume}
+
+If a full macOS ZIP download stalls, `downloadUpdate()` rejects with `ERR_UPDATER_REQUEST_TIMEOUT`. With a positive integer `size` and a valid `sha512` in the manifest, electron-updater saves the bytes received so far. This also works when a differential download falls back to a full ZIP. Connection resets, cancellations and other network errors do not save a checkpoint.
+
+Call `downloadUpdate()` again to retry. A checkpoint matching the ZIP's size and SHA-512 skips the differential download and requests the remaining bytes with HTTP `Range`. The server must return `206 Partial Content` with the exact requested `Content-Range`. If it ignores or rejects the range with `416`, returns an invalid range, or the assembled ZIP fails verification, electron-updater starts a fresh full download. Both the assembled and fresh ZIP must match the published size and SHA-512. Differential downloads themselves cannot resume.
+
+Checkpoints live in `mac-zip-partials/` under the app's updater cache (normally `~/Library/Caches/<updaterCacheDirName>/`). When selecting the next eligible download, electron-updater removes checkpoints older than seven days and cleans up working directories left inactive for over seven days after an unexpected exit.
+
 ## Install on Next Launch (Windows/Linux)
 
 When a downloaded update is automatically installed is controlled by `autoUpdater.autoInstallEvent` (`"manual" | "onQuit" | "onNextLaunch"`, default `"onQuit"`). With the default `"onQuit"`, the update is installed when the app quits: the updater spawns the installer as a detached process while the app is exiting. If the quit happens because the OS session is ending (shutdown, reboot or log off on Windows), the OS can kill that installer mid-install and leave the app in a broken, partially-uninstalled state ([#7807](https://github.com/electron-userland/electron-builder/issues/7807)).

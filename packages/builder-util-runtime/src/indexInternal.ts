@@ -10,5 +10,6 @@ export {
   safeStringifyJson,
   urlWithoutQuery,
 } from "./httpExecutor.js"
+export type { FileDownloadOptions } from "./httpExecutor.js"
 export type { SnapStoreOptions } from "./publishOptions.js"
 export { LogLimiter } from "./logLimiter.js"
