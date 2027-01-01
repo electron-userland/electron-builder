@@ -1,6 +1,7 @@
 # functions (nsis macro) for installer
 
 !include "extractAppPackage.nsh"
+!include "Win\COM.nsh"
 
 !ifdef APP_PACKAGE_URL
   !include webPackage.nsh
@@ -299,4 +300,41 @@
       System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
     ${endIf}
   !endif
+!macroend
+
+# Opening a shortcut while the old version's files are moved aside makes Windows follow the moved exe and save its temporary path in the
+# shortcut. Only that target is set back to the app, any other one was chosen by the user.
+!macro restoreShortcutTarget LINK
+  ${if} ${FileExists} "${LINK}"
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    Push $4
+
+    !insertmacro ComHlpr_CreateInProcInstance ${CLSID_ShellLink} ${IID_IShellLink} r0 ""
+    ${if} $0 P<> 0
+      ${IUnknown::QueryInterface} $0 '("${IID_IPersistFile}",.r1)'
+      ${if} $1 P<> 0
+        ${IPersistFile::Load} $1 '("${LINK}",0)'
+        ${IShellLink::GetPath} $0 '(.r2,${NSIS_MAX_STRLEN},0,0)'
+
+        StrCpy $3 "\old-install\${APP_EXECUTABLE_FILENAME}"
+        StrLen $4 $3
+        StrCpy $4 $2 "" -$4
+        ${if} $4 == $3
+          ${IShellLink::SetPath} $0 '("$appExe")'
+          ${IPersistFile::Save} $1 '("${LINK}",1)'
+        ${endif}
+      ${endif}
+      !insertmacro ComHlpr_SafeRelease $1
+    ${endif}
+    !insertmacro ComHlpr_SafeRelease $0
+
+    Pop $4
+    Pop $3
+    Pop $2
+    Pop $1
+    Pop $0
+  ${endif}
 !macroend
