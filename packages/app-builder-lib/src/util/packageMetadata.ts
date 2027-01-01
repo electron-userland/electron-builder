@@ -6,7 +6,9 @@ import * as path from "path"
 import * as semver from "semver"
 import { Metadata } from "../options/metadata.js"
 import {
+  BINARY_BLOCK_MAP_MIN_UPDATER,
   BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE,
+  isBinaryBlockMapReader,
   BLOCK_MAP_FORMAT_DOCS_URL,
   DEFAULT_ELECTRON_UPDATER_COMPATIBILITY,
   ElectronUpdaterRequirement,
@@ -232,26 +234,33 @@ function checkElectronUpdater(metadata: Metadata, devMetadata: any | null, error
 
   // the build writes update files (the block map format among them) for each platform's range: an app outside it cannot read them.
   // Coerced, so that ">=7" admits the 7.0.0 prereleases; the binary block map floor below tells those apart.
+  const lowest = lowestVersion(version)
   const unsatisfied = requirements.filter(it => !versionSatisfies(version, it.range))
   if (unsatisfied.length > 0) {
     const ranges = [...new Set(unsatisfied.map(it => `"${it.range}"`))].join(", ")
     const platforms = unsatisfied.map(it => it.platform).join(", ")
+    const binaryRange = `">=${BINARY_BLOCK_MAP_MIN_UPDATER}"`
+    // a range that includes the app's version: ">=6.9.0" does only for a version that reads the binary block map
+    const advice =
+      lowest != null && isBinaryBlockMapReader(lowest)
+        ? `Set electronUpdaterCompatibility to a range that includes it, e.g. ${binaryRange}, which keeps the binary block map, or install an electron-updater version in the range. `
+        : `Upgrade electron-updater to 7, or to ${BINARY_BLOCK_MAP_MIN_UPDATER} or later and set electronUpdaterCompatibility to ${binaryRange} (binary block map), ` +
+          `or set electronUpdaterCompatibility to a range that includes ${version}, e.g. ">=6" (JSON block map). `
     errors.push(
       `electron-updater ${version}${source} does not satisfy electronUpdaterCompatibility ${ranges} of ${platforms} (the default is "${DEFAULT_ELECTRON_UPDATER_COMPATIBILITY}"). ` +
-        `Upgrade electron-updater to 7, or set electronUpdaterCompatibility to a range that includes "<7" (e.g. ">=6"), which switches the build to the JSON block map. ` +
+        advice +
         `See ${BLOCK_MAP_FORMAT_DOCS_URL}`
     )
     return
   }
 
-  const lowest = lowestVersion(version)
   const binary = requirements.filter(it => it.binaryBlockMap)
-  if (lowest == null || binary.length === 0 || semver.gte(lowest, BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE)) {
+  if (lowest == null || binary.length === 0 || isBinaryBlockMapReader(lowest)) {
     return
   }
   errors.push(
     `electron-updater ${version}${source} cannot read the binary block map the build writes for ${binary.map(it => it.platform).join(", ")}: ` +
-      `electron-updater reads it from ${BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE}. Upgrade electron-updater, or set "blockmap" to "v2" to write the JSON block map. ` +
+      `electron-updater reads it from ${BINARY_BLOCK_MAP_MIN_UPDATER} (6.x) and ${BINARY_BLOCK_MAP_MIN_UPDATER_RELEASE} (7). Upgrade electron-updater, or set "blockmap" to "v2" to write the JSON block map. ` +
       `See ${BLOCK_MAP_FORMAT_DOCS_URL}`
   )
 }
