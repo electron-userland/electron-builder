@@ -78,14 +78,14 @@ Is this a consumer app?
 
 ## macOS Targets
 
-| Target | Format | Best For | Code Signing | Notarization |
-|---|---|---|---|---|
-| `dmg` | `.dmg` disk image | Standard consumer distribution | Developer ID Application | Required (10.15+) |
-| `pkg` | `.pkg` installer | System-level installs, launch agents | Developer ID Installer | Required (10.15+) |
-| `zip` | `.zip` archive | Update server payload, minimal size | Developer ID Application | Required (10.15+) |
-| `mas` | App bundle (Store) | Mac App Store | Apple Distribution | No (Apple signs) |
-| `mas-dev` | App bundle (dev) | Testing MAS builds locally | Apple Development | No |
-| `dir` | Directory | Development / debugging | Optional | No |
+| Target | Format | Best For | Code Signing | Notarization | Auto-Update |
+|---|---|---|---|---|---|
+| `dmg` | `.dmg` disk image | Standard consumer distribution | Developer ID Application | Required (10.15+) | With `zip` |
+| `pkg` | `.pkg` installer | System-level installs, launch agents | Developer ID Installer | Required (10.15+) | No |
+| `zip` | `.zip` archive | Update server payload, minimal size | Developer ID Application | Required (10.15+) | electron-updater |
+| `mas` | App bundle (Store) | Mac App Store | Apple Distribution | No (Apple signs) | Store only |
+| `mas-dev` | App bundle (dev) | Testing MAS builds locally | Apple Development | No | No |
+| `dir` | Directory | Development / debugging | Optional | No | No |
 
 ### When to Use Each macOS Target
 
@@ -130,18 +130,18 @@ Standard consumer distribution?
 
 ## Linux Targets
 
-| Target | Format | Best For | Sandboxed | Distro Support |
-|---|---|---|---|---|
-| `AppImage` | `.AppImage` | Universal, no install | No | Universal |
-| `deb` | `.deb` | Debian, Ubuntu, Mint | No | Debian-based |
-| `rpm` | `.rpm` | Fedora, RHEL, openSUSE | No | RPM-based |
-| `snap` | Snap package | Ubuntu-primary, Store distribution | Yes | Any (snapd) |
-| `flatpak` | Flatpak bundle | Cross-distro sandboxed | Yes | Any (flatpak) |
-| `pacman` | `.pacman` | Arch Linux, Manjaro | No | Arch-based |
-| `apk` | `.apk` | Alpine Linux, with a musl build of Electron | No | Alpine |
-| `freebsd` | `.freebsd` | Packaging only: wraps the Linux app | No | FreeBSD |
-| `p5p` | `.p5p` | Packaging only: wraps the Linux app | No | Solaris-based |
-| `zip`, `tar.gz` | Archive | CDN / custom deployment | No | Universal |
+| Target | Format | Best For | Sandboxed | Distro Support | Auto-Update |
+|---|---|---|---|---|---|
+| `AppImage` | `.AppImage` | Universal, no install | No | Universal | electron-updater |
+| `deb` | `.deb` | Debian, Ubuntu, Mint | No | Debian-based | electron-updater |
+| `rpm` | `.rpm` | Fedora, RHEL, openSUSE | No | RPM-based | electron-updater |
+| `snap` | Snap package | Ubuntu-primary, Store distribution | Yes | Any (snapd) | Snap Store |
+| `flatpak` | Flatpak bundle | Cross-distro sandboxed | Yes | Any (flatpak) | No |
+| `pacman` | `.pacman` | Arch Linux, Manjaro | No | Arch-based | electron-updater |
+| `apk` | `.apk` | Alpine Linux, with a musl build of Electron | No | Alpine | No |
+| `freebsd` | `.freebsd` | Packaging only: wraps the Linux app | No | FreeBSD | No |
+| `p5p` | `.p5p` | Packaging only: wraps the Linux app | No | Solaris-based | No |
+| `zip`, `tar.gz` | Archive | CDN / custom deployment | No | Universal | No |
 
 ### When to Use Each Linux Target
 

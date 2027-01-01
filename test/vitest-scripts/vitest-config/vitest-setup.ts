@@ -1,4 +1,4 @@
-import { test as baseTest, describe as baseDescribe, expect } from "vitest"
+import { test as baseTest, describe as baseDescribe, beforeEach, expect, vi } from "vitest"
 import { ConditionalSuiteAPI, ConditionalTestAPI } from "../typings/vitest.d.ts"
 
 // EPIPE is normal when a CI pipe closes before all output is flushed; suppress it.
@@ -109,5 +109,12 @@ export const skip: ConditionalTestAPI = createChainable(baseTest.skip)
 ;(globalThis as any).test = test
 ;(globalThis as any).it = test
 ;(globalThis as any).describe = describe
+
+// The default copyright ("Copyright © <year> <author>") reads the current year. Pin it, so that snapshots of it don't change every January
+// and a test that runs over New Year doesn't build with one year and assert the next. Only the year: vi.setSystemTime() would also stop
+// Date.now(), which lock timeouts rely on. Set before each test, because many test files call vi.restoreAllMocks().
+beforeEach(() => {
+  vi.spyOn(Date.prototype, "getFullYear").mockReturnValue(2026)
+})
 
 export { expect }
