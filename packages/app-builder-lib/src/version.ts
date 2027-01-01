@@ -1,1 +1,1 @@
-export const PACKAGE_VERSION = "27.0.0-alpha.18"
+export const PACKAGE_VERSION = "27.0.0-alpha.19"
