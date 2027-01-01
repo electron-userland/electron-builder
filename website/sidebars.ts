@@ -91,6 +91,7 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "features/build-lifecycle", label: "Build Lifecycle" },
         { type: "doc", id: "features/hooks", label: "Hooks" },
         { type: "doc", id: "features/icons-and-images", label: "Icons & Images" },
+        { type: "doc", id: "features/deep-links", label: "Deep Links & File Associations" },
         { type: "doc", id: "features/multi-platform-build", label: "Multi Platform Build" },
         { type: "doc", id: "features/github-actions", label: "GitHub Actions" },
         { type: "doc", id: "features/electron-forge", label: "Electron Forge" },
@@ -104,6 +105,7 @@ const sidebars: SidebarsConfig = {
       items: [
         { type: "doc", id: "features/signed-update-manifests", label: "Signed Update Manifests" },
         { type: "doc", id: "features/key-rotation", label: "Key Rotation" },
+        { type: "doc", id: "features/auto-update-errors", label: "Error Codes" },
       ],
     },
 

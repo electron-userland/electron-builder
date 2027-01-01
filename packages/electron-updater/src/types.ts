@@ -169,7 +169,7 @@ export type VerifyUpdateFileResult = { response: "success" } | { response: "fail
  *
  * It is invoked on every path that can lead to an install:
  * - right after a fresh download, while the file still sits under a temporary name (see `updateFilePath`);
- * - when an update downloaded by an earlier session is reused from the updater cache;
+ * - when an update is reused from the cache in the same or a later session;
  * - before an install-on-next-launch spawns the cached installer.
  */
 export type VerifyUpdateFile = (params: {
@@ -183,6 +183,11 @@ export type VerifyUpdateFile = (params: {
    * The real file name of the update, i.e. the name `updateFilePath` has (or will be given once verified).
    */
   originalUpdateFileName: string
+  /**
+   * The update metadata used to select this file. `updateInfo.version` is the expected version.
+   * On next launch this comes from the latest manifest matched against the pending installer.
+   */
+  updateInfo: UpdateInfo
   /**
    * Path to the downloaded NSIS web installer package (`package-<version>.7z`). Only set for web installers.
    */

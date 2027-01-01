@@ -20,7 +20,7 @@ electron-builder supports several macOS distribution formats. Choose based on yo
 | `7z`, `tar.*` | Archive formats, custom CDN distribution | Optional | Optional |
 | `dir` | Development/debugging — unpacked app | No | No |
 
-The default targets are `zip` and `dmg` (both are required for Squirrel.Mac auto-update).
+The default targets are `zip` and `dmg`. Auto-update needs the `zip`; the `dmg` is only for the first installation.
 
 ## Bundle ID
 
@@ -72,7 +72,7 @@ mac:
 
 ### Recommended: Build Per-Arch on Correct Hardware
 
-While cross-compilation is possible, the most reliable approach is to build `arm64` on Apple Silicon and `x64` on Intel (or use a matrix in CI). Universal builds work best when both arches are produced natively and then merged.
+While cross-compilation is possible, the most reliable approach is to build `arm64` on Apple Silicon and `x64` on Intel (or use a matrix in CI). Universal builds work best when both arches are produced natively and then merged. Separate builds overwrite each other's `latest-mac.yml`: see [Several architectures](./features/auto-update.md#several-architectures).
 
 ## Code Signing
 
@@ -179,7 +179,7 @@ Common entitlements for Electron apps:
 | `com.apple.security.network.server` | Listening for connections (sandboxed apps) |
 | `com.apple.security.files.user-selected.read-write` | Open/save panels (sandboxed apps) |
 | `com.apple.security.device.camera` | Camera access |
-| `com.apple.security.device.microphone` | Microphone access |
+| `com.apple.security.device.audio-input` | Microphone access |
 | `com.apple.security.app-sandbox` | Required for Mac App Store — see [MAS](mas.md) |
 
 :::info[Entitlements and Notarization]
@@ -196,11 +196,9 @@ mac:
     NSMicrophoneUsageDescription: "This app uses the microphone for..."
     NSCameraUsageDescription: "This app uses the camera for..."
     LSMultipleInstancesProhibited: true
-    CFBundleURLTypes:
-      - CFBundleURLSchemes:
-          - myapp
-        CFBundleURLName: "com.mycompany.myapp"
 ```
+
+For URL schemes and file types, use `protocols` and `fileAssociations`: see [Deep Links and File Associations](features/deep-links.md).
 
 For every target except `mas` and `mas-dev`, electron-builder adds App Transport Security entries that electron-updater's local update proxy needs: `NSAllowsLocalNetworking` and plain-HTTP exceptions for `localhost` and `127.0.0.1`. Electron's default `Info.plist` already enables `NSAllowsArbitraryLoads`; electron-builder keeps whatever value you set in `extendInfo` (and adds it as `true` if it is missing). To turn it off, set it to `false` (setting it to `null` does not remove the key, it is set to `true` again):
 

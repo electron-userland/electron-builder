@@ -1211,6 +1211,12 @@ async function signed(packagerOptions: PackagerOptions, platform: "win" | "mac")
   process.env.CSC_FOR_PULL_REQUEST = "true"
   const { p12Base64, password } = platform === "mac" ? await getMacSigningIdentity() : await getWindowsSigningIdentity()
   const options = deepAssign<PackagerOptions>({}, packagerOptions, { config: { cscLink: p12Base64, cscKeyPassword: password } })
+  // macOS signing looks up the identity only in the sources mac.sign.allowedCredentials lists: the keychain of cscLink, unless the test lists its own
+  // (a custom signer in mac.sign has no list)
+  const macSign: unknown = (options.config as Configuration | null | undefined)?.mac?.sign
+  if (platform === "mac" && (macSign === undefined || (typeof macSign === "object" && macSign !== null && !("allowedCredentials" in macSign)))) {
+    return deepAssign<PackagerOptions>({}, options, { config: { mac: { sign: { allowedCredentials: ["CSC_LINK"] } } } })
+  }
   return options
 }
 

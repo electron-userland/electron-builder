@@ -113,7 +113,7 @@ yarn add electron-builder --dev
 
 ### Note for Yarn 3
 
-Yarn 3 uses PnP by default, but electron-builder still needs node-modules (ref: [yarnpkg/berry#4804](https://github.com/yarnpkg/berry/issues/4804#issuecomment-1234407305)). Add configuration in the `.yarnrc.yaml` as follows:
+Yarn 3 uses PnP by default, but electron-builder still needs node-modules (ref: [yarnpkg/berry#4804](https://github.com/yarnpkg/berry/issues/4804#issuecomment-1234407305)). Add configuration in the `.yarnrc.yml` as follows:
 ```
 nodeLinker: "node-modules"
 ```
@@ -142,8 +142,8 @@ This instructs Yarn to use node-modules instead of PnP.
       }
     }
     ```
-   See [all options](https://www.electron.build/docs/configuration). Option [files](https://www.electron.build/docs/contents#files) to indicate which files should be packed in the final application, including the entry file, maybe required.
-   You can also use separate configuration files, such as `js`, `ts`, `yml`, and `json`/`json5`. See [read-config-file](https://www.npmjs.com/package/read-config-file) for supported extensions. [JS Example for programmatic API](https://www.electron.build/docs/programmatic-usage)
+   See [all options](https://www.electron.build/docs/configuration). Option [files](https://www.electron.build/docs/contents#the-files-option) to indicate which files should be packed in the final application, including the entry file, maybe required.
+   You can also use separate configuration files, such as `js`, `ts`, `yml`, and `json`/`json5`. See [Configuration](https://www.electron.build/docs/configuration) for the supported file names. [JS Example for programmatic API](https://www.electron.build/docs/programmatic-usage)
 
 4. Add [icons](https://www.electron.build/docs/features/icons-and-images).
 

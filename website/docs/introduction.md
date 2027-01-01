@@ -84,7 +84,7 @@ See the full documentation on [electron.build](https://www.electron.build).
     * [macOS](https://www.electron.build/docs/mac): `dmg`, `pkg`, `mas`.
     * [Linux](https://www.electron.build/docs/linux): [AppImage](http://appimage.org), [snap](http://snapcraft.io), debian package (`deb`), `rpm`, `freebsd`, `pacman`, `p5p`, `apk`.
     * [Windows](https://www.electron.build/docs/win): `nsis` (Installer), `nsis-web` (Web installer), `portable` (portable app without installation), AppX (Windows Store), MSI, Squirrel.Windows.
-* [Publishing artifacts](https://www.electron.build/docs/publish) to GitHub Releases, Amazon S3, DigitalOcean Spaces and Bintray.
+* [Publishing artifacts](https://www.electron.build/docs/publish) to GitHub Releases, Amazon S3 and DigitalOcean Spaces.
 * Advanced building:
     * Pack in a distributable format (already packaged app).
     * Separate [build steps](https://github.com/electron-userland/electron-builder/issues/1102#issuecomment-271845854).
@@ -118,7 +118,7 @@ yarn add electron-builder --dev
 
 ### Note for Yarn 3
 
-Yarn 3 uses PnP by default, but electron-builder still needs node-modules (ref: [yarnpkg/berry#4804](https://github.com/yarnpkg/berry/issues/4804#issuecomment-1234407305)). Add configuration in the `.yarnrc.yaml` as follows:
+Yarn 3 uses PnP by default, but electron-builder still needs node-modules (ref: [yarnpkg/berry#4804](https://github.com/yarnpkg/berry/issues/4804#issuecomment-1234407305)). Add configuration in the `.yarnrc.yml` as follows:
 ```
 nodeLinker: "node-modules"
 ```
@@ -147,8 +147,8 @@ This instructs Yarn to use node-modules instead of PnP.
       }
     }
     ```
-   See [all options](https://www.electron.build/docs/configuration). Option [files](https://www.electron.build/docs/contents#files) to indicate which files should be packed in the final application, including the entry file, maybe required.
-   You can also use separate configuration files, such as `js`, `ts`, `yml`, and `json`/`json5`. See [read-config-file](https://www.npmjs.com/package/read-config-file) for supported extensions. [JS Example for programmatic API](https://www.electron.build/docs/programmatic-usage)
+   See [all options](https://www.electron.build/docs/configuration). Option [files](https://www.electron.build/docs/contents#the-files-option) to indicate which files should be packed in the final application, including the entry file, maybe required.
+   You can also use separate configuration files, such as `js`, `ts`, `yml`, and `json`/`json5`. See [Configuration](https://www.electron.build/docs/configuration) for the supported file names. [JS Example for programmatic API](https://www.electron.build/docs/programmatic-usage)
 
 4. Add [icons](https://www.electron.build/docs/features/icons-and-images).
 

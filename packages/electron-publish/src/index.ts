@@ -12,7 +12,8 @@ export { KeygenPublisher } from "./keygenPublisher.js"
 export { S3Publisher } from "./s3/s3Publisher.js"
 export { SpacesPublisher } from "./s3/spacesPublisher.js"
 export { R2Publisher } from "./s3/r2Publisher.js"
-export { SnapStorePublisher, resolveSnapCredentials } from "./snapStorePublisher.js"
+export { SnapStorePublisher, resolveSnapCredentials, resolveSnapStoreAuthentication, snapStoreCredentialTypes, validateSnapStoreAllowedCredentials } from "./snapStorePublisher.js"
+export type { SnapStoreAuthentication, SnapStoreCredentialType } from "./snapStorePublisher.js"
 
 export type PublishPolicy = "onTag" | "onTagOrDraft" | "always" | "never"
 
