@@ -1,7 +1,22 @@
 import { execFileSync } from "child_process"
-import { describe } from "vitest"
+import { chmod, lstat, mkdir, readFile, readlink, writeFile } from "fs/promises"
+import * as path from "path"
+import { describe, vi } from "vitest"
+
+vi.mock("app-builder-lib/src/util/electronGet", async importOriginal => {
+  const actual = await importOriginal<typeof import("app-builder-lib/src/util/electronGet")>()
+  return { ...actual, downloadBuilderToolset: vi.fn() }
+})
+vi.mock("app-builder-lib/src/toolsets/appimage", async importOriginal => {
+  const actual = await importOriginal<typeof import("app-builder-lib/src/toolsets/appimage")>()
+  return { ...actual, getAppImageTools: vi.fn() }
+})
+
 import { assertTemplateSnapCompressionSupported, buildCommandShContent, shellQuote, SnapCoreLegacy } from "app-builder-lib/src/targets/linux/snap/coreLegacy"
-import { Arch, InvalidConfigurationError } from "builder-util"
+import { getAppImageTools } from "app-builder-lib/src/toolsets/appimage"
+import { downloadBuilderToolset } from "app-builder-lib/src/util/electronGet"
+import { getTemplatePath } from "app-builder-lib/src/util/pathManager"
+import { Arch, InvalidConfigurationError, TmpDir } from "builder-util"
 
 // Unit tests for module-level helpers exported from coreLegacy.ts and for the snap.yaml environment createDescriptor writes.
 // Full snap build flows are exercised by snapTest.ts.
@@ -204,6 +219,98 @@ describe("snapCoreLegacy helpers", { concurrent: false }, () => {
         expect(carrier).toBe("<unset>")
       })
     }
+  })
+
+  test.ifNotWindows("template build packs the desktop scripts of app-builder-lib instead of the ones in the template archive", async ({ expect, tmpDir }) => {
+    const root = await tmpDir.getTempDir({ prefix: "snap-template" })
+    const [templateDir, stageDir, appOutDir] = ["template", "stage", "app"].map(it => path.join(root, it))
+    for (const dir of [templateDir, stageDir, appOutDir]) {
+      await mkdir(dir, { recursive: true })
+    }
+    const scripts = ["desktop-common.sh", "desktop-gnome-specific.sh", "desktop-init.sh"]
+    for (const name of [...scripts, "gnome-platform"]) {
+      await writeFile(path.join(templateDir, name), "from template archive")
+    }
+    const mksquashfs = path.join(root, "mksquashfs")
+    await writeFile(mksquashfs, `#!/bin/sh\nprintf '%s\\n' "$@" > "${root}/args"\n`)
+    await chmod(mksquashfs, 0o755)
+    vi.mocked(downloadBuilderToolset).mockResolvedValue(templateDir)
+    vi.mocked(getAppImageTools).mockResolvedValue({ mksquashfs } as any)
+
+    const packager = { appInfo: { version: "1.0.0", productName: "My App" }, executableName: "myapp", config: {}, packagerOptions: {}, getResource: () => Promise.resolve(null) }
+    const helper = {
+      getDescription: () => "My App",
+      getDesktopFileName: () => "myapp",
+      writeDesktopEntry: () => Promise.resolve(),
+      isElectronVersionGreaterOrEqualThan: () => true,
+    }
+    const target = new SnapCoreLegacy(packager as any, helper as any, { base: "core20", confinement: "classic" } as any)
+    const snap = await target.createDescriptor(Arch.x64)
+    await target.buildSnap({ snap, appOutDir, stageDir, snapArch: Arch.x64, artifactPath: path.join(root, "out.snap") })
+
+    const packed = (await readFile(path.join(root, "args"), "utf8")).split("\n")
+    expect(packed).toContain(path.join(templateDir, "gnome-platform"))
+    for (const script of scripts) {
+      expect(packed.filter(it => path.basename(it) === script)).toEqual([path.join(stageDir, script)])
+      expect(await readFile(path.join(stageDir, script), "utf8")).toBe(await readFile(path.join(getTemplatePath("snap"), script), "utf8"))
+    }
+  })
+
+  describe("desktop-common.sh user directories", () => {
+    // Runs desktop-common.sh with a `head` that rejects directories, as the uutils one of Ubuntu 26.04 does.
+    async function launch(tmpDir: TmpDir, confinement: "classic" | "strict", documentsFile?: string) {
+      const realHome = await tmpDir.getTempDir({ prefix: "snap-home" })
+      const documents = path.join(realHome, "Documents")
+      const snapUserData = path.join(realHome, "snap", "myapp", "1")
+      const bin = path.join(realHome, "bin")
+      const home = confinement === "classic" ? realHome : snapUserData
+      for (const dir of [documents, path.join(realHome, ".config"), snapUserData, bin]) {
+        await mkdir(dir, { recursive: true })
+      }
+      await writeFile(path.join(realHome, ".config", "user-dirs.dirs"), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
+      await writeFile(path.join(realHome, ".config", "user-dirs.locale"), "en_US")
+      if (documentsFile != null) {
+        await writeFile(path.join(documents, documentsFile), "")
+      }
+      await writeFile(path.join(bin, "head"), '#!/bin/sh\n[ -f "$2" ]\n')
+      await chmod(path.join(bin, "head"), 0o755)
+      if (confinement === "strict") {
+        await mkdir(path.join(snapUserData, ".config"))
+        await writeFile(path.join(snapUserData, ".config", "user-dirs.dirs"), 'XDG_DOCUMENTS_DIR="$HOME/Documents"\n')
+      }
+
+      const stdout = execFileSync("bash", ["-e", path.join(getTemplatePath("snap"), "desktop-common.sh"), "echo", "started"], {
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`,
+          HOME: home,
+          REALHOME: realHome,
+          SNAP: path.join(realHome, "snap-root"),
+          SNAP_USER_DATA: snapUserData,
+          SNAP_USER_COMMON: path.join(realHome, "snap", "myapp", "common"),
+          SNAP_DESKTOP_COMPONENTS_NEED_UPDATE: confinement === "classic" ? "true" : "false",
+          SNAP_DESKTOP_ARCH_TRIPLET: "x86_64-linux-gnu",
+        },
+        encoding: "utf8",
+      })
+      return { stdout, documents, homeDocuments: path.join(home, "Documents") }
+    }
+
+    // https://github.com/electron-userland/electron-builder/issues/9996
+    test.ifLinux("classic confinement: launches with a non-empty user directory", async ({ expect, tmpDir }) => {
+      const { stdout } = await launch(tmpDir, "classic", "file.txt")
+      expect(stdout).toContain("started")
+    })
+
+    test.ifLinux("classic confinement: keeps an empty user directory", async ({ expect, tmpDir }) => {
+      const { documents } = await launch(tmpDir, "classic")
+      expect((await lstat(documents)).isDirectory()).toBe(true)
+    })
+
+    test.ifLinux("strict confinement: links the user directory into the snap home", async ({ expect, tmpDir }) => {
+      const { stdout, documents, homeDocuments } = await launch(tmpDir, "strict", "file.txt")
+      expect(stdout).toContain("started")
+      expect(await readlink(homeDocuments)).toBe(documents)
+    })
   })
 
   describe("shellQuote", () => {
