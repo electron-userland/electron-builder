@@ -20,7 +20,7 @@ electron-builder supports several macOS distribution formats. Choose based on yo
 | `7z`, `tar.*` | Archive formats, custom CDN distribution | Optional | Optional |
 | `dir` | Development/debugging — unpacked app | No | No |
 
-The default targets are `zip` and `dmg` (both are required for Squirrel.Mac auto-update).
+The default targets are `zip` and `dmg`. Auto-update needs the `zip`; the `dmg` is only for the first installation.
 
 ## Bundle ID
 
@@ -72,7 +72,7 @@ mac:
 
 ### Recommended: Build Per-Arch on Correct Hardware
 
-While cross-compilation is possible, the most reliable approach is to build `arm64` on Apple Silicon and `x64` on Intel (or use a matrix in CI). Universal builds work best when both arches are produced natively and then merged.
+While cross-compilation is possible, the most reliable approach is to build `arm64` on Apple Silicon and `x64` on Intel (or use a matrix in CI). Universal builds work best when both arches are produced natively and then merged. Separate builds overwrite each other's `latest-mac.yml`: see [Several architectures](./features/auto-update.md#several-architectures).
 
 ## Code Signing
 
