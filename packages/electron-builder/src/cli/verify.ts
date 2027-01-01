@@ -14,6 +14,8 @@ export interface VerifyCliOptions {
   readonly config?: any
   /** Report the checks that cannot run on this host as warnings instead of failing. */
   readonly "allow-unverified"?: boolean
+  /** Also run the MDM readiness checks: trusted timestamps, notarization, the Info.plist contract, install scope and the MSI UpgradeCode. */
+  readonly mdm?: boolean
 }
 
 /** @internal */
@@ -36,12 +38,18 @@ export function configureVerifyCommand(yargs: Argv): Argv {
       type: "boolean",
       description: "Only warn about checks that cannot run on this host (e.g. macOS signatures on Linux) instead of failing",
     })
+    .option("mdm", {
+      type: "boolean",
+      description:
+        "Also check what MDM tools rely on: trusted signature timestamps, stapled notarization, the Info.plist bundle ID and versions, the install scope of a pkg or MSI, and the MSI UpgradeCode",
+    })
 }
 
 /**
  * `electron-builder verify [dir]`: verifies the code signatures, notarization and update-manifest signatures of built
  * artifacts (see verifyBuildOutput), honoring the opt-outs of the project configuration. Fails - exit code 1 - when a
- * check fails, or cannot run on this host and `--allow-unverified` is not passed.
+ * check fails, or cannot run on this host and `--allow-unverified` is not passed. `--mdm` adds the MDM readiness checks; those that
+ * need a tool this host does not have are skipped.
  * @internal
  */
 export async function verify(args: VerifyCliOptions): Promise<Array<VerificationResult>> {
@@ -70,7 +78,7 @@ export async function verify(args: VerifyCliOptions): Promise<Array<Verification
   }
 
   // codesign, stapler, pkgutil and PowerShell come from the toolsets.executables of the project configuration, as in the build
-  const results = await Executables.run(config.toolsets?.executables, () => verifyBuildOutput({ outDir, config }))
+  const results = await Executables.run(config.toolsets?.executables, () => verifyBuildOutput({ outDir, config, mdm: args.mdm === true }))
   const allowUnverified = args["allow-unverified"] === true
   for (const { status, check, file, message } of results) {
     const fields = { check, file: log.filePath(file) }
