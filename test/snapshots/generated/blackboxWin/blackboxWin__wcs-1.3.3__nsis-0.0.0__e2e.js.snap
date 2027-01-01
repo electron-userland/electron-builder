@@ -8,6 +8,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -26,6 +27,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -47,6 +49,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -65,6 +68,7 @@ exports[`blackboxWin > windows > nsis - install on next launch 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -86,6 +90,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -104,6 +109,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -125,6 +131,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -143,6 +150,7 @@ exports[`blackboxWin > windows > nsis - installer succeeds with sibling process 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -164,6 +172,7 @@ exports[`blackboxWin > windows > nsis - uninstaller icon differs from installer 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -182,6 +191,7 @@ exports[`blackboxWin > windows > nsis - uninstaller icon differs from installer 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -203,6 +213,7 @@ exports[`blackboxWin > windows > nsis 1`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -221,6 +232,7 @@ exports[`blackboxWin > windows > nsis 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",
@@ -242,6 +254,7 @@ exports[`blackboxWin > windows > nsis 2`] = `
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -260,6 +273,7 @@ exports[`blackboxWin > windows > nsis 2`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",

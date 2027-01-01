@@ -24,6 +24,7 @@ exports[`assisted > allowToChangeInstallationDirectory 1`] = `
       "file": "Test Custom Installation Dir Setup 1.1.0.exe",
       "safeArtifactName": "Test-Custom-Installation-Dir-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -42,6 +43,7 @@ exports[`assisted > allowToChangeInstallationDirectory 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "Test-Custom-Installation-Dir-Setup-1.1.0.exe",
@@ -76,6 +78,7 @@ exports[`assisted > assisted 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -118,6 +121,7 @@ exports[`assisted > assisted, only perMachine 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -128,7 +132,6 @@ exports[`assisted > assisted, only perMachine 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe.blockmap",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -145,6 +148,7 @@ exports[`assisted > assisted, only perMachine and elevated 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -155,7 +159,6 @@ exports[`assisted > assisted, only perMachine and elevated 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe.blockmap",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -172,6 +175,7 @@ exports[`assisted > debug logging enabled 1`] = `
       "file": "Test App ßW Setup 1.1.0.exe",
       "safeArtifactName": "TestApp-Setup-1.1.0.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },

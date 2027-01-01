@@ -8,6 +8,7 @@ exports[`blackboxWebWin > windows > nsis - web-installer update is rejected 1`] 
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -26,6 +27,7 @@ exports[`blackboxWebWin > windows > nsis - web-installer update is rejected 1`] 
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp Setup.exe",

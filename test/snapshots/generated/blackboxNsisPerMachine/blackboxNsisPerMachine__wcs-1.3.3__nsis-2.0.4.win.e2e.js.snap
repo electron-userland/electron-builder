@@ -8,6 +8,7 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -18,7 +19,6 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "file": "TestApp Setup.exe.blockmap",
       "safeArtifactName": "TestApp-Setup.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -28,6 +28,7 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "isAdminRightsRequired": true,
             "sha512": "@sha512",
             "size": "@size",
@@ -50,6 +51,7 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -60,7 +62,6 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "file": "TestApp Setup.exe.blockmap",
       "safeArtifactName": "TestApp-Setup.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -70,6 +71,7 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "isAdminRightsRequired": true,
             "sha512": "@sha512",
             "size": "@size",
@@ -92,6 +94,7 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "file": "TestApp Setup.exe",
       "safeArtifactName": "TestApp-Setup.exe",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
@@ -102,7 +105,6 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "file": "TestApp Setup.exe.blockmap",
       "safeArtifactName": "TestApp-Setup.exe.blockmap",
       "updateInfo": {
-        "isAdminRightsRequired": true,
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -112,6 +114,7 @@ exports[`blackboxWin > windows > nsis - per-machine update cycle with a differen
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "isAdminRightsRequired": true,
             "sha512": "@sha512",
             "size": "@size",

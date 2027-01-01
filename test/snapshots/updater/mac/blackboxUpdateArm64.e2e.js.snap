@@ -7,6 +7,7 @@ exports[`mac > mac auto-update > arm64 1`] = `
       "arch": "arm64",
       "file": "TestApp.zip",
       "updateInfo": {
+        "blockMapSha512": "@blockMapSha512",
         "sha512": "@sha512",
         "size": "@size",
       },
@@ -25,6 +26,7 @@ exports[`mac > mac auto-update > arm64 1`] = `
       "fileContent": {
         "files": [
           {
+            "blockMapSha512": "@blockMapSha512",
             "sha512": "@sha512",
             "size": "@size",
             "url": "TestApp.zip",
