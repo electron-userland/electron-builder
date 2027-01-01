@@ -420,7 +420,7 @@ export default class FpmTarget extends Target {
   private getDefaultDepends(target: string): string[] {
     switch (target) {
       case "deb":
-        return ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"]
+        return ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libasound2t64 | libasound2"]
 
       case "rpm":
         return [
@@ -432,6 +432,7 @@ export default class FpmTarget extends Target {
           "xdg-utils",
           "at-spi2-core" /* since 5.0.0 */,
           "(libuuid or libuuid1)" /* since 4.0.0 */,
+          "(alsa-lib or libasound2)" /* Electron links libasound.so.2; openSUSE names it libasound2 */,
         ]
 
       case "pacman":

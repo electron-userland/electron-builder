@@ -144,6 +144,7 @@ deb:
     - libatspi2.0-0
     - libuuid1
     - libsecret-1-0
+    - "libasound2t64 | libasound2"
   recommends:
     - libappindicator3-1    # system tray support
   packageCategory: utils
@@ -160,6 +161,7 @@ deb:
 - `libatspi2.0-0` — accessibility
 - `libuuid1` — UUID support
 - `libsecret-1-0` — keychain/Secret Service
+- `libasound2t64 | libasound2` — ALSA audio (Electron links `libasound.so.2`; `libasound2t64` on Debian 13 and Ubuntu 24.04+)
 
 **Priority values:** `required`, `important`, `standard`, `optional` (use `optional` for most apps)
 
@@ -184,6 +186,7 @@ rpm:
 - `libnotify` — notifications
 - `libXScrnSaver` — screen saver
 - `nss` — networking
+- `(alsa-lib or libasound2)` — ALSA audio (`libasound2` on openSUSE)
 
 **Build-id links and package format:** RPMs are built without `/usr/lib/.build-id` links and with the v4 package format, so the output is the same whichever `rpm` version is installed on the build host. Without this, rpm 4.x adds a build-id link for every bundled ELF file, and two apps that ship the same Electron binaries conflict on install. To restore the links, override the define through `fpm` (user args come last, so they win):
 
