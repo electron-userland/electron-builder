@@ -420,7 +420,7 @@ export default class FpmTarget extends Target {
   private getDefaultDepends(target: string): string[] {
     switch (target) {
       case "deb":
-        return ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"]
+        return ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libasound2t64 | libasound2"]
 
       case "rpm":
         return [
