@@ -104,6 +104,7 @@ Section "install" INSTALL_SECTION_ID
               ${Case} 0
                 ${Break}
               ${Case} 1223 ;user aborted
+                SetErrorLevel 1223 # ERROR_CANCELLED, a documented exit code; the UAC plugin sets it too
                 ${Break}
               ${Default}
                 MessageBox mb_IconStop|mb_TopMost|mb_SetForeground "Unable to elevate, error $0" /SD IDOK
@@ -111,6 +112,14 @@ Section "install" INSTALL_SECTION_ID
             ${EndSwitch}
             Quit
           !macroend
+
+          # The elevated instance of a silent run was started by one of the two blocks below, to install per-machine. It gets the same
+          # command line and ran initMultiUser again, as the account that approved the elevation: when that is another account with
+          # an installation only for itself, initMultiUser selected the per-user mode.
+          ${if} ${Silent}
+          ${andIf} ${UAC_IsInnerInstance}
+            !insertmacro setInstallModePerAllUsers
+          ${endIf}
 
           ${if} $hasPerMachineInstallation == "1" # set in onInit by initMultiUser
           ${andIf} ${Silent}
@@ -128,6 +137,23 @@ Section "install" INSTALL_SECTION_ID
             ${else}
               !insertmacro setInstallModePerAllUsers
             ${endIf}
+          ${endIf}
+
+          # A silent install can be in the per-machine mode without $hasPerMachineInstallation too: initMultiUser selects it for
+          # nsis.selectPerMachineByDefault when there is no installation to update (or, for an arm64 installer without the x64 app, only
+          # one in the 32-bit registry view, which initMultiUser doesn't read), and a customInit macro can select it. Elevate as for the
+          # update above, instead of installing into Program Files and HKLM without the rights to.
+          ${if} $hasPerMachineInstallation != "1"
+          ${andIf} $installMode == "all"
+          ${andIf} ${Silent}
+          ${andIfNot} ${UAC_IsAdmin}
+            !ifdef MULTIUSER_INSTALLMODE_ALLOW_ELEVATION
+              !insertmacro elevateSilentPerMachineUpdate
+            !else
+              # nsis.allowElevation is false: don't ask for elevation, the installer has to be started with administrator rights
+              SetErrorLevel 740 # ERROR_ELEVATION_REQUIRED
+              Quit
+            !endif
           ${endIf}
       !endif
     !endif
