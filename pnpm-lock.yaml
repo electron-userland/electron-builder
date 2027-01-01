@@ -21,7 +21,7 @@ overrides:
   brace-expansion@>=5 <5.0.12: '>=5.0.12 <6'
   minimatch@>=5 <5.1.8: '>=5.1.8 <6'
   minimatch@>=7 <7.4.8: '>=7.4.8 <8'
-  js-yaml@>=3 <3.15.2: ^3.15.2
+  js-yaml@>=3 <3.15.2: ^3.15.3
   postcss: '>=8.5.18 <9'
   nanoid: '>=3.3.20 <4'
   browserslist: '>=4.28.7 <5'
@@ -6281,8 +6281,8 @@ packages:
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
 
-  js-yaml@3.15.2:
-    resolution: {integrity: sha512-6EuL879VkRA+1Cz578mKMiKvjPNEuk6+r1JaFzoSWejZmtf7xWbIyw1e3KkxlkzTIt9Taw6JBhEppG7utc1P+w==}
+  js-yaml@3.15.3:
+    resolution: {integrity: sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ==}
     hasBin: true
 
   js-yaml@4.3.2:
@@ -10801,7 +10801,7 @@ snapshots:
   '@changesets/parse@0.4.1':
     dependencies:
       '@changesets/types': 6.1.0
-      js-yaml: 3.15.2
+      js-yaml: 3.15.3
 
   '@changesets/pre@2.0.2':
     dependencies:
@@ -14913,7 +14913,7 @@ snapshots:
       deps-regex: 0.1.4
       ignore: 5.3.2
       is-core-module: 2.16.1
-      js-yaml: 3.15.2
+      js-yaml: 3.15.3
       json5: 2.2.3
       lodash: 4.18.1
       minimatch: 3.1.5
@@ -14943,7 +14943,7 @@ snapshots:
       findup-sync: 5.0.0
       ignore: 5.3.2
       is-core-module: 2.16.1
-      js-yaml: 3.15.2
+      js-yaml: 3.15.3
       json5: 2.2.3
       lodash: 4.18.1
       minimatch: 7.4.9
@@ -15638,7 +15638,7 @@ snapshots:
 
   gray-matter@4.0.3:
     dependencies:
-      js-yaml: 3.15.2
+      js-yaml: 3.15.3
       kind-of: 6.0.3
       section-matter: 1.0.0
       strip-bom-string: 1.0.0
@@ -16147,7 +16147,7 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
-  js-yaml@3.15.2:
+  js-yaml@3.15.3:
     dependencies:
       argparse: 1.0.10
       esprima: 4.0.1
@@ -17961,7 +17961,7 @@ snapshots:
   read-yaml-file@1.1.0:
     dependencies:
       graceful-fs: 4.2.11
-      js-yaml: 3.15.2
+      js-yaml: 3.15.3
       pify: 4.0.1
       strip-bom: 3.0.0
 
