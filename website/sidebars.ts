@@ -94,6 +94,7 @@ const sidebars: SidebarsConfig = {
         { type: "doc", id: "features/deep-links", label: "Deep Links & File Associations" },
         { type: "doc", id: "features/multi-platform-build", label: "Multi Platform Build" },
         { type: "doc", id: "features/github-actions", label: "GitHub Actions" },
+        { type: "doc", id: "features/mdm-test-workflow", label: "MDM Test Workflow" },
         { type: "doc", id: "features/electron-forge", label: "Electron Forge" },
       ],
     },

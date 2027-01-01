@@ -1,0 +1,19 @@
+{
+  "private": true,
+  "name": "mdm-readiness-test",
+  "productName": "MDM Readiness Test",
+  "version": "1.0.0",
+  "description": "The app the MDM readiness workflow test (.github/workflows/mdm-readiness.yml) installs",
+  "author": "Test <test@example.com>",
+  "license": "MIT",
+  "main": "index.js",
+  "build": {
+    "electronVersion": "42.4.0",
+    "appId": "org.electron-builder.mdmReadinessTest",
+    "compression": "store",
+    "nativeModules": { "npmRebuild": false },
+    "artifactName": "mdm-readiness-test-${version}.${ext}",
+    "mac": { "sign": null, "notarize": false },
+    "win": { "sign": false }
+  }
+}
