@@ -5,7 +5,7 @@ This guide shows how to build, sign, and publish Electron apps using GitHub Acti
 ## Basic Concepts
 
 - **Secrets** — store certificates, passwords, and API tokens in [GitHub repository secrets](https://docs.github.com/en/actions/security-guides/encrypted-secrets) (Settings → Secrets and variables → Actions)
-- **Matrix builds** — build for multiple platforms in parallel using a matrix strategy
+- **Matrix builds** — build for multiple platforms in parallel using a matrix strategy. Do not split the architectures of one platform over jobs that publish: they overwrite each other's [update metadata](./auto-update.md#several-architectures)
 - **`GH_TOKEN`** — the GitHub token electron-builder uses to upload release assets. Use `GITHUB_TOKEN` (provided automatically) or a PAT with `repo` scope
 - **`ELECTRON_BUILDER_UPDATE_SIGN_KEY`** — the update-manifest signing key, which a build that publishes `latest*.yml` needs; see [Update signing key](#update-signing-key)
 
@@ -230,7 +230,7 @@ Cache npm packages and Electron binaries to avoid redundant downloads:
 
 ## Linux Snapcraft Publishing
 
-To publish to the Snap Store, add a `SNAPCRAFT_STORE_CREDENTIALS` secret (obtained by running `snapcraft export-login -`):
+To publish to the Snap Store, add a `SNAPCRAFT_STORE_CREDENTIALS` secret (obtained by running `snapcraft export-login -`) and list it in your configuration with `snapcraft.allowedCredentials: ["SNAPCRAFT_STORE_CREDENTIALS"]` (see [Snap → Authentication](../snap.md#authentication)):
 
 ```yaml
       - name: Build and publish Snap

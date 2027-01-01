@@ -8,11 +8,12 @@ import { Lazy } from "lazy-val"
 import { tmpdir } from "os"
 import * as path from "path"
 import { getTempName } from "temp-file"
-import { isAutoDiscoveryCodeSignIdentity, isCscForPullRequest, isTravis } from "../../util/flags.js"
+import { isCscForPullRequest, isTravis } from "../../util/flags.js"
 import { importCertificate } from "../codesign.js"
 import { forceCodeSigningError } from "../forceCodeSigning.js"
 import { cacheDirectoryOverrideAllowed } from "../../util/electronGet.js"
 import { BUILD_CHANGES_URL } from "../../util/config/legacyOptions.js"
+import type { MacSigningCredentialType } from "../../options/macOptions.js"
 
 export const appleCertificatePrefixes = ["Developer ID Application:", "Developer ID Installer:", "3rd Party Mac Developer Application:", "3rd Party Mac Developer Installer:"]
 
@@ -89,22 +90,229 @@ export function macSigningUnavailableError(subject: string, overrideHint: string
   return null
 }
 
-export async function reportError(isMas: boolean, certificateTypes: CertType[], qualifier: string | Nullish, keychainFile: string | Nullish, isForceCodeSigning: boolean) {
+/** Every {@link MacSigningCredentialType}. */
+export const macSigningCredentialTypes: ReadonlyArray<MacSigningCredentialType> = ["CSC_LINK", "CSC_KEYCHAIN", "keychainSearchList"]
+
+const macSigningCredentialsDocs = `${BUILD_CHANGES_URL}#csc-identity-auto-discovery`
+
+/** Whether `identity` names a keychain identity: set, and not the ad hoc identity `-`. */
+function isNamedIdentity(identity: string | Nullish): identity is string {
+  return !isEmptyOrSpaces(identity) && identity.trim() !== "-"
+}
+
+/**
+ * The configuration field that lists the macOS identity sources: `mac.sign.allowedCredentials` in a `sign` object, `mac.allowedCredentials`
+ * beside a custom signer (a function or a module path in `sign`), which has no object to hold the list.
+ */
+export type MacAllowedCredentialsField = "mac.sign.allowedCredentials" | "mac.allowedCredentials"
+
+/**
+ * `allowedCredentials` (`field`), or `null` when it is not set. Throws `InvalidConfigurationError` when it is empty or lists an unknown source.
+ */
+export function validateMacAllowedCredentials(
+  allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish,
+  field: MacAllowedCredentialsField = "mac.sign.allowedCredentials"
+): ReadonlyArray<MacSigningCredentialType> | null {
+  if (allowedCredentials == null) {
+    return null
+  }
+  if (!Array.isArray(allowedCredentials) || allowedCredentials.length === 0 || allowedCredentials.some(it => !macSigningCredentialTypes.includes(it))) {
+    throw new InvalidConfigurationError(
+      `${field} must list one or more of ${macSigningCredentialTypes.join(", ")}, got ${JSON.stringify(allowedCredentials)}. See ${macSigningCredentialsDocs}`
+    )
+  }
+  return allowedCredentials
+}
+
+/** The error for a signing input (`reasons`, e.g. "CSC_LINK is set") without the list (`field`). */
+function allowedCredentialsRequiredError(reasons: ReadonlyArray<string>, field: MacAllowedCredentialsField = "mac.sign.allowedCredentials"): InvalidConfigurationError {
+  return new InvalidConfigurationError(
+    `macOS code signing needs ${field} listing the sources to look up the signing identity in, e.g. ` +
+      `["CSC_LINK"] for the certificate in CSC_LINK, out of ${macSigningCredentialTypes.join(", ")}, because ${reasons.join(", ")}. See ${macSigningCredentialsDocs}`
+  )
+}
+
+/** The signing inputs of the configuration that {@link resolveMacAllowedCredentials} checks against `mac.sign.allowedCredentials`. */
+export interface MacSigningInputs {
+  /** `cscLink` / `CSC_LINK` */
+  readonly cscLink: string | Nullish
+  /** `CSC_KEYCHAIN` */
+  readonly cscKeychain: string | Nullish
+  /** The identity the configuration names (`sign.identity`, `pkg.identity`, else `CSC_NAME`); the ad hoc identity `-` is none. */
+  readonly identity: string | Nullish
+  /** Why the build must be signed (a `mas` build, `forceCodeSigning`), or `null`. */
+  readonly requiredBy: string | null
+}
+
+/**
+ * Validates `allowedCredentials` (`mac.sign.allowedCredentials`) against the signing `inputs` before any keychain is used, and returns it, or `null`
+ * when it is not set and nothing selects a signing identity (the build is then unsigned, see {@link warnIdentityNotConfigured}). Throws
+ * `InvalidConfigurationError` when the list is empty or lists an unknown source, when a signing input is set without the list, and when `CSC_LINK`
+ * or `CSC_KEYCHAIN` is set but not listed.
+ */
+export function resolveMacAllowedCredentials(
+  allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish,
+  inputs: MacSigningInputs,
+  field: MacAllowedCredentialsField = "mac.sign.allowedCredentials"
+): ReadonlyArray<MacSigningCredentialType> | null {
+  warnAutoDiscoveryIgnored()
+  const allowed = validateMacAllowedCredentials(allowedCredentials, field)
+  const setKeychains: Array<MacSigningCredentialType> = []
+  if (!isEmptyOrSpaces(inputs.cscLink)) {
+    setKeychains.push("CSC_LINK")
+  }
+  if (!isEmptyOrSpaces(inputs.cscKeychain)) {
+    setKeychains.push("CSC_KEYCHAIN")
+  }
+  if (allowed == null) {
+    const reasons: Array<string> = setKeychains.map(it => (it === "CSC_LINK" ? "CSC_LINK (cscLink) is set" : "CSC_KEYCHAIN is set"))
+    if (isNamedIdentity(inputs.identity)) {
+      reasons.push(`the configuration names the identity "${inputs.identity.trim()}"`)
+    }
+    // ad hoc signing (identity "-") uses no identity source, also for a mas-dev build or under forceCodeSigning
+    if (inputs.requiredBy != null && inputs.identity?.trim() !== "-") {
+      reasons.push(inputs.requiredBy)
+    }
+    if (reasons.length > 0) {
+      throw allowedCredentialsRequiredError(reasons, field)
+    }
+    return null
+  }
+  const unlisted = setKeychains.filter(it => !allowed.includes(it))
+  if (unlisted.length > 0) {
+    throw new InvalidConfigurationError(
+      `${unlisted.join(" and ")} ${unlisted.length === 1 ? "is" : "are"} set, but ${field} (${JSON.stringify(allowed)}) does not list ` +
+        `${unlisted.map(it => JSON.stringify(it)).join(" and ")}: list the source to sign with an identity of it, or unset it. See ${macSigningCredentialsDocs}`
+    )
+  }
+  return allowed
+}
+
+/** Key of the once-per-process warning that `CSC_IDENTITY_AUTO_DISCOVERY` is ignored (see {@link warnAutoDiscoveryIgnored}). */
+export const AUTO_DISCOVERY_IGNORED_WARNING = "mac-csc-identity-auto-discovery-ignored"
+
+/**
+ * Warns, once per process, when `CSC_IDENTITY_AUTO_DISCOVERY` is set to any value: `mac.sign.allowedCredentials` selects the identity sources, and
+ * the variable turns nothing on or off. Returns whether this call logged it.
+ */
+export function warnAutoDiscoveryIgnored(value: string | undefined = process.env.CSC_IDENTITY_AUTO_DISCOVERY): boolean {
+  if (value === undefined) {
+    return false
+  }
+  return log
+    .once(AUTO_DISCOVERY_IGNORED_WARNING)
+    .warn(
+      null,
+      'CSC_IDENTITY_AUTO_DISCOVERY is ignored: mac.sign.allowedCredentials lists the sources the macOS signing identity is looked up in (list "keychainSearchList" ' +
+        `to search the keychain search list), and mac.sign.identity: null skips signing. See ${macSigningCredentialsDocs}`
+    )
+}
+
+/**
+ * How {@link findIdentity} looks up the signing identity, from the configuration only:
+ * - `named`: the identity that the qualifier (`mac.sign.identity`, `pkg.identity`, …) or `CSC_NAME` names, in the listed keychain of `CSC_LINK` or
+ *   `CSC_KEYCHAIN` if set, else across the keychain search list when `keychainSearchList` is listed
+ * - `keychain`: the first valid identity of the required type in the listed keychain of `CSC_LINK` or `CSC_KEYCHAIN`
+ * - `searchList`: the first valid identity of the required type across the keychain search list, with `keychainSearchList` listed
+ * - `adHoc`: no lookup, for the ad hoc identity `-`
+ * - `unavailable`: no lookup, because none of the listed sources is set
+ * - `notConfigured`: no lookup, because `mac.sign.allowedCredentials` is not set
+ */
+export type IdentityLookup = "named" | "keychain" | "searchList" | "adHoc" | "unavailable" | "notConfigured"
+
+/** The {@link IdentityLookup} of `identity` (qualifier or `CSC_NAME`), the listed `keychain` and `allowedCredentials`. */
+export function resolveIdentityLookup(
+  identity: string | Nullish,
+  keychain: string | Nullish,
+  allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish
+): IdentityLookup {
+  if (identity?.trim() === "-") {
+    return "adHoc"
+  }
+  if (allowedCredentials == null) {
+    return "notConfigured"
+  }
+  const hasSource = !isEmptyOrSpaces(keychain) || allowedCredentials.includes("keychainSearchList")
+  if (!hasSource) {
+    return "unavailable"
+  }
+  if (isNamedIdentity(identity)) {
+    return "named"
+  }
+  return isEmptyOrSpaces(keychain) ? "searchList" : "keychain"
+}
+
+export const IDENTITY_NOT_CONFIGURED_REASON =
+  `no signing identity source is configured: list where to look up the signing identity in mac.sign.allowedCredentials, or mac.allowedCredentials with a custom signer ` +
+  `(${macSigningCredentialTypes.join(", ")}). ` +
+  `See ${macSigningCredentialsDocs}`
+
+/** Key of the once-per-process warning that the configuration selects no signing identity (see {@link warnIdentityNotConfigured}). */
+export const IDENTITY_NOT_CONFIGURED_WARNING = "mac-identity-not-configured"
+
+/**
+ * Warns, once per process, that no signing identity is looked up because `mac.sign.allowedCredentials` is not set and nothing selects an identity.
+ * Called from every `notConfigured` lookup of {@link findIdentity}, so it fires for whichever caller gets there first: the app (also with a
+ * custom `mac.sign` signer, which is then called without an identity), the DMG, the `pkg` installer and prepackaged builds. Returns whether this
+ * call logged it.
+ */
+export function warnIdentityNotConfigured(): boolean {
+  return log
+    .once(IDENTITY_NOT_CONFIGURED_WARNING)
+    .warn({ reason: IDENTITY_NOT_CONFIGURED_REASON }, "skipped macOS code signing identity lookup: nothing is signed with a keychain identity")
+}
+
+/** Why no listed source is available for a lookup (`unavailable`): the listed keychains, none of which is set. */
+function unavailableReason(allowedCredentials: ReadonlyArray<MacSigningCredentialType>): string {
+  const keychains = allowedCredentials.filter(it => it !== "keychainSearchList")
+  return (
+    `none of the sources mac.sign.allowedCredentials lists (${JSON.stringify(allowedCredentials)}) is available: ${keychains.join(" and ")} ${keychains.length === 1 ? "is" : "are"} ` +
+    `not set. See ${macSigningCredentialsDocs}`
+  )
+}
+
+/** Key of the once-per-process warning that an unnamed lookup skipped an `Apple Development` identity (see {@link findSkippedDevelopmentIdentity}). */
+export const APPLE_DEVELOPMENT_SKIPPED_WARNING = "mac-apple-development-identity-skipped"
+
+/** Why an unnamed lookup for a Developer ID build did not use the `Apple Development` identity `name`. */
+export function appleDevelopmentSkippedReason(name: string): string {
+  return (
+    `the "${name}" identity was skipped: a development identity signs a Developer ID build only when the configuration names it. ` +
+    `Name it in mac.sign.identity or CSC_NAME to sign with it. See ${BUILD_CHANGES_URL}#csc-identity-auto-discovery`
+  )
+}
+
+/**
+ * The name of the first `Apple Development` identity in `lines` (as {@link getValidIdentities} returns them) that an unnamed
+ * lookup for a Developer ID build skips, or `null`.
+ */
+export function findSkippedDevelopmentIdentity(lines: Array<string>): string | null {
+  const line = lines.find(it => it.includes("Apple Development:"))
+  return line == null ? null : parseIdentity(line).name
+}
+
+export async function reportError(
+  isMas: boolean,
+  certificateTypes: CertType[],
+  qualifier: string | Nullish,
+  keychainFile: string | Nullish,
+  isForceCodeSigning: boolean,
+  allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish
+) {
   const logFields: Fields = {}
-  if (qualifier == null) {
-    logFields.reason = ""
-    if (isAutoDiscoveryCodeSignIdentity()) {
-      logFields.reason += `cannot find valid "${certificateTypes.join(", ")}" identity${
-        isMas ? "" : ` or custom non-Apple code signing certificate, it could cause some undefined behaviour, e.g. macOS localized description not visible`
-      }`
-    }
-    logFields.reason += ", see https://electron.build/docs/features/code-signing"
-    if (!isAutoDiscoveryCodeSignIdentity()) {
-      logFields.CSC_IDENTITY_AUTO_DISCOVERY = false
-    }
-  } else {
+  const identity = qualifier || process.env.CSC_NAME
+  const lookup = resolveIdentityLookup(identity, keychainFile, allowedCredentials)
+  if (lookup === "named") {
     logFields.reason = "Identity name is specified, but no valid identity with this name in the keychain"
-    logFields.identity = qualifier
+    logFields.identity = identity
+  } else if (lookup === "keychain" || lookup === "searchList") {
+    logFields.reason = `cannot find valid "${certificateTypes.join(", ")}" identity${
+      isMas ? "" : ` or custom non-Apple code signing certificate, it could cause some undefined behaviour, e.g. macOS localized description not visible`
+    }, see https://electron.build/docs/features/code-signing`
+  } else if (lookup === "unavailable" && allowedCredentials != null) {
+    logFields.reason = unavailableReason(allowedCredentials)
+  } else {
+    logFields.reason = IDENTITY_NOT_CONFIGURED_REASON
   }
 
   const args = ["find-identity"]
@@ -112,17 +320,32 @@ export async function reportError(isMas: boolean, certificateTypes: CertType[], 
     args.push(keychainFile)
   }
 
-  if (qualifier != null || isAutoDiscoveryCodeSignIdentity()) {
+  // only the keychains the configuration lists are listed
+  if (lookup === "named" || lookup === "keychain" || lookup === "searchList") {
     logFields.allIdentities = (await exec("/usr/bin/security", args))
       .trim()
       .split("\n")
-      .filter(it => !(it.includes("Policy: X.509 Basic") || it.includes("Matching identities")))
+      .filter(it => !(it.includes("Policy:") || it.includes("Matching identities")))
       .join("\n")
   }
 
   const skipMessage = "skipped macOS application code signing"
   if (isMas || isForceCodeSigning) {
+    if (lookup === "notConfigured" || lookup === "unavailable") {
+      // the configuration selects no identity source
+      throw new InvalidConfigurationError(Logger.createMessage(skipMessage, logFields, "error", it => it))
+    }
+    // the Developer ID lookup of findIdentity skips an Apple Development identity it is not given by name
+    if (!isMas && (lookup === "keychain" || lookup === "searchList") && certificateTypes.includes("Developer ID Application")) {
+      const skipped = findSkippedDevelopmentIdentity(await getValidIdentities(keychainFile))
+      if (skipped != null) {
+        logFields.reason = `${logFields.reason}; ${appleDevelopmentSkippedReason(skipped)}`
+      }
+    }
     throw new Error(Logger.createMessage(skipMessage, logFields, "error", it => it))
+  } else if (lookup === "notConfigured") {
+    // once per process, and not again if findIdentity already warned
+    warnIdentityNotConfigured()
   } else {
     log.warn(logFields, skipMessage)
   }
@@ -355,7 +578,13 @@ async function _findIdentity(type: CertType, qualifier?: string | null, keychain
         continue
       }
 
+      // a development identity (named "Apple Development" since Xcode 11) is never a Developer ID substitute, unless the configuration names it
       if (line.includes("Mac Developer:")) {
+        continue
+      }
+      if (qualifier == null && line.includes("Apple Development:")) {
+        const name = parseIdentity(line).name
+        log.once(APPLE_DEVELOPMENT_SKIPPED_WARNING).warn({ reason: appleDevelopmentSkippedReason(name) }, "skipped an Apple Development identity")
         continue
       }
 
@@ -386,21 +615,42 @@ function parseIdentity(line: string): Identity {
   return new Identity(name, hash)
 }
 
-export function findIdentity(certType: CertType, qualifier?: string | null, keychain?: string | null): Promise<Identity | null> {
-  let identity = qualifier || process.env.CSC_NAME
-  if (isEmptyOrSpaces(identity)) {
-    if (isAutoDiscoveryCodeSignIdentity()) {
-      return _findIdentity(certType, null, keychain)
-    } else {
-      return Promise.resolve(null)
-    }
-  } else {
-    identity = identity.trim()
+/**
+ * Finds the signing identity of `certType` in the sources `allowedCredentials` (`mac.sign.allowedCredentials`, validated with
+ * {@link resolveMacAllowedCredentials} before `keychain` was created) lists, or `null` when there is none (see {@link resolveIdentityLookup}):
+ * `keychain` is the listed keychain of `CSC_LINK` or `CSC_KEYCHAIN`, and the keychain search list is searched only with `keychainSearchList`
+ * listed. Without `allowedCredentials`, a named identity or a keychain throws `InvalidConfigurationError`, and otherwise the lookup warns once
+ * ({@link warnIdentityNotConfigured}).
+ */
+export async function findIdentity(
+  certType: CertType,
+  qualifier: string | Nullish,
+  keychain: string | Nullish,
+  allowedCredentials: ReadonlyArray<MacSigningCredentialType> | Nullish
+): Promise<Identity | null> {
+  warnAutoDiscoveryIgnored()
+  const identity = qualifier || process.env.CSC_NAME
+  const lookup = resolveIdentityLookup(identity, keychain, validateMacAllowedCredentials(allowedCredentials))
+  if (lookup === "named" && identity != null) {
+    const name = identity.trim()
     for (const prefix of appleCertificatePrefixes) {
-      checkPrefix(identity, prefix)
+      checkPrefix(name, prefix)
     }
-    return _findIdentity(certType, identity, keychain)
+    return _findIdentity(certType, name, keychain)
   }
+  if (lookup === "keychain" || lookup === "searchList") {
+    return _findIdentity(certType, null, keychain)
+  }
+  if (lookup === "notConfigured") {
+    if (isNamedIdentity(identity)) {
+      throw allowedCredentialsRequiredError([`the configuration names the identity "${identity.trim()}"`])
+    }
+    if (!isEmptyOrSpaces(keychain)) {
+      throw allowedCredentialsRequiredError([`the keychain ${keychain} is selected`])
+    }
+    warnIdentityNotConfigured()
+  }
+  return null
 }
 
 function checkPrefix(name: string, prefix: string) {

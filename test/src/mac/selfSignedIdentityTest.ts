@@ -33,7 +33,7 @@ describe.ifMac("self-signed identity discovery", { concurrent: false }, () => {
     await withMacKeychainLock(async () => {
       const { keychainFile } = await importSelfSignedKeychain(tmpDir)
       try {
-        const found = await findIdentity("Developer ID Application", qualifier, keychainFile)
+        const found = await findIdentity("Developer ID Application", qualifier, keychainFile, ["CSC_LINK"])
         expect(found).toBeNull()
       } finally {
         await removeKeychain(keychainFile)
@@ -46,7 +46,7 @@ describe.ifMac("self-signed identity discovery", { concurrent: false }, () => {
     await withMacKeychainLock(async () => {
       const { identity, keychainFile } = await importSelfSignedKeychain(tmpDir)
       try {
-        const found = await findIdentity("Developer ID Application", qualifier, keychainFile)
+        const found = await findIdentity("Developer ID Application", qualifier, keychainFile, ["CSC_LINK"])
         expect(found).not.toBeNull()
         expect(found!.name).toBe(identity.commonName)
         expect(found!.hash).toMatch(/^[0-9A-F]{40}$/)

@@ -73,7 +73,8 @@ export class PkgTarget extends Target {
       arch,
     })
 
-    const keychainFile = (await packager.codeSigningInfo.value).keychainFile
+    // the keychain and the identity sources of mac.sign.allowedCredentials, which the installer identity is looked up in
+    const { keychainFile, allowedCredentials } = await packager.getSigningSources("mac", options.identity, packager.forceCodeSigning ? "forceCodeSigning is set" : null)
 
     const appOutDir = this.outDir
     // https://developer.apple.com/library/content/documentation/DeveloperTools/Reference/DistributionDefinitionRef/Chapters/Distribution_XML_Ref.html
@@ -106,7 +107,7 @@ export class PkgTarget extends Target {
     }
     const identity = (
       await Promise.all([
-        findIdentity(certType, options.identity, keychainFile),
+        findIdentity(certType, options.identity, keychainFile, allowedCredentials),
         this.customizeDistributionConfiguration(distInfoFile, appPath, extraPackages, arch),
         this.buildComponentPackage(appPath, componentPropertyListFile, innerPackageFile),
       ])

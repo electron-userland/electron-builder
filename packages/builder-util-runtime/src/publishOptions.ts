@@ -77,14 +77,16 @@ export interface PublishConfiguration {
   readonly publishAutoUpdate?: boolean
 
   /**
-   * Any custom request headers
+   * Custom request headers for update checks and downloads. Used only when these options are passed to the constructor of an
+   * updater, such as `new NsisUpdater(options)`: ignored in the build configuration, in `app-update.yml` and by `setFeedURL`.
+   * Set `autoUpdater.requestHeaders` instead.
    */
   readonly requestHeaders?: OutgoingHttpHeaders
 
   /**
-   * Request timeout in milliseconds. (Default is 2 minutes; O is ignored)
+   * Inactivity timeout of the upload requests in milliseconds; 0 is ignored. Used by GitHub, GitLab, Bitbucket and Keygen only.
    *
-   * @default 120000
+   * @default 60000
    */
   readonly timeout?: number | null
 }
