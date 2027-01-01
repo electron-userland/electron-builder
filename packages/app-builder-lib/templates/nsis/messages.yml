@@ -46,6 +46,29 @@ x64WinRequired:
   fi: 64-bittinen Windows on pakollinen
   es: Windows de 64 bits es requerido
   da: 64-bit Windows er påkrævet
+arm64WinRequired:
+  en: This installer requires Windows on ARM64.
+  de: Dieses Installationsprogramm erfordert Windows auf ARM64.
+  it: Questo programma di installazione richiede Windows su ARM64.
+  fr: Ce programme d’installation nécessite Windows sur ARM64.
+  he: תוכנית התקנה זו דורשת Windows על ARM64.
+  ja: このインストーラーには ARM64 版 Windows が必要です。
+  ko: 이 설치 프로그램에는 ARM64용 Windows가 필요합니다.
+  ru: Для этой программы установки требуется Windows для ARM64.
+  sk: Tento inštalačný program vyžaduje Windows pre ARM64.
+  cs: Tento instalační program vyžaduje Windows pro ARM64.
+  hu: A telepítőhöz ARM64-es Windows szükséges.
+  pl: Ten instalator wymaga systemu Windows dla ARM64.
+  pt_BR: Este instalador requer o Windows para ARM64.
+  zh_CN: 此安装程序需要 ARM64 版 Windows。
+  zh_TW: 此安裝程式需要 ARM64 版 Windows。
+  tr_TR: Bu yükleyici ARM64 için Windows gerektirir.
+  sv_SE: Det här installationsprogrammet kräver Windows för ARM64.
+  no: Dette installasjonsprogrammet krever Windows for ARM64.
+  nl_NL: Dit installatieprogramma vereist Windows voor ARM64.
+  fi: Tämä asennusohjelma vaatii Windowsin ARM64-version.
+  es: Este instalador requiere Windows para ARM64.
+  da: Dette installationsprogram kræver Windows til ARM64.
 appRunning:
   en: "${PRODUCT_NAME} is running.\nClick OK to close it.\nIf it doesn't close, try closing it manually."
   ar: "‫إن ${PRODUCT_NAME} يعمل حاليا.\n‫يُرجى الضغط على « موافق » لغلقه.\n‫إذا لم يُغلَق، يُرجى محاولة إغلاقه يدويا."
