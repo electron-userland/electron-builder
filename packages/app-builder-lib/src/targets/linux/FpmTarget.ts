@@ -37,6 +37,14 @@ interface ScriptFiles {
   appArmor: string
 }
 
+// An rpm upgrade runs the old version's after-remove script (install count 1) after the new version's after-install script, so
+// cleaning up there would undo the upgrade. A binary that is gone was renamed or moved by the new version: its link is still removed.
+const RPM_UPGRADE_GUARD = `if [ "$1" -ge 1 ] 2>/dev/null && [ -e '/opt/\${sanitizedProductName}/\${executable}' ]; then
+    exit 0
+fi
+
+`
+
 export default class FpmTarget extends Target {
   readonly options: LinuxTargetSpecificOptions = this.packager.getOptionsForTarget<LinuxTargetSpecificOptions>(this.name)
 
@@ -100,7 +108,12 @@ export default class FpmTarget extends Target {
 
     return {
       afterInstall: await writeConfigFile(packager.tempDirManager, getResource(this.options.afterInstall, "after-install.tpl"), bashTemplateOptions),
-      afterRemove: await writeConfigFile(packager.tempDirManager, getResource(this.options.afterRemove, "after-remove.tpl"), bashTemplateOptions),
+      afterRemove: await writeConfigFile(
+        packager.tempDirManager,
+        getResource(this.options.afterRemove, "after-remove.tpl"),
+        bashTemplateOptions,
+        this.name === "rpm" && this.options.afterRemove == null ? RPM_UPGRADE_GUARD : ""
+      ),
       appArmor: await writeConfigFile(packager.tempDirManager, getResource(this.options.appArmorProfile, "apparmor-profile.tpl"), appArmorTemplateOptions),
     }
   }
@@ -229,6 +242,12 @@ export default class FpmTarget extends Target {
     } else if (target === "rpm") {
       if (synopsis != null) {
         args.push("--rpm-summary", smarten(synopsis))
+      }
+      // The last step of an upgrade: redo what the after-remove script of an already released version, which has no
+      // RPM_UPGRADE_GUARD, or a custom one just removed. A custom after-install script may not be safe to run twice, and the
+      // default one must not run at all when the `fpm` option replaces it (--post-install is fpm's deprecated alias).
+      if (options.afterInstall == null && !options.fpm?.some(it => /^--(after|post)-install(=|$)/.test(it))) {
+        args.push("--rpm-posttrans", scripts.afterInstall)
       }
     }
 
@@ -511,7 +530,7 @@ function assertNoLegacyEjsTemplate(templatePath: string, template: string): void
   )
 }
 
-async function writeConfigFile(tmpDir: TmpDir, templatePath: string, options: any): Promise<string> {
+async function writeConfigFile(tmpDir: TmpDir, templatePath: string, options: any, prefix = ""): Promise<string> {
   //noinspection JSUnusedLocalSymbols
   function replacer(match: string, p1: string) {
     if (p1 in options) {
@@ -522,7 +541,8 @@ async function writeConfigFile(tmpDir: TmpDir, templatePath: string, options: an
   }
   const template = await readFile(templatePath, "utf8")
   assertNoLegacyEjsTemplate(templatePath, template)
-  const config = template.replace(/\${([a-zA-Z]+)}/g, replacer)
+  const macro = /\${([a-zA-Z]+)}/g
+  const config = prefix.replace(macro, replacer) + template.replace(macro, replacer)
 
   const outputPath = await tmpDir.getTempFile({ suffix: path.basename(templatePath, ".tpl") })
   await outputFile(outputPath, config)

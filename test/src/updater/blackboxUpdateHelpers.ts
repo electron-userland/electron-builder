@@ -5,7 +5,7 @@ import { computeUpdateManifestKeyId, GenericServerOptions, hashFile, Nullish, Up
 import { BLOCK_MAP_V3_MAGIC } from "builder-util-runtime/internal"
 import { archFromString, deepAssign, DebugLogger, generateUpdateSigningKeypair, log, serializeToYaml, TmpDir } from "builder-util"
 import { Arch, Configuration, Platform } from "electron-builder"
-import { copy, emptyDir, existsSync, move, outputFile, readdir, readFile, readJson, readJsonSync, remove, stat } from "fs-extra"
+import { copy, emptyDir, existsSync, move, outputFile, readdir, readFile, readJson, readJsonSync, realpath, remove, stat } from "fs-extra"
 import { open } from "fs/promises"
 import { homedir } from "os"
 import path from "path"
@@ -344,6 +344,7 @@ export async function embeddedCacheDirConfig(distDir: string): Promise<Partial<G
   }
 }
 
+const RPM_PACKAGE_MANAGERS = ["zypper", "dnf", "yum", "rpm"]
 const LINUX_TARGETS = ["AppImage", "deb", "rpm", "pacman"]
 
 async function handleInitialInstallPerOS({
@@ -641,6 +642,11 @@ export async function updateHop(
   }
 
   await pollUntilNewVersionInstalled(expect, { appPath, vm, updateConfigPath, packageManagerToTest: packageManager, expectedVersion: toVersion, launchStdout: result.stdout })
+
+  // an rpm upgrade runs the old package's after-remove script last: it must not take the command away (#7326)
+  if (RPM_PACKAGE_MANAGERS.includes(packageManager)) {
+    expect(await realpath(`/usr/bin/${path.basename(appPath)}`)).toBe(appPath)
+  }
 }
 
 /**
