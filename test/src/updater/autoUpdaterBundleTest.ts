@@ -43,7 +43,7 @@ Module._load = function (request, ...args) {
 const ENTRY = `
 import { EventEmitter } from "node:events"
 import { inspect } from "node:util"
-import { AppImageUpdater, AppUpdater, autoUpdater, BaseUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater } from ${JSON.stringify(
+import { AppImageUpdater, AppUpdater, autoUpdater, BaseUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, TarGzUpdater } from ${JSON.stringify(
   toPosix(path.join(PACKAGES_DIR, "electron-updater/src/index.ts"))
 )}
 
@@ -51,7 +51,7 @@ const getVersionCallsBeforeFirstAccess = globalThis.getVersionCalls
 console.log("UPDATER=" + autoUpdater.constructor.name)
 const createdOnFirstAccess = globalThis.getVersionCalls > getVersionCallsBeforeFirstAccess
 
-const classes = { EventEmitter, AppUpdater, BaseUpdater, AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater }
+const classes = { EventEmitter, AppUpdater, BaseUpdater, AppImageUpdater, DebUpdater, MacUpdater, NsisUpdater, PacmanUpdater, RpmUpdater, TarGzUpdater }
 const classNamesWhere = predicate => Object.keys(classes).filter(name => predicate(classes[name]))
 const emitter = new EventEmitter()
 emitter.on("check", autoUpdater.checkForUpdates)
@@ -116,7 +116,7 @@ const bundles = [
   { name: "CommonJS bundle without import.meta.url", format: "cjs", file: "main.cjs", plugins: [emptyImportMeta] },
 ] as const
 
-// the package type is written to resources/package-type for the deb, rpm and pacman targets; an AppImage has none
+// the package type is written to resources/package-type for the deb, rpm and pacman targets (and tar.gz with linux.tarGzAutoUpdate); an AppImage has none
 const expectedUpdaters = [
   ["win32", null, "NsisUpdater"],
   ["darwin", null, "MacUpdater"],
@@ -124,6 +124,8 @@ const expectedUpdaters = [
   ["linux", "deb", "DebUpdater"],
   ["linux", "rpm", "RpmUpdater"],
   ["linux", "pacman", "PacmanUpdater"],
+  // the tar.gz target with linux.tarGzAutoUpdate
+  ["linux", "tar.gz", "TarGzUpdater"],
 ] as const
 
 // what objectSteps of ENTRY gives on a plain object (JSON writes undefined as null)

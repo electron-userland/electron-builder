@@ -141,7 +141,7 @@ Standard consumer distribution?
 | `apk` | `.apk` | Alpine Linux, with a musl build of Electron | No | Alpine | No |
 | `freebsd` | `.freebsd` | Packaging only: wraps the Linux app | No | FreeBSD | No |
 | `p5p` | `.p5p` | Packaging only: wraps the Linux app | No | Solaris-based | No |
-| `zip`, `tar.gz` | Archive | CDN / custom deployment | No | Universal | No |
+| `zip`, `tar.gz` | Archive | CDN / custom deployment | No | Universal | `zip`: no, `tar.gz`: [opt-in](features/auto-update.md#linux-targz) |
 
 ### When to Use Each Linux Target
 

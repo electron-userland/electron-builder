@@ -10,9 +10,7 @@ import { FileWithEmbeddedBlockMapDifferentialDownloader } from "./differentialDo
 import { findFile, Provider, UPDATE_FILE_TYPE_DOCS, UPDATE_FILE_TYPE_HINT } from "./providers/Provider.js"
 import { DOWNLOAD_PROGRESS, ResolvedUpdateFileInfo, DownloadExecutorResult } from "./types.js"
 import { throwIfCancelled } from "./util.js"
-
-// the ELF machine (e_machine) of the executables of each process.arch
-const ELF_MACHINES: Partial<Record<string, number>> = { x64: 62, arm64: 183, ia32: 3, arm: 40 }
+import { ELF_HEADER_SIZE, ELF_MACHINES, elfMachine } from "./elf.js"
 
 /**
  * Why `file` cannot replace the running AppImage, as an `ERR_UPDATER_INVALID_UPDATE_FILE` error, or `null` when it can: an AppImage is an ELF
@@ -22,7 +20,7 @@ const ELF_MACHINES: Partial<Record<string, number>> = { x64: 62, arm64: 183, ia3
  * @internal
  */
 export function appImageFileError(file: string, name = path.basename(file)): Error | null {
-  const header = Buffer.alloc(20)
+  const header = Buffer.alloc(ELF_HEADER_SIZE)
   const fd = openSync(file, "r")
   let length: number
   try {
@@ -30,15 +28,13 @@ export function appImageFileError(file: string, name = path.basename(file)): Err
   } finally {
     closeSync(fd)
   }
-  // EI_DATA: 1 for little-endian header fields, 2 for big-endian ones
-  const byteOrder = header.readUInt8(5)
-  if (length < header.length || header.readUInt32BE(0) !== 0x7f454c46 || (byteOrder !== 1 && byteOrder !== 2)) {
+  const machine = length < header.length ? null : elfMachine(header)
+  if (machine == null) {
     return newError(
       `The update file ${name} is not an AppImage: it does not start with the header of an ELF executable. See ${UPDATE_FILE_TYPE_DOCS}`,
       "ERR_UPDATER_INVALID_UPDATE_FILE"
     )
   }
-  const machine = byteOrder === 2 ? header.readUInt16BE(18) : header.readUInt16LE(18)
   const expected = ELF_MACHINES[process.arch]
   if (expected != null && machine !== expected) {
     return newError(

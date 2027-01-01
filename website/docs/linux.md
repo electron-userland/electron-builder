@@ -277,6 +277,19 @@ Packages the Linux app in the Solaris IPS format. The build needs the `pkgsend` 
 
 Not recommended: use an AppImage or a `tar.gz` where no package fits. The script has no uninstaller, dependencies or auto-update, and by default unpacks into a new `/<date and time>` directory, where the menu entry and the command do not find the app. It also saves the environment variables it runs with, secrets included, in the world-readable `/.install-metadata`. The next install reads that file as shell code and can fail on its content.
 
+## Archives (`tar.gz`, `tar.xz`, `zip`, ...)
+
+Archives contain the unpacked app in a single folder named after the artifact (e.g. `MyApp-1.0.0/`). Users extract them where they want and start the executable in that folder.
+
+With `linux.tarGzAutoUpdate: true` and `publish` configured, the `tar.gz` archive is an auto-update target: it ships the files electron-updater's `TarGzUpdater` reads and is listed in `latest-linux.yml`, so an app extracted into a folder the user can write to updates itself in place. An update replaces the whole folder that contains the app's executable, so an app is not updated while that folder holds anything else: it must stay in the folder that the archive contains. See [Auto Update → Linux tar.gz](./features/auto-update.md#linux-targz).
+
+```yaml
+linux:
+  target: tar.gz
+  # needs electron-updater 7.0.0-alpha.18 or later in the app
+  tarGzAutoUpdate: true
+```
+
 ## FPM Passthrough Options
 
 The DEB, RPM, Pacman, APK, FreeBSD, P5P and `sh` targets are built using [FPM](https://github.com/jordansissel/fpm) internally. Pass additional FPM command-line arguments:

@@ -19,10 +19,10 @@ macOS application must be [signed](./code-signing/code-signing.md) in order for 
 ## Auto-updatable Targets
 
 * macOS: `zip`. The updater never downloads the `dmg`.
-* Linux: `AppImage`, `deb`, `rpm` and `pacman`.
+* Linux: `AppImage`, `deb`, `rpm` and `pacman`, and `tar.gz` with [`linux.tarGzAutoUpdate`](#linux-targz).
 * Windows: `nsis` and `nsis-web`.
 
-`zip`, `AppImage` and `nsis` are built by default, the others have to be [added as a target](../targets.md). No other configuration is required. (Though it is possible to [pass in additional configuration, e.g. request headers](#custom-options-instantiating-updater-directly).)
+`zip`, `AppImage` and `nsis` are built by default, the others have to be [added as a target](../targets.md). Except for `tar.gz`, no other configuration is required. (Though it is possible to [pass in additional configuration, e.g. request headers](#custom-options-instantiating-updater-directly).)
 
 :::info
 1. **Squirrel.Windows is not supported.** Simplified auto-update is supported on Windows if you use the default NSIS target, but is not supported for Squirrel.Windows.
@@ -227,6 +227,7 @@ The *automatic* install at startup only runs for targets that can install the pe
 | NSIS (per-user) | ✓ | ✓ |
 | NSIS (per-machine, `isAdminRightsRequired`) | skipped — would show a UAC prompt at startup | ✓ (UAC prompt) |
 | AppImage | ✓ | ✓ |
+| tar.gz (`linux.tarGzAutoUpdate`) | ✓ | ✓ |
 | deb / rpm / pacman | skipped — package managers always elevate (pkexec/sudo) | ✓ (auth prompt) |
 | macOS | n/a — Squirrel.Mac stages updates natively and applies them on relaunch | resolves `false` |
 
@@ -560,6 +561,35 @@ Updates of deb, rpm and pacman packages are elevated as described above. Machine
 - **A helper or package manager outside the system directories**, such as in `/usr/local/bin`, `/opt` or the home directory: it is not used. Install the distribution's package (see [the migration note](../migration/v27-runtime-changes.md#linux-update-elevation)).
 - **No `sha512sum`, or no room for one copy of the package in `/var/tmp`:** root cannot check its copy, and the update is not installed (see [the migration note](../migration/v27-runtime-changes.md#linux-update-checked-copy)).
 - **Users who update with `sudo`** enter their password for each command of the install where sudoers requires one, as described [above](#linux-elevation-sudo).
+
+### Linux tar.gz {#linux-targz}
+
+An app that users extract from a `tar.gz` archive into a folder of their own (such as `~/Applications` or `~/.local/opt`), without root, can be updated by electron-updater's `TarGzUpdater`. It is opt-in:
+
+```yaml
+linux:
+  target: [AppImage, tar.gz]
+  tarGzAutoUpdate: true
+publish:
+  provider: github
+```
+
+With `linux.tarGzAutoUpdate` and `publish` configured, the `tar.gz` archive contains `resources/app-update.yml`, `resources/package-type` (`tar.gz`) and `resources/package-files.json` (the list of everything in the archive), and it is added to `latest-linux.yml` (`latest-linux-arm64.yml`, ...) next to the AppImage, deb, rpm or pacman file of the same build. The archive is always listed last. Each install picks its own file: an AppImage keeps updating from the AppImage, a tar.gz install from the archive. Keep publishing every format that your users have installed: when a release has no AppImage, the electron-updater 6 of an installed AppImage downloads the archive instead. The other targets of the build do not ship this package type. Without the option the archive is built as before.
+
+The `TarGzUpdater` is in electron-updater 7.0.0-alpha.18 and later. An older one picks the `AppImageUpdater` for such an install and fails, so the build fails when the app's own electron-updater is older: upgrade it, or remove the option. The option takes effect only when [`electronUpdaterCompatibility`](#compatibility) includes no version before 7, as the default `">=7"` does. With a range that includes electron-updater 6, such as `">=6"`, or that names an older 7.0.0 prerelease, such as `">=7.0.0-alpha.17"`, the build warns and builds the archive without the update files. The archive's file name has to end with `.tar.gz` (an `artifactName` that ends with `.tgz` fails the build).
+
+How an update is installed:
+
+1. The archive is downloaded and verified as any update: its `sha512`, a [signed update manifest](./signed-update-manifests.md) where configured, and `verifyUpdateFile`. The install is the whole folder that contains the running executable, resolved through symbolic links: everything in that folder is replaced by the update. So the folder must hold the app and nothing else: when it holds a file or folder that `resources/package-files.json` does not list (the archive was extracted straight into `~/Downloads`, a user or the app put a file next to the executable), nothing is downloaded or installed, and the update fails with `ERR_UPDATER_TAR_GZ_INSTALL_HAS_OTHER_FILES`, which names some of those files. An app that writes into its own folder can therefore not be updated this way: keep its data outside, for example in `app.getPath("userData")`, which is outside it by default. Changes to the app's own files are not kept. Before the download, electron-updater checks that the user can write to the folder that contains the install. When they cannot (an administrator's folder under `/opt`, a read-only mount), the download fails at once with `ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE`. Use the deb, rpm or pacman target for those installs. These installs are refused before the download too:
+   - an install that belongs to another user, such as one extracted or updated with `sudo`, or that is a mount point such as a container volume (`ERR_UPDATER_TAR_GZ_INSTALL_NOT_WRITABLE`);
+   - an install directly in a folder that every user can write to, such as `/tmp`, where another user could replace the app during the update (`ERR_UPDATER_TAR_GZ_INSTALL_SHARED_FOLDER`);
+   - an install whose `chrome-sandbox` was given to root with the setuid bit by hand, which Chromium needs where the system does not let users create namespaces (as Ubuntu 24.04 does by default): the update could not have it, and the updated app would not start (`ERR_UPDATER_TAR_GZ_SETUID_SANDBOX`). Use a deb package, which sets it up, for these systems.
+2. When the update is installed, the archive is checked again and extracted by electron-updater itself (no `tar` command) into a hidden staging folder next to the install, `.<install folder>.update-XXXXXX`. An entry with an absolute path or a `..` segment, a hard link to a file outside the staging folder, a symbolic link that leads outside the app folder that becomes the install at any step of its resolution (checked by real path once all entries are written, so a later entry cannot redirect it, and also for a link whose target does not exist), a device file or FIFO, and an archive that is larger than 4 GiB once decompressed or has more than 1,000,000 entries fail the install with `ERR_UPDATER_INVALID_UPDATE_FILE`, as does an archive without the app's executable as an executable file for the machine's architecture (or a script). Setuid, setgid and sticky bits are dropped from files and directories, and so is write access for the group and others. Everything is written to the disk before the app is replaced. The install on quit (`autoInstallEvent: "onQuit"`) decompresses the archive in memory, because the app exits right after it (so on a 32-bit system, where a buffer holds about 1 GiB, that is its limit); `quitAndInstall()` and the install at launch stream it.
+3. A small `/bin/sh` script, started detached, waits for the app to exit (up to 2 minutes, without killing it), renames the install folder to `<install folder>.old` and the extracted app to the install folder. When the second rename fails, the first one is undone and the installed version stays. The folder keeps its name: an install in `~/Applications/MyApp-1.0.0` contains 1.0.1 after the update. The script removes nothing of the user's: when a `<install folder>.old` that electron-updater did not create exists, the update is not downloaded or installed and fails with `ERR_UPDATER_TAR_GZ_PREVIOUS_VERSION_KEPT`.
+4. Unless `isForceRunAfter` is `false`, the script starts the new version with the arguments the app was started with (as Electron's `app.relaunch()` does) and `--updated` (once, also after several updates), and with the app's `PATH` (the script's own commands run with `PATH=/usr/bin:/bin`). When the update could not be put into place, it starts the installed version.
+5. The next start of the app (once the updater is created) removes `<install folder>.old`, when it was made by this update and still holds nothing but the app, and staging folders older than 10 minutes, which updates that did not complete left.
+
+The swap runs as a shell script rather than as Node with `ELECTRON_RUN_AS_NODE`, which an app built with the `runAsNode` [fuse](../configuration.md) disabled would ignore and start itself instead. When the script fails, it writes why to `tar-gz-swap.log` in the updater cache directory. Differential downloads are not supported for `tar.gz` (a gzipped archive changes throughout after a small change): every update downloads the whole archive.
 
 ## Staged Rollouts
 

@@ -242,6 +242,12 @@ export async function writeUpdateInfoFiles(updateInfoFileTasks: Array<UpdateInfo
     if (zipDiff !== 0) {
       return zipDiff
     }
+    // tar.gz last: the AppImageUpdater of electron-updater 6.6.2 and older does not find its own file and takes the first one that is not a
+    // deb, rpm or pacman package, which would replace the user's AppImage with the archive
+    const tarGzDiff = Number(a.info.files[0].url.endsWith(".tar.gz")) - Number(b.info.files[0].url.endsWith(".tar.gz"))
+    if (tarGzDiff !== 0) {
+      return tarGzDiff
+    }
     // universal (arch === null) before arch-specific; tie-break by Arch enum value for full determinism
     // undefined arch (external callers predating this field) treated as arch-specific via strict === null check
     const aArch = a.arch === null ? -1 : (a.arch ?? Number.MAX_SAFE_INTEGER)

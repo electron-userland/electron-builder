@@ -1,11 +1,15 @@
-import { Arch, defaultArchFromString } from "builder-util"
+import { Arch, defaultArchFromString, InvalidConfigurationError } from "builder-util"
 import * as path from "path"
 import { Platform, Target, TargetSpecificOptions } from "../core.js"
 import { copyFiles, getFileMatchers } from "../fileMatcher.js"
 import { PlatformPackager, trackPackWork } from "../platformPackager.js"
-import { archive, shouldPreserveSymlinks, tar } from "./archive.js"
+import { archive, ReplacedTarEntries, shouldPreserveSymlinks, tar } from "./archive.js"
 import { appendBlockmap, createBlockmap } from "./differentialUpdateInfoBuilder.js"
+import { hashFile } from "../util/hash.js"
 import { getTrustedSourceRoots } from "../util/trustedSourceRoots.js"
+import { getPackAppUpdatePublishConfiguration, writeAppUpdateYaml } from "../publish/PublishManager.js"
+import _fsExtra from "fs-extra"
+const { mkdir, outputFile, stat } = _fsExtra
 
 export class ArchiveTarget extends Target {
   readonly options: TargetSpecificOptions
@@ -42,6 +46,12 @@ export class ArchiveTarget extends Target {
     const work = (async () => {
       const artifactName = packager.expandArtifactNamePattern(this.options, format, arch, defaultPattern, false)
       const artifactPath = path.join(this.outDir, artifactName)
+      const isTarGzUpdate = this.isWriteUpdateInfo && packager.platform === Platform.LINUX && format === "tar.gz"
+      if (isTarGzUpdate && !artifactName.endsWith(".tar.gz")) {
+        throw new InvalidConfigurationError(
+          `With linux.tarGzAutoUpdate, the artifactName of the tar.gz target has to end with ".tar.gz", but it is "${artifactName}": electron-updater finds the archive by that extension.`
+        )
+      }
 
       await packager.emitArtifactBuildStarted({
         targetPresentableName: `${isMac ? "macOS " : ""}${format}`,
@@ -50,7 +60,9 @@ export class ArchiveTarget extends Target {
       })
       let updateInfo: any = null
       if (format.startsWith("tar.")) {
+        const replacedEntries = isTarGzUpdate ? await this.tarGzUpdateResources(appOutDir, arch) : null
         await tar({
+          replacedEntries,
           compression: packager.compression,
           format,
           outFile: artifactPath,
@@ -60,6 +72,10 @@ export class ArchiveTarget extends Target {
           archiveToolset: packager.config.toolsets?.archive,
           buildResourcesDir: packager.buildResourcesDir,
         })
+        if (replacedEntries != null) {
+          // with a size, electron-updater stops a download that gets larger than the archive
+          updateInfo = { sha512: await hashFile(artifactPath), size: (await stat(artifactPath)).size }
+        }
       } else {
         let withoutDir = !isMac
         let dirToArchive = appOutDir
@@ -117,5 +133,28 @@ export class ArchiveTarget extends Target {
     // a target writing into appOutDir (Squirrel.Windows) waits for the archive
     trackPackWork(packager, appOutDir, work)
     return Promise.resolve()
+  }
+
+  /**
+   * The files that make an app installed from this tar.gz archive updatable by electron-updater's `TarGzUpdater` (`linux.tarGzAutoUpdate`):
+   * `resources/app-update.yml`, `resources/package-type` = `tar.gz` and `resources/package-files.json` (everything the archive contains: the
+   * updater replaces the install only when it holds nothing else), or `null` without `publish`. They are written into a directory of
+   * their own and put into the archive in place of the app dir's files of the same paths: the app dir is shared with the other targets of
+   * the pack, which may be archiving or packaging it at the same time (an AppImage would otherwise ship this package type).
+   */
+  private async tarGzUpdateResources(appOutDir: string, arch: Arch): Promise<ReplacedTarEntries | null> {
+    const packager = this.packager
+    const publishConfig = await getPackAppUpdatePublishConfiguration(packager, packager.getPackTargets(appOutDir, arch) ?? [this], arch, false)
+    if (publishConfig == null) {
+      return null
+    }
+    const dir = await packager.tempDirManager.getTempDir({ prefix: "tar-gz-update" })
+    const resourcesPath = path.relative(appOutDir, packager.getResourcesDir(appOutDir))
+    const resourcesDir = path.join(dir, resourcesPath)
+    await mkdir(resourcesDir, { recursive: true })
+    await writeAppUpdateYaml(resourcesDir, publishConfig)
+    await outputFile(path.join(resourcesDir, "package-type"), "tar.gz")
+    const toEntry = (name: string) => path.join(resourcesPath, name).split(path.sep).join("/")
+    return { cwd: dir, paths: [toEntry("app-update.yml"), toEntry("package-type")], fileListPath: toEntry("package-files.json") }
   }
 }
