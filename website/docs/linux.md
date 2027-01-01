@@ -77,6 +77,8 @@ linux:
 
 Standard freedesktop.org category values include: `AudioVideo`, `Audio`, `Video`, `Development`, `Education`, `Game`, `Graphics`, `Network`, `Office`, `Science`, `Settings`, `System`, `Utility`.
 
+`protocols` and `fileAssociations` add the MIME types of links and files: see [Deep Links and File Associations](features/deep-links.md).
+
 ### Desktop entry validation {#desktop-entry-validation}
 
 Keys and values are written to the file as given, so escape sequences such as `\;` in a list value are kept. Every Linux target that writes a desktop entry checks them first, and fails the build with an `InvalidConfigurationError` that names the group and the key (or the action) when:
@@ -173,7 +175,7 @@ rpm:
     - libappindicator
     - nss
     - gtk3
-  compression: xz     # gz | bzip2 | xz | lzo (default: xz)
+  compression: xzmt   # gzip | bzip2 | xz | xzmt (default: xzmt)
   packageCategory: Applications/Internet
 ```
 
@@ -293,3 +295,11 @@ All [LinuxTargetSpecificOptions](linux.md#linuxtargetspecificoptions-apk-freebsd
 The top-level `apk`, `freebsd`, `pacman`, `p5p` and `rpm` keys contain options for their respective Linux targets.
 
 {!./app-builder-lib.Interface.LinuxTargetSpecificOptions.md!}
+
+The `compression` values depend on the target; `apk`, `freebsd` and `p5p` ignore the option:
+
+| Target | Values | Default |
+|---|---|---|
+| `deb` | `gz`, `bzip2`, `xz`, `zst` | `xz` |
+| `rpm` | `gzip`, `bzip2`, `xz`, `xzmt` | `xzmt` |
+| `pacman` | `gz`, `bzip2`, `xz`, `zstd` | `xz` |

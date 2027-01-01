@@ -228,6 +228,7 @@ test.ifMac("mac updates abort when verifyUpdateFile rejects the downloaded temp 
     })
 
     expect(observation.originalUpdateFileName).toBe(MAC_ZIP_NAME)
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
     expect(actualEvents).toEqual(["checking-for-update", "update-available", "error"])
   } finally {
     close()

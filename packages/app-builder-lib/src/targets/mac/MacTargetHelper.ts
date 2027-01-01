@@ -10,7 +10,7 @@ import { CertType, findIdentity, Identity, isSignAllowed, reportError } from "..
 import { checkInstallerPackageSignature, validateStapledTicket } from "../../codeSign/mac/macSignatureVerifier.js"
 import { SigningResult } from "../../codeSign/signResult.js"
 import type { MacPackager } from "../../macPackager.js"
-import { ElectronSignOptions, MasConfiguration } from "../../options/macOptions.js"
+import { ElectronSignOptions, MacSigningCredentialType, MasConfiguration } from "../../options/macOptions.js"
 import { parsePlistFile, savePlistFile, PlistObject, PlistValue } from "../../util/mac/plist.js"
 import { BUILD_CHANGES_URL, RUNTIME_CHANGES_URL } from "../../util/config/legacyOptions.js"
 import { getTemplatePath } from "../../util/pathManager.js"
@@ -59,14 +59,15 @@ export class MacTargetHelper {
     qualifier: string | undefined,
     keychainFile: string | Nullish,
     hasCustomSign: boolean,
-    signOpts: ElectronSignOptions | null | undefined
+    signOpts: ElectronSignOptions | null | undefined,
+    allowedCredentials: ReadonlyArray<MacSigningCredentialType> | null
   ): Promise<Identity | null> {
     const isMas = MacTargetHelper.isMasTarget(targetPlatform)
     const certificateTypes = MacTargetHelper.getCertificateTypes(targetPlatform, MacTargetHelper.resolveSigningType(targetPlatform, signOpts?.type))
 
     let identity: Identity | null = null
     for (const certificateType of certificateTypes) {
-      identity = await findIdentity(certificateType, qualifier, keychainFile)
+      identity = await findIdentity(certificateType, qualifier, keychainFile, allowedCredentials)
       if (identity != null) {
         break
       }
@@ -87,7 +88,7 @@ export class MacTargetHelper {
         }
         identity = new Identity("-", undefined)
       } else if (noIdentity) {
-        await reportError(isMas, certificateTypes, qualifier, keychainFile, this.packager.forceCodeSigningFor(targetPlatform))
+        await reportError(isMas, certificateTypes, qualifier, keychainFile, this.packager.forceCodeSigningFor(targetPlatform), allowedCredentials)
         return null
       }
     }
@@ -499,10 +500,11 @@ export class MacTargetHelper {
     keychainFile: string | Nullish,
     targetPlatform: PlatformType,
     arch: Arch,
-    identityQualifier?: string | null
+    identityQualifier: string | Nullish,
+    allowedCredentials: ReadonlyArray<MacSigningCredentialType> | null
   ): Promise<void> {
     const certType = MacTargetHelper.isMasDevelopment(targetPlatform) ? "Mac Developer" : "3rd Party Mac Developer Installer"
-    const masInstallerIdentity = await findIdentity(certType, identityQualifier, keychainFile)
+    const masInstallerIdentity = await findIdentity(certType, identityQualifier, keychainFile, allowedCredentials)
 
     if (masInstallerIdentity == null) {
       throw new InvalidConfigurationError(`Cannot find valid "${certType}" identity to sign MAS installer, please see https://electron.build/docs/features/code-signing`)

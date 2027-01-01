@@ -1,3 +1,4 @@
+import type { SnapStoreCredentialType } from "electron-publish"
 import { TargetSpecificOptions } from "../core.js"
 import { SnapcraftYAML } from "../targets/linux/snap/snapcraft.js"
 import { CommonLinuxOptions } from "./linuxOptions.js"
@@ -21,14 +22,32 @@ export interface SnapcraftOptions extends TargetSpecificOptions {
    * absolute/relative/`~/` file paths, and `file://` URIs.
    * Relative paths are resolved against the build resources directory.
    *
-   * Injected as `SNAPCRAFT_STORE_CREDENTIALS` into every snapcraft subprocess
-   * (core18/core20/core22/core24 builds and `snapcraft upload`).
+   * Used only when `allowedCredentials` lists `cscLink`. Injected as `SNAPCRAFT_STORE_CREDENTIALS` into the snapcraft
+   * subprocess (core24 builds, remote builds and `snapcraft upload`).
    * Not applied for `base: "custom"` — inject credentials manually via environment variables.
    *
    * The `SNAP_CSC_LINK` environment variable is the CI-friendly alternative.
    * Generate with: `snapcraft export-login - | base64 -w0`
    */
   readonly cscLink?: string
+
+  /**
+   * The Snap Store credential sources that publishing to the Snap Store (`snapcraft upload`) and a snap remote build
+   * (`snapcraft remote-build`) may authenticate with, e.g. `["SNAP_CSC_LINK"]` for the `SNAP_CSC_LINK` environment variable:
+   * - `cscLink`: `snapcraft.cscLink`
+   * - `SNAP_CSC_LINK`: the `SNAP_CSC_LINK` environment variable
+   * - `SNAPCRAFT_STORE_CREDENTIALS`: the `SNAPCRAFT_STORE_CREDENTIALS` environment variable, passed to snapcraft as is
+   * - `snapcraftLogin`: the `snapcraft login` session of the build machine, used when no listed credential is set (a remote
+   *   build checks it with `snapcraft whoami`)
+   *
+   * Required to publish to the Snap Store or to build remotely: when it is not set, or a credential is set whose source it does
+   * not list, the build fails. The first listed credential that is set is used, in the order above. A local build needs no
+   * credentials and gets only a listed `cscLink` or `SNAP_CSC_LINK`. A later configuration layer (`extends` child,
+   * programmatic or `-c` configuration) replaces the list of an earlier one.
+   *
+   * See [Authentication](https://www.electron.build/docs/snap#authentication).
+   */
+  readonly allowedCredentials?: Array<SnapStoreCredentialType> | null
 
   /**
    * Configuration for a core18 build. Only active when `base` is `"core18"`.
@@ -247,17 +266,23 @@ export interface SnapOptionsLegacy extends CommonLinuxOptions, TargetSpecificOpt
  * Alternatively, the top-level `arch` option (e.g. `arch: ["x64", "arm64"]`) spawns a separate
  * remote-build job per architecture — do not combine that with a `buildFor` array (mutually exclusive).
  *
- * Authentication is resolved in this order:
+ * Authentication uses only the credential sources `snapcraft.allowedCredentials` lists (`cscLink`, `SNAP_CSC_LINK`,
+ * `SNAPCRAFT_STORE_CREDENTIALS`, `snapcraftLogin`): the first listed credential that is set, in this order, else the
+ * `snapcraft login` session when `snapcraftLogin` is listed:
  * 1. `cscLink` config field — base64-encoded credentials or a file path
  * 2. `SNAP_CSC_LINK` environment variable — same format as `cscLink`
  *    (CI-recommended; follows the same pattern as `WIN_CSC_LINK` for Windows code signing)
- * 3. `SNAPCRAFT_STORE_CREDENTIALS` environment variable (read directly by snapcraft)
- * 4. An active interactive `snapcraft login` session
+ * 3. `SNAPCRAFT_STORE_CREDENTIALS` environment variable (passed to snapcraft as is)
+ * 4. the `snapcraft login` session of the build machine, checked with `snapcraft whoami`
+ *
+ * Without `snapcraft.allowedCredentials`, with a credential set whose source it does not list, or with no listed source
+ * available, the build fails with an `InvalidConfigurationError`.
  *
  * **CI setup** (set once as a CI secret):
  * ```sh
  * export SNAP_CSC_LINK=$(snapcraft export-login - | base64 -w0)
  * ```
+ * and set `snapcraft.allowedCredentials: ["SNAP_CSC_LINK"]`.
  * The resolved credentials are injected only into the spawned `snapcraft` subprocess
  * environment and never exposed through `process.env`.
  */

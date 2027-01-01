@@ -235,7 +235,7 @@ mac:
       arch: universal
 ```
 
-electron-builder.config.js
+electron-builder.config.js (used with `--config electron-builder.config.js`)
 ```js
 module.exports = {
   "win": {
