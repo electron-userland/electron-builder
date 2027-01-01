@@ -204,7 +204,7 @@ describe("createWindowsInstaller", () => {
       exe: "Test App.exe",
       authors: "Foo Bar",
       iconUrl: "https://example.com/icon.ico",
-      copyright: "Copyright © 2026 Foo Bar",
+      copyright: "Copyright © 2027 Foo Bar",
       nuspecTemplate: templatePath,
       loadingGif: path.join(tmpDir, "spinner.gif"),
       setupExe: "Test App Setup 1.1.0.exe",
@@ -456,7 +456,7 @@ describe("createWindowsInstaller", () => {
         stock.replace("<copyright><%- copyright %></copyright>", "<copyright><%- copyright %></copyright>\n    <projectUrl>http://foo.example.com</projectUrl>")
       )
       await createWindowsInstaller(baseOptions({ nuspecTemplate: customTemplate }))
-      expect(await readNuspec("TestApp")).toContain("<copyright>Copyright © 2026 Foo Bar</copyright>\n    <projectUrl>http://foo.example.com</projectUrl>")
+      expect(await readNuspec("TestApp")).toContain("<copyright>Copyright © 2027 Foo Bar</copyright>\n    <projectUrl>http://foo.example.com</projectUrl>")
     })
 
     test("falls back for description, title, owners and copyright", async () => {
