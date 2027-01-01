@@ -41,7 +41,7 @@
     "fs-extra": "^11.3.0",
     "http-proxy-agent": "^7.0.0",
     "https-proxy-agent": "^7.0.0",
-    "js-yaml": "^4.1.0",
+    "js-yaml": "^4.3.3",
     "sanitize-filename": "^1.6.3",
     "source-map-support": "^0.5.19",
     "temp-file": "^3.4.0",
