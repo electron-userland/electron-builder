@@ -1,5 +1,7 @@
 The top-level [`snapcraft`](#configuration) key is the recommended way to configure [Snap](https://snapcraft.io) builds. It requires an explicit `base` field and separates per-core options cleanly.
 
+**Without a `snapcraft` key, electron-builder builds a `core20` snap**, not a core24 one. For a new app, set `base: core24` as shown below.
+
 The flat `snap` config key was **removed in v27** — use `snapcraft` instead. `electron-builder migrate-schema` converts an old `snap` config to `snapcraft` automatically. See [Migrating from `snap` to `snapcraft`](#migrating-from-snap-to-snapcraft) if you are upgrading.
 
 ---
@@ -123,12 +125,25 @@ Unless `privateProject` is set, your source code is uploaded to a **public** Lau
 
 ##### Authentication
 
-Remote builds require Snapcraft Store credentials. electron-builder resolves them in this order:
+Remote builds and [Snap Store publishing](#publishing-to-the-snap-store) authenticate to the Snap Store only with the credential sources `snapcraft.allowedCredentials` lists:
 
-1. `snapcraft.cscLink` — base64-encoded credentials or a file path in the build config.
-2. `SNAP_CSC_LINK` — environment variable, same format (CI-recommended).
-3. `SNAPCRAFT_STORE_CREDENTIALS` — plain-text macaroon, read directly by snapcraft.
-4. An active interactive `snapcraft login` session.
+| Source | Credential |
+|---|---|
+| `cscLink` | `snapcraft.cscLink` — base64-encoded credentials or a file path in the build config. |
+| `SNAP_CSC_LINK` | The `SNAP_CSC_LINK` environment variable, same format (CI-recommended). |
+| `SNAPCRAFT_STORE_CREDENTIALS` | The `SNAPCRAFT_STORE_CREDENTIALS` environment variable — plain-text macaroon, passed to snapcraft as is. |
+| `snapcraftLogin` | The `snapcraft login` session of the build machine. A remote build checks it with `snapcraft whoami`. |
+
+```json
+{
+  "snapcraft": {
+    "base": "core24",
+    "allowedCredentials": ["SNAP_CSC_LINK"]
+  }
+}
+```
+
+electron-builder uses the first listed credential that is set, in the order of the table, and the `snapcraft login` session only when `snapcraftLogin` is listed and no listed credential is set. The remote build or the upload fails with an `InvalidConfigurationError` that names the sources and links to the [migration notes](./migration/v27-build-changes.md#snap-store-credentials) when `snapcraft.allowedCredentials` is not set, when a credential is set whose source it does not list, and when none of the listed sources is available. A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one. A local build needs no credentials and no list; it passes a listed `snapcraft.cscLink` or `SNAP_CSC_LINK` to snapcraft.
 
 `snapcraft remote-build` itself also needs a login to Launchpad with your Launchpad account; see Snapcraft's [Build a snap remotely](https://documentation.ubuntu.com/snapcraft/stable/how-to/crafting/build-snap-remotely/).
 
@@ -145,7 +160,7 @@ Generate credentials once and store as a CI secret:
 snapcraft export-login - | base64 -w0
 ```
 
-Then set `SNAP_CSC_LINK` in your CI environment:
+Then list `SNAP_CSC_LINK` in `snapcraft.allowedCredentials` (see [Authentication](#authentication)) and set it in your CI environment:
 
 ```yaml
 # GitHub Actions
@@ -407,7 +422,7 @@ publish:
 
 3. Build and publish: `electron-builder --linux snap --publish always`
 
-`snapcraft upload` authenticates with the Snap Store credentials of [Authentication](#authentication): `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`. When none of them is set, snapcraft uses the `snapcraft login` session of the build machine. To create the credentials, see [CI Setup](#ci-setup).
+`snapcraft upload` authenticates with the sources `snapcraft.allowedCredentials` lists, as [Authentication](#authentication) describes: `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`, else, with `snapcraftLogin` listed, the `snapcraft login` session of the build machine. Without the list, or without an available listed source, publishing fails with an `InvalidConfigurationError`. To create the credentials, see [CI Setup](#ci-setup).
 
 ### Channel Strategy
 

@@ -170,6 +170,7 @@ export class SnapCore24 extends SnapCore<SnapOptions24> {
       stageDir,
       packager: this.packager,
       cscLink: rootOptions?.cscLink,
+      allowedCredentials: rootOptions?.allowedCredentials,
       ...buildMode,
     })
     return snaps

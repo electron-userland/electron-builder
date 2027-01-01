@@ -208,7 +208,7 @@ async function signAgain(appPath: string, changedHelpers: Array<string>, tmpDir:
     throw new Error("No keychain was created for the test signing identity")
   }
   try {
-    const identity = await findIdentity("Developer ID Application", null, keychainFile)
+    const identity = await findIdentity("Developer ID Application", null, keychainFile, ["CSC_LINK"])
     if (identity == null) {
       throw new Error("The test signing identity is not in its keychain")
     }

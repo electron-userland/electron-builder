@@ -143,7 +143,7 @@ This produces:
 
 1. Open [App Store Connect](https://appstoreconnect.apple.com/)
 2. Create your app listing (if new) under **My Apps → +**
-3. Use **Transporter** (free, from the Mac App Store) or `xcrun altool` / `xcrun notarytool` to upload the `.pkg`
+3. Use **Transporter** (free, from the Mac App Store) or `xcrun altool` to upload the `.pkg`
 4. The uploaded build appears in App Store Connect after processing (usually a few minutes)
 5. Select the build for your release and submit for review
 
