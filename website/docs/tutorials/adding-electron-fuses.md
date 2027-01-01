@@ -14,7 +14,7 @@ Fuses are the solution to this problem, at a high level they are "magic bits" in
 
 ## How do I flip the fuses?
 
-Under-the-hood, electron-builder leverages the official [`@electron/fuses`](https://npmjs.com/package/@electron/fuses) module to make flipping these fuses easy. Previously, electron fuses could only be flipped within the `afterPack` hook (this is still a supported method). Now, you can instead set electron-builder configuration property `electronFuses: FuseOptionsV1` to activate electron-builder's integration.
+Under-the-hood, electron-builder leverages the official [`@electron/fuses`](https://npmjs.com/package/@electron/fuses) module to make flipping these fuses easy. Set the electron-builder configuration property `electronFuses: FuseOptionsV1` to activate electron-builder's integration, or flip the fuses in the `afterPack` hook (see below).
 
 ### Example
 :::note
@@ -35,10 +35,10 @@ electronFuses: {
 ```
 
 :::note
-On macOS with Electron 41 and later, `enableEmbeddedAsarIntegrityValidation` also checks the `ElectronAsarIntegrity` hashes in `Info.plist` against the digest electron-builder embeds into the Electron Framework (`mac.asarIntegrityDigest`, on by default), so they can't be changed to match a modified `app.asar`.
+On macOS with Electron 41 and later, `enableEmbeddedAsarIntegrityValidation` also checks the `ElectronAsarIntegrity` hashes in `Info.plist` against the digest electron-builder embeds into the Electron Framework (`mac.asarIntegrityDigest`, on by default): Electron refuses to start an app whose hashes do not match the digest.
 :::
 
-It is also still possible to continue to keep your current logic in the `afterPack` hook, so a convenience method has been exposed in the `PlatformPackager` for easy customization of the flags on your own. It directly accepts an `AfterPackContext` and a `FuseConfig` object of [type](https://github.com/electron/fuses/blob/main/src/config.ts).
+To flip the fuses in the `afterPack` hook, use the convenience method `addElectronFuses` of the `PlatformPackager` for easy customization of the flags on your own. It directly accepts an `AfterPackContext` and a `FuseConfig` object of [type](https://github.com/electron/fuses/blob/main/src/config.ts).
 This convenience method was added so that custom FuseConfigs could be provided, allowing usage of `strictlyRequireAllFuses` to monitor your fuses and stay up-to-date with fuses as they're released, and/or force override the version of @electron/fuses in electron-builder if there's an update you'd like to leverage.
 
 :::note[afterPack.ts]

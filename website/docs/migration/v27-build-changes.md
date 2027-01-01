@@ -42,13 +42,16 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [macOS `productName`/`executableName` validated, not silently sanitized](#macos-productname-and-executablename-are-validated-not-sanitized) | Fails build | A name needing filename sanitization now throws — pick a name that needs none |
 | [The macOS `.app` bundle name is not NFD-normalized](#macos-productname-and-executablename-are-validated-not-sanitized) | Warns | Update tooling that matches the normalized on-disk bundle filename |
 | [NSIS: per-machine arm64 installations go to `Program Files` on Windows on ARM](#nsis-arm64-per-machine-program-files) | Warns | Only for an `arm64` installer without `x64` that can install per machine: a new per-machine installation on Windows on ARM goes to `Program Files` instead of `Program Files (x86)`, existing ones keep their folder. Update anything that expects the old folder, or pass `/D=<folder>` to the installer |
+| [pkg: bundle scripts are registered by exact name](#pkg-bundle-scripts) | Warns | Only for a `pkg` scripts directory where v26 registered a file other than `preinstall.<ext>`/`postinstall.<ext>` as the bundle script: a file named exactly `preinstall`/`postinstall` now runs once, as the package script (no action needed); rename a helper to `postinstall.<ext>` or call it from your script |
 | [Windows `publisherName` validated against the certificate](#windows-publishername-is-validated-against-the-signing-certificate) | Fails build | Update `publisherName` after a certificate rotation, or drop it. Custom `win.sign.sign` hooks (even with a certificate configured) and certificates without a CN now **require** it when `app-update.yml` is written (or set `win.verifyUpdateCodeSignature: false` if your updates are not Authenticode-signed) |
 | [Windows `publisherName` must be a distinguished name](#windows-publishername-must-be-a-distinguished-name) | Fails build, advisory | Set every `win.sign.publisherName` entry to a distinguished name (e.g. `"CN=My Company, O=My Company, C=US"`) — a bare name now **fails the build**, and electron-updater 7 never matches it. Without `publisherName`, the build now writes `CN=<common name>` of the certificate (a DN) instead of the bare Common Name |
 | [Quotes in a Windows `publisherName` value](#windows-publishername-value-syntax) | Fails build | Only if a pinned value holds a quote: write it as the certificate subject shows it (`CN="Acme ""Corp"""`; `CN=Acme Corp` does not match), or remove `publisherName` to let the build derive it |
 | [A missing Windows `publisherName` fails update verification](#missing-publishername-fails-update-verification) | Fails build, advisory | A Windows build that writes `app-update.yml` without a `publisherName` (`win.sign: false` / `null`, no certificate, `publisherName: null`) now **fails the build**, and electron-updater 7 rejects updates whose `app-update.yml` has none. Sign the build, set `win.sign.publisherName`, or set `win.verifyUpdateCodeSignature: false` (the only opt-out of the build failure; at runtime, `autoUpdater.publisherName` verifies such updates) |
 | [`ELECTRON_BUILDER_OFFLINE=1` skips the Windows signing timestamp](#electron_builder_offline-skips-the-signing-timestamp) | Warns | Only if you set `ELECTRON_BUILDER_OFFLINE=1`: unset it for release builds, or keep it to sign without a timestamp server |
+| [`CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true`](#csc-for-pull-request-true) | Warns; with `forceCodeSigning`, fails build | Only if a pipeline sets `CSC_FOR_PULL_REQUEST` to `1` or an empty value to sign pull-request builds: set it to `true` |
 | [`forceCodeSigning` covers notarization and update manifests](#forcecodesigning-covers-notarization-and-update-manifests) | Fails build (with `forceCodeSigning`) | Provide notarization credentials and the update-manifest signing key wherever `forceCodeSigning` is set, or opt out explicitly (`mac.notarize: false`, `updateManifest: false`); pass `-c.forceCodeSigning=false` to pull-request and local builds that cannot sign |
 | [`mac.notarize: true` requires notarization credentials](#mac-notarize-true-requires-credentials) | Fails build (with `notarize: true`) | Only if you set `mac.notarize: true`: set the notarization credentials, or leave `notarize` unset to notarize only when they are set |
+| [macOS signing requires `mac.sign.allowedCredentials`](#csc-identity-auto-discovery) | Fails build (with `CSC_LINK`, `CSC_KEYCHAIN`, a named identity, MAS or `forceCodeSigning`); otherwise warns | List the identity sources to sign with in `mac.sign.allowedCredentials`, e.g. `["CSC_LINK"]` on CI, or `["keychainSearchList"]` for the keychains of a local machine |
 | [The macOS `.pkg` installer is signed with `pkg.identity`](#pkg-installer-identity) | Warns | Only if `mac.sign.identity` names the identity and `pkg.identity` is unset: set `pkg.identity` to the same name |
 | [Base64 certificate values must be standard base64](#csc-link-standard-base64) | Fails build | Remove surrounding quotes and re-encode the certificate on one line |
 | [Azure Trusted Signing requires `allowedCredentials`](#azure-trusted-signing-allowed-credentials) | Fails build (with `type: "azure"`) | List the credential types to sign with in `win.sign.allowedCredentials`, e.g. `["EnvironmentCredential"]` for the `AZURE_*` variables |
@@ -59,6 +62,7 @@ In v27 every `toolsets.*` property defaults to **`"latest"`**: an **unset** prop
 | [`latest*.yml` drops legacy top-level `path`/`sha512`](#latestyml-drops-legacy-top-level-pathsha512) | Silent | None for electron-updater >=2.16 (all modern clients); set `electronUpdaterCompatibility` to a legacy-inclusive range only if you still ship apps embedding electron-updater 1.x–2.15 |
 | [Block map format follows `electronUpdaterCompatibility` (default `>=7`)](#block-map-format-follows-electronupdatercompatibility) | Fails build / warns | Apps on electron-updater 6 fail the build: upgrade electron-updater to 7, or set `electronUpdaterCompatibility` to a range that includes them (e.g. `">=6"`), which keeps the JSON `.blockmap` and warns. Installs still on electron-updater 6 download the first release with a binary map in full once |
 | [S3 publishing requires an explicit `awsCredentials.source`](#s3-publishing-requires-an-explicit-awscredentialssource) | Fails at publish | Add `awsCredentials: { source: "env" }` (for `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`), `{ source: "profile", profile: "<name>" }` (for `AWS_PROFILE` / `~/.aws` / SSO) or `{ source: "sso-role-chain", profile: "<name>" }` (for a role assumed from an SSO `source_profile`) |
+| [Snap Store publishing and remote builds require `snapcraft.allowedCredentials`](#snap-store-credentials) | Fails at publish / remote build | List the credential sources to authenticate with in `snapcraft.allowedCredentials`, e.g. `["SNAP_CSC_LINK"]`, or `["snapcraftLogin"]` for the `snapcraft login` session |
 | [Bitbucket Cloud publishing: token without username → Bearer auth](#bitbucket-cloud-publishing-token-without-username-uses-bearer-auth) | Warns at publish | Set `BITBUCKET_USERNAME` if your token is an app password / API token |
 | [`github.host` / `gitlab.host` / `keygen.host` must be a host name](#publish-host-must-be-a-host-name) | Fails at publish | Remove user info, a query or a fragment from `host`, and a path from `github.host` / `keygen.host`; write an internationalized host name in punycode |
 | [`electron-builder publish` exits with code 1 when publishing fails](#publish-command-exits-with-code-1) | Fails at publish, warns | Only if a pipeline relied on exit code 0 after a failed publish: fix the failure, or let that step fail without stopping the pipeline |
@@ -430,6 +434,23 @@ An existing per-machine installation keeps its folder: a per-machine update or r
 
 **Action is required only if** something expects a new per-machine installation of your arm64 app in `Program Files (x86)`, such as a deployment script: update it, or pass `/D=<folder>` to the installer.
 
+### pkg: bundle scripts are registered by exact name {#pkg-bundle-scripts}
+
+**How you'll find out:** **Warns during the build** of a `pkg` target, once, naming the files whose registration changed, with a link here.
+
+The `pkg` target passes the scripts directory (`pkg.scripts`, default `build/pkg-scripts`) to `pkgbuild --scripts`. `pkgbuild` runs the files named exactly `preinstall` and `postinstall` as the scripts of the package. A component package can also have bundle scripts, which the component property list names (`BundlePreInstallScriptPath` / `BundlePostInstallScriptPath`) and which run in addition to the package scripts.
+
+v26 registered every file whose name **contained** `preinstall` or `postinstall` as the bundle script, so:
+
+- a file named exactly `preinstall` or `postinstall` was registered both as the package script and as the bundle script, and could run twice per install;
+- a helper such as `my-postinstall-helper` ran as the bundle script, and when several names matched, whichever came last in the directory listing won.
+
+v27 registers only `preinstall.<ext>` and `postinstall.<ext>` (one extension, for example `postinstall.sh`) as bundle scripts. A file named exactly `preinstall` or `postinstall` runs once, as the package script. Every other file is copied into the package for your scripts to call. When there are two bundle scripts for one phase (`postinstall.py` and `postinstall.sh`), the last in sorted order is registered, as in v26, and the build warns.
+
+A setup whose registered bundle script is the same as in v26 (for example `postinstall` together with `postinstall.sh`) does not warn.
+
+**Action is required only if** the warning names a helper you meant to run as a script: rename it to `preinstall.<ext>` / `postinstall.<ext>`, or call it from your `preinstall` / `postinstall` script. For a file named exactly `preinstall` / `postinstall`, no action is needed unless it relied on running twice.
+
 ---
 
 ## Code signing {#code-signing}
@@ -520,6 +541,14 @@ electron-builder 26 skipped the timestamp server for signtool and osslsigncode s
 
 **Action:** unset `ELECTRON_BUILDER_OFFLINE` for release builds. Keep it only for builds that must sign without network access.
 
+### `CSC_FOR_PULL_REQUEST` signs a pull-request build only when it is `true` {#csc-for-pull-request-true}
+
+**How you'll find out:** **Warns** once, with a link here, when a pull-request build that sets `CSC_FOR_PULL_REQUEST` to `1` or an empty value skips signing; with `forceCodeSigning`, the build fails with the same link.
+
+electron-builder signs and notarizes the macOS app of a pull-request build only when `CSC_FOR_PULL_REQUEST` is `true` (surrounding whitespace ignored). Any other value leaves the app unsigned: `1`, and an empty value, which a CI template that maps an unset variable into the environment exports. A pull-request build gets your signing credentials only when the pipeline asks for it by name.
+
+**Action:** set `CSC_FOR_PULL_REQUEST=true` where a pipeline sets it to `1` or an empty value to sign pull-request builds. Set it only if untrusted forks cannot open pull requests against the repository.
+
 ### `forceCodeSigning` covers notarization and update manifests, and verifies signatures {#forcecodesigning-covers-notarization-and-update-manifests}
 
 **How you'll find out:** **Fails the build** (only with `forceCodeSigning`), at build start where possible, with a link here. `migrate-schema` prints an advisory when `forceCodeSigning` is set.
@@ -552,9 +581,9 @@ Run [`electron-builder verify`](../cli.md#verify) after a build to check the sig
 
 ### `mac.notarize: true` requires notarization credentials {#mac-notarize-true-requires-credentials}
 
-**How you'll find out:** **Fails the build** (only with `mac.notarize: true`), at build start on a macOS host, with a link here, and `migrate-schema` prints an advisory for it in a static config.
+**How you'll find out:** **Fails the build** (only with `mac.notarize: true`), at build start on a macOS host, with a link here, and `migrate-schema` prints an advisory for it.
 
-`mac.notarize: true` means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build or in one with `CSC_FOR_PULL_REQUEST=true`, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or `CSC_IDENTITY_AUTO_DISCOVERY=false` without an identity or custom signer); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. electron-builder 26 treated `true` like leaving `notarize` unset, the default: it notarizes when the credentials are set and skips notarization with a warning otherwise.
+`mac.notarize: true` means that notarization is required: a build without notarization credentials (`APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`, `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, or `APPLE_KEYCHAIN_PROFILE`) fails with an `InvalidConfigurationError`, at build start and again when notarizing — wherever notarization would run: on a macOS host, outside a pull-request build or in one with `CSC_FOR_PULL_REQUEST=true`, and, for the app, unless the configuration turns its signing off (`mac.sign: null`, `sign.identity: null`, or, without a custom signer, no identity lookup: [no `mac.sign.allowedCredentials`, or none of the sources it lists set](#csc-identity-auto-discovery)); a `pkg` installer is notarized whenever it is built. Elsewhere missing credentials only warn. electron-builder 26 treated `true` like leaving `notarize` unset, the default: it notarizes when the credentials are set and skips notarization with a warning otherwise.
 
 **Action:** if you set `mac.notarize: true` only because the docs showed it, remove it: notarization still runs whenever the credentials are set. Keep it where a build without notarization must fail, and make sure the credentials are in the environment when the build starts.
 
@@ -570,9 +599,43 @@ A value of `CSC_LINK`, `WIN_CSC_LINK`, `CSC_INSTALLER_LINK` or `SNAP_CSC_LINK`, 
 
 **How you'll find out:** **Warns during the build** once, when `mac.sign` names an identity other than `-`, `pkg.identity` is not set, `CSC_NAME` does not name the same identity, and no `CSC_LINK` (`cscLink`) puts the identities in a temporary keychain.
 
-The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC_NAME` names, else the installer identity electron-builder finds (with `CSC_LINK`, in the temporary keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`, else in the keychain `CSC_KEYCHAIN` names, if set). The identity of `mac.sign` is not used for it. electron-builder 26 used `mac.identity` when `pkg.identity` was not set, so a configuration that named its signing identity only at the `mac` level had the `.pkg` signed with the installer certificate of that name.
+The `pkg` target signs the installer with `pkg.identity`, else the identity `CSC_NAME` names, else the installer identity electron-builder finds in the [identity sources](#csc-identity-auto-discovery) `mac.sign.allowedCredentials` lists (with `CSC_LINK`, in the temporary keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`, else in the keychain `CSC_KEYCHAIN` names, if set, else across the keychain search list with `keychainSearchList` listed). The identity of `mac.sign` is not used for it. electron-builder 26 used `mac.identity` when `pkg.identity` was not set, so a configuration that named its signing identity only at the `mac` level had the `.pkg` signed with the installer certificate of that name.
 
 **Action is required only if** your configuration names the signing identity only at the `mac` level, and the keychain can hold more than one installer identity or `CSC_NAME` names another identity: set `pkg.identity` to the same name, without a `Developer ID Installer:` prefix (a prefix fails the build).
+
+### macOS signing requires `mac.sign.allowedCredentials` {#csc-identity-auto-discovery}
+
+**How you'll find out:** **Fails the build** with an `InvalidConfigurationError` that links here when `CSC_LINK` (`cscLink`), `CSC_KEYCHAIN` or a named identity (`mac.sign.identity`, `pkg.identity`, `CSC_NAME`) is set, or a `mas` / `mas-dev` build or one with `forceCodeSigning` signs with a keychain identity, and `mac.sign.allowedCredentials` (`mac.allowedCredentials` with a custom signer) is not set. Setting both lists also fails the build. An empty or unknown list, and a `CSC_LINK` or `CSC_KEYCHAIN` that is set but not listed, also fail the build. Without the list and without any of these inputs, the build **warns** once and the app, the DMG and the `pkg` installer are unsigned. `CSC_IDENTITY_AUTO_DISCOVERY` set to any value **warns** once that it is ignored. Skipping an `Apple Development` identity also warns once, and the `forceCodeSigning` error names it.
+
+electron-builder looks up the macOS signing identity only in the sources `mac.sign.allowedCredentials` lists, like [Azure Trusted Signing's `allowedCredentials`](#azure-trusted-signing-allowed-credentials):
+
+- `CSC_LINK`: the temporary keychain electron-builder creates from `cscLink` / `CSC_LINK` (and `CSC_INSTALLER_LINK`);
+- `CSC_KEYCHAIN`: the keychain `CSC_KEYCHAIN` names;
+- `keychainSearchList`: the keychain search list of the build machine, searched when no listed keychain is set.
+
+A named identity is looked up in these sources only. Without a named identity, a Developer ID build does not fall back to an `Apple Development` identity: name it in `mac.sign.identity` or `CSC_NAME` to sign with it. `mac.sign: null` and `mac.sign.identity: null` skip signing. A custom signer (a function or a module path in `mac.sign`) lists its sources in `mac.allowedCredentials`, as it has no `sign` object; without that list, it is called without a keychain identity. Ad hoc signing (`mac.sign.identity: "-"`) needs no list. See [Identity sources](../features/code-signing/code-signing-mac.md#identity-sources).
+
+<details>
+<summary>What changed compared with v26</summary>
+
+- With no identity named, electron-builder 26 signed with the first valid identity of the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, else of the keychain search list, unless `CSC_IDENTITY_AUTO_DISCOVERY=false`; a named identity was looked up there too. Every source has to be listed in `mac.sign.allowedCredentials`, and `CSC_IDENTITY_AUTO_DISCOVERY` is ignored.
+- A build that relied on an identity of the build machine's keychains without any configuration is built unsigned, with a warning.
+- A Developer ID build without a `Developer ID Application` identity and without a named identity could be signed with an `Apple Development` identity; it falls back only to a custom (non-Apple) certificate.
+- `mac.notarize: true` does not require notarization credentials for the app when no identity source is listed or set ([details](#mac-notarize-true-requires-credentials)).
+
+</details>
+
+**Action:** list the sources to sign with. On CI with a certificate in `CSC_LINK`:
+
+```jsonc
+"mac": {
+  "sign": {
+    "allowedCredentials": ["CSC_LINK"]
+  }
+}
+```
+
+List `CSC_KEYCHAIN` for a keychain that `CSC_KEYCHAIN` names, or `keychainSearchList` to sign with an identity of the build machine's keychains, for example on a local machine. Remove `CSC_IDENTITY_AUTO_DISCOVERY`: use `mac.sign.identity: null` to build unsigned. With a custom signer (a function or a module path in `mac.sign`), list the sources in `mac.allowedCredentials` instead, e.g. `"mac": { "sign": "./sign.js", "allowedCredentials": ["CSC_LINK"] }`. `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and a later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one.
 
 ### Azure Trusted Signing requires `allowedCredentials` {#azure-trusted-signing-allowed-credentials}
 
@@ -775,6 +838,31 @@ To keep publish-only keys apart from other `AWS_*` variables in the same job, po
 ```json
 "awsCredentials": { "source": "env", "env": { "accessKeyId": "RELEASE_S3_KEY_ID", "secretAccessKey": "RELEASE_S3_SECRET" } }
 ```
+
+### Snap Store publishing and remote builds require `snapcraft.allowedCredentials` {#snap-store-credentials}
+
+**How you'll find out:** **Fails** with an `InvalidConfigurationError` that names the credential sources and links here, when publishing to the Snap Store or starting a snap remote build without `snapcraft.allowedCredentials`, with an empty or unknown list, with a credential set whose source it does not list, or with no listed source available. A remote build that lists `snapcraftLogin` fails when `snapcraft whoami` reports no login. Local builds are silent.
+
+`snapcraft upload` (the `snapStore` publisher) and `snapcraft remote-build` authenticate only with the sources `snapcraft.allowedCredentials` lists, like [Azure Trusted Signing's `allowedCredentials`](#azure-trusted-signing-allowed-credentials): `cscLink` (`snapcraft.cscLink`), `SNAP_CSC_LINK`, `SNAPCRAFT_STORE_CREDENTIALS`, and `snapcraftLogin` for the `snapcraft login` session of the build machine. The first listed credential that is set is used, in that order; the login session only when no listed credential is set. See [Snap → Authentication](../snap.md#authentication).
+
+<details>
+<summary>What changed compared with v26</summary>
+
+- electron-builder 26 used `snapcraft.cscLink`, else `SNAP_CSC_LINK`, else `SNAPCRAFT_STORE_CREDENTIALS`, without any configuration, and with none of them set, `snapcraft upload` and a remote build used the `snapcraft login` session of the build machine. Every source has to be listed.
+- A local build passed `snapcraft.cscLink` / `SNAP_CSC_LINK` to snapcraft without any configuration; it passes them only when listed.
+
+</details>
+
+**Action:** list the sources to authenticate with, for example the `SNAP_CSC_LINK` variable of your CI:
+
+```jsonc
+"snapcraft": {
+  "base": "core24",
+  "allowedCredentials": ["SNAP_CSC_LINK"]
+}
+```
+
+List `cscLink` for `snapcraft.cscLink`, `SNAPCRAFT_STORE_CREDENTIALS` for the plain `snapcraft export-login -` output in that variable, or `snapcraftLogin` to keep using a `snapcraft login` session. A later configuration layer (an `extends` child, or the configuration passed to `build()` or with `-c`) replaces the list of an earlier one.
 
 ### Bitbucket Cloud publishing: token without username uses Bearer auth {#bitbucket-cloud-publishing-token-without-username-uses-bearer-auth}
 

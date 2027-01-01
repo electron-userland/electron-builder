@@ -47,11 +47,33 @@ export interface ElectronSignOptions extends Omit<OnlySignOptions, "optionsForFi
    * The signing identity (certificate name or SHA-1 hash). Applies to both app signing and DMG signing.
    * Prefer the environment variables `CSC_LINK` / `CSC_NAME` over hardcoding this value.
    *
-   * - **Not set** (default): electron-builder searches the keychain for a valid certificate.
+   * A named identity (this field or `CSC_NAME`) is looked up only in the sources `allowedCredentials` lists, and requires that list.
+   *
+   * - **Not set** (default): the identity `CSC_NAME` names, else the first valid certificate in the sources `allowedCredentials` lists:
+   *   the keychain of `CSC_LINK` or `CSC_KEYCHAIN`, else the keychain search list. Without `allowedCredentials` and any other signing
+   *   input, signing is skipped with a warning.
    * - **`null`**: skip signing entirely.
    * - **`"-"`**: ad-hoc signing (requires disabling library validation — see `hardenedRuntime`).
    */
   readonly identity?: string | null
+  /**
+   * The sources electron-builder may look up the signing identity in, e.g. `["CSC_LINK"]` for the certificate in `CSC_LINK`:
+   * - `CSC_LINK`: the temporary keychain electron-builder creates from the certificate of `cscLink` / `CSC_LINK` (and `cscInstallerLink` /
+   *   `CSC_INSTALLER_LINK`)
+   * - `CSC_KEYCHAIN`: the keychain the `CSC_KEYCHAIN` environment variable names
+   * - `keychainSearchList`: the keychain search list of the build machine (`security list-keychains`), searched when no listed keychain is set
+   *
+   * Required when the build signs with a keychain identity: when `CSC_LINK`, `CSC_KEYCHAIN` or a named identity (`identity`, `CSC_NAME`,
+   * `pkg.identity`) is set, for a `mas` / `mas-dev` build, and with `forceCodeSigning`, the build fails without it, and a `CSC_LINK` or
+   * `CSC_KEYCHAIN` that is set but not listed fails the build too. Without it and without any of these inputs, the app, the DMG and the
+   * `pkg` installer are built unsigned with a warning. Without a named identity, a Developer ID build never signs with an `Apple Development`
+   * identity. Applies to the app, the MAS and `pkg` installers and the DMG; `mas.sign` and `masDev.sign` replace the list of `mac.sign`, and
+   * a later configuration layer (`extends` child, programmatic or `-c` configuration) replaces the list of an earlier one. A custom signer
+   * (a function or a module path in `sign`) lists its sources in {@link MacConfiguration.allowedCredentials}.
+   *
+   * See [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac).
+   */
+  readonly allowedCredentials?: Array<MacSigningCredentialType> | null
   /**
    * Path to the main app entitlements file. Resolved relative to the build resources directory, then the project directory.
    * Falls back to `build/entitlements.mac.plist` (or `build/entitlements.mas.plist` for MAS targets) if it exists.
@@ -96,6 +118,9 @@ export interface ElectronSignOptions extends Omit<OnlySignOptions, "optionsForFi
    */
   readonly additionalArguments?: Array<string> | null
 }
+
+/** A source of the macOS code signing identity, as `mac.sign.allowedCredentials` lists it. */
+export type MacSigningCredentialType = "CSC_LINK" | "CSC_KEYCHAIN" | "keychainSearchList"
 
 export type MacOsTargetName = "default" | "dmg" | "mas" | "mas-dev" | "pkg" | "7z" | "zip" | "tar.xz" | "tar.lz" | "tar.gz" | "tar.bz2" | "dir"
 
@@ -198,9 +223,11 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
 
   /**
    * Codesigning configuration. The signing certificate is selected via `sign.identity` (or the
-   * `CSC_LINK` / `CSC_NAME` environment variables).
+   * `CSC_NAME` environment variable) in the identity sources `sign.allowedCredentials` lists.
    *
-   * - **Not set** (default): electron-builder auto-discovers a valid certificate in the keychain. If none is found, signing is skipped.
+   * - **Not set** (default): no identity source is listed, so the app is built unsigned with a warning, and `CSC_LINK`, `CSC_KEYCHAIN`,
+   *   `CSC_NAME`, a `mas` build or `forceCodeSigning` fail the build. Set `sign` to an object with `allowedCredentials` (see
+   *   {@link ElectronSignOptions.allowedCredentials}) to sign with a keychain identity.
    * - **`null`**: skip signing entirely.
    * - **`string`**: path or module ID of a file that exports a {@link CustomMacSign} function.
    * - **{@link CustomMacSign}**: inline custom signing function (JS/TS config only).
@@ -210,6 +237,16 @@ export interface MacConfiguration extends PlatformSpecificBuildOptions {
    * @see https://www.electron.build/docs/features/code-signing
    */
   readonly sign?: CustomMacSign | ElectronSignOptions | string | null
+
+  /**
+   * The macOS identity sources for a custom signer (a function or a module path in `sign`), which has no object to hold
+   * {@link ElectronSignOptions.allowedCredentials}: `CSC_LINK`, `CSC_KEYCHAIN`, `keychainSearchList`, with the same meaning and rules.
+   * The identity found there is passed to the custom signer, and the `pkg` installer and the DMG look up theirs there too. Set it
+   * or `sign.allowedCredentials`, not both (the build fails); `mas.allowedCredentials` and `masDev.allowedCredentials` replace it.
+   *
+   * See [Code Signing for macOS](https://www.electron.build/docs/features/code-signing/code-signing-mac#identity-sources).
+   */
+  readonly allowedCredentials?: Array<MacSigningCredentialType> | null
 
   /**
    * Options forwarded to `@electron/universal` when building a universal (multi-arch) app.
@@ -294,8 +331,9 @@ export interface DmgOptions extends TargetSpecificOptions {
   /**
    * The title of the produced DMG, which will be shown when mounted (volume name).
    *
-   * Macro `${productName}`, `${version}` and `${name}` are supported.
-   * @default ${productName} ${version}
+   * Macros `${productName}`, `${name}`, `${version}`, `${shortVersion}` (`mac.bundleShortVersion` or else the version) and
+   * `${arch}` (a suffix such as `-arm64`, empty for the default architecture) are supported. In the default, the product name is written as in file names.
+   * @default ${productName} ${shortVersion}${arch}
    */
   readonly title?: string | null
 
@@ -306,7 +344,8 @@ export interface DmgOptions extends TargetSpecificOptions {
 
   /**
    * The disk image format. `ULFO` (lzfse-compressed image (OS X 10.11+ only)). `ULMO` (lzma-compressed image (macOS 10.15+ only)).
-   * @default UDZO
+   *
+   * Defaults to `UDRO` if `compression` is `store`, `UDBZ` if it is `maximum`, and `UDZO` otherwise.
    */
   format?: "UDRW" | "UDRO" | "UDCO" | "UDZO" | "UDBZ" | "ULFO" | "ULMO"
 
@@ -341,6 +380,8 @@ export interface DmgOptions extends TargetSpecificOptions {
 
   /**
    * Whether to create internet-enabled disk image (when it is downloaded using a browser it will automatically decompress the image, put the application on the desktop, unmount and remove the disk image file).
+   *
+   * Has no effect: macOS 10.15 removed internet-enabled disk images, and building a DMG needs macOS 11 or later.
    * @default false
    */
   readonly internetEnabled?: boolean

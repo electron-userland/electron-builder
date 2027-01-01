@@ -58,7 +58,8 @@ describe("DMG signing (dmg.sign: true) under forceCodeSigning", () => {
       forceCodeSigning,
       platform: Platform.MAC,
       platformOptions: macConfig,
-      codeSigningInfo: { value: Promise.resolve({ keychainFile: null }) },
+      // the identity sources of mac.sign.allowedCredentials have their own tests (macIdentityLookupTest)
+      getSigningSources: () => Promise.resolve({ keychainFile: null, allowedCredentials: ["keychainSearchList"] }),
     }
   }
 
@@ -134,7 +135,8 @@ function makePkgTarget(outDir: string, forceCodeSigning: boolean, { sign, pkg = 
     emitArtifactBuildStarted: vi.fn(() => Promise.resolve()),
     emitArtifactBuildCompleted: vi.fn(() => Promise.resolve()),
     computeSafeArtifactName: () => null,
-    codeSigningInfo: { value: Promise.resolve({ keychainFile }) },
+    // the identity sources of mac.sign.allowedCredentials have their own tests (macIdentityLookupTest)
+    getSigningSources: () => Promise.resolve({ keychainFile, allowedCredentials: ["keychainSearchList"] }),
   }
   packager.helper = new MacTargetHelper(packager)
   const target: any = new PkgTarget(packager, outDir)

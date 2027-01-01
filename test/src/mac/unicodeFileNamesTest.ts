@@ -168,7 +168,8 @@ describe("MacPackager.sign", () => {
   function makeMacPackager(appPath: string): any {
     const packager = Object.create(MacPackager.prototype)
     packager.platform = Platform.MAC
-    packager.platformSpecificBuildOptions = {}
+    // a mas build needs an identity source: the keychain search list
+    packager.platformSpecificBuildOptions = { sign: { allowedCredentials: ["keychainSearchList"] } }
     packager.info = { config: {}, options: {}, getWorkspaceRoot: () => Promise.resolve("/project") }
     packager.appInfo = { type: "module", productFilename: "My" }
     packager.helper = new MacTargetHelper(packager)

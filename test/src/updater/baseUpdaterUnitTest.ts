@@ -10,7 +10,7 @@ import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHel
 import type { DownloadExecutorTask } from "electron-updater/src/AppUpdater"
 import { chmod, mkdir, outputFile, pathExists, readFile, stat } from "fs-extra"
 import { createVerifyUpdateFileMock, expectVerifyUpdateFileFailure, makeLogger } from "../helpers/updaterTestUtil.js"
-import { CancellationError, hashFile } from "builder-util-runtime"
+import { CancellationError, hashFile, type UpdateInfo } from "builder-util-runtime"
 
 const stubApp: AppAdapter = {
   name: "TestApp",
@@ -390,19 +390,20 @@ describe.ifNotWindows("AppImageUpdater doInstall file replacement", () => {
 
 type SetupOptions = {
   cacheDir: string
-  verifyUpdateFile: VerifyUpdateFile
+  verifyUpdateFile?: VerifyUpdateFile
+  updateInfo?: UpdateInfo
   cancellationToken?: CancellationToken
   afterVerification?: (destinationFile: string) => Promise<void>
 }
 
 /**
- * Drives `executeDownload` on an AppImage updater with a caller-supplied verifier.
+ * Drives `executeDownload` on an AppImage updater with an optional custom verifier.
  *
  * `updateDownloaded` resolves with the `update-downloaded` payload if the download is ever announced as ready to
  * install — the public signal, rather than `taskOptions.done`, which `BaseUpdater.executeDownload` replaces with its
  * own closure (so a `done` mock passed in here would never be called on any path).
  */
-function setupAppImageDownload({ cacheDir, verifyUpdateFile, cancellationToken = new CancellationToken(), afterVerification }: SetupOptions) {
+function setupAppImageDownload({ cacheDir, verifyUpdateFile, updateInfo, cancellationToken = new CancellationToken(), afterVerification }: SetupOptions) {
   const helper = new DownloadedUpdateHelper(cacheDir, makeLogger())
   const updater = new AppImageUpdater(null, stubApp)
   updater.logger = null
@@ -421,7 +422,7 @@ function setupAppImageDownload({ cacheDir, verifyUpdateFile, cancellationToken =
     },
     downloadUpdateOptions: {
       updateInfoAndProvider: {
-        info: { version: "2.0.0", files: [], path: "", sha512: "", releaseDate: "" },
+        info: updateInfo ?? { version: "2.0.0", files: [], path: "", sha512: "", releaseDate: "" },
         // @ts-expect-error the provider only supplies the feed origin for the download headers: the download is on it, so a stub is enough
         provider: { feedBaseUrl: new URL("https://example.com/") },
       },
@@ -439,6 +440,22 @@ function setupAppImageDownload({ cacheDir, verifyUpdateFile, cancellationToken =
 }
 
 describe("BaseUpdater verifyUpdateFile integration", () => {
+  it.for(["default", "custom"])("accepts non-cloneable provider metadata with the %s verifier", async (verifier, context) => {
+    const updateInfo = { version: "2.0.0", files: [], releaseDate: "", getReleaseUrl: () => "https://example.com/releases/2.0.0" }
+    const { mock, observations } = createVerifyUpdateFileMock(() => ({ response: "success" }))
+    const { downloadPromise, updateDownloaded } = setupAppImageDownload({
+      cacheDir: await context.tmpDir.createTempDir(),
+      updateInfo,
+      verifyUpdateFile: verifier === "custom" ? mock : undefined,
+    })
+
+    await downloadPromise
+    expect(updateDownloaded).toHaveBeenCalledTimes(1)
+    if (verifier === "custom") {
+      expect(observations[0].updateInfo).toBe(updateInfo)
+    }
+  })
+
   it("removes the temp download and aborts before restoring original filename when verifyUpdateFile fails", async context => {
     const { mock, observations } = createVerifyUpdateFileMock(() => ({ response: "failure", message: "custom verification failed" }))
     const { updateDownloaded, downloadPromise } = setupAppImageDownload({ cacheDir: await context.tmpDir.createTempDir(), verifyUpdateFile: mock })
@@ -452,6 +469,7 @@ describe("BaseUpdater verifyUpdateFile integration", () => {
     })
 
     expect(observation.originalUpdateFileName).toBe("TestApp-2.0.0.AppImage")
+    expect(observation.updateInfo.version).toBe("2.0.0")
     expect(observation.packageFilePath).toBeUndefined()
     expect(updateDownloaded).not.toHaveBeenCalled()
   })

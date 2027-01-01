@@ -15,6 +15,8 @@ For standard consumer app distribution, [DMG](dmg.md) is the conventional choice
 
 Signing a PKG file requires a **Developer ID Installer** certificate — this is a different certificate from the **Developer ID Application** certificate used to sign the app bundle inside the PKG.
 
+Name it in `pkg.identity` without the `Developer ID Installer:` prefix: electron-builder picks the installer certificate of that name, and a name with the prefix fails the build.
+
 ```yaml
 pkg:
   identity: "My Company (TEAM1234AB)"
@@ -27,7 +29,7 @@ You can have both `Developer ID Application` and `Developer ID Installer` certif
 :::
 
 :::note[v27: pkg.identity is not inherited]
-As of v27 the `.pkg` installer identity resolves from `pkg.identity` (or `CSC_INSTALLER_LINK`) **only** — it no longer falls back to the app/mac-level signing identity (the old `mac.identity` fallback is gone, since that field moved to `mac.sign.identity`). If your `.pkg` relied on inheriting the mac-level identity, set `pkg.identity` explicitly.
+The `pkg` target signs the installer with `pkg.identity`, else with the identity `CSC_NAME` names, else with the first installer identity in the [identity sources](./features/code-signing/code-signing-mac.md#identity-sources) `mac.sign.allowedCredentials` lists (with `CSC_LINK` listed and set, the keychain it creates from `CSC_LINK` and `CSC_INSTALLER_LINK`; the keychain search list only with `keychainSearchList` listed). It does not use the mac-level signing identity (`mac.sign.identity`, see [v27 Build Changes → `.pkg` installer identity](./migration/v27-build-changes.md#pkg-installer-identity)). To sign the `.pkg` with an identity that the configuration names only at the mac level, set it in `pkg.identity` too.
 :::
 
 ## Installation Location
@@ -96,7 +98,7 @@ pkg:
 For anything these options do not cover (for example, the installer window's `<title>`), the `pkgDistributionCreated` [hook](/docs/features/hooks#pkgdistributioncreated) receives the path to the generated `distribution.xml` before `productbuild` uses it:
 
 ```js
-// electron-builder.config.js
+// electron-builder.config.js, used with --config electron-builder.config.js
 pkgDistributionCreated: async (distributionPath) => {
   const fs = require("fs")
   const xml = fs.readFileSync(distributionPath, "utf8")
@@ -166,7 +168,7 @@ After a test install you can read back what was registered with `pkgutil --pkgs`
 
 Apple's [packaging guide](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution) says an installer package needs to be signed, with a **Developer ID Installer** identity when you distribute it yourself, and of installer packages the notary service only accepts [signed flat installer packages](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Apple also recommends stapling the ticket to the package so that Gatekeeper can find it without a network connection.
 
-electron-builder signs the package when it finds a Developer ID Installer identity (see [Certificate Requirements](#certificate-requirements)), and after `productbuild` it submits the package for [notarization](features/code-signing/notarization.md) and staples the ticket when notarization credentials are set.
+electron-builder signs the package when it finds a Developer ID Installer identity in the sources `mac.sign.allowedCredentials` lists (see [Certificate Requirements](#certificate-requirements)), and after `productbuild` it submits the package for [notarization](features/code-signing/notarization.md) and staples the ticket when notarization credentials are set.
 
 :::warning[An unsigned package is not a build error by default]
 When no Developer ID Installer identity is found, the `.pkg` is built unsigned, without a message about the missing identity. Without notarization credentials the build still succeeds. With them, electron-builder still submits the unsigned package, Apple does not accept it, and the build fails with a `notarytool` error rather than one from electron-builder about the installer identity: check `CSC_INSTALLER_LINK` or `pkg.identity`. Set [`forceCodeSigning: true`](features/code-signing/code-signing.md#the-forcecodesigning-option) for the builds you hand to an MDM: the build then fails when the identity or the notarization credentials are missing, checks the package with `pkgutil --check-signature`, and checks the stapled ticket with `stapler validate`.

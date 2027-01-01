@@ -343,10 +343,10 @@ export class FileMatcher {
   }
 
   normalizePattern(pattern: string) {
-    if (pattern.startsWith("./")) {
-      pattern = pattern.substring("./".length)
-    }
-    return path.posix.normalize(this.macroExpander(pattern.replace(/\\/g, "/")))
+    const expanded = this.macroExpander(pattern.replace(/\\/g, "/"))
+    // the "!" of a negated pattern is not a part of its path: normalize would take the "!." of "!./foo" for a directory name
+    const negation = expanded.startsWith("!") ? "!" : ""
+    return negation + path.posix.normalize(expanded.substring(negation.length))
   }
 
   addPattern(pattern: string) {

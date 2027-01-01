@@ -45,7 +45,7 @@ Use `WIN_CSC_LINK` / `WIN_CSC_KEY_PASSWORD` to supply a separate Windows certifi
 :::
 
 :::note[More signing variables]
-The macOS keychain/identity variables (`CSC_NAME`, `CSC_IDENTITY_AUTO_DISCOVERY`, `CSC_KEYCHAIN`) and Azure Trusted Signing variables (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) are documented in the code-signing guides: [Code Signing](./features/code-signing/code-signing.md), [macOS](./features/code-signing/code-signing-mac.md), and [Windows](./features/code-signing/code-signing-win.md). In v27, `WIN_CSC_LINK` fallback applies only to `signtool` mode; `hsm`, `pkcs11`, and `azure` are configured through [`win.sign`](./migration/v27-config-changes.md#windows-signing-winsign).
+The macOS keychain/identity variables (`CSC_NAME`, `CSC_KEYCHAIN`, used with the [identity sources](./features/code-signing/code-signing-mac.md#identity-sources) `mac.sign.allowedCredentials` lists) and Azure Trusted Signing variables (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`) are documented in the code-signing guides: [Code Signing](./features/code-signing/code-signing.md), [macOS](./features/code-signing/code-signing-mac.md), and [Windows](./features/code-signing/code-signing-win.md). In v27, `WIN_CSC_LINK` fallback applies only to `signtool` mode; `hsm`, `pkcs11`, and `azure` are configured through [`win.sign`](./migration/v27-config-changes.md#windows-signing-winsign).
 :::
 
 ## Notarization (macOS)
@@ -145,10 +145,10 @@ Since v27, `AWS_PROFILE`, `AWS_SDK_LOAD_CONFIG`, `AWS_CONFIG_FILE` and `AWS_SHAR
 
 | Variable | Description |
 |---|---|
-| `SNAP_CSC_LINK` | Base64-encoded Snap Store credentials or a file path (the CI-friendly equivalent of `snapcraft.cscLink`). Used for Snap Store publishing and Launchpad remote builds. |
-| `SNAPCRAFT_STORE_CREDENTIALS` | Plain-text macaroon, read directly by `snapcraft`. |
+| `SNAP_CSC_LINK` | Base64-encoded Snap Store credentials or a file path (the CI-friendly equivalent of `snapcraft.cscLink`). Used for Snap Store publishing and Launchpad remote builds when `snapcraft.allowedCredentials` lists `SNAP_CSC_LINK`. |
+| `SNAPCRAFT_STORE_CREDENTIALS` | Plain-text macaroon, passed to `snapcraft` as is when `snapcraft.allowedCredentials` lists `SNAPCRAFT_STORE_CREDENTIALS` and neither a listed `snapcraft.cscLink` nor a listed `SNAP_CSC_LINK` is set. |
 
-See [Snap → Authentication](./snap.md#authentication) for the credential resolution order.
+Snap Store publishing and Launchpad remote builds use only the credential sources `snapcraft.allowedCredentials` lists (`cscLink`, `SNAP_CSC_LINK`, `SNAPCRAFT_STORE_CREDENTIALS`, `snapcraftLogin` for the `snapcraft login` session), and fail with an `InvalidConfigurationError` without that list, or when one of these variables is set but not listed. See [Snap → Authentication](./snap.md#authentication).
 
 ---
 
@@ -158,7 +158,7 @@ The programs electron-builder starts itself get the build's environment without 
 
 - signtool, osslsigncode and makensis get every variable except the publish credentials listed under [Publishing](#publishing).
 - Azure Trusted Signing also gets the `AZURE_*` variables.
-- `snapcraft` gets the Snap Store credentials of `snapcraft.cscLink` / `SNAP_CSC_LINK` as `SNAPCRAFT_STORE_CREDENTIALS`; without them, a remote build gets `SNAPCRAFT_STORE_CREDENTIALS` from the environment. `snapcraft upload` also gets `SNAPCRAFT_STORE_CREDENTIALS` and `SNAPCRAFT_STORE_AUTH` from the environment.
+- `snapcraft` gets the Snap Store credentials of the first listed source of `snapcraft.allowedCredentials` that is set (`snapcraft.cscLink`, `SNAP_CSC_LINK`, `SNAPCRAFT_STORE_CREDENTIALS`) as `SNAPCRAFT_STORE_CREDENTIALS`, and none with the `snapcraft login` session. `snapcraft upload` also gets `SNAPCRAFT_STORE_AUTH` from the environment.
 - A Yarn Berry dependency install also gets the variables that `npmAuthToken` / `npmAuthIdent` in `.yarnrc.yml` reference.
 - `dmgbuild`, and `flatpak-builder` for a manifest with `modules`, get the whole environment.
 
@@ -185,6 +185,17 @@ The GitHub repository is auto-detected from `TRAVIS_REPO_SLUG`, `APPVEYOR_REPO_N
 :::warning[CI_BUILD_TAG removed in v27]
 `CI_BUILD_TAG` was **removed** — use `CI_COMMIT_TAG` instead. See [the breaking-change note](./migration/v27-build-changes.md#ci_build_tag-environment-variable).
 :::
+
+### Pull-request builds {#pull-request-builds}
+
+A build is a pull-request build when `GITHUB_BASE_REF`, `TRAVIS_PULL_REQUEST`, `CIRCLE_PULL_REQUEST`, `BITRISE_PULL_REQUEST` or `APPVEYOR_PULL_REQUEST_NUMBER` is set to a non-empty value other than `false`. electron-builder does not publish it, and does not sign or notarize its macOS app, unless:
+
+| Variable | Description |
+|---|---|
+| `PUBLISH_FOR_PULL_REQUEST` | `true` publishes a pull-request build; the build then gets your publish credentials. |
+| `CSC_FOR_PULL_REQUEST` | `true` signs and notarizes the macOS app of a pull-request build; the build then gets your signing credentials. Any other value, an empty one included, leaves it unsigned. Windows signing does not depend on it. See [the breaking-change note](./migration/v27-build-changes.md#csc-for-pull-request-true). |
+
+Set them only if untrusted forks cannot open pull requests against the repository.
 
 ---
 
@@ -218,7 +229,7 @@ DEBUG=electron-builder electron-builder --linux snap
 
 Namespaced channels are also available — e.g. `DEBUG=electron-builder:7z` for archive operations, or `DEBUG=electron-builder*` for everything.
 
-The flatpak target no longer has a namespace of its own: `DEBUG=@malept/flatpak-bundler`, which v26 needed to show the output of `flatpak` and `flatpak-builder`, has no effect in v27. `DEBUG=electron-builder` logs every command the target runs, and a failed command prints its output without any `DEBUG` setting.
+The flatpak target has no namespace of its own: `DEBUG=electron-builder` logs every command the target runs, and a failed command prints its output without any `DEBUG` setting. `DEBUG=@malept/flatpak-bundler` has no effect (see the [v27 migration notes](./migration/v27-build-changes.md#flatpak-tooling-requirements)).
 
 ---
 

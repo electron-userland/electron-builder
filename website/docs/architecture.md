@@ -126,7 +126,7 @@ lipo -info "dist/mac-universal/MyApp.app/Contents/Frameworks/Electron Framework.
 | Universal (`universal`) | Single download for all users | ~2x file size |
 | Separate (`x64` + `arm64`) | Smaller download per user | Two separate release artifacts |
 
-Most consumer apps ship universal binaries for the best user experience. If binary size is critical, ship separate architectures.
+Most consumer apps ship universal binaries for the best user experience. If binary size is critical, ship separate architectures. For auto-update, build them in one run (see [Several architectures](./features/auto-update.md#several-architectures)).
 
 ## Windows ARM64
 
@@ -221,6 +221,8 @@ In practice, electron-builder handles this automatically during the build proces
 electron-builder filters `node_modules` by each package's `package.json` `cpu` / `os` fields against the **target** arch and platform on every build except a macOS `universal` build. A dependency that declares an incompatible `cpu`/`os` for the target is left out of the packaged app. This is usually what you want; if you *intentionally* bundle a cross-arch/cross-os optional binary, include it explicitly via `extraResources` / `files`.
 :::
 
+For packages that keep their binaries in one optional package per platform, such as `sharp`, see [Packages with Per-Platform Binaries](package-managers.md#per-platform-binaries).
+
 ### Universal Binary with Native Modules
 
 Building a universal macOS binary with native modules requires that each native module has both x64 and arm64 variants. If a module only has one architecture, you'll need to use `singleArchFiles` to keep it arch-specific:
@@ -236,7 +238,7 @@ Or if you can compile the module for both architectures, the universal build wil
 
 ## Architecture in GitHub Actions
 
-Build multiple architectures in parallel using a matrix:
+Build multiple platforms in parallel using a matrix. Keep the architectures of one platform in one job: separate jobs overwrite each other's [update metadata](./features/auto-update.md#several-architectures).
 
 ```yaml
 jobs:
@@ -256,12 +258,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
       - run: npm ci
       - run: npx electron-builder ${{ matrix.args }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 ```
 
 ## Related Pages

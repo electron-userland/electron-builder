@@ -236,23 +236,43 @@ export function doMergeConfigs(inputConfigs: Configuration[]): Configuration {
   return result
 }
 
+// The objects with an `allowedCredentials` list: Azure Trusted Signing, macOS signing and the Snap Store credentials
+const ALLOWED_CREDENTIALS_OWNERS: ReadonlyArray<readonly [string] | readonly [string, string]> = [
+  ["win", "sign"],
+  ["mac", "sign"],
+  ["mas", "sign"],
+  ["masDev", "sign"],
+  ["mac"],
+  ["mas"],
+  ["masDev"],
+  ["snapcraft"],
+]
+
 /**
- * Sets `win.sign.allowedCredentials` of `merged` (the `deepAssign` of `layers`) to the value of the last layer that sets it. `deepAssign`
- * merges two arrays, but a later configuration (`extends` child, or the configuration passed to `build()` / `-c`) must be able to narrow
- * the credential types a parent allows. `win.sign` is replaced by a copy, since `deepAssign` may have left it shared with one of `layers`.
+ * Sets the `allowedCredentials` of `win.sign`, `mac.sign`, `mas.sign`, `masDev.sign`, `mac`, `mas`, `masDev` and `snapcraft` of `merged` (the `deepAssign` of `layers`) to
+ * the value of the last layer that sets it. `deepAssign` merges two arrays, but a later configuration (`extends` child, or the configuration passed
+ * to `build()` / `-c`) must be able to narrow the credential sources a parent allows. The owning object is replaced by a copy, since `deepAssign`
+ * may have left it shared with one of `layers`.
  */
 function replaceMergedAllowedCredentials(merged: Configuration, layers: ReadonlyArray<Configuration | Nullish>): void {
-  const win: Record<string, any> | Nullish = merged.win
-  if (win == null || !isPlainObject(win.sign)) {
-    return
-  }
-  for (let i = layers.length - 1; i >= 0; i--) {
-    const sign: unknown = layers[i]?.win?.sign
-    if (isPlainObject(sign) && sign.allowedCredentials !== undefined) {
-      if (win.sign.allowedCredentials !== sign.allowedCredentials) {
-        win.sign = { ...win.sign, allowedCredentials: sign.allowedCredentials }
+  const root: unknown = merged
+  for (const ownerPath of ALLOWED_CREDENTIALS_OWNERS) {
+    const parent: unknown = ownerPath.length === 1 || !isPlainObject(root) ? root : root[ownerPath[0]]
+    const key = ownerPath[ownerPath.length - 1]
+    if (!isPlainObject(parent) || !isPlainObject(parent[key])) {
+      continue
+    }
+    for (let i = layers.length - 1; i >= 0; i--) {
+      let owner: unknown = layers[i]
+      for (const name of ownerPath) {
+        owner = isPlainObject(owner) ? owner[name] : undefined
       }
-      return
+      if (isPlainObject(owner) && owner.allowedCredentials !== undefined) {
+        if (parent[key].allowedCredentials !== owner.allowedCredentials) {
+          parent[key] = { ...parent[key], allowedCredentials: owner.allowedCredentials }
+        }
+        break
+      }
     }
   }
 }

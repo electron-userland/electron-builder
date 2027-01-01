@@ -4,7 +4,7 @@ import { mkdir, outputFile, outputJson, pathExists, readJson } from "fs-extra"
 import { Lazy } from "lazy-val"
 import * as path from "path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
-import { AppImageUpdater, BaseUpdater, DebUpdater, NsisUpdater } from "electron-updater"
+import { AppImageUpdater, BaseUpdater, DebUpdater, NsisUpdater, type VerifyUpdateFile } from "electron-updater"
 import type { AppAdapter } from "electron-updater/src/AppAdapter"
 import { DownloadedUpdateHelper } from "electron-updater/src/DownloadedUpdateHelper"
 import type { DownloadExecutorResult, ResolvedUpdateFileInfo } from "electron-updater/src/types"
@@ -508,7 +508,8 @@ describe("install on next launch", { concurrent: false }, () => {
 
     test("does not install when verifyUpdateFile rejects the pending installer", async () => {
       const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
-      const { updater, doInstall } = createUpdater(seeded.updateInfo)
+      const latestInfo = { ...seeded.updateInfo, releaseNotes: "Revised after download" }
+      const { updater, doInstall } = createUpdater(latestInfo)
       helper.markInstallOnNextLaunchSync(log)
       const verifyUpdateFile = vi.fn(async () => ({ response: "failure" as const, message: "pending installer rejected" }))
       updater.verifyUpdateFile = verifyUpdateFile
@@ -521,6 +522,7 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(verifyUpdateFile).toHaveBeenCalledWith({
         updateFilePath: seeded.installerPath,
         originalUpdateFileName: path.basename(seeded.installerPath),
+        updateInfo: latestInfo,
       })
       expect(errors.some(it => it.message.includes("pending installer rejected"))).toBe(true)
       expect((errors.find(it => it.message.includes("pending installer rejected")) as any)?.code).toBe("ERR_UPDATER_INVALID_UPDATE_FILE")
@@ -540,15 +542,17 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(errors.some(it => it.message.includes("unknown error"))).toBe(true)
     })
 
-    test("installs when verifyUpdateFile accepts the pending installer", async () => {
+    test("installs when verifyUpdateFile accepts the pending installer with non-cloneable provider metadata", async () => {
       const seeded = await seedDownloadedUpdate(helper, { version: "1.0.1" })
-      const { updater, doInstall } = createUpdater(seeded.updateInfo)
+      const latestInfo = { ...seeded.updateInfo, getReleaseUrl: () => "https://example.com/releases/1.0.1" }
+      const { updater, doInstall } = createUpdater(latestInfo)
       helper.markInstallOnNextLaunchSync(log)
-      const verifyUpdateFile = vi.fn(async () => ({ response: "success" as const }))
+      const verifyUpdateFile = vi.fn<VerifyUpdateFile>(async () => ({ response: "success" as const }))
       updater.verifyUpdateFile = verifyUpdateFile
 
       await expect(updater.installPendingUpdateIfAvailable()).resolves.toBe(true)
       expect(verifyUpdateFile).toHaveBeenCalledTimes(1)
+      expect(verifyUpdateFile.mock.calls[0][0].updateInfo).toBe(latestInfo)
       expect(doInstall).toHaveBeenCalledTimes(1)
     })
 
@@ -814,6 +818,7 @@ describe("install on next launch", { concurrent: false }, () => {
       expect(verifyUpdateFile).toHaveBeenCalledWith({
         updateFilePath: seeded.installerPath,
         originalUpdateFileName: path.basename(seeded.installerPath),
+        updateInfo: seeded.updateInfo,
         packageFilePath: seeded.packagePath,
       })
       expect(spawnLog).toHaveBeenCalledTimes(1)

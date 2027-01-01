@@ -167,6 +167,8 @@ test("file url generic aborts when verifyUpdateFile rejects the downloaded temp 
       expectedErrorMessageSubstring: "custom verification failed",
     })
     expect(observation.originalUpdateFileName).toBe(installerName(UPDATE_VERSION))
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
+    expect(observation.updateInfo.version).toBe(UPDATE_VERSION)
     expect(actualEvents).toEqual(["checking-for-update", "update-available", "error"])
   } finally {
     await close()
@@ -203,6 +205,7 @@ test("web installer passes packageFilePath to verifyUpdateFile", config, async (
     })
 
     expect(observation.originalUpdateFileName).toBe(installerName(UPDATE_VERSION))
+    expect(observation.updateInfo).toEqual(updateCheckResult?.updateInfo)
     expect(path.basename(observation.packageFilePath!)).toBe(`package-${UPDATE_VERSION}.7z`)
     expect(packageFileExistedDuringVerification).toBe(true)
     await assertThat(expect, observation.packageFilePath!).doesNotExist()
@@ -240,6 +243,7 @@ test("verifyUpdateFile also gates a cached update reused after an app relaunch",
     })
 
     expect(rejecting.mock).toHaveBeenCalledTimes(1)
+    expect(rejecting.observations[0].updateInfo.version).toBe(UPDATE_VERSION)
     expect(rejecting.observations[0].updateFilePath).toBe(firstDownload!.updateFile)
     await assertThat(expect, firstDownload!.updateFile).doesNotExist()
   } finally {
@@ -376,6 +380,7 @@ test("verifyUpdateFile also gates an update reused from the cache in the same se
 
     expect(rejecting.mock).toHaveBeenCalledTimes(1)
     const [observation] = rejecting.observations
+    expect(observation.updateInfo.version).toBe(UPDATE_VERSION)
     // the cached file is re-verified at its real name — there is no temporary name to quarantine it under
     expect(observation.updateFilePath).toBe(firstDownload!.updateFile)
     expect(observation.updateFileExisted).toBe(true)
