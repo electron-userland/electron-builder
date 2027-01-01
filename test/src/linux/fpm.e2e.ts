@@ -11,6 +11,15 @@ describe("fpm default depends", () => {
     expect(defaults).not.toContain("http-parser")
   })
 
+  test("deb and rpm depend on ALSA", ({ expect }) => {
+    // https://github.com/electron-userland/electron-builder/issues/10861
+    // Electron links libasound.so.2, so without ALSA the package installs but the app does not start.
+    // Debian 13 / Ubuntu 24.04+ ship it as libasound2t64; openSUSE names the rpm libasound2.
+    const fpmTarget: any = Object.create(FpmTarget.prototype)
+    expect(fpmTarget["getDefaultDepends"]("deb")).toContain("libasound2t64 | libasound2")
+    expect(fpmTarget["getDefaultDepends"]("rpm")).toContain("(alsa-lib or libasound2)")
+  })
+
   test(`"default" in depends expands in place to the target's default list`, ({ expect }) => {
     const fpmTarget: any = Object.create(FpmTarget.prototype)
     for (const target of ["deb", "rpm", "pacman"]) {
