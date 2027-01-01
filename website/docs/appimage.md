@@ -72,12 +72,17 @@ Extract the AppImage (see above) and copy the relevant files:
 cp squashfs-root/myapp.desktop ~/.local/share/applications/
 cp squashfs-root/myapp.png ~/.local/share/icons/hicolor/256x256/apps/
 
-# Update the Exec= line in the .desktop file to point to the AppImage
-sed -i "s|Exec=.*|Exec=/path/to/MyApp-1.0.0-x86_64.AppImage|" \
+# Point the Exec= line to the AppImage; the %U after it passes links and files to the app
+sed -i "s|^Exec=AppRun|Exec=/path/to/MyApp-1.0.0-x86_64.AppImage|" \
   ~/.local/share/applications/myapp.desktop
 
 # Refresh the desktop database
 update-desktop-database ~/.local/share/applications/
+
+# If fileAssociations sets a mimeType: install the file types
+mkdir -p ~/.local/share/mime/packages
+cp squashfs-root/usr/share/mime/packages/myapp.xml ~/.local/share/mime/packages/
+update-mime-database ~/.local/share/mime
 ```
 
 ## Desktop Entry Customization
@@ -111,6 +116,8 @@ linux:
     - application/x-myapp-document
 ```
 
+For links and your own file types, see [Deep Links and File Associations](features/deep-links.md).
+
 ## Auto-Update Support
 
 AppImages support differential (delta) updates via the `electron-updater` package. electron-builder embeds a blockmap directly into the AppImage binary at build time — no separate file needs to be published alongside it. electron-updater reads the embedded blockmap to determine which blocks have changed and downloads only those blocks. Configure a publish provider and electron-updater will handle updates:
@@ -138,7 +145,7 @@ The AppImage build tools are configured via the top-level [`toolsets.appimage`](
 
 | `toolsets.appimage` | Runtime | Notes |
 |---|---|---|
-| unset / `"latest"` → `1.1.0` | Static runtime (no host FUSE needed) | **Default in v27** |
+| unset / `"latest"` | Static runtime (no host FUSE needed) | **Default** |
 | `"0.0.0"` | Legacy FUSE2 | Opt-in only — requires `libfuse.so.2` on the host |
 
 ### Default — static runtime
@@ -194,7 +201,13 @@ appImage:
   license: build/EULA.txt
 ```
 
-The license dialog is shown on first launch using `zenity`, `kdialog`, or `Xdialog` (whichever is available). Acceptance is recorded in `$XDG_CONFIG_HOME/<ProductFilename>/eulaAccepted`.
+Without the option, a `license` or `eula` file (`.txt` or `.html`) in the build resources directory is used.
+
+On first launch, the first of `zenity`, `Xdialog` and `kdialog` found in `/usr/bin` shows the license, and the app does not start if the user declines. Acceptance is recorded in `$XDG_CONFIG_HOME/<ProductFilename>/eulaAccepted` (`~/.config` by default).
+
+:::warning[The license is not always shown]
+Without any of these tools, the app starts and records the license as accepted, without showing it. With the `APPIMAGE_SILENT_INSTALL` environment variable set, the check is skipped and nothing is recorded. If you need proof of acceptance, show the license in the app.
+:::
 
 ## Build Requirements
 

@@ -183,6 +183,18 @@ describe("FileMatcher – constructor", () => {
     expect(m.patterns).toEqual(["src/index.js"])
   })
 
+  test("a negated pattern is normalized in the same way as a positive one", ({ expect }) => {
+    const m = new FileMatcher("/app", "/out", noMacro, ["!./src/index.js", "!.\\src\\index.js", "!src/../lib/**"])
+    expect(m.patterns).toEqual(["!src/index.js", "!src/index.js", "!lib/**"])
+  })
+
+  test("a negated pattern with a leading ./ excludes files", ({ expect }) => {
+    const filter = new FileMatcher("/app", "/out", noMacro, ["**/*", "!./secrets/**", "!./config.json"]).createFilter()
+    expect(filter("/app/secrets/key.pem", fileStat())).toBe(false)
+    expect(filter("/app/config.json", fileStat())).toBe(false)
+    expect(filter("/app/src/config.json", fileStat())).toBe(true)
+  })
+
   test("normalizePattern expands macros inside patterns", ({ expect }) => {
     const expand = (s: string) => s.replace("${env.NAME}", "foo")
     const m = new FileMatcher("/app", "/out", expand, ["dist/${env.NAME}/**"])

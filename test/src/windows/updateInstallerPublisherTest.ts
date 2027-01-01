@@ -14,6 +14,7 @@ import { readFile, writeFile } from "fs/promises"
 import * as path from "path"
 import type { TmpDir } from "temp-file"
 import { afterAll, vi } from "vitest"
+import { withWindowsMachineRootLock } from "../helpers/crossProcessLock"
 import { cleanupWindowsSignedFixture, createSignedExecutable, getWindowsSignedFixture } from "../helpers/windowsSignedFixture"
 
 // Build-time check that the installer electron-updater verifies at update time is signed by a certificate matching
@@ -335,7 +336,7 @@ describe.ifWindows("update installer publisher check (e2e, real signature)", () 
       return
     }
     const exe = await createSignedExecutable(fixture, await context.tmpDir.createTempDir({ prefix: "signed" }))
-    const viaPowerShell = await readAuthenticodeSignerWithPowerShell(exe)
+    const viaPowerShell = await withWindowsMachineRootLock(() => readAuthenticodeSignerWithPowerShell(exe))
     context.expect(viaPowerShell).toMatchObject({ type: "signed", subject: fixture.subject })
     // the pure-JS reader used on Linux/macOS must produce the exact format electron-updater sees on Windows
     context.expect(await readEmbeddedAuthenticodeSigner(exe)).toEqual({ type: "signed", subject: fixture.subject, status: null })
@@ -348,7 +349,10 @@ describe.ifWindows("update installer publisher check (e2e, real signature)", () 
       return
     }
     const exe = await createSignedExecutable(fixture, await context.tmpDir.createTempDir({ prefix: "signed" }))
-    const check = async (publisherName: string) => verifyUpdateInstallerPublisher(stubPackager(), exe, "signed:custom", [await createAppOutDir(context.tmpDir, publisherName)])
+    const check = async (publisherName: string) => {
+      const appOutDir = await createAppOutDir(context.tmpDir, publisherName)
+      return withWindowsMachineRootLock(() => verifyUpdateInstallerPublisher(stubPackager(), exe, "signed:custom", [appOutDir]))
+    }
     await context.expect(check(fixture.subject)).resolves.toBeUndefined()
     await context.expect(check("CN=Somebody Else, O=Elsewhere")).rejects.toThrow(InvalidConfigurationError)
   })

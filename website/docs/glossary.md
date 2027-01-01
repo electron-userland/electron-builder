@@ -89,7 +89,7 @@ Quick reference for terms used throughout the electron-builder documentation.
 ## I
 
 **IDP (Installer Data Package / P5P)**
-: Solaris IPS (Image Packaging System) package format. electron-builder's `p5p` target produces packages for Solaris and illumos-based distributions.
+: Solaris IPS (Image Packaging System) package format. electron-builder's `p5p` target [wraps the Linux app](linux.md#solaris-package-p5p) in this format.
 
 ---
 
@@ -110,7 +110,7 @@ Quick reference for terms used throughout the electron-builder documentation.
 ## N
 
 **Notarization**
-: Apple's service that scans your app for malware and issues a cryptographic ticket confirming the scan. Required for distributing apps outside the Mac App Store on macOS 10.15+. electron-builder notarizes automatically when notarization credentials are set (`mac.notarize: true` makes them required). See [Notarization](notarization.md).
+: Apple's service that scans your app for malware and issues a cryptographic ticket confirming the scan. Required for distributing apps outside the Mac App Store on macOS 10.15+. electron-builder notarizes automatically when notarization credentials are set (`mac.notarize: true` makes them required). See [Notarization](features/code-signing/notarization.md).
 
 **NSIS (Nullsoft Scriptable Install System)**
 : The Windows installer framework used by electron-builder's `nsis` and `nsis-web` targets. Produces highly customizable `.exe` installers. The default Windows target. See [NSIS](nsis.md).

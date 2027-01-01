@@ -47,9 +47,8 @@ export type ExecutableLocation = string | string[]
  */
 export type ExecutablesConfig = { readonly [K in ExecutableName]?: ExecutableLocation | null }
 
-// Host programs are started by absolute path, never by a bare name: a bare name is resolved through PATH (on Windows also the
-// current directory), where package managers prepend directories such as node_modules/.bin that a dependency can write to.
-// Each program comes from its `toolsets.executables` entry when it is set, otherwise from the default install locations below.
+// Host programs are started by absolute path, never by a bare name. Each program comes from its `toolsets.executables` entry when it
+// is set, otherwise from the default install locations below.
 
 type DefaultLocations = Partial<Record<NodeJS.Platform, () => ReadonlyArray<string>>>
 
@@ -318,6 +317,10 @@ function findIn(name: ExecutableName, paths: ReadonlyArray<string>, platform: No
   return found
 }
 
+// the documentation of `toolsets.executables` and the migration section, linked at the end of the errors about a program that is not found
+const EXECUTABLES_DOCS_URL = "https://www.electron.build/docs/toolsets#executables"
+const HOST_PROGRAMS_MIGRATION_URL = "https://www.electron.build/docs/migration/v27-build-changes#host-programs-absolute-paths"
+
 function notFoundError(name: ExecutableName, { isConfigured, paths, unavailable }: Candidates, platform: NodeJS.Platform): InvalidConfigurationError {
   const rule = `electron-builder starts ${name} only from an absolute path, never from PATH`
   const tried = paths.map(it => `"${it}"`).join(", ")
@@ -329,7 +332,9 @@ function notFoundError(name: ExecutableName, { isConfigured, paths, unavailable 
   } else {
     found = `${name} is not installed at its default install locations (tried ${tried})`
   }
-  return new InvalidConfigurationError(`${found}. ${rule}: set the file:// URI of its location, for example ${exampleEntry(name, platform)}`)
+  return new InvalidConfigurationError(
+    `${found}. ${rule}: set the file:// URI of its location, for example ${exampleEntry(name, platform)}. See ${EXECUTABLES_DOCS_URL} and ${HOST_PROGRAMS_MIGRATION_URL}`
+  )
 }
 
 /**
@@ -373,7 +378,8 @@ type XcodeToolName = "notarytool" | "stapler"
 async function findWithXcrun(name: XcodeToolName): Promise<string> {
   const notFound = (reason: string) =>
     new InvalidConfigurationError(
-      `${XCRUN} --find ${name} ${reason}. electron-builder starts ${name} only from an absolute path, never from PATH: install Xcode or its command line tools, or set the file:// URI of its location, for example ${exampleEntry(name, "darwin")}`
+      `${XCRUN} --find ${name} ${reason}. electron-builder starts ${name} only from an absolute path, never from PATH: install Xcode or its command line tools, or set the file:// URI of its location, for example ${exampleEntry(name, "darwin")}. ` +
+        `See ${EXECUTABLES_DOCS_URL} and ${HOST_PROGRAMS_MIGRATION_URL}`
     )
   let found: string
   try {
@@ -449,7 +455,7 @@ export class Executables {
 
   /**
    * notarytool: its `toolsets.executables` entry when it is set, otherwise the notarytool of the selected Xcode, which
-   * `/usr/bin/xcrun --find notarytool` locates, so that notarytool never runs through an `xcrun` looked up on PATH.
+   * `/usr/bin/xcrun --find notarytool` locates.
    */
   static notarytool(): Promise<string> {
     return Executables.xcodeTool("notarytool")

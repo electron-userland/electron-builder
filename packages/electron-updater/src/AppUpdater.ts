@@ -207,7 +207,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    *   explicitly at a moment the app controls.
    * - `"manual"` — never auto-install; the downloaded update stays cached until an explicit `quitAndInstall()`.
    *
-   * `"onNextLaunch"` is planned to become the DEFAULT in v28 to resolve this class of bug once and for all.
+   * `"onNextLaunch"` is planned to become the DEFAULT in electron-updater 8 to resolve this class of bug once and for all.
    * @default "onQuit"
    */
   autoInstallEvent: AutoInstallEvent = "onQuit"
@@ -234,8 +234,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   cancelQuitOnInstallFailure = false
 
   /**
-   * @deprecated Removed in v27 — use {@link autoInstallEvent}. This accessor is a compatibility shim
-   * and will be deleted in v28.
+   * @deprecated Removed in electron-updater 7 — use {@link autoInstallEvent}. This accessor is a compatibility shim
+   * and will be deleted in electron-updater 8.
    *
    * A boolean cannot express the three install timings, so `autoInstallOnAppQuit` was replaced rather
    * than extended. Without this shim the property assignment silently no-ops on a plain object: an app
@@ -248,10 +248,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
 
   set autoInstallOnAppQuit(value: boolean) {
     const mapped: AutoInstallEvent = value ? "onQuit" : "manual"
-    this.log.warn(
-      `autoInstallOnAppQuit was removed in electron-updater 7 (electron-builder v27) — use autoInstallEvent instead. ` +
+    this.limitedLogger("removed-auto-install-on-app-quit").warn(
+      `autoInstallOnAppQuit was removed in electron-updater 7 — use autoInstallEvent instead. ` +
         `Mapping autoInstallOnAppQuit = ${value} to autoInstallEvent = "${mapped}". ` +
-        `This compatibility shim is removed in v28. ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
         `https://www.electron.build/docs/migration/v27-runtime-changes#autoinstallevent-replaces-autoinstallonappquit`
     )
     this.autoInstallEvent = mapped
@@ -320,9 +320,9 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * Meant for development and local test servers: set it to `!app.isPackaged` so that it never ships enabled. A packaged app with it set
    * logs a warning once, the first time it loads update info (an update check, or the validation of an update pending install). Set it to
    * `true` in a packaged app only for a feed that cannot be served over `https`:
-   * anyone on the network path can then tamper with the update information and files, so only a
-   * [signed update manifest](https://www.electron.build/docs/features/signed-update-manifests) and the code signature of the update
-   * protect it. A server's authentication challenge on a request that is not `https` and not to a loopback
+   * over `http`, the update information and files are checked only by a
+   * [signed update manifest](https://www.electron.build/docs/features/signed-update-manifests) and the code signature of the update.
+   * A server's authentication challenge on a request that is not `https` and not to a loopback
    * host is then cancelled without emitting `login`, as its authenticity cannot be determined: serve the feed over `https` for the app's
    * `login` handler to answer it.
    *
@@ -363,7 +363,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   protected disableWebInstallerDefault = true
 
   /**
-   * Whether to block NSIS web-installer packages. Web installer files might not have signature verification, so they are disabled by default as of v27:
+   * Whether to block NSIS web-installer packages, `true` by default:
    * a web-installer update is rejected with `ERR_UPDATER_WEB_INSTALLER_DISABLED` at download time, before an install on next launch, and at install time unless this is `false`.
    *
    * `NsisUpdater` defaults it to `false` for installs made by an `nsis-web` installer built with electron-builder v27+ (`resources/package-type` marker).
@@ -390,7 +390,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * *NSIS only* Disable differential downloads and always perform full download of installer.
+   * Disable differential downloads (NSIS, macOS and AppImage) and always download the full update file.
    *
    * @default false
    */
@@ -406,12 +406,12 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   forceDevUpdateConfig = false
 
   /**
-   * The base URL of the old block map file.
+   * The origin (scheme, host and port) to download the block map file of the installed version from. The path of the URL is ignored.
    *
-   * When null, the updater will use the base URL of the update file to download the update.
-   * When set, the updater will use this string as the base URL of the old block map file.
-   * Some servers like github cannot download the old block map file from latest release,
-   * so you need to compute the old block map file base URL manually.
+   * The path is the one of the new update file, with the new version replaced by the installed one: for the update
+   * `https://dl.example.com/app/2.0.0/App-2.0.0.exe` and the override `https://cdn.example.com`, version 1.0.0 downloads
+   * `https://cdn.example.com/app/1.0.0/App-1.0.0.exe.blockmap`. Default: the origin of the update file.
+   * The GitLab provider with `uploadTarget: "project_upload"` ignores it: the file is one of the assets of the installed version's release.
    *
    * @default null
    */
@@ -443,9 +443,15 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     if (value != null) {
       // noinspection SuspiciousTypeOfGuard
       if (typeof value !== "string") {
-        throw newError(`Channel must be a string, but got: ${value}`, "ERR_UPDATER_INVALID_CHANNEL")
+        throw newError(
+          `Channel must be a string, but got: ${value}. See https://www.electron.build/docs/migration/v27-runtime-changes#autoupdater-channel-validated`,
+          "ERR_UPDATER_INVALID_CHANNEL"
+        )
       } else if (value.length === 0) {
-        throw newError(`Channel must be not an empty string`, "ERR_UPDATER_INVALID_CHANNEL")
+        throw newError(
+          `Channel must be not an empty string. See https://www.electron.build/docs/migration/v27-runtime-changes#autoupdater-channel-validated`,
+          "ERR_UPDATER_INVALID_CHANNEL"
+        )
       }
     }
 
@@ -569,9 +575,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
   }
 
   /**
-   * Emits `download-progress`. It runs inside download streams and response handlers, where an exception from an app's
-   * listener would escape as an uncaught exception or break the download, so a throwing listener is logged and ignored.
-   * Each listener is called on its own: `emit` stops at the first listener that throws, so the ones after it would get no progress.
+   * Emits `download-progress`. It runs inside download streams and response handlers: a listener that throws is logged and ignored,
+   * and the download goes on. Each listener is called on its own, so a listener that throws does not keep progress from the ones after it.
    * @internal
    */
   protected emitDownloadProgress(info: ProgressInfo): void {
@@ -650,12 +655,12 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * It runs on every path that can lead to an install:
    * - right after a fresh download, while the file still sits under a temporary name and before it is renamed into the
    *   updater cache under its real filename, so an unverified file can never be executed under its real name;
-   * - when an update downloaded by an earlier session is reused from the updater cache;
+   * - when an update is reused from the cache in the same or a later session;
    * - before an install-on-next-launch spawns the cached installer (see {@link BaseUpdater}).
    *
-   * The custom logic gets `updateFilePath` (the file to verify), `originalUpdateFileName` (its real filename), the
-   * optional `packageFilePath` of an NSIS web installer package, and the active `cancellationToken` when the
-   * verification belongs to a download.
+   * The custom logic gets `updateFilePath` (the file to verify), `originalUpdateFileName` (its real filename),
+   * and `updateInfo` (the update metadata, including the expected version).
+   * The hook also receives `packageFilePath` for an NSIS web installer package and `cancellationToken` when verifying a download.
    *
    * Assigning `null` restores the default stub.
    */
@@ -1361,8 +1366,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
    * Restarts the app and installs the update after it has been downloaded.
    * It should only be called after `update-downloaded` has been emitted.
    *
-   * **Note:** `autoUpdater.quitAndInstall()` will close all application windows first and only emit `before-quit` event on `app` after that.
-   * This is different from the normal quit event sequence.
+   * **Note:** on macOS, with `autoRunAppAfterInstall`, this closes all application windows first and only emits the `before-quit` event on `app`
+   * after that, unlike a normal quit. On Windows and Linux, the events have the order of a normal quit: `before-quit` comes first.
    *
    * @param options See {@link QuitAndInstallOptions}. When omitted, the installer runs non-silent and the deferred
    * install-on-next-launch flow is not used (same behavior as before the options object was introduced).
@@ -1384,10 +1389,10 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     }
     const isSilent = typeof options === "boolean" ? options : false
     const isForceRunAfter = legacyIsForceRunAfter === true
-    this.log.warn(
-      `quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter }) in electron-updater 7 (electron-builder v27). ` +
+    this.limitedLogger("positional-quit-and-install").warn(
+      `quitAndInstall(isSilent, isForceRunAfter) was replaced by quitAndInstall({ isSilent, isForceRunAfter }) in electron-updater 7. ` +
         `Interpreting the positional arguments as { isSilent: ${isSilent}, isForceRunAfter: ${isForceRunAfter} }. ` +
-        `This compatibility shim is removed in v28. ` +
+        `This compatibility shim is removed in electron-updater 8. ` +
         `https://www.electron.build/docs/migration/v27-runtime-changes#quitandinstall-takes-an-options-object`
     )
     return { isSilent, isForceRunAfter }
@@ -1566,8 +1571,8 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
     const done = async (isSaveCache: boolean, verifiedWith: UpdateInfoAndProvider) => {
       await downloadedUpdateHelper.setDownloadedFile(updateFile, packageFile, updateInfo, fileInfo, updateFileName, isSaveCache)
       downloadedUpdateHelper.setVerifiedUpdateInfoAndProvider(verifiedWith)
-      // before `taskOptions.done`: it emits `update-downloaded`, and an app that calls quitAndInstall() from that listener exits
-      // before anything after it runs, which would leave the next update without the blockmap of the installed version
+      // before `taskOptions.done`, which emits `update-downloaded`: the blockmap of the installed version is cached also for an app that
+      // calls quitAndInstall() from that listener and exits before anything after it runs
       if (await fsExtra.pathExists(pendingBlockMapFile)) {
         await fsExtra.copyFile(pendingBlockMapFile, cachedBlockMapFile)
       } else if (!taskOptions.downloadUpdateOptions.disableDifferentialDownload) {
@@ -1582,7 +1587,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         downloadedFile: updateFile,
         ...(packageFile == null ? {} : { packageFile }),
       })
-      return withLegacyArrayCompat(packageFile == null ? { updateFile } : { updateFile, packageFile }, this.log)
+      return withLegacyArrayCompat(packageFile == null ? { updateFile } : { updateFile, packageFile }, this.limitedLogger("removed-download-result-array"))
     }
 
     const cancellationToken = taskOptions.downloadUpdateOptions.cancellationToken
@@ -1601,6 +1606,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
         await this.verifyUpdateFile({
           updateFilePath: fileToVerify,
           originalUpdateFileName: updateFileName,
+          updateInfo,
           // only offered when the companion package was actually written: `packageFile` is derived from the update
           // metadata, so it is non-null for any channel file carrying a `packages` block even on targets that never
           // download one
@@ -1652,8 +1658,7 @@ export abstract class AppUpdater extends (EventEmitter as new () => TypedEmitter
       if (cancellationToken.cancelled) {
         throw new CancellationError()
       }
-      // only now may the file be made executable — doing it inside `task` would leave an unverified binary
-      // executable under a predictable path for as long as verification takes
+      // a file is made executable here, once it is verified, not inside `task`
       await taskOptions.afterVerification?.(tempUpdateFile)
       await retry(() => fsExtra.rename(tempUpdateFile, updateFile), {
         retries: 60,
@@ -2084,7 +2089,7 @@ function withRemovedVersionInfo(result: UpdateCheckResult, logger: LimitedLogger
     configurable: true,
     get: () => {
       logger.warn(
-        "UpdateCheckResult.versionInfo was removed in electron-updater 7 (electron-builder v27) and reads as undefined; read updateInfo instead: `const { updateInfo } = await autoUpdater.checkForUpdates()`. " +
+        "UpdateCheckResult.versionInfo was removed in electron-updater 7 and reads as undefined; read updateInfo instead: `const { updateInfo } = await autoUpdater.checkForUpdates()`. " +
           "See https://www.electron.build/docs/migration/v27-runtime-changes#updatecheckresultversioninfo-is-removed"
       )
       return undefined
@@ -2093,32 +2098,52 @@ function withRemovedVersionInfo(result: UpdateCheckResult, logger: LimitedLogger
 }
 
 /**
- * Adds a warning `Symbol.iterator` to a {@link DownloadExecutorResult}, for callers still written
- * against v26's `Array<string>` return.
+ * Lets callers written against v26's `Array<string>` return read a {@link DownloadExecutorResult} the way they read that array:
+ * `files[0]`, `files[1]` and array destructuring return `updateFile` and `packageFile`, in the order the array had, and log a warning
+ * that names the replacement, at most once per updater instance (`logger` is limited by the caller). This keeps those call sites working
+ * for one major while they migrate.
  *
- * `const [installer] = await downloadUpdate()` otherwise throws a bare
- * `TypeError: ... is not iterable`, which names neither `downloadUpdate` nor the replacement, and
- * `files[0]` silently evaluates to `undefined`. Yielding the same positional order the array had
- * ([updateFile, packageFile]) keeps those call sites working for one major while they migrate.
+ * There is no `length`: a numeric `length` makes an object array-like to code that handles it as an object (e.g. lodash `forEach` or
+ * `size`), so `files.length` reads `undefined` and array methods are missing.
  *
  * Non-enumerable so the object still serializes and compares as a plain `{ updateFile, packageFile }`.
  */
-function withLegacyArrayCompat(result: DownloadExecutorResult, logger: Logger): DownloadExecutorResult {
-  return Object.defineProperty(result, Symbol.iterator, {
-    enumerable: false,
-    configurable: true,
-    writable: true,
-    value: function* () {
-      logger.warn(
-        "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7 (electron-builder v27), not an array. " +
-          "Replace `const [updateFile] = await downloadUpdate()` with `const { updateFile } = await downloadUpdate()`. " +
-          "This compatibility shim is removed in v28. " +
-          "https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object"
-      )
-      yield result.updateFile
-      if (result.packageFile != null) {
-        yield result.packageFile
-      }
+function withLegacyArrayCompat(result: DownloadExecutorResult, logger: LimitedLogger<Logger>): DownloadExecutorResult {
+  const warn = () => {
+    logger.warn(
+      "downloadUpdate() resolves with a DownloadExecutorResult object in electron-updater 7, not an array; indexing it ([0], [1]) or destructuring it as an array returns [updateFile, packageFile] until this compatibility shim is removed in electron-updater 8. " +
+        "Replace `const [updateFile] = await downloadUpdate()` or `files[0]` with `const { updateFile } = await downloadUpdate()`, and `files[1]` with `packageFile`. " +
+        "See https://www.electron.build/docs/migration/v27-runtime-changes#downloadupdate-resolves-with-a-downloadexecutorresult-object"
+    )
+  }
+  return Object.defineProperties(result, {
+    0: {
+      enumerable: false,
+      configurable: true,
+      get: () => {
+        warn()
+        return result.updateFile
+      },
+    },
+    1: {
+      enumerable: false,
+      configurable: true,
+      get: () => {
+        warn()
+        return result.packageFile
+      },
+    },
+    [Symbol.iterator]: {
+      enumerable: false,
+      configurable: true,
+      writable: true,
+      value: function* () {
+        warn()
+        yield result.updateFile
+        if (result.packageFile != null) {
+          yield result.packageFile
+        }
+      },
     },
   })
 }

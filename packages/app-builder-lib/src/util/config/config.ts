@@ -30,6 +30,7 @@ function mergePublish(config: Configuration, configFromOptions: Configuration) {
   const fileConfig = normalizeFileOptions(config)
   deepAssign(config, configFromOptions)
   replaceMergedConfigExcludedExts(config, [fileConfig, configFromOptions])
+  replaceMergedAllowedCredentials(config, [fileConfig, configFromOptions])
 
   if (publish == null) {
     return
@@ -230,8 +231,50 @@ export function doMergeConfigs(inputConfigs: Configuration[]): Configuration {
     result.fileOptions = { ...result.fileOptions, files: mergeFileSets(fileLists) }
   }
   replaceMergedConfigExcludedExts(result, layers)
+  replaceMergedAllowedCredentials(result, layers)
   forwardFlatFileOptionReads(result)
   return result
+}
+
+// The objects with an `allowedCredentials` list: Azure Trusted Signing, macOS signing and the Snap Store credentials
+const ALLOWED_CREDENTIALS_OWNERS: ReadonlyArray<readonly [string] | readonly [string, string]> = [
+  ["win", "sign"],
+  ["mac", "sign"],
+  ["mas", "sign"],
+  ["masDev", "sign"],
+  ["mac"],
+  ["mas"],
+  ["masDev"],
+  ["snapcraft"],
+]
+
+/**
+ * Sets the `allowedCredentials` of `win.sign`, `mac.sign`, `mas.sign`, `masDev.sign`, `mac`, `mas`, `masDev` and `snapcraft` of `merged` (the `deepAssign` of `layers`) to
+ * the value of the last layer that sets it. `deepAssign` merges two arrays, but a later configuration (`extends` child, or the configuration passed
+ * to `build()` / `-c`) must be able to narrow the credential sources a parent allows. The owning object is replaced by a copy, since `deepAssign`
+ * may have left it shared with one of `layers`.
+ */
+function replaceMergedAllowedCredentials(merged: Configuration, layers: ReadonlyArray<Configuration | Nullish>): void {
+  const root: unknown = merged
+  for (const ownerPath of ALLOWED_CREDENTIALS_OWNERS) {
+    const parent: unknown = ownerPath.length === 1 || !isPlainObject(root) ? root : root[ownerPath[0]]
+    const key = ownerPath[ownerPath.length - 1]
+    if (!isPlainObject(parent) || !isPlainObject(parent[key])) {
+      continue
+    }
+    for (let i = layers.length - 1; i >= 0; i--) {
+      let owner: unknown = layers[i]
+      for (const name of ownerPath) {
+        owner = isPlainObject(owner) ? owner[name] : undefined
+      }
+      if (isPlainObject(owner) && owner.allowedCredentials !== undefined) {
+        if (parent[key].allowedCredentials !== owner.allowedCredentials) {
+          parent[key] = { ...parent[key], allowedCredentials: owner.allowedCredentials }
+        }
+        break
+      }
+    }
+  }
 }
 
 function getDefaultConfig(): Configuration {
@@ -352,8 +395,8 @@ export async function validateConfiguration(config: Configuration, debugLogger: 
     name: `electron-builder ${PACKAGE_VERSION}`,
     postFormatter: (formattedError, error): string => {
       if (debugLogger.isEnabled) {
-        // the value that failed (`data`, with the verbose option) is not under its own name, so a secret in it, such as a requestHeaders value,
-        // would not be masked: the configuration is in the "effective config" debug line
+        // the value that failed (`data`, with the verbose option) is left out: the configuration, with its secrets masked, is in the
+        // "effective config" debug line
         const { data: _data, ...rest } = error
         debugLogger.add("invalidConfig", safeStringifyConfig(rest))
       }

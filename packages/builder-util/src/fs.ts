@@ -6,7 +6,15 @@ import { access, chmod, link, lstat, mkdir, readdir, readlink, stat, symlink, un
 import { platform } from "os"
 import * as path from "path"
 import { log } from "./log.js"
-import { ERR_PATH_OUTSIDE_ROOT, ExternalLinkPolicy, isPathWithin, resolvePhysicalPath, SYMLINK_CONTAINMENT_DOCS_URL, WriteContainment } from "./pathContainment.js"
+import {
+  ERR_PATH_OUTSIDE_ROOT,
+  ExternalLinkPolicy,
+  isPathWithin,
+  resolvePhysicalPath,
+  SYMLINK_CONTAINMENT_DOCS_URL,
+  SYMLINK_CONTAINMENT_MIGRATION_URL,
+  WriteContainment,
+} from "./pathContainment.js"
 import { mapConcurrently, orIfFileNotExist, orNullIfFileNotExist } from "./promise.js"
 import { InvalidConfigurationError } from "./util.js"
 
@@ -341,7 +349,7 @@ export async function assertCopiedSymlinksContained(
           { symlink: log.filePath(it.source), target: it.link, resolvesTo: resolved },
           `a ${what} symlink is kept, but it points outside the packaged app (into the workspace or the package-manager store), where it is ` +
             `dangling on other machines. Windows archives and installers refuse such a symlink; replace it with ` +
-            `what it points to. See ${SYMLINK_CONTAINMENT_DOCS_URL}`
+            `what it points to. See ${SYMLINK_CONTAINMENT_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`
         )
       continue
     }
@@ -354,7 +362,7 @@ export async function assertCopiedSymlinksContained(
       `refusing to copy the ${what} symlink "${policy.displayPath(it.source)}" -> "${it.link}": in the output it resolves to "${resolved}", ` +
         `which is outside "${policy.displayPath(containment.root)}". electron-builder only recreates a symlink that stays inside the output ` +
         `(or leads into the workspace or the package-manager store): replace the symlink with what it points to, or exclude it with a "!" ` +
-        `pattern. ${await policy.hint([resolved])} See ${SYMLINK_CONTAINMENT_DOCS_URL}`,
+        `pattern. ${await policy.hint([resolved])} See ${SYMLINK_CONTAINMENT_DOCS_URL} and ${SYMLINK_CONTAINMENT_MIGRATION_URL}`,
       ERR_PATH_OUTSIDE_ROOT
     )
   }

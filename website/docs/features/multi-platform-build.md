@@ -11,12 +11,13 @@ For CI workflow examples across all platforms, see [GitHub Actions](github-actio
 
 ## macOS
 
-All required system dependencies (except rpm) are downloaded automatically on demand on macOS 10.12+.
+electron-builder downloads the build tools it needs as [toolsets](../toolsets.md). Install these on the Mac yourself:
 
-To build rpm:
-```bash
-brew install rpm
-```
+- Wine, for the `msi`, `msiWrapped` and `squirrel` targets and Azure Trusted Signing: `brew install --cask wine-stable`. electron-builder starts the host Wine from its install locations (see [Host Wine](../toolsets.md#host-wine)). `squirrel` also needs Mono (`brew install mono`). `nsis`, `portable` and the archive targets build without Wine, unless the NSIS uninstaller has to be written by running the installer, which runs in a Parallels Windows VM when there is one, else with Wine.
+- A Parallels Desktop Windows VM, for the `appx` and `msix` targets and certificate-store signing (see [Toolsets](../toolsets.md)).
+- `rpmbuild`, to build `rpm` on an Intel Mac: `brew install rpm`. On Apple silicon the `archive` toolset provides it.
+
+The `archive` toolset (`xz`, `lzip`, GNU `tar` and `ar`, `bsdtar`, and `rpmbuild` on Apple silicon) needs macOS 15 or newer. On an older macOS, set `toolsets.archive: "system"` and install these tools yourself.
 
 ## Linux
 
@@ -27,17 +28,15 @@ To build in distributable format:
 sudo apt-get install --no-install-recommends -y libopenjp2-tools
 ```
 
-To build rpm:
+The [`archive`](../toolsets.md) toolset provides `bsdtar` (for `pacman`) and, on x64 and arm64, `rpmbuild` (for `rpm`). It needs glibc 2.28 or newer on x64 and arm64 (2.17 on ia32) and does not run on musl (e.g. Alpine); there, set `toolsets.archive: "system"`. With `"system"`, and on 32-bit Linux for `rpm`, install the tools:
+
 ```bash
-sudo apt-get install --no-install-recommends -y rpm
+sudo apt-get install --no-install-recommends -y rpm libarchive-tools
 # or
-sudo yum install rpm-build
+sudo yum install rpm-build bsdtar
 ```
 
-To build pacman:
-```bash
-sudo apt-get install --no-install-recommends -y bsdtar
-```
+(`libarchive-tools` is the Debian/Ubuntu package that ships `bsdtar`.)
 
 To build snap (only needed with custom stage packages):
 ```bash
@@ -104,7 +103,7 @@ If you don't need to build for Windows, use `ghcr.io/electron-userland/builder` 
 ### Provided Docker Images
 
 :::info[The images moved to the GitHub Container Registry]
-The images are published as `ghcr.io/electron-userland/builder`, with the same moving tags as before (`latest`, `22`, `24`, `wine`, …). The dated tags (`-MM.YY`) are replaced by tags with the version of the images (see below). The Docker Hub repository `electronuserland/builder` is no longer updated: its images can still be pulled, but get no Node.js, Wine or security updates, and it will be deleted. Replace `electronuserland/builder` with `ghcr.io/electron-userland/builder` in your `docker run` commands, `FROM` lines and CI configuration — see [Docker images moved to ghcr.io](../migration/v27-build-changes.md#docker-images-moved-to-ghcr).
+The images are published as `ghcr.io/electron-userland/builder`, with the moving tags of the Docker Hub images (`latest`, `22`, `24`, `wine`, …). For pinning, their tags carry the version of the images (see below), where the Docker Hub tags carried a date (`-MM.YY`). The images of the Docker Hub repository `electronuserland/builder` can be pulled, but get no Node.js, Wine or security updates, and the repository will be deleted. Replace `electronuserland/builder` with `ghcr.io/electron-userland/builder` in your `docker run` commands, `FROM` lines and CI configuration — see [Docker images moved to ghcr.io](../migration/v27-build-changes.md#docker-images-moved-to-ghcr).
 
 Each image is published with a signed build provenance attestation. To check that an image was built by electron-builder's release workflow:
 
@@ -118,7 +117,7 @@ Lock your `FROM` to a versioned tag (e.g. `builder:24-wine-27.0.0`) or a digest 
 :::
 
 :::note[v27 requires Node.js &gt;=22.12]
-The images are now published in **Node.js 22 and 24** flavors (e.g. `builder:22`, `builder:24`). The old Node.js 20 tags do not satisfy v27's minimum runtime — use a `22`/`24` tag. See the [tags list](https://github.com/electron-userland/electron-builder/pkgs/container/builder).
+Use an image in a **Node.js 22 or 24** flavor (e.g. `builder:22`, `builder:24`): the Node.js 20 and older tags (`20`, `18`, `16`, `14`), on ghcr.io as on Docker Hub, do not satisfy v27's minimum runtime. See the [tags list](https://github.com/electron-userland/electron-builder/pkgs/container/builder).
 :::
 
 :::note[Flatpak needs a ghcr.io image or a Docker Hub image newer than -05.26]

@@ -51,8 +51,8 @@ mac:
       arch: universal
 ```
 
-:::note[v27: arch: "all" now expands to x64 + arm64]
-On Windows and Linux, `arch: "all"` (and the default multi-arch build) expands to **x64 + arm64** in v27 — it no longer includes `ia32`. Request `ia32` (or `armv7l`) explicitly if you still build 32-bit. See [What's New in v27](./migration/whats-new-v27.md).
+:::note[v27: the "all" arch of createTargets() expands to x64 + arm64]
+On Windows and Linux, the `"all"` arch of `createTargets(platforms, type, "all")` expands to **x64 + arm64**. Request `ia32` (or `armv7l`) explicitly to build 32-bit. See [What's New in v27](./migration/whats-new-v27.md).
 :::
 
 ## macOS: Universal Binaries
@@ -126,7 +126,7 @@ lipo -info "dist/mac-universal/MyApp.app/Contents/Frameworks/Electron Framework.
 | Universal (`universal`) | Single download for all users | ~2x file size |
 | Separate (`x64` + `arm64`) | Smaller download per user | Two separate release artifacts |
 
-Most consumer apps ship universal binaries for the best user experience. If binary size is critical, ship separate architectures.
+Most consumer apps ship universal binaries for the best user experience. If binary size is critical, ship separate architectures. For auto-update, build them in one run (see [Several architectures](./features/auto-update.md#several-architectures)).
 
 ## Windows ARM64
 
@@ -217,9 +217,11 @@ Native modules (`.node` files) are compiled for a specific architecture and cann
 
 In practice, electron-builder handles this automatically during the build process when `nativeModules.npmRebuild: true` (the default; in v27 the native-module options `npmRebuild`, `nodeGypRebuild`, `buildDependenciesFromSource`, and `rebuildMode` live under `nativeModules`).
 
-:::note[v27: node_modules are arch/os-filtered on every build]
-v27 filters `node_modules` by each package's `package.json` `cpu` / `os` fields against the **target** arch and platform on every build (previously this effectively only mattered for `universal` macOS builds). A dependency that declares an incompatible `cpu`/`os` for the target is excluded from the packaged app. This is usually what you want; if you *intentionally* bundle a cross-arch/cross-os optional binary, include it explicitly via `extraResources` / `files`.
+:::note[v27: node_modules are arch/os-filtered (except macOS universal)]
+electron-builder filters `node_modules` by each package's `package.json` `cpu` / `os` fields against the **target** arch and platform on every build except a macOS `universal` build. A dependency that declares an incompatible `cpu`/`os` for the target is left out of the packaged app. This is usually what you want; if you *intentionally* bundle a cross-arch/cross-os optional binary, include it explicitly via `extraResources` / `files`.
 :::
+
+For packages that keep their binaries in one optional package per platform, such as `sharp`, see [Packages with Per-Platform Binaries](package-managers.md#per-platform-binaries).
 
 ### Universal Binary with Native Modules
 
@@ -236,7 +238,7 @@ Or if you can compile the module for both architectures, the universal build wil
 
 ## Architecture in GitHub Actions
 
-Build multiple architectures in parallel using a matrix:
+Build multiple platforms in parallel using a matrix. Keep the architectures of one platform in one job: separate jobs overwrite each other's [update metadata](./features/auto-update.md#several-architectures).
 
 ```yaml
 jobs:
@@ -256,12 +258,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: '22'
           cache: npm
       - run: npm ci
       - run: npx electron-builder ${{ matrix.args }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ELECTRON_BUILDER_UPDATE_SIGN_KEY: ${{ secrets.ELECTRON_BUILDER_UPDATE_SIGN_KEY }}
 ```
 
 ## Related Pages

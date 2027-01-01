@@ -184,7 +184,7 @@ export class MacUpdater extends AppUpdater {
     let isRosetta = false
     try {
       this.log.debug("Checking for macOS Rosetta environment")
-      // by absolute path, like uname below: a bare name would be looked up on the PATH the app was started with
+      // by absolute path, like uname below
       const result = execFileSync("/usr/sbin/sysctl", [sysctlRosettaInfoKey], { encoding: "utf8" })
       isRosetta = result.includes(`${sysctlRosettaInfoKey}: 1`)
       this.log.info(`Checked for macOS Rosetta environment (isRosetta=${isRosetta})`)
@@ -211,7 +211,7 @@ export class MacUpdater extends AppUpdater {
     const zipFileInfo = findFile(files, "zip")
 
     if (zipFileInfo == null) {
-      // the file URLs without their query: a pre-signed URL's signature or a feed token is in it
+      // the file URLs without their query
       throw newError(
         `ZIP file not provided: ${files.length === 0 ? "no files" : files.map(it => urlWithoutQuery(it.url)).join(", ")}. ${UPDATE_FILE_TYPE_HINT}`,
         "ERR_UPDATER_ZIP_FILE_NOT_FOUND"
