@@ -35,7 +35,7 @@ export interface LinuxDesktopFile {
 
 export interface LinuxConfiguration extends CommonLinuxOptions, PlatformSpecificBuildOptions {
   /**
-   * Target package type: list of `AppImage`, `flatpak`, `snap`, `deb`, `rpm`, `freebsd`, `pacman`, `p5p`, `apk`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.
+   * Target package type: list of `AppImage`, `flatpak`, `snap`, `deb`, `rpm`, `freebsd`, `pacman`, `p5p`, `apk`, `sh`, `7z`, `zip`, `tar.xz`, `tar.lz`, `tar.gz`, `tar.bz2`, `dir`.
    *
    * electron-builder [docker image](https://www.electron.build/docs/features/multi-platform-build#docker) can be used to build Linux targets on any platform.
    *
@@ -144,15 +144,15 @@ export interface LinuxTargetSpecificOptions extends CommonLinuxOptions, TargetSp
   readonly maintainer?: string | null
 
   /**
-   * File path to script to be passed to FPM for `--after-install` arg.
+   * The path to the after-install script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which links the command in `/usr/bin` and sets up Chromium's sandbox: start from a copy of it.
    */
   readonly afterInstall?: string | null
   /**
-   * File path to script to be passed to FPM for `--after-remove` arg.
+   * The path to the after-remove script, relative to the project directory. It replaces the [default script](https://www.electron.build/docs/linux#maintainer-scripts), which removes what the after-install script created: start from a copy of it.
    */
   readonly afterRemove?: string | null
   /**
-   * File path to custom AppArmor profile (Ubuntu 24+)
+   * The path to an AppArmor profile (Ubuntu 24+), relative to the project directory. It replaces the [default profile](https://www.electron.build/docs/linux#apparmor-profile-ubuntu-24), which allows the user namespaces that Chromium's sandbox needs.
    */
   readonly appArmorProfile?: string | null
 
@@ -211,7 +211,7 @@ export interface PacmanOptions extends LinuxTargetSpecificOptions {
 
 export interface AppImageOptions extends CommonLinuxOptions, TargetSpecificOptions {
   /**
-   * The path to EULA license file. Defaults to `license.txt` or `eula.txt` (or uppercase variants). Only plain text is supported.
+   * The path to the EULA license file, `.txt` or `.html`. Defaults to `license` or `eula` with one of these extensions (or uppercase variants) in the build resources directory. See [License Agreement](https://www.electron.build/docs/appimage#license-agreement-eula) for when it is shown.
    */
   readonly license?: string | null
   /**
