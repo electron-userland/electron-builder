@@ -144,6 +144,7 @@ deb:
     - libatspi2.0-0
     - libuuid1
     - libsecret-1-0
+    - libasound2t64 | libasound2
   recommends:
     - libappindicator3-1    # system tray support
   packageCategory: utils
@@ -160,6 +161,7 @@ deb:
 - `libatspi2.0-0` — accessibility
 - `libuuid1` — UUID support
 - `libsecret-1-0` — keychain/Secret Service
+- `libasound2t64 | libasound2` — ALSA audio library (`libasound.so.2`, required by Electron)
 
 **Priority values:** `required`, `important`, `standard`, `optional` (use `optional` for most apps)
 
