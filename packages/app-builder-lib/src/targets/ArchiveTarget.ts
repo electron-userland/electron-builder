@@ -80,6 +80,10 @@ export class ArchiveTarget extends Target {
 
         const archiveOptions = {
           compression: packager.compression,
+          differentialAsarPath:
+            this.isWriteUpdateInfo && isMac && format === "zip" && packager.config.mac?.differentialAsarCompression
+              ? path.join(appOutDir, "Contents", "Resources", "app.asar")
+              : undefined,
           withoutDir,
           preserveSymlinks: shouldPreserveSymlinks(packager.platform),
           externalLinks: await packager.getExternalLinkPolicy(),

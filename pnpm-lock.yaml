@@ -181,6 +181,9 @@ importers:
       electron-publish:
         specifier: workspace:*
         version: link:../electron-publish
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
       fs-extra:
         specifier: ^11.3.0
         version: 11.3.0

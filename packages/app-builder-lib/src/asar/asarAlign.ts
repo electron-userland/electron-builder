@@ -103,9 +103,14 @@ function groupIntoUnits(files: Array<PackedFile>): Array<UnitEntry> {
  */
 export async function readAsarContentUnits(asarFile: string): Promise<{ units: Array<AsarContentUnit>; contentSize: number }> {
   const { header, size: headerSize } = await readAsarHeader(asarFile)
+  return { units: parseAsarContentUnits(header), contentSize: (await fs.stat(asarFile)).size - 8 - headerSize }
+}
+
+/** @internal */
+export function parseAsarContentUnits(header: string): Array<AsarContentUnit> {
   const files: Array<PackedFile> = []
   collectPackedFiles(JSON.parse(header) as Node, "", files)
-  return { units: groupIntoUnits(files).map(it => it.unit), contentSize: (await fs.stat(asarFile)).size - 8 - headerSize }
+  return groupIntoUnits(files).map(it => it.unit)
 }
 
 function serializeHeader(headerJson: string): Buffer {
