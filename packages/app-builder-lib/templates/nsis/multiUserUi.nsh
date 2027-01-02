@@ -98,7 +98,7 @@ Var isForceCurrentInstall
 			StrCpy $8 "$(forAll)"
 			StrCpy $9 "$(onlyForMe)"
 		!else
-			${NSD_CreateLabel} 0u 0u 300u 20u "$(whichInstallationRemove)"
+			${NSD_CreateLabel} 0u 0u 300u 30u "$(whichInstallationRemove)"
 			StrCpy $8 "$(forAll)"
 			StrCpy $9 "$(onlyForMe)"
 		!endif
